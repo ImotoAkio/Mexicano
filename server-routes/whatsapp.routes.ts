@@ -90,7 +90,7 @@ function parseEvolutionError(errorText: string, fallbackText: string, recipient:
 }
 
 // Helper exportado para envio programático de mensagens via WhatsApp (Evolution API)
-export async function sendEvolutionText(number: string, text: string): Promise<{ success: boolean; message?: string }> {
+export async function sendEvolutionText(number: string, text: string, customInstance?: string): Promise<{ success: boolean; message?: string }> {
   try {
     // 🛡️ TRAVA FÍSICA INVIOLÁVEL DE SANDBOX: NUNCA envia para clientes reais se notif_sandbox_ativa estiver '1'
     try {
@@ -119,7 +119,7 @@ export async function sendEvolutionText(number: string, text: string): Promise<{
 
     const apiUrl = process.env.EVOLUTION_API_URL;
     const apiKey = process.env.EVOLUTION_API_KEY;
-    const instance = process.env.EVOLUTION_INSTANCE || "mexicano";
+    const instance = resolveEvolutionInstance(customInstance);
 
     if (!apiUrl || !apiKey) {
       return { success: false, message: "Evolution API não configurada no servidor." };
@@ -155,6 +155,54 @@ export async function sendEvolutionText(number: string, text: string): Promise<{
     return { success: true };
   } catch (err: any) {
     return { success: false, message: err.message || "Falha na conexão com WhatsApp" };
+  }
+}
+
+export async function updateEvolutionGroupSetting(
+  groupJid: string,
+  action: 'announcement' | 'not_announcement',
+  customInstance?: string
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const apiUrl = process.env.EVOLUTION_API_URL;
+    const apiKey = process.env.EVOLUTION_API_KEY;
+    const instance = resolveEvolutionInstance(customInstance);
+
+    if (!apiUrl || !apiKey) {
+      return { success: false, message: "Evolution API não configurada no servidor." };
+    }
+
+    const cleanedGroup = String(groupJid || '').trim();
+    if (!cleanedGroup || !cleanedGroup.includes('@g.us')) {
+      return { success: false, message: "ID de grupo do WhatsApp inválido (@g.us obrigatório)." };
+    }
+
+    const response = await evolutionFetch(
+      `${apiUrl}/group/updateSetting/${instance}?groupJid=${encodeURIComponent(cleanedGroup)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": apiKey,
+        },
+        body: JSON.stringify({ action }),
+      }
+    );
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      const parsedErr = parseEvolutionError(errorText, response.statusText, cleanedGroup);
+      return { success: false, message: parsedErr.message };
+    }
+
+    return {
+      success: true,
+      message: action === 'announcement'
+        ? "Grupo configurado para somente administradores."
+        : "Grupo reaberto para envio de mensagens de todos os participantes."
+    };
+  } catch (err: any) {
+    return { success: false, message: err.message || "Falha ao atualizar configuração do grupo no WhatsApp." };
   }
 }
 
@@ -844,6 +892,37 @@ router.post("/whatsapp/send-calendar", requireAdminAuth, whatsappLimiter, async 
   } catch (err: any) {
     console.error("Error sending WhatsApp calendar:", err);
     res.status(500).json({ error: true, message: err.message || "Failed to send WhatsApp message" });
+  }
+});
+
+// Route: Silenciar / reabrir grupo da embarcação (modo Somente Admins) via Evolution API
+router.post("/whatsapp/group-announcement", requireAdminAuth, whatsappLimiter, async (req, res) => {
+  try {
+    const { groupId, onlyAdmins, instance } = req.body || {};
+    if (!groupId || typeof groupId !== "string") {
+      return res.status(400).json({ error: true, message: "groupId é obrigatório." });
+    }
+    const targetOnlyAdmins = Boolean(onlyAdmins);
+    const result = await updateEvolutionGroupSetting(
+      groupId,
+      targetOnlyAdmins ? "announcement" : "not_announcement",
+      typeof instance === "string" ? instance : (typeof req.query.instance === "string" ? req.query.instance : undefined)
+    );
+    if (!result.success) {
+      const isBadInput = (result.message || "").toLowerCase().includes("inválido");
+      return res.status(isBadInput ? 400 : 502).json({
+        error: true,
+        message: result.message || "Não foi possível atualizar a configuração do grupo."
+      });
+    }
+    return res.json({
+      success: true,
+      onlyAdmins: targetOnlyAdmins,
+      message: result.message
+    });
+  } catch (err: any) {
+    console.error("Error updating group announcement mode:", err);
+    return res.status(500).json({ error: true, message: err.message || "Erro interno ao atualizar grupo." });
   }
 });
 

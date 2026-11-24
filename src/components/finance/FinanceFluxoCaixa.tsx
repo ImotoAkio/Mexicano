@@ -336,7 +336,7 @@ export default function FinanceFluxoCaixa() {
 
   const calculateTransactionInterest = (t: TransacaoFinanceira) => {
     const baseVal = Number(t.valor || 0);
-    if (t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado') {
+    if (t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado' || t.status === 'negociado') {
       return { days: 0, interest: 0, total: baseVal };
     }
 
@@ -573,9 +573,9 @@ export default function FinanceFluxoCaixa() {
     return transacoes.filter(t => {
       if (empresaFiltro !== 'Todos' && t.empresa !== empresaFiltro) return false;
       const isOverdue = t.status === 'vencido' || (t.status === 'lancado' && new Date(t.dataVencimento + 'T23:59:59') < todayEnd);
-      if (activeTab === 'A Receber' && (t.tipo !== 'receita' || t.status === 'pago')) return false;
-      if (activeTab === 'A Pagar' && (t.tipo !== 'despesa' || t.status === 'pago')) return false;
-      if (activeTab === 'Atrasadas' && (!isOverdue || t.status === 'pago')) return false;
+      if (activeTab === 'A Receber' && (t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado' || t.status === 'negociado')) return false;
+      if (activeTab === 'A Pagar' && (t.tipo !== 'despesa' || t.status === 'pago' || t.status === 'cancelado' || t.status === 'negociado')) return false;
+      if (activeTab === 'Atrasadas' && (!isOverdue || t.status === 'pago' || t.status === 'cancelado' || t.status === 'negociado')) return false;
       if (activeTab === 'Pagos' && t.status !== 'pago') return false;
       if (searchLower && !t.descricao?.toLowerCase().includes(searchLower)) return false;
       if (clienteFilter && t.clienteId !== clienteFilter && t.fornecedorId !== clienteFilter) return false;
@@ -601,9 +601,9 @@ export default function FinanceFluxoCaixa() {
     [filteredTransacoes, fluxoStartIndex, fluxoEndIndex]
   );
   // Calculate quick metrics for current view
-  const metricReceber = filteredTransacoes.filter(t => t.tipo === 'receita' && t.status !== 'pago').reduce((acc, curr) => acc + (parseFloat(curr.valor)||0), 0);
-  const metricReceberJuros = filteredTransacoes.filter(t => t.tipo === 'receita' && t.status !== 'pago').reduce((acc, curr) => acc + calculateTransactionInterest(curr as any).interest, 0);
-  const metricPagar = filteredTransacoes.filter(t => t.tipo === 'despesa' && t.status !== 'pago').reduce((acc, curr) => acc + (parseFloat(curr.valor)||0), 0);
+  const metricReceber = filteredTransacoes.filter(t => t.tipo === 'receita' && t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'negociado').reduce((acc, curr) => acc + (parseFloat(curr.valor)||0), 0);
+  const metricReceberJuros = filteredTransacoes.filter(t => t.tipo === 'receita' && t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'negociado').reduce((acc, curr) => acc + calculateTransactionInterest(curr as any).interest, 0);
+  const metricPagar = filteredTransacoes.filter(t => t.tipo === 'despesa' && t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'negociado').reduce((acc, curr) => acc + (parseFloat(curr.valor)||0), 0);
   const metricSaldo = filteredTransacoes.filter(t => t.status === 'pago').reduce((acc, curr) => acc + (curr.tipo === 'receita' ? (parseFloat(curr.valor)||0) : -(parseFloat(curr.valor)||0)), 0);
 
   // Multi-selection calculations
@@ -1019,6 +1019,14 @@ export default function FinanceFluxoCaixa() {
                       statusLabel = t.asaasPaymentId ? 'Pago Auto' : 'Pago Manual';
                       statusColor = 'bg-[#e5fcf4] text-[#008f5d]';
                       StatusIcon = CheckCircle2;
+                    } else if (t.status === 'negociado') {
+                      statusLabel = 'Negociado';
+                      statusColor = 'bg-indigo-50 text-indigo-700';
+                      StatusIcon = Clock;
+                    } else if (t.status === 'cancelado') {
+                      statusLabel = 'Cancelado';
+                      statusColor = 'bg-stone-100 text-stone-500';
+                      StatusIcon = Clock;
                     } else if (isOverdue) {
                       statusLabel = 'Vencido';
                       statusColor = 'bg-[#fef0f0] text-[#e30000]';
@@ -1102,9 +1110,21 @@ export default function FinanceFluxoCaixa() {
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-center">
-                          <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold transition-colors ${statusColor}`}>
-                            <StatusIcon className="w-3.5 h-3.5" />
-                            {statusLabel}
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold transition-colors ${statusColor}`}>
+                              <StatusIcon className="w-3.5 h-3.5" />
+                              {statusLabel}
+                            </div>
+                            {t.gempConciliacaoStatus === 'pendente_baixa_gemp' && (
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                Pendente GEMP
+                              </span>
+                            )}
+                            {t.gempConciliacaoStatus === 'divergente_gemp' && (
+                              <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                                Divergente GEMP
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-right">

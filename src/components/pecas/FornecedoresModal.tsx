@@ -11,7 +11,8 @@ import {
   AlertCircle,
   X,
   CreditCard,
-  FileText
+  FileText,
+  Wrench
 } from 'lucide-react';
 import { Fornecedor } from '../../types';
 import { fornecedorDB, getAdminToken } from '../../db';
@@ -33,10 +34,12 @@ export default function FornecedoresModal({
 }: FornecedoresModalProps) {
   const [fornecedores, setFornecedores] = useState<Fornecedor[]>(() => fornecedorDB.getAll());
   const [searchTerm, setSearchTerm] = useState('');
+  const [categoriaFilter, setCategoriaFilter] = useState<'todos' | 'pecas_servicos' | 'geral'>('todos');
   const [isEditing, setIsEditing] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<Partial<Fornecedor>>({
     nomeFantasia: '',
@@ -44,7 +47,8 @@ export default function FornecedoresModal({
     cnpjCpf: '',
     empresaId: 'Vale Administradora',
     dadosBancarios: '',
-    status: 'ativo'
+    status: 'ativo',
+    categoria: 'pecas_servicos'
   });
 
   const fetchFornecedores = async () => {
@@ -90,7 +94,8 @@ export default function FornecedoresModal({
       dadosBancarios: typeof forn.dadosBancarios === 'string'
         ? forn.dadosBancarios
         : (forn.dadosBancarios ? JSON.stringify(forn.dadosBancarios) : ''),
-      status: forn.status || 'ativo'
+      status: forn.status || 'ativo',
+      categoria: forn.categoria || 'geral'
     });
     setEditingId(forn.id);
     setIsEditing(true);
@@ -103,10 +108,27 @@ export default function FornecedoresModal({
       cnpjCpf: '',
       empresaId: 'Vale Administradora',
       dadosBancarios: '',
-      status: 'ativo'
+      status: 'ativo',
+      categoria: 'pecas_servicos'
     });
     setEditingId(null);
     setIsEditing(false);
+  };
+
+  const handleToggleCategoria = async (forn: Fornecedor) => {
+    const novaCategoria = forn.categoria === 'pecas_servicos' ? 'geral' : 'pecas_servicos';
+    const labelNova = novaCategoria === 'pecas_servicos' ? 'Peças & Serviços' : 'Geral do Sistema';
+    try {
+      setTogglingId(forn.id);
+      await fornecedorDB.update(forn.id, { categoria: novaCategoria });
+      await fetchFornecedores();
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      console.error('Erro ao alternar categoria do fornecedor:', err);
+      alert('Erro ao atualizar categoria do fornecedor.');
+    } finally {
+      setTogglingId(null);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -165,59 +187,83 @@ export default function FornecedoresModal({
     }
   };
 
+  const counts = useMemo(() => {
+    let pecas = 0;
+    let geral = 0;
+    for (const f of fornecedores) {
+      if (f.categoria === 'pecas_servicos') pecas++;
+      else geral++;
+    }
+    return { pecas, geral, total: fornecedores.length };
+  }, [fornecedores]);
+
   const filteredFornecedores = useMemo(() => {
-    if (!searchTerm.trim()) return fornecedores;
+    let list = fornecedores;
+    if (categoriaFilter === 'pecas_servicos') {
+      list = list.filter(f => f.categoria === 'pecas_servicos');
+    } else if (categoriaFilter === 'geral') {
+      list = list.filter(f => f.categoria !== 'pecas_servicos');
+    }
+
+    if (!searchTerm.trim()) return list;
     const term = searchTerm.toLowerCase();
-    return fornecedores.filter(f =>
-      (f.nomeFantasia || '').toLowerCase().includes(term) ||
-      (f.razaoSocial || '').toLowerCase().includes(term) ||
-      (f.cnpjCpf || '').toLowerCase().includes(term)
-    );
-  }, [fornecedores, searchTerm]);
+    const cleanTerm = term.replace(/\D/g, '');
+    return list.filter(f => {
+      const nome = (f.nomeFantasia || '').toLowerCase();
+      const razao = (f.razaoSocial || '').toLowerCase();
+      const doc = (f.cnpjCpf || '').replace(/\D/g, '');
+      return (
+        nome.includes(term) ||
+        razao.includes(term) ||
+        (cleanTerm && doc.includes(cleanTerm)) ||
+        (f.cnpjCpf && f.cnpjCpf.toLowerCase().includes(term))
+      );
+    });
+  }, [fornecedores, searchTerm, categoriaFilter]);
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[92vh] border border-slate-200">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200">
 
         {/* Header */}
-        <div className="flex justify-between items-center p-5 border-b border-slate-100 bg-[#f3f7f5] shrink-0">
+        <div className="flex justify-between items-center px-6 py-4 border-b border-slate-200/80 bg-slate-50 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#186b77]/10 flex items-center justify-center text-[#186b77]">
+            <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700">
               <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Fornecedores & Prestadores de Serviço
+              <h2 className="text-sm font-semibold text-slate-900">
+                Fornecedores e prestadores de serviço
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Gerencie oficinas, fornecedores de peças e prestadores de manutenção
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 transition-colors p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+            className="text-slate-400 hover:text-slate-700 transition-colors p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
           >
-            <XCircle className="w-6 h-6" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Content Body */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-6 custom-scrollbar">
+        <div className="p-6 overflow-y-auto flex-1 space-y-6">
 
           {/* Form Box (Novo / Editar) */}
-          <div className="bg-slate-50/80 p-4 rounded-xl border border-slate-200">
+          <div className="bg-slate-50/70 p-4 rounded-xl border border-slate-200">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+              <h3 className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
                 {isEditing ? (
                   <>
-                    <Edit2 className="w-3.5 h-3.5 text-blue-600" />
-                    Editar Fornecedor
+                    <Edit2 className="w-3.5 h-3.5 text-slate-700" />
+                    Editar fornecedor
                   </>
                 ) : (
                   <>
-                    <Plus className="w-3.5 h-3.5 text-[#186b77]" />
-                    Novo Fornecedor / Oficina
+                    <Plus className="w-3.5 h-3.5 text-slate-700" />
+                    Novo fornecedor ou oficina
                   </>
                 )}
               </h3>
@@ -225,9 +271,9 @@ export default function FornecedoresModal({
                 <button
                   type="button"
                   onClick={handleCancelEdit}
-                  className="text-xs font-bold text-slate-500 hover:text-slate-700 flex items-center gap-1 cursor-pointer"
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <X className="w-3.5 h-3.5" /> Cancelar Edição
+                  <X className="w-3.5 h-3.5" /> Cancelar edição
                 </button>
               )}
             </div>
@@ -235,8 +281,8 @@ export default function FornecedoresModal({
             <form onSubmit={handleSave} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Nome Fantasia / Oficina *
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nome fantasia ou oficina *
                   </label>
                   <input
                     type="text"
@@ -244,27 +290,41 @@ export default function FornecedoresModal({
                     placeholder="Ex: Mecânica Náutica Silva"
                     value={formData.nomeFantasia || ''}
                     onChange={(e) => setFormData({ ...formData, nomeFantasia: e.target.value })}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#186b77] outline-none"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none placeholder:text-slate-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Razão Social
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Razão social
                   </label>
                   <input
                     type="text"
                     placeholder="Ex: Silva & Filhos Manutenções Náuticas LTDA"
                     value={formData.razaoSocial || ''}
                     onChange={(e) => setFormData({ ...formData, razaoSocial: e.target.value })}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#186b77] outline-none"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none placeholder:text-slate-400"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Tipo de fornecedor *
+                  </label>
+                  <select
+                    value={formData.categoria || 'pecas_servicos'}
+                    onChange={(e) => setFormData({ ...formData, categoria: e.target.value as any })}
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none cursor-pointer"
+                  >
+                    <option value="pecas_servicos">Peças & serviços (oficina)</option>
+                    <option value="geral">Geral do sistema</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     CNPJ ou CPF
                   </label>
                   <input
@@ -272,31 +332,31 @@ export default function FornecedoresModal({
                     placeholder="00.000.000/0000-00 ou CPF"
                     value={formData.cnpjCpf || ''}
                     onChange={(e) => setFormData({ ...formData, cnpjCpf: e.target.value })}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#186b77] outline-none font-mono"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none font-mono placeholder:text-slate-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Dados Bancários / Chave PIX
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Dados bancários ou chave PIX
                   </label>
                   <input
                     type="text"
                     placeholder="Ex: Chave PIX ou Banco/Ag/CC"
                     value={formData.dadosBancarios || ''}
                     onChange={(e) => setFormData({ ...formData, dadosBancarios: e.target.value })}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#186b77] outline-none"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none placeholder:text-slate-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Status
                   </label>
                   <select
                     value={formData.status || 'ativo'}
                     onChange={(e) => setFormData({ ...formData, status: e.target.value as 'ativo' | 'inativo' })}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#186b77] outline-none cursor-pointer"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none cursor-pointer"
                   >
                     <option value="ativo">Ativo</option>
                     <option value="inativo">Inativo</option>
@@ -309,7 +369,7 @@ export default function FornecedoresModal({
                   <button
                     type="button"
                     onClick={handleCancelEdit}
-                    className="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-lg transition-colors cursor-pointer"
+                    className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-lg border border-slate-200 transition-colors cursor-pointer"
                   >
                     Cancelar
                   </button>
@@ -317,10 +377,10 @@ export default function FornecedoresModal({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-[#186b77] hover:bg-[#12555f] text-white font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  {saving ? 'Salvando...' : isEditing ? 'Atualizar Fornecedor' : 'Cadastrar Fornecedor'}
+                  {saving ? 'Salvando...' : isEditing ? 'Atualizar fornecedor' : 'Cadastrar fornecedor'}
                 </button>
               </div>
             </form>
@@ -329,10 +389,51 @@ export default function FornecedoresModal({
           {/* Lista de Fornecedores */}
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-              <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-[#186b77]" />
-                Fornecedores Cadastrados ({filteredFornecedores.length})
-              </h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                  Fornecedores ({filteredFornecedores.length})
+                </h3>
+
+                {/* Abas de Filtro por Categoria */}
+                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setCategoriaFilter('todos')}
+                    className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
+                      categoriaFilter === 'todos'
+                        ? 'bg-white text-slate-900 shadow-xs font-medium'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Todos ({counts.total})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategoriaFilter('pecas_servicos')}
+                    className={`px-2.5 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
+                      categoriaFilter === 'pecas_servicos'
+                        ? 'bg-white text-slate-900 shadow-xs font-medium'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Wrench className="w-3 h-3 text-slate-500" />
+                    Peças & serviços ({counts.pecas})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategoriaFilter('geral')}
+                    className={`px-2.5 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
+                      categoriaFilter === 'geral'
+                        ? 'bg-white text-slate-900 shadow-xs font-medium'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Building2 className="w-3 h-3 text-slate-400" />
+                    Gerais ({counts.geral})
+                  </button>
+                </div>
+              </div>
 
               <div className="relative w-full sm:w-64">
                 <input
@@ -340,7 +441,7 @@ export default function FornecedoresModal({
                   placeholder="Buscar por nome ou CNPJ..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-[#186b77] outline-none"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 focus:border-slate-900 outline-none placeholder:text-slate-400"
                 />
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               </div>
@@ -349,7 +450,7 @@ export default function FornecedoresModal({
             {filteredFornecedores.length === 0 ? (
               <div className="p-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
                 <Building2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-xs font-bold text-slate-600">Nenhum fornecedor encontrado</p>
+                <p className="text-xs font-medium text-slate-700">Nenhum fornecedor encontrado</p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Utilize o formulário acima para cadastrar a primeira oficina ou fornecedor.
                 </p>
@@ -361,44 +462,70 @@ export default function FornecedoresModal({
                   return (
                     <div
                       key={forn.id}
-                      className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 bg-white ${
+                      className={`p-3.5 rounded-lg border transition-colors flex flex-col justify-between gap-2.5 bg-white ${
                         isCurSelected
-                          ? 'border-[#186b77] ring-1 ring-[#186b77] shadow-xs bg-teal-50/20'
-                          : 'border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
+                          ? 'border-slate-900 ring-1 ring-slate-900 shadow-xs bg-slate-50/40'
+                          : 'border-slate-200 hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-xs text-slate-900 truncate">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-xs text-slate-900 truncate">
                               {forn.nomeFantasia}
                             </span>
-                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                            <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                              {forn.categoria === 'pecas_servicos' ? 'Peças & serviços' : 'Geral'}
+                            </span>
+                            <span className={`text-[10px] font-medium px-1.5 py-0.2 rounded border ${
                               forn.status === 'inativo'
-                                ? 'bg-slate-100 text-slate-500'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                                ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200/60'
                             }`}>
                               {forn.status === 'inativo' ? 'Inativo' : 'Ativo'}
                             </span>
                           </div>
                           {forn.razaoSocial && forn.razaoSocial !== forn.nomeFantasia && (
-                            <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
+                            <p className="text-[11px] text-slate-500 font-normal truncate mt-0.5">
                               {forn.razaoSocial}
                             </p>
                           )}
                           {forn.cnpjCpf && (
-                            <p className="text-[10px] font-mono font-semibold text-slate-400 mt-0.5">
+                            <p className="text-[11px] font-mono text-slate-400 mt-0.5">
                               CNPJ/CPF: {forn.cnpjCpf}
                             </p>
                           )}
                           {forn.dadosBancarios && (
-                            <p className="text-[10px] text-slate-500 font-medium truncate mt-1 flex items-center gap-1">
+                            <p className="text-[11px] text-slate-500 truncate mt-1 flex items-center gap-1">
                               <CreditCard className="w-3 h-3 text-slate-400 shrink-0" />
                               {typeof forn.dadosBancarios === 'string'
                                 ? forn.dadosBancarios
                                 : JSON.stringify(forn.dadosBancarios)}
                             </p>
                           )}
+
+                          {/* Alternância Rápida de Categoria */}
+                          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCategoria(forn)}
+                              disabled={togglingId === forn.id}
+                              className="text-[11px] font-medium px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                              title={forn.categoria === 'pecas_servicos' ? 'Mudar para fornecedor geral do sistema' : 'Definir como fornecedor frequente de Peças & Serviços'}
+                            >
+                              {forn.categoria === 'pecas_servicos' ? (
+                                <>
+                                  <Building2 className="w-2.5 h-2.5 text-slate-500" />
+                                  <span>{togglingId === forn.id ? 'Alterando...' : 'Mudar p/ Geral'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Wrench className="w-2.5 h-2.5 text-slate-500" />
+                                  <span>{togglingId === forn.id ? 'Alterando...' : 'Mover p/ Peças & serviços'}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         </div>
 
                         {/* Ações */}
@@ -406,16 +533,16 @@ export default function FornecedoresModal({
                           <button
                             type="button"
                             onClick={() => handleEdit(forn)}
-                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                            title="Editar Fornecedor"
+                            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                            title="Editar fornecedor"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDelete(forn.id, forn.nomeFantasia)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                            title="Excluir Fornecedor"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            title="Excluir fornecedor"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -426,10 +553,10 @@ export default function FornecedoresModal({
                                 onSelect(forn);
                                 onClose();
                               }}
-                              className={`ml-1 px-2.5 py-1 text-xs font-bold rounded-lg flex items-center gap-1 transition-colors cursor-pointer ${
+                              className={`ml-1 px-2.5 py-1 text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors cursor-pointer ${
                                 isCurSelected
-                                  ? 'bg-[#186b77] text-white shadow-2xs'
-                                  : 'bg-slate-100 hover:bg-[#186b77] hover:text-white text-slate-700'
+                                  ? 'bg-slate-900 text-white shadow-xs'
+                                  : 'bg-white hover:bg-slate-900 hover:text-white text-slate-700 border border-slate-200'
                               }`}
                             >
                               <Check className="w-3 h-3" />
@@ -447,11 +574,11 @@ export default function FornecedoresModal({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 bg-[#f3f7f5] flex justify-end shrink-0">
+        <div className="px-6 py-3 border-t border-slate-200/80 bg-slate-50 flex justify-end shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl border border-slate-200 transition-colors cursor-pointer"
+            className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-lg border border-slate-200 transition-colors cursor-pointer shadow-xs"
           >
             Fechar
           </button>

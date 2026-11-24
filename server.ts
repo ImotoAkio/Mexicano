@@ -18,7 +18,7 @@ import fs from "fs";
 import crypto from "crypto";
 import compression from "compression";
 import { PDFParse } from "pdf-parse";
-import { apiLimiter, authLimiter, sensitiveLimiter, whatsappLimiter, requireAdminAuth, requireClientAuth, requireAnyAuth, requireMarinaManagerOrAdminAuth, upload } from "./server-routes/middlewares";
+import { apiLimiter, authLimiter, sensitiveLimiter, whatsappLimiter, mcpOAuthLimiter, requireAdminAuth, requireClientAuth, requireAnyAuth, requireMarinaManagerOrAdminAuth, upload } from "./server-routes/middlewares";
 import clientRoutes from "./server-routes/client.routes";
 import authRoutes from "./server-routes/auth.routes";
 import marinaCaixaRoutes from "./server-routes/marina-caixa.routes";
@@ -143,7 +143,7 @@ export const io = new SocketIOServer(httpServer, {
   }
 });
 app.locals.io = io; // Expose socket.io to route handlers via req.app.locals.io
-app.set('trust proxy', true);
+app.set('trust proxy', 1);
 const PORT = 3000;
 
 // Security: Helmet HTTP headers (configured for SPA compatibility)
@@ -327,10 +327,10 @@ app.get("/.well-known/openid-configuration*", (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.json(buildOAuthAuthorizationServerMetadata(req));
 });
-app.post(["/oauth/register", "/register"], handleMcpOAuthRegister);
+app.post(["/oauth/register", "/register"], mcpOAuthLimiter, handleMcpOAuthRegister);
 app.get(["/oauth/authorize", "/authorize"], handleMcpOAuthAuthorizeGet);
-app.post(["/oauth/authorize", "/authorize"], handleMcpOAuthAuthorizePost);
-app.post(["/oauth/token", "/token"], handleMcpOAuthToken);
+app.post(["/oauth/authorize", "/authorize"], mcpOAuthLimiter, handleMcpOAuthAuthorizePost);
+app.post(["/oauth/token", "/token"], mcpOAuthLimiter, handleMcpOAuthToken);
 
 // Short Magic Link direct redirect for client WhatsApp notifications
 app.get("/m/:code", async (req, res) => {
@@ -387,22 +387,30 @@ app.get("/api/public/checklist/:checklistId", async (req, res) => {
       return res.status(404).json({ success: false, message: "Checklist de reserva não encontrado." });
     }
 
-    // Anexar dados extras
+    // Anexar dados estritamente públicos e não sensíveis do checklist
     let embarcacao = null;
-    let cliente = null;
     if (reserva.embarcacaoId) {
        embarcacao = dbData.embarcacoes?.find((e: any) => e.id === reserva.embarcacaoId);
-    }
-    if (reserva.clienteId) {
-       cliente = dbData.clientes?.find((c: any) => c.id === reserva.clienteId);
     }
 
     return res.json({
       success: true,
       checklist: {
-        ...reserva,
-        embarcacaoDetalhes: embarcacao,
-        clienteDetalhes: cliente
+        id: reserva.id,
+        data: reserva.data,
+        dataAgendamento: reserva.dataAgendamento || reserva.data,
+        embarcacaoNome: reserva.embarcacaoNome || embarcacao?.nome || "Embarcação",
+        embarcacaoTipo: reserva.embarcacaoTipo || embarcacao?.tipo || undefined,
+        horaDescida: reserva.horaDescida || null,
+        horaChegada: reserva.horaChegada || null,
+        horaSubida: reserva.horaSubida || null,
+        fotosChecklistDescida: reserva.fotosChecklistDescida || null,
+        fotosChecklistSaida: reserva.fotosChecklistSaida || null,
+        fotosChecklistChegada: reserva.fotosChecklistChegada || null,
+        fotosChecklistSubida: reserva.fotosChecklistSubida || null,
+        checklistEquipamentos: reserva.checklistEquipamentos || null,
+        checklistObservacoes: reserva.checklistObservacoes || null,
+        embarcacaoDetalhes: embarcacao ? { id: embarcacao.id, nome: embarcacao.nome, tipo: embarcacao.tipo } : null,
       }
     });
 
@@ -421,6 +429,9 @@ io.use(async (socket, next) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as any;
+    if (!decoded?.role || String(decoded?.type || "").startsWith("mcp_oauth_")) {
+      return next(new Error("Unauthorized token type"));
+    }
     (socket as any).user = decoded;
     next();
   } catch (err) {

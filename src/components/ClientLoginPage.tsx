@@ -58,8 +58,8 @@ export default function ClientLoginPage({ onLoginSuccess }: ClientLoginPageProps
     setError('');
     setSuccess('');
     const cleanCpf = identifier.replace(/\D/g, '');
-    if (cleanCpf.length !== 11) {
-      setError('Informe um CPF válido com 11 dígitos.');
+    if (cleanCpf.length !== 11 && cleanCpf.length !== 14) {
+      setError('Informe um CPF ou CNPJ válido.');
       return;
     }
 
@@ -187,9 +187,16 @@ export default function ClientLoginPage({ onLoginSuccess }: ClientLoginPageProps
   };
 
   const handleIdentifierChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const onlyNumbers = e.target.value.replace(/\D/g, '').substring(0, 11);
+    const onlyNumbers = e.target.value.replace(/\D/g, '').substring(0, 14);
     let formatted = onlyNumbers;
-    if (onlyNumbers.length > 9) {
+    if (onlyNumbers.length > 11) {
+      // Formatação CNPJ: 00.000.000/0000-00
+      if (onlyNumbers.length > 12) {
+        formatted = `${onlyNumbers.substring(0, 2)}.${onlyNumbers.substring(2, 5)}.${onlyNumbers.substring(5, 8)}/${onlyNumbers.substring(8, 12)}-${onlyNumbers.substring(12)}`;
+      } else {
+        formatted = `${onlyNumbers.substring(0, 2)}.${onlyNumbers.substring(2, 5)}.${onlyNumbers.substring(5, 8)}/${onlyNumbers.substring(8)}`;
+      }
+    } else if (onlyNumbers.length > 9) {
       formatted = `${onlyNumbers.substring(0, 3)}.${onlyNumbers.substring(3, 6)}.${onlyNumbers.substring(6, 9)}-${onlyNumbers.substring(9)}`;
     } else if (onlyNumbers.length > 6) {
       formatted = `${onlyNumbers.substring(0, 3)}.${onlyNumbers.substring(3, 6)}.${onlyNumbers.substring(6)}`;
@@ -205,8 +212,8 @@ export default function ClientLoginPage({ onLoginSuccess }: ClientLoginPageProps
     setError('');
     
     const cleanCpf = identifier.replace(/\D/g, '');
-    if (cleanCpf.length !== 11) {
-      setError('Informe um CPF válido com 11 dígitos.');
+    if (cleanCpf.length !== 11 && cleanCpf.length !== 14) {
+      setError('Informe um CPF ou CNPJ válido.');
       return;
     }
 
@@ -433,16 +440,16 @@ export default function ClientLoginPage({ onLoginSuccess }: ClientLoginPageProps
               Acesso
             </h2>
             <p className="text-white/40 text-sm font-light mb-10">
-              Informe seu CPF para acessar o painel.
+              Informe seu CPF ou CNPJ para acessar o painel.
             </p>
 
             <form onSubmit={(e) => { e.preventDefault(); handleCheckIdentifier(e); }} className="space-y-5">
               <div className="space-y-2">
-                <label className="text-[10px] uppercase tracking-[0.15em] text-white/40 ml-1">CPF</label>
+                <label className="text-[10px] uppercase tracking-[0.15em] text-white/40 ml-1">CPF / CNPJ</label>
                 <input
                   type="text"
                   inputMode="numeric"
-                  maxLength={14}
+                  maxLength={18}
                   value={identifier}
                   onChange={handleIdentifierChange}
                   className="w-full bg-[#111] border border-white/5 rounded-xl px-5 py-4 text-white placeholder-white/20 focus:outline-none focus:border-[#B69D74]/50 focus:bg-[#151515] transition-all text-sm shadow-inner font-mono tracking-wider"

@@ -157,7 +157,7 @@ export default function FinanceLancamentos({
 
   const calculateTransactionInterest = (t: TransacaoFinanceira) => {
     const baseVal = Number(t.valor || 0);
-    if (t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado') {
+    if (t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado' || t.status === 'negociado') {
       return { days: 0, interest: 0, total: baseVal };
     }
     
@@ -556,58 +556,91 @@ export default function FinanceLancamentos({
   };
 
   const getStatusBadge = (t: TransacaoFinanceira) => {
-    if (t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'lancado' && t.comprovante) {
-      return (
+    const conciliacaoPill =
+      t.gempConciliacaoStatus === 'pendente_baixa_gemp' ? (
+        <span className="text-[9px] font-bold rounded px-1.5 py-0.5 text-amber-800 bg-amber-100/80 border border-amber-200 inline-block">
+          Pendente GEMP
+        </span>
+      ) : t.gempConciliacaoStatus === 'divergente_gemp' ? (
+        <span className="text-[9px] font-bold rounded px-1.5 py-0.5 text-rose-800 bg-rose-100/80 border border-rose-200 inline-block">
+          Divergente GEMP
+        </span>
+      ) : null;
+
+    let mainBadge: React.ReactNode;
+    if (t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'lancado' && t.status !== 'negociado' && t.comprovante) {
+      mainBadge = (
         <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60 inline-flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
           Solicitação de Baixa
         </span>
       );
+    } else {
+      switch (t.status) {
+        case 'pago':
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/60 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              Pago
+            </span>
+          );
+          break;
+        case 'lancado':
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+              Lançado
+            </span>
+          );
+          break;
+        case 'vencido':
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-rose-700 bg-rose-50 border border-rose-200/60 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              Atrasado
+            </span>
+          );
+          break;
+        case 'cancelado':
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-stone-500 bg-stone-100 border border-stone-200 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+              Cancelado
+            </span>
+          );
+          break;
+        case 'negociado':
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-indigo-700 bg-indigo-50 border border-indigo-200/60 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+              Negociado
+            </span>
+          );
+          break;
+        case 'aguardando_aprovacao':
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-blue-700 bg-blue-50 border border-blue-200/60 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+              Aguardando Apr.
+            </span>
+          );
+          break;
+        default:
+          mainBadge = (
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-stone-600 bg-stone-100">
+              {t.status}
+            </span>
+          );
+      }
     }
 
-    switch (t.status) {
-      case 'pago':
-        return (
-          <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/60 inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            Pago
-          </span>
-        );
-      case 'lancado':
-        return (
-          <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60 inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            Lançado
-          </span>
-        );
-      case 'vencido':
-        return (
-          <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-rose-700 bg-rose-50 border border-rose-200/60 inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-            Atrasado
-          </span>
-        );
-      case 'cancelado':
-        return (
-          <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-stone-500 bg-stone-100 border border-stone-200 inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
-            Cancelado
-          </span>
-        );
-      case 'aguardando_aprovacao':
-        return (
-          <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-blue-700 bg-blue-50 border border-blue-200/60 inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-            Aguardando Apr.
-          </span>
-        );
-      default:
-        return (
-          <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-stone-600 bg-stone-100">
-            {t.status}
-          </span>
-        );
-    }
+    if (!conciliacaoPill) return mainBadge;
+    return (
+      <div className="inline-flex flex-col items-start gap-1">
+        {mainBadge}
+        {conciliacaoPill}
+      </div>
+    );
   };
 
   return (
@@ -775,6 +808,7 @@ export default function FinanceLancamentos({
               <option value="lancado">Em Aberto</option>
               <option value="vencido">Em Atraso</option>
               <option value="baixas">Apenas Baixas</option>
+              <option value="negociado">Negociados</option>
               <option value="cancelado">Cancelados</option>
             </select>
 

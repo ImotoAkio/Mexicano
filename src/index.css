@@ -141,12 +141,17 @@
     min-height: 100%;
   }
 
-  /* Allow text selection in inputs and textareas, and enforce 16px to prevent iOS focus auto-zoom */
+  /* Allow text selection in inputs and textareas; enforce 16px only on mobile/touch to prevent iOS focus auto-zoom */
   input, select, textarea, [contenteditable="true"] {
     user-select: text !important;
     -webkit-user-select: text !important;
-    font-size: 16px !important;
     color: #0f172a; /* Default high contrast for light inputs */
+  }
+
+  @media (max-width: 767px), (hover: none) and (pointer: coarse) {
+    input, select, textarea, [contenteditable="true"] {
+      font-size: 16px !important;
+    }
   }
 
   /* Dark input autofill fix */
@@ -258,6 +263,25 @@
 .subtle-scrollbar::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.1);
   border-radius: 4px;
+}
+
+.light-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.3) transparent;
+}
+.light-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.light-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.light-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+.light-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.48);
 }
 
 /* Hide scrollbar utility */

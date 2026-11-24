@@ -34,6 +34,7 @@ import Select from 'react-select';
 import { Chamado, Embarcacao, Cliente, Manutencao } from '../types';
 import { getBoatCode, getBoatLabel } from '../utils/boatUtils';
 import { chamadoDB, boatDB, clientDB, maintenanceDB } from '../db';
+import PhotoGalleryUploader from './pecas/PhotoGalleryUploader';
 
 interface MarinaChamadosViewProps {
   operadorNome?: string;
@@ -63,7 +64,9 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
     solicitanteNome: operadorNome || '',
     titulo: '',
     descricaoAvaria: '',
-    urgencia: 'media' as Chamado['urgencia']
+    urgencia: 'media' as Chamado['urgencia'],
+    possivelDanoCliente: false,
+    fotos: [] as string[],
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -201,6 +204,8 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
         titulo: newChamadoForm.titulo.trim(),
         descricaoAvaria: newChamadoForm.descricaoAvaria.trim() || 'Solicitação aberta pela gerência da marina.',
         urgencia: newChamadoForm.urgencia,
+        possivelDanoCliente: newChamadoForm.possivelDanoCliente || undefined,
+        fotos: newChamadoForm.fotos.length > 0 ? newChamadoForm.fotos : undefined,
         status: 'pendente',
         dataAbertura: new Date().toISOString().split('T')[0]
       });
@@ -216,7 +221,9 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
         solicitanteNome: operadorNome || '',
         titulo: '',
         descricaoAvaria: '',
-        urgencia: 'media'
+        urgencia: 'media',
+        possivelDanoCliente: false,
+        fotos: [],
       });
       setShowCreateModal(false);
       loadData();
@@ -902,6 +909,24 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
                 />
               </div>
 
+              {/* Sinalização de Dano de Uso */}
+              <label className="flex items-center gap-2.5 p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs font-semibold text-amber-900 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newChamadoForm.possivelDanoCliente}
+                  onChange={(e) => setNewChamadoForm(prev => ({ ...prev, possivelDanoCliente: e.target.checked }))}
+                  className="w-4 h-4 rounded border-amber-300 text-blue-600 focus:ring-blue-600"
+                />
+                Possível dano durante uso / causado por cliente (sinalizar na triagem)
+              </label>
+
+              {/* Upload de Fotos da Avaria */}
+              <PhotoGalleryUploader
+                photos={newChamadoForm.fotos}
+                onChange={(fotos) => setNewChamadoForm(prev => ({ ...prev, fotos }))}
+                label="Fotos da Avaria (opcional, até 5)"
+              />
+
               {/* Informative Note */}
               <div className="p-3 bg-blue-50/70 border border-blue-200/80 rounded-2xl text-[11px] text-blue-900 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
@@ -1101,6 +1126,23 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
                     {selectedChamadoDetails.descricaoAvaria}
                   </p>
                 </div>
+
+                {selectedChamadoDetails.possivelDanoCliente && (
+                  <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-xs text-amber-900 font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    Sinalizado como possível dano durante uso / causado por cliente
+                  </div>
+                )}
+
+                {selectedChamadoDetails.fotos && selectedChamadoDetails.fotos.length > 0 && (
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+                    <PhotoGalleryUploader
+                      photos={selectedChamadoDetails.fotos}
+                      readOnly
+                      label="Fotos da Avaria"
+                    />
+                  </div>
+                )}
 
                 {/* Parecer Técnico da Oficina */}
                 {selectedChamadoDetails.observacoesAnalise && (

@@ -14,18 +14,11 @@ if (!JWT_SECRET) {
 }
 
 export function getClientIp(req: express.Request): string {
-  const cfIp = req.headers["cf-connecting-ip"];
-  if (typeof cfIp === "string" && cfIp.trim()) return cfIp.trim();
-
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0].trim();
-  }
-
-  const realIp = req.headers["x-real-ip"];
-  if (typeof realIp === "string" && realIp.trim()) return realIp.trim();
-
   return req.ip || req.socket?.remoteAddress || "unknown";
+}
+
+export function isMcpOAuthToken(decoded: any): boolean {
+  return Boolean(decoded && typeof decoded.type === "string" && decoded.type.startsWith("mcp_oauth_"));
 }
 
 export const apiLimiter = rateLimit({
@@ -69,6 +62,16 @@ export const authLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+export const mcpOAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => getClientIp(req),
+  message: { error: "too_many_requests", error_description: "Muitas tentativas de autenticação OAuth/MCP. Aguarde 15 minutos." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 export function requireAdminAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -82,6 +85,9 @@ export function requireAdminAuth(req: express.Request, res: express.Response, ne
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as any;
+    if (isMcpOAuthToken(decoded)) {
+      return res.status(403).json({ error: true, message: "Token OAuth do MCP não autorizado nesta rota." });
+    }
     const userRole = (decoded.role || "").toLowerCase().trim();
     
     // External client tokens are prohibited from admin endpoints
@@ -93,7 +99,7 @@ export function requireAdminAuth(req: express.Request, res: express.Response, ne
       "admin", "marina_gerente", "marina_operador", "servicos_gerais", "financeiro", "pecas_servicos", "comercial"
     ];
 
-    if (userRole && !validAdminRoles.includes(userRole)) {
+    if (!userRole || !validAdminRoles.includes(userRole)) {
       console.warn(`[AUTH WARNING] Non-standard admin role detected: '${userRole}'`);
       return res.status(403).json({ error: true, message: "Acesso negado. Perfil de usuário não autorizado." });
     }
@@ -152,7 +158,10 @@ export async function requireClientAuth(req: express.Request, res: express.Respo
   }
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as any;
-    if (decoded.role !== "client") {
+    if (isMcpOAuthToken(decoded)) {
+      return res.status(403).json({ error: true, message: "Token OAuth do MCP não autorizado nesta rota." });
+    }
+    if (decoded.role !== "client" || isMcpOAuthToken(decoded)) {
       return res.status(403).json({ error: true, message: "Acesso negado." });
     }
 
@@ -210,6 +219,9 @@ export function requireAnyAuth(req: express.Request, res: express.Response, next
   }
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as any;
+    if (isMcpOAuthToken(decoded)) {
+      return res.status(403).json({ error: true, message: "Token OAuth do MCP não autorizado nesta rota." });
+    }
     (req as any).user = decoded;
     next();
   } catch {

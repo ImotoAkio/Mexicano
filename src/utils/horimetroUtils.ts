@@ -45,6 +45,10 @@ export function saveHorimetroSettings(settings: ConfiguracaoHorimetro): void {
 }
 
 export function getIntervaloRevisao(boat: Embarcacao, settings?: ConfiguracaoHorimetro): number {
+  if (boat.intervaloRevisaoHoras && Number(boat.intervaloRevisaoHoras) > 0) {
+    return Number(boat.intervaloRevisaoHoras);
+  }
+
   const currentSettings = settings || getHorimetroSettings();
 
   if (boat.tipo === 'lancha') {
@@ -66,6 +70,7 @@ export function getIntervaloRevisao(boat: Embarcacao, settings?: ConfiguracaoHor
 
 export interface StatusRevisaoInfo {
   intervalo: number;
+  intervaloPersonalizado: boolean;
   horasBase: number;
   horasMotorAtual: number;
   horasRodadas: number;
@@ -81,18 +86,25 @@ export function calcularStatusRevisao(
   settings?: ConfiguracaoHorimetro
 ): StatusRevisaoInfo {
   const intervalo = getIntervaloRevisao(boat, settings);
+  const intervaloPersonalizado = Boolean(boat.intervaloRevisaoHoras && Number(boat.intervaloRevisaoHoras) > 0);
   
-  // Find completed maintenances for this boat sorted by date desc
-  const completedMaint = manutencoes
-    .filter(m => m.embarcacaoId === boat.id)
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+  // Find latest completed periodic revision for this boat
+  const completedRevision = manutencoes
+    .filter(m =>
+      m.embarcacaoId === boat.id &&
+      m.status === 'concluido' &&
+      (m.categoria === 'revisao_periodica' || m.origemServico === 'revisao_periodica' || m.categoria === 'preventiva')
+    )
+    .sort((a, b) => new Date(b.dataConclusao || b.concluidoEm || b.createdAt).getTime() - new Date(a.dataConclusao || a.concluidoEm || a.createdAt).getTime())[0];
 
-  const horasBase = completedMaint?.horasMotorAtual ?? boat.horasUltimaManutencao ?? 0;
+  const horasBase = completedRevision?.horasMotorAtual ?? boat.horasUltimaManutencao ?? 0;
   const horasMotorAtual = boat.horasMotor || 0;
   const horasRodadas = Math.max(0, horasMotorAtual - horasBase);
   
   // Calculate next revision engine hours target
-  const proximaRevisaoHoras = completedMaint?.proximaRevisaoHoras ?? (horasBase + intervalo);
+  const proximaRevisaoHoras = intervaloPersonalizado
+    ? (horasBase + intervalo)
+    : (completedRevision?.proximaRevisaoHoras ?? (horasBase + intervalo));
   const horasRestantes = proximaRevisaoHoras - horasMotorAtual;
 
   let status: 'vencido' | 'proximo' | 'ok' = 'ok';
@@ -104,12 +116,13 @@ export function calcularStatusRevisao(
 
   return {
     intervalo,
+    intervaloPersonalizado,
     horasBase,
     horasMotorAtual,
     horasRodadas,
     proximaRevisaoHoras,
     horasRestantes,
     status,
-    dataUltimaManutencao: completedMaint?.createdAt
+    dataUltimaManutencao: completedRevision?.dataConclusao || completedRevision?.concluidoEm || completedRevision?.createdAt
   };
 }

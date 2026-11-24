@@ -60,7 +60,7 @@ export default function FinanceDashboard({
       }
 
       // A Receber / A Pagar no Mês Atual (Aberto)
-      if (t.dataVencimento.startsWith(currentMonthStr) && t.status !== 'pago' && t.status !== 'cancelado') {
+      if (t.dataVencimento.startsWith(currentMonthStr) && t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'negociado') {
         if (t.tipo === 'receita') aReceberCalc += Number(t.valor) || 0;
         if (t.tipo === 'despesa') aPagarCalc += Number(t.valor) || 0;
       }

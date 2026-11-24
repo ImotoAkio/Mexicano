@@ -244,6 +244,8 @@ export interface Embarcacao {
   ultimaAtualizacaoHoras?: string;
   horasUltimaManutencao?: number;
   proximaRevisaoHoras?: number;
+  intervaloRevisaoHoras?: number;
+  intervaloRevisaoMeses?: number;
   proprietarioId?: string;
   clienteId?: string;
   cotistas?: any[];
@@ -389,7 +391,51 @@ export interface Fornecedor {
   empresaId?: string;
   empresa?: string;
   dadosBancarios?: any;
+  telefone?: string;
+  email?: string;
+  gempFornecedorId?: number;
   status?: 'ativo' | 'inativo';
+  categoria?: 'pecas_servicos' | 'geral' | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PlanoDeConta {
+  id: string;
+  codigoContabil: string;
+  descricao: string;
+  tipo: 'receita' | 'despesa' | 'sem_fluxo';
+  empresa: string;
+  status: 'ativo' | 'inativo';
+  parentId?: string | null;
+  grau?: number;
+  nivel?: 'S' | 'A';
+  gempCodReduzido?: number | null;
+  origemSistema?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ContaBancaria {
+  id: string;
+  nome: string;
+  empresa: string;
+  banco?: string;
+  agencia?: string;
+  conta?: string;
+  saldoInicial?: number;
+  status: 'ativo' | 'inativo';
+  parentId?: string | null;
+  tipoConta?: 'banco' | 'caixa' | 'gateway' | 'maquininha';
+  codBancoFebraban?: string | null;
+  titular?: string | null;
+  cnpjTitular?: string | null;
+  gempBancoId?: number | null;
+  asaasWalletId?: string | null;
+  asaasSplitAtivo?: boolean;
+  asaasSplitTipo?: 'PERCENTAGE' | 'FIXED';
+  asaasSplitValor?: number;
+  isContaPrincipalAsaas?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -399,9 +445,18 @@ export interface TransacaoFinanceira {
   tipo: 'receita' | 'despesa';
   categoria: string;
   valor: number;
+  valorOriginal?: number | null;
+  valorDesconto?: number;
+  valorJuros?: number;
+  valorMulta?: number;
+  valorPago?: number;
+  valorSaldo?: number | null;
+  taxaGateway?: number;
+  valorLiquido?: number | null;
+  dataEmissao?: string | null;
   dataVencimento: string; // YYYY-MM-DD
   dataPagamento?: string; // YYYY-MM-DD (nullable)
-  status: 'lancado' | 'vencido' | 'pago' | 'cancelado' | 'aguardando_aprovacao';
+  status: 'lancado' | 'vencido' | 'pago' | 'cancelado' | 'aguardando_aprovacao' | 'negociado';
   descricao: string;
   clienteId?: string; // Optional linkage to client
   embarcacaoId?: string; // Optional linkage to boat
@@ -411,6 +466,11 @@ export interface TransacaoFinanceira {
   centroCustoId?: string;
   empresa?: string;
   origem_empresa?: string;
+  tipoDocumento?: string | null;
+  metodoPagamento?: string | null;
+  operador?: string | null;
+  gempConciliacaoStatus?: 'pendente_baixa_gemp' | 'conciliado_gemp' | 'divergente_gemp' | null;
+  origemPagamento?: 'ASAAS' | 'GEMP' | 'MANUAL' | 'CAIXA_MARINA' | null;
   metadata?: any;
   grupoParcelamentoId?: string;
   numeroParcela?: number;
@@ -419,6 +479,7 @@ export interface TransacaoFinanceira {
   createdAt: string;
   asaasPaymentId?: string;
   asaasPaymentUrl?: string;
+  asaasBatchId?: string | null;
 }
 
 export interface AtividadeFinanceira {
@@ -455,13 +516,40 @@ export interface Chamado {
   descricaoAvaria: string;
   urgencia: 'baixa' | 'media' | 'alta' | 'critica';
   status: 'pendente' | 'em_analise' | 'parcialmente_atendido' | 'os_gerada' | 'rejeitado' | 'concluido' | 'descartado';
+  osId?: string;
   osIds?: string[];
   dataAbertura: string;
   observacoesAnalise?: string;
   bloqueouEmbarcacao?: boolean;
   dataBloqueio?: string;
   dataResolucao?: string;
+  fotos?: string[];
+  possivelDanoCliente?: boolean;
+  clienteCausadorId?: string;
+  reservaRelacionadaId?: string;
   createdAt: string;
+}
+
+export type OrigemServicoOS = 'chamado' | 'revisao_periodica' | 'avulso' | 'achado_revisao';
+export type ModoBloqueioOS = 'nao_bloqueia' | 'na_execucao' | 'imediato';
+export type ModalidadeCobrancaOS = 'rateio_cotistas' | 'dano_individual' | 'garantia_sem_custo';
+
+export interface AprovacaoCotistaItem {
+  clienteId: string;
+  clienteNome: string;
+  decisao: 'aprovado' | 'reprovado';
+  comentario?: string;
+  canal: 'portal' | 'manual';
+  data: string;
+}
+
+export interface ManutencaoTimelineItem {
+  id: string;
+  tipo: 'status' | 'nota' | 'whatsapp' | 'aprovacao' | 'prazo' | 'retorno';
+  mensagem: string;
+  autor: string;
+  visivelCliente?: boolean;
+  data: string;
 }
 
 export interface PecaItem {
@@ -500,8 +588,9 @@ export interface Manutencao {
   custo?: number | null;
   orcamento?: number | null;
   valorRepassado?: number | null;
+  orcamentoAprovado?: boolean;
   orcamentoStatus?: 'pendente' | 'enviado' | 'aprovado' | 'reprovado';
-  status: 'aguardando_orcamento' | 'aguardando_aprovacao' | 'em_execucao' | 'concluido' | 'reprovado';
+  status: 'aguardando_orcamento' | 'aguardando_aprovacao' | 'aguardando_peca' | 'em_execucao' | 'concluido' | 'reprovado';
   localizacao?: 'marina' | 'oficina_externa';
   descricaoServico?: string;
   gerarFinanceiro?: boolean;
@@ -531,6 +620,25 @@ export interface Manutencao {
   concluidoPor?: string;
   transacoesGeradas?: string[];
   fotosConclusao?: string[];
+  origemServico?: OrigemServicoOS;
+  osOrigemId?: string;
+  modoBloqueio?: ModoBloqueioOS;
+  modalidadeCobranca?: ModalidadeCobrancaOS;
+  clienteResponsavelDanoId?: string;
+  reservaOrigemId?: string;
+  incluirCotaAdministradora?: boolean;
+  requerAprovacao?: boolean;
+  quorumMinimoAprovacao?: number;
+  aprovacoesCotistas?: AprovacaoCotistaItem[];
+  responsavelInterno?: string;
+  timeline?: ManutencaoTimelineItem[];
+  fotos?: string[];
+  whatsappLogs?: any[];
+  dataInicioBloqueio?: string;
+  dataFimBloqueio?: string;
+  ultimoRetornoClienteEm?: string;
+  ultimoRetornoResumo?: string;
+  proximoRetornoClienteEm?: string;
   createdAt: string;
 }
 

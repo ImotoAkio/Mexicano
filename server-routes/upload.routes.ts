@@ -2,7 +2,7 @@ import { Router } from "express";
 import path from "path";
 import sharp from "sharp";
 import fs from "fs";
-import { requireAdminAuth, upload } from "./middlewares";
+import { requireAdminAuth, requireAnyAuth, upload } from "./middlewares";
 import { uploadToR2, generatePresignedUrl, isR2Configured } from "../server-r2";
 import { getDbPool, invalidateDbCache } from "../server-db";
 
@@ -12,6 +12,7 @@ const uploadsDir = path.join(process.cwd(), 'uploads');
 const boatsUploadsDir = path.join(uploadsDir, 'boats');
 const checklistUploadsDir = path.join(uploadsDir, 'checklists');
 const comprovantesUploadsDir = path.join(uploadsDir, 'comprovantes');
+const maintenanceUploadsDir = path.join(uploadsDir, 'maintenance');
 
 // R2: Gerar Presigned URL para upload direto de vídeos via Client-side
 router.post("/presigned-url", requireAdminAuth, async (req, res) => {
@@ -129,6 +130,52 @@ router.post("/checklist-image", requireAdminAuth, upload.single('image'), async 
     }
   } catch (err: any) {
     res.status(500).json({ error: true, message: err.message });
+  }
+});
+
+// Route: Upload multiple maintenance/chamado images (admin or client)
+router.post("/maintenance-media", requireAnyAuth, upload.array('images', 5), async (req, res) => {
+  try {
+    const files = Array.isArray(req.files) ? req.files : [];
+    const imageFiles = files.filter(f => f && typeof f.mimetype === 'string' && f.mimetype.startsWith('image/'));
+    if (imageFiles.length === 0) {
+      return res.status(400).json({ error: true, message: "Nenhuma imagem válida enviada." });
+    }
+
+    const urls: string[] = [];
+    for (let idx = 0; idx < imageFiles.length; idx++) {
+      const file = imageFiles[idx];
+      const filename = `manut_${Date.now()}_${idx}_${Math.floor(Math.random() * 1000)}.webp`;
+      let outBuf: Buffer;
+      let outMime = "image/webp";
+
+      try {
+        outBuf = await sharp(file.buffer)
+          .rotate()
+          .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 80 })
+          .toBuffer();
+      } catch (sharpErr) {
+        console.warn("Sharp error in maintenance-media, using raw buffer:", sharpErr);
+        outBuf = file.buffer;
+        outMime = file.mimetype || "image/jpeg";
+      }
+
+      try {
+        const publicUrl = await uploadToR2(outBuf, `maintenance/${filename}`, outMime);
+        urls.push(publicUrl);
+      } catch (r2Err) {
+        console.error("R2 Upload Failed in maintenance-media:", r2Err);
+        fs.mkdirSync(maintenanceUploadsDir, { recursive: true });
+        fs.writeFileSync(path.join(maintenanceUploadsDir, filename), outBuf);
+        urls.push(`/uploads/maintenance/${filename}`);
+      }
+    }
+
+    return res.json({ success: true, urls });
+  } catch (err: any) {
+    console.error("Erro no upload de maintenance-media:", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao enviar fotos." });
   }
 });
 

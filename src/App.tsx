@@ -38,6 +38,7 @@ const PecasHorimetrosPage = lazy(() => import('./components/pecas/PecasHorimetro
 const PecasAcessoriosPage = lazy(() => import('./components/pecas/PecasAcessoriosPage'));
 const PecasWhatsAppPage = lazy(() => import('./components/pecas/PecasWhatsAppPage'));
 const PecasAtividadesPage = lazy(() => import('./components/pecas/PecasAtividadesPage'));
+const PecasIndicadoresPage = lazy(() => import('./components/pecas/PecasIndicadoresPage'));
 const PortalInterno = lazy(() => import('./components/finance/PortalInterno'));
 const AdminChecklistsPage = lazy(() => import('./components/AdminChecklistsPage'));
 const AdminFuelPage = lazy(() => import('./components/MarinaFuelView'));
@@ -145,7 +146,7 @@ const AdminFuelWrapper = () => {
   return <AdminFuelPage data={data} setData={setData} reloadData={loadData} operadorNome="Admin" isAdmin={true} />;
 };
 
-type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub';
+type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub';
 
 function persistClientSessionToken(token: string, reservaId?: string | null) {
   if (!token || token === 'null' || token === 'undefined') return;
@@ -235,6 +236,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     return (localStorage.getItem(STORAGE_KEYS.ADMIN_ACTIVE_TAB) as TabType) || 'schedules';
   });
+  const [pendingOpenOSId, setPendingOpenOSId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -404,8 +406,11 @@ export default function App() {
       };
 
       socket.on('chamado_update', handleGlobalAdminSync);
+      socket.on('manutencao_update', handleGlobalAdminSync);
 
       return () => {
+        socket.off('chamado_update', handleGlobalAdminSync);
+        socket.off('manutencao_update', handleGlobalAdminSync);
         socket.disconnect();
       };
     }
@@ -463,7 +468,7 @@ export default function App() {
   const isPecasServicos = effectiveRole === 'pecas_servicos';
   const isFinanceiro = effectiveRole === 'financeiro';
   const isComercial = effectiveRole === 'comercial';
-  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-whatsapp', 'comercial-hub', 'marina-hub'].includes(activeTab);
+  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-whatsapp', 'pecas-indicadores', 'comercial-hub', 'marina-hub'].includes(activeTab);
 
   const menuGroups = [
     {
@@ -500,6 +505,7 @@ export default function App() {
         { id: 'manutencoes' as TabType, label: 'Painel de Manutenções', icon: Wrench },
         { id: 'chamados' as TabType, label: 'Chamados', icon: ClipboardList },
         { id: 'pecas-horimetros' as TabType, label: 'Controle de Horímetros', icon: Clock },
+        { id: 'pecas-indicadores' as TabType, label: 'Indicadores & Relatórios', icon: TrendingUp },
         { id: 'pecas-atividades' as TabType, label: 'Quadro de Atividades', icon: ClipboardList },
         { id: 'pecas-acessorios' as TabType, label: 'Checklist de Acessórios', icon: Package },
         { id: 'pecas-whatsapp' as TabType, label: 'WhatsApp Peças', icon: MessageSquare },
@@ -551,14 +557,14 @@ export default function App() {
   ].map(group => ({
     ...group,
     items: group.items.filter(item => {
-      // Regra estrita: O módulo UTV é exclusivo para o administrador
-      if (item.id.startsWith('utv-') && !isAdmin) {
+      // Regra estrita: O módulo UTV e o gerenciamento do Servidor MCP são exclusivos para o administrador
+      if ((item.id.startsWith('utv-') || item.id === 'mcp-manager') && !isAdmin) {
         return false;
       }
       if (isFinanceiro) {
-        return ['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-clientes', 'finance-whatsapp', 'manutencoes', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(item.id);
+        return ['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-clientes', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(item.id);
       } else if (isPecasServicos) {
-        return ['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-acessorios', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(item.id);
+        return ['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-indicadores', 'pecas-acessorios', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(item.id);
       } else if (isComercial) {
         return ['contratos', 'clients', 'boats', 'schedules', 'aviso-saida', 'portal-interno'].includes(item.id);
       }
@@ -583,9 +589,9 @@ export default function App() {
   useEffect(() => {
     if (!isAdmin && ['utv-operacao', 'utv-controle-anual', 'utv-rateio'].includes(activeTab)) {
       setActiveTab('schedules');
-    } else if (isFinanceiro && !['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-whatsapp', 'manutencoes', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(activeTab)) {
+    } else if (isFinanceiro && !['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(activeTab)) {
       setActiveTab('finance-dashboard');
-    } else if (isPecasServicos && !['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-acessorios', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(activeTab)) {
+    } else if (isPecasServicos && !['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-indicadores', 'pecas-acessorios', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(activeTab)) {
       setActiveTab('manutencoes');
     } else if (isComercial && !['contratos', 'clients', 'boats', 'schedules', 'aviso-saida', 'portal-interno'].includes(activeTab)) {
       setActiveTab('contratos');
@@ -1011,9 +1017,9 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col h-full relative overflow-hidden pt-14 md:pt-0">
-        <div className={`flex-1 w-full relative ${isFullWidthPage ? 'h-full overflow-hidden' : 'overflow-y-auto subtle-scrollbar'}`}>
-          <div className={isFullWidthPage ? 'w-full h-full' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full pb-24'}>
+      <main className="flex-1 min-w-0 flex flex-col h-full relative overflow-hidden pt-14 md:pt-0">
+        <div className={`flex-1 min-w-0 w-full relative ${isFullWidthPage ? 'h-full overflow-hidden' : 'overflow-y-auto subtle-scrollbar'}`}>
+          <div className={isFullWidthPage ? 'w-full h-full min-w-0' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full pb-24'}>
             <ErrorBoundary>
               <Suspense fallback={<div className="h-full w-full min-h-[400px] flex items-center justify-center"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
                 {activeTab === 'dashboard' && adminRole !== 'financeiro' && adminRole !== 'pecas_servicos' && <Dashboard onNavigate={handleTabChange} />}
@@ -1030,8 +1036,29 @@ export default function App() {
                 {activeTab === 'contratos' && <ContractGeneratorPage />}
                 {activeTab === 'sound' && <SoundControlsPage />}
                 {activeTab === 'chamados' && <ChamadosPage onNavigateToOS={() => setActiveTab('manutencoes')} />}
-                {activeTab === 'manutencoes' && <PecasServicosPage />}
-                {activeTab === 'pecas-horimetros' && <PecasHorimetrosPage />}
+                {activeTab === 'manutencoes' && (
+                  <PecasServicosPage
+                    initialOSId={pendingOpenOSId}
+                    onConsumeInitialOS={() => setPendingOpenOSId(null)}
+                    onNavigateToIndicadores={() => setActiveTab('pecas-indicadores')}
+                  />
+                )}
+                {activeTab === 'pecas-indicadores' && (
+                  <PecasIndicadoresPage
+                    onNavigateToOS={(osId) => {
+                      if (osId) setPendingOpenOSId(osId);
+                      setActiveTab('manutencoes');
+                    }}
+                  />
+                )}
+                {activeTab === 'pecas-horimetros' && (
+                  <PecasHorimetrosPage
+                    onNavigateToOS={(osId) => {
+                      if (osId) setPendingOpenOSId(osId);
+                      setActiveTab('manutencoes');
+                    }}
+                  />
+                )}
                 {activeTab === 'pecas-acessorios' && <PecasAcessoriosPage />}
                 {activeTab === 'pecas-whatsapp' && <PecasWhatsAppPage />}
                 {activeTab === 'pecas-atividades' && <PecasAtividadesPage />}

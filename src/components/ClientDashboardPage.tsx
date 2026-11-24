@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { LogOut, Anchor, Calendar, User, Phone, Mail, FileText, Download, Trash2, ShieldCheck, Lock, Eye, Database, Info, X, Home, Wallet, CreditCard, Ship, Bell, ChevronLeft, ChevronRight, Plus, CheckCircle, Smartphone, Share, CheckCircle2, Check, ChevronDown, Droplets, Waves, Wrench, QrCode, Ticket, RefreshCw, Search, AlertTriangle, ShieldAlert, Clock, MessageCircle, Sparkles, Compass } from 'lucide-react';
+import { LogOut, Anchor, Calendar, User, Phone, Mail, FileText, Download, Trash2, ShieldCheck, Lock, Eye, Database, Info, X, Home, Wallet, CreditCard, Ship, Bell, ChevronLeft, ChevronRight, Plus, CheckCircle, Smartphone, Share, CheckCircle2, Check, ChevronDown, Droplets, Waves, Wrench, QrCode, Ticket, RefreshCw, Search, AlertTriangle, ShieldAlert, Clock, MessageCircle, Sparkles, Compass, ThumbsUp, ThumbsDown } from 'lucide-react';
 import { JetSkiIcon } from './icons/JetSkiIcon';
 import { io } from 'socket.io-client';
 // @ts-ignore
@@ -14,7 +14,18 @@ import ClientMaintenanceModal from './ClientMaintenanceModal';
 import FeedbackForm from './FeedbackForm';
 import MonthlyCalendarGenerator from './MonthlyCalendarGenerator';
 import { generateAvisoSaidaPDF } from '../utils/pdfGenerator';
-import { getBoatCode } from '../utils/boatUtils';
+import { getBoatCode, doesOSBlockBoat } from '../utils/boatUtils';
+import { getOSBlockDuration } from '../utils/maintenanceFollowup';
+import {
+  getTodayBrasiliaStr,
+  normalizeDueDateYMD,
+  isTransactionClosed,
+  isTransactionStrictlyOverdue,
+  isTransactionDueToday,
+  isBlockingReservationTransaction,
+  getTransactionBaseAmount,
+  parseFinancialRate
+} from '../utils/financeOverdue';
 import {
   getBoatOperationRules,
   evaluateWeekendBookingForClient,
@@ -24,6 +35,9 @@ import {
 } from '../utils/boatRules';
 import { Chamado } from '../types';
 import { chamadoDB } from '../db';
+import PhotoGalleryUploader from './pecas/PhotoGalleryUploader';
+import { formatDateBR } from '../utils/maintenanceUtils';
+import { evaluateApprovalQuorum, getPerQuotaEstimate } from '../utils/maintenanceApproval';
 import InstallAppSheet from './pwa/InstallAppSheet';
 import { usePWAInstall } from '../lib/pwaInstall';
 import { getClientPushState, enableClientPush, syncClientPushSubscription, ClientPushState } from '../lib/clientPush';
@@ -114,12 +128,30 @@ export default function ClientDashboardPage({
     embarcacaoId: boats.length === 1 ? boats[0].id : '',
     titulo: '',
     descricaoAvaria: '',
-    urgencia: 'baixa' as 'baixa' | 'media' | 'alta' | 'critica'
+    urgencia: 'baixa' as 'baixa' | 'media' | 'alta' | 'critica',
+    fotos: [] as string[],
   });
 
   const [isContestationModalOpen, setIsContestationModalOpen] = useState(false);
   const [contestationTarget, setContestationTarget] = useState<any>(null);
   const [isContesting, setIsContesting] = useState(false);
+
+  // Fase 3: Aprovação individual de OS no Portal
+  const [highlightedOsId, setHighlightedOsId] = useState<string | null>(null);
+  const [voteComments, setVoteComments] = useState<Record<string, string>>({});
+  const [votingOsId, setVotingOsId] = useState<string | null>(null);
+
+  const pendingApprovalOSs = (manutencoes || []).filter((m: any) => {
+    if (!m || m.status !== 'aguardando_aprovacao' || m.modalidadeCobranca === 'garantia_sem_custo') {
+      return false;
+    }
+    const isEligible = m.modalidadeCobranca === 'dano_individual'
+      ? String(m.clienteResponsavelDanoId || '') === String(client?.id || '')
+      : (!Array.isArray(m.cotistasSelecionados) || m.cotistasSelecionados.length === 0 || m.cotistasSelecionados.includes(client?.id));
+    if (!isEligible) return false;
+    const alreadyVoted = Array.isArray(m.aprovacoesCotistas) && m.aprovacoesCotistas.some((v: any) => String(v?.clienteId || '') === String(client?.id || ''));
+    return !alreadyVoted;
+  });
 
   // Documentos da embarcação (visualizador integrado PWA)
   const [docModalBoat, setDocModalBoat] = useState<any>(null);
@@ -241,6 +273,10 @@ export default function ClientDashboardPage({
       if (onRefreshRef.current) onRefreshRef.current();
     });
 
+    socket.on('manutencao_update', () => {
+      if (onRefreshRef.current) onRefreshRef.current();
+    });
+
     socket.on('config_updated', (data: any) => {
       if (data && data.pagamentos_online_habilitado !== undefined) {
         const isHab = !!data.pagamentos_online_habilitado;
@@ -356,25 +392,29 @@ export default function ClientDashboardPage({
     diasFaturaAtual: number;
   }>({
     taxaJurosMensal: 2.2,
-    taxaMultaAtraso: 2.0,
+    taxaMultaAtraso: 0,
     diasFaturaAtual: 30
   });
 
   const getClientTxUpdatedValue = (t: any): { original: number; final: number; fees: number; isOverdue: boolean } => {
-    const baseVal = Number(t?.valor || 0);
-    if (!t || t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado' || !t.dataVencimento) {
+    const baseVal = getTransactionBaseAmount(t);
+    if (!t || (t.tipo && t.tipo !== 'receita') || isTransactionClosed(t)) {
       return { original: baseVal, final: baseVal, fees: 0, isOverdue: false };
     }
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    if (t.dataVencimento >= todayStr) {
+    const todayBrasilia = getTodayBrasiliaStr();
+    const isOverdue = isTransactionStrictlyOverdue(t, todayBrasilia);
+    if (!isOverdue) {
       return { original: baseVal, final: baseVal, fees: 0, isOverdue: false };
     }
-    const due = new Date(t.dataVencimento + 'T12:00:00');
-    const todayRef = new Date(todayStr + 'T12:00:00');
+    const dueYmd = normalizeDueDateYMD(t.dataVencimento);
+    if (!dueYmd || dueYmd >= todayBrasilia) {
+      return { original: baseVal, final: baseVal, fees: 0, isOverdue: true };
+    }
+    const due = new Date(dueYmd + 'T12:00:00');
+    const todayRef = new Date(todayBrasilia + 'T12:00:00');
     const diffDays = Math.max(0, Math.floor((todayRef.getTime() - due.getTime()) / (1000 * 60 * 60 * 24)));
     if (diffDays <= 0) {
-      return { original: baseVal, final: baseVal, fees: 0, isOverdue: false };
+      return { original: baseVal, final: baseVal, fees: 0, isOverdue: true };
     }
     const fine = baseVal * (Math.max(0, finConfig.taxaMultaAtraso) / 100);
     const interest = baseVal * (Math.max(0, finConfig.taxaJurosMensal) / 100) * (diffDays / 30);
@@ -405,8 +445,8 @@ export default function ClientDashboardPage({
           .then(d => {
             if (d?.success && d?.configuracoes) {
               setFinConfig({
-                taxaJurosMensal: parseFloat(d.configuracoes.taxaJurosMensal ?? '2.2'),
-                taxaMultaAtraso: parseFloat(d.configuracoes.taxaMultaAtraso ?? '2.0'),
+                taxaJurosMensal: parseFinancialRate(d.configuracoes.taxaJurosMensal, 2.2),
+                taxaMultaAtraso: parseFinancialRate(d.configuracoes.taxaMultaAtraso, 0),
                 diasFaturaAtual: Math.max(1, parseInt(d.configuracoes.diasFaturaAtual ?? '30', 10) || 30)
               });
             }
@@ -479,7 +519,12 @@ export default function ClientDashboardPage({
     }
   };
 
-  const handleOpenBulkPixPayment = async (transacoesIds?: string[], customTotal?: number) => {
+  const handleOpenBulkPixPayment = async (
+    transacoesIds?: string[],
+    customTotal?: number,
+    customDescription?: string,
+    onlyOverdue?: boolean
+  ) => {
     setIsGeneratingPix(true);
     setPixQrCode(null);
     setPixPayload(null);
@@ -489,8 +534,10 @@ export default function ClientDashboardPage({
     setActivePixPaymentId(null);
     setSelectedTransactionForPix({
       id: 'bulk',
-      descricao: 'Fatura Atual Consolidada',
-      valor: customTotal !== undefined ? customTotal : totalAberto
+      descricao: customDescription || 'Títulos Vencidos',
+      valor: customTotal !== undefined ? customTotal : totalAberto,
+      transacoesIds,
+      onlyOverdue: Boolean(onlyOverdue)
     });
 
     try {
@@ -503,6 +550,7 @@ export default function ClientDashboardPage({
         },
         body: JSON.stringify({
           billingType: 'PIX',
+          ...(onlyOverdue ? { onlyOverdue: true } : {}),
           ...(Array.isArray(transacoesIds) && transacoesIds.length > 0 ? { transacoesIds } : {})
         })
       });
@@ -540,6 +588,7 @@ export default function ClientDashboardPage({
 
   // Optimistic UI states
   const [optimisticReservations, setOptimisticReservations] = useState<any[]>([]);
+  const [optimisticTransactions, setOptimisticTransactions] = useState<any[]>([]);
   const [lastAddedResId, setLastAddedResId] = useState<string | null>(null);
 
   // Merge external and optimistic reservations
@@ -604,12 +653,17 @@ export default function ClientDashboardPage({
   );
   const pendingTodayReservations = todayReservations.filter(r => r.status !== 'confirmado');
 
-  const rawTransacoesList = (client as any)?.transacoes || transacoes || [];
+  const baseTransacoesList = (client as any)?.transacoes || transacoes || [];
+  const baseTxIds = new Set(baseTransacoesList.map((t: any) => String(t.id)));
+  const rawTransacoesList = [
+    ...baseTransacoesList,
+    ...optimisticTransactions.filter((ot: any) => ot?.id && !baseTxIds.has(String(ot.id)))
+  ];
   const transacoesList = rawTransacoesList.filter((t: any) => !t.tipo || t.tipo === 'receita');
   const todayStr = todayStrLocal;
 
   const totalAberto = transacoesList
-    .filter((t: any) => !['pago', 'cancelado', 'realizado', 'estornado'].includes(String(t.status || '').toLowerCase()) && (t.status === 'vencido' || (t.dataVencimento && t.dataVencimento < todayStr)))
+    .filter((t: any) => isTransactionStrictlyOverdue(t, todayStr))
     .reduce((acc: number, t: any) => acc + getClientTxUpdatedValue(t).final, 0);
 
   const isInadimplente = totalAberto > 0 || client?.statusFinanceiro === 'inadimplente';
@@ -617,7 +671,10 @@ export default function ClientDashboardPage({
   // Retorno automático ao Check-in se o cliente clicou em "Quitar na Aba Financeira" e concluiu o pagamento lá
   useEffect(() => {
     if (!pendingCheckinAfterPayment) return;
-    if (pixPaymentConfirmed || !isInadimplente) {
+    const hasPendingResTx = transacoesList.some((t: any) =>
+      isBlockingReservationTransaction(t, pendingCheckinAfterPayment.id, todayStr)
+    );
+    if (!isInadimplente && !hasPendingResTx) {
       const targetRes = pendingCheckinAfterPayment;
       setPendingCheckinAfterPayment(null);
       setSelectedTransactionForPix(null);
@@ -629,7 +686,7 @@ export default function ClientDashboardPage({
         'success'
       );
     }
-  }, [pixPaymentConfirmed, isInadimplente, pendingCheckinAfterPayment]);
+  }, [isInadimplente, pendingCheckinAfterPayment, transacoesList, todayStr]);
 
   const handleOpenSmartCheckin = (targetRes?: any) => {
     const candidate =
@@ -655,6 +712,15 @@ export default function ClientDashboardPage({
       // Consome a chave imediatamente para não reabrir o modal ao navegar
       try { localStorage.removeItem('auto_checkin_reserva_id'); } catch {}
       delete (window as any).__AUTO_CHECKIN_RESERVA_ID__;
+
+      if (String(autoResId).startsWith('os:')) {
+        const targetOsId = String(autoResId).slice(3);
+        setHighlightedOsId(targetOsId || null);
+        setActiveTab('maintenance');
+        setMaintenanceView('list');
+        setMaintenanceSubTab('servicos');
+        return;
+      }
 
       if (String(autoResId) === 'financeiro' || String(autoResId).startsWith('fin_')) {
         setActiveTab('finance');
@@ -718,20 +784,23 @@ export default function ClientDashboardPage({
   };
 
   const formatClientTxStatus = (t: any, isOverdue: boolean): { label: string; className: string } => {
-    const st = String(t?.status || '').toLowerCase();
-    if (st === 'pago') {
+    const st = String(t?.status || '').toLowerCase().trim();
+    if (st === 'pago' || st === 'realizado') {
       return { label: 'Pago', className: 'bg-emerald-500/10 text-emerald-400' };
     }
-    if (st === 'cancelado') {
+    if (st === 'cancelado' || st === 'estornado') {
       return { label: 'Cancelado', className: 'bg-white/10 text-white/50' };
     }
-    if (st === 'vencido' || isOverdue) {
+    if (st === 'negociado') {
+      return { label: 'Negociado', className: 'bg-sky-500/10 text-sky-400' };
+    }
+    if (isOverdue) {
       return { label: 'Vencido', className: 'bg-rose-500/10 text-rose-400' };
     }
-    if (st === 'lancado' || st === 'a_vencer' || st === 'pendente') {
-      return { label: 'A Vencer', className: 'bg-amber-500/10 text-amber-400' };
+    if (isTransactionDueToday(t, todayStr)) {
+      return { label: 'Vence Hoje', className: 'bg-amber-500/15 text-amber-300' };
     }
-    return { label: st.replace('_', ' ') || 'A Vencer', className: 'bg-amber-500/10 text-amber-400' };
+    return { label: 'A Vencer', className: 'bg-amber-500/10 text-amber-400' };
   };
 
 
@@ -1226,6 +1295,107 @@ export default function ClientDashboardPage({
                         )}
                       </div>
 
+                      {(() => {
+                        const blockingOSs = (manutencoes || []).filter(
+                          (m: any) => m.embarcacaoId === boat.id && doesOSBlockBoat(m)
+                        );
+                        const isBlockedBoat = Boolean(
+                          boat.emManutencao || boat.statusOperacional === 'em_manutencao' || blockingOSs.length > 0
+                        );
+                        if (!isBlockedBoat) return null;
+
+                        let blockLabel = 'Em manutenção no momento';
+                        if (blockingOSs.length > 0) {
+                          const sortedByStart = [...blockingOSs].sort((a, b) => {
+                            const sa = String(a.dataInicioBloqueio || a.dataSaida || a.createdAt || '');
+                            const sb = String(b.dataInicioBloqueio || b.dataSaida || b.createdAt || '');
+                            return sa.localeCompare(sb);
+                          });
+                          const dur = getOSBlockDuration(sortedByStart[0]);
+                          if (dur.label) {
+                            blockLabel =
+                              dur.days >= 1
+                                ? `Em manutenção há ${dur.days}d`
+                                : dur.totalHours >= 1
+                                ? `Em manutenção há ${dur.totalHours}h`
+                                : 'Bloqueada hoje';
+                          }
+                        } else if (boat.dataAlteracaoStatus) {
+                          const fallbackDur = getOSBlockDuration({
+                            status: 'em_execucao',
+                            modoBloqueio: 'imediato',
+                            dataInicioBloqueio: boat.dataAlteracaoStatus,
+                          });
+                          if (fallbackDur.days >= 1) blockLabel = `Em manutenção há ${fallbackDur.days}d`;
+                          else if (fallbackDur.totalHours >= 1) blockLabel = `Em manutenção há ${fallbackDur.totalHours}h`;
+                          else blockLabel = 'Bloqueada hoje';
+                        }
+
+                        let forecastDate: string | null = null;
+                        for (const m of blockingOSs) {
+                          const f = String(m.prazoEntrega || m.previsaoTermino || '').trim().slice(0, 10);
+                          if (/^\d{4}-\d{2}-\d{2}$/.test(f) && (!forecastDate || f > forecastDate)) {
+                            forecastDate = f;
+                          }
+                        }
+                        if (!forecastDate && boat.previsaoLiberacao) {
+                          const bf = String(boat.previsaoLiberacao).trim().slice(0, 10);
+                          if (/^\d{4}-\d{2}-\d{2}$/.test(bf)) forecastDate = bf;
+                        }
+
+                        let latestReturnResumo: string | null = null;
+                        let latestReturnDate: string | null = null;
+                        for (const m of blockingOSs) {
+                          if (
+                            m.ultimoRetornoResumo &&
+                            (!latestReturnDate || String(m.ultimoRetornoClienteEm || '') > latestReturnDate)
+                          ) {
+                            latestReturnResumo = m.ultimoRetornoResumo;
+                            latestReturnDate = m.ultimoRetornoClienteEm || null;
+                          }
+                        }
+
+                        const primaryBlockedOs = blockingOSs[0] || null;
+
+                        return (
+                          <div className="mt-4 p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[11px] font-semibold text-rose-300 flex items-center gap-1.5">
+                                <Clock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                {blockLabel}
+                              </span>
+                              <span className="text-[11px] font-medium text-[#e2cba6]">
+                                {forecastDate
+                                  ? `Previsão de retorno: ${formatDateBR(forecastDate)}`
+                                  : 'Previsão em definição'}
+                              </span>
+                            </div>
+                            {latestReturnResumo && (
+                              <div className="text-[11px] text-white/80 bg-white/[0.04] border border-white/10 rounded-xl px-2.5 py-2 space-y-0.5">
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-white/45 font-mono">
+                                  <span>Último retorno da equipe</span>
+                                  {latestReturnDate && <span>{formatDateBR(latestReturnDate)}</span>}
+                                </div>
+                                <p className="line-clamp-2 leading-snug text-white/85">{latestReturnResumo}</p>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (primaryBlockedOs?.id) setHighlightedOsId(primaryBlockedOs.id);
+                                setMaintenanceView('list');
+                                setMaintenanceSubTab('servicos');
+                                handleTabChange('maintenance');
+                              }}
+                              className="w-full py-2 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-[#e2cba6] flex items-center justify-between transition-colors cursor-pointer"
+                            >
+                              <span>Acompanhar serviço</span>
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        );
+                      })()}
+
                       {/* Documentos da Embarcação (Padrão: Documento e Seguro) */}
                       <div className="mt-4 pt-4 border-t border-white/[0.06]">
                         <div className="flex items-center justify-between mb-2.5">
@@ -1292,8 +1462,40 @@ export default function ClientDashboardPage({
       </div>
 
       {/* Quick Stats or Next Reservation - Interativo de Alto Padrão */}
-      <div className="px-6 pb-6 mt-6">
-        <div className="flex items-center justify-between mb-3">
+      <div className="px-6 pb-6 mt-6 space-y-5">
+        {pendingApprovalOSs.length > 0 && (
+          <div className="bg-gradient-to-br from-[#B69D74]/15 via-[#0e0e12]/90 to-[#0e0e12] border border-[#B69D74]/40 rounded-2xl p-4 backdrop-blur-xl shadow-lg flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#B69D74] animate-pulse shrink-0" />
+                <span className="text-[10px] font-mono uppercase tracking-widest text-[#B69D74] font-semibold">
+                  Aprovação Pendente
+                </span>
+              </div>
+              <p className="text-sm font-medium text-white mt-1">
+                {pendingApprovalOSs.length} orçamento(s) aguardando sua aprovação
+              </p>
+              <p className="text-xs text-white/60 mt-0.5 truncate">
+                {pendingApprovalOSs[0].tituloChamado || pendingApprovalOSs[0].titulo || pendingApprovalOSs[0].codigoOS}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setHighlightedOsId(pendingApprovalOSs[0].id || null);
+                setMaintenanceView('list');
+                setMaintenanceSubTab('servicos');
+                handleTabChange('maintenance');
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#B69D74] hover:bg-[#a38b65] text-slate-950 font-semibold text-xs shrink-0 transition-all cursor-pointer active:scale-95"
+            >
+              Ver e votar
+            </button>
+          </div>
+        )}
+
+        <div>
+          <div className="flex items-center justify-between mb-3">
           <h3 className="text-xs uppercase font-mono tracking-widest text-[#B69D74] font-semibold">
             Próxima Navegação
           </h3>
@@ -1369,6 +1571,7 @@ export default function ClientDashboardPage({
             </div>
           );
         })()}
+        </div>
       </div>
     </div>
   );
@@ -1453,7 +1656,7 @@ export default function ClientDashboardPage({
       return;
     }
 
-    if (totalAberto > 0) {
+    if (isInadimplente) {
       showToast('Aviso', 'Você possui valores em aberto. Regularize sua situação para realizar agendamentos ou contestações.', 'warning');
       return;
     }
@@ -2127,14 +2330,14 @@ export default function ClientDashboardPage({
                       : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                   }`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${isInadimplente ? 'bg-rose-400' : 'bg-emerald-400'}`} />
-                    <span>{isInadimplente ? 'Pendente' : 'Em dia'}</span>
+                    <span>{isInadimplente ? 'Vencido' : 'Em dia'}</span>
                   </div>
                 </div>
 
                 {/* Saldo / Fatura */}
                 <div>
                   <p className="text-[11px] text-white/40 tracking-wide mb-1 font-normal">
-                    {isInadimplente ? 'Total em aberto' : 'Fatura em aberto'}
+                    {isInadimplente ? 'Total vencido p/ liberação' : 'Saldo vencido'}
                   </p>
                   <div className="flex items-baseline gap-1.5">
                     <span className="text-lg text-white/40 font-light">R$</span>
@@ -2207,10 +2410,11 @@ export default function ClientDashboardPage({
           >
           {(() => {
             const filteredTransacoes = transacoesList.filter((t: any) => {
+              const st = String(t?.status || '').toLowerCase().trim();
               if (financeTab === 'fatura') {
-                return t.status !== 'pago' && t.status !== 'cancelado';
+                return !isTransactionClosed(t);
               }
-              return t.status === 'pago';
+              return st === 'pago' || st === 'realizado';
             });
 
             if (filteredTransacoes.length === 0) {
@@ -2226,28 +2430,33 @@ export default function ClientDashboardPage({
             }
 
             const sortedTransacoes = [...filteredTransacoes].sort((a, b) => {
-              const dateA = a.dataVencimento ? new Date(a.dataVencimento + "T12:00:00").getTime() : 0;
-              const dateB = b.dataVencimento ? new Date(b.dataVencimento + "T12:00:00").getTime() : 0;
+              const ymdA = normalizeDueDateYMD(a.dataVencimento);
+              const ymdB = normalizeDueDateYMD(b.dataVencimento);
+              const dateA = ymdA ? new Date(ymdA + 'T12:00:00').getTime() : 0;
+              const dateB = ymdB ? new Date(ymdB + 'T12:00:00').getTime() : 0;
               return financeTab === 'extrato' ? dateB - dateA : dateA - dateB;
             });
 
-            let currentList = sortedTransacoes;
+            let overdueList: any[] = [];
+            let upcomingCurrentList: any[] = [];
             let futureList: any[] = [];
 
             if (financeTab === 'fatura') {
-              const windowLimitDate = new Date();
-              windowLimitDate.setDate(windowLimitDate.getDate() + (finConfig.diasFaturaAtual || 30));
+              const [ty, tm, td] = todayStr.split('-').map(Number);
+              const limitDateObj = new Date(Date.UTC(ty, tm - 1, td + (finConfig.diasFaturaAtual || 30)));
+              const windowLimitStr = limitDateObj.toISOString().slice(0, 10);
 
-              currentList = sortedTransacoes.filter(t => {
-                if (!t.dataVencimento) return true;
-                const vDate = new Date(t.dataVencimento + "T12:00:00");
-                return vDate <= windowLimitDate || t.status === 'vencido';
+              overdueList = sortedTransacoes.filter(t => isTransactionStrictlyOverdue(t, todayStr));
+              const upcomingList = sortedTransacoes.filter(t => !isTransactionStrictlyOverdue(t, todayStr));
+
+              upcomingCurrentList = upcomingList.filter(t => {
+                const dueYmd = normalizeDueDateYMD(t.dataVencimento);
+                return !dueYmd || dueYmd <= windowLimitStr;
               });
 
-              futureList = sortedTransacoes.filter(t => {
-                if (!t.dataVencimento) return false;
-                const vDate = new Date(t.dataVencimento + "T12:00:00");
-                return vDate > windowLimitDate && t.status !== 'vencido';
+              futureList = upcomingList.filter(t => {
+                const dueYmd = normalizeDueDateYMD(t.dataVencimento);
+                return Boolean(dueYmd && dueYmd > windowLimitStr);
               });
             }
 
@@ -2255,6 +2464,7 @@ export default function ClientDashboardPage({
               const calc = getClientTxUpdatedValue(t);
               const desc = formatClientTxDescription(t);
               const stInfo = formatClientTxStatus(t, calc.isOverdue);
+              const dueYmd = normalizeDueDateYMD(t.dataVencimento);
               return (
               <div 
                 key={t.id} 
@@ -2281,7 +2491,7 @@ export default function ClientDashboardPage({
                     </div>
                     <div className="flex justify-between items-center mt-1">
                       <span className="text-[11px] text-white/40">
-                        Vencimento: <span className="text-white/60 font-medium">{t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : ''}</span>
+                        Vencimento: <span className="text-white/60 font-medium">{dueYmd ? dueYmd.split('-').reverse().join('/') : ''}</span>
                       </span>
                       <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${stInfo.className}`}>
                         {stInfo.label}
@@ -2293,42 +2503,171 @@ export default function ClientDashboardPage({
               );
             };
 
-            return (
-              <div className="space-y-3">
-                {financeTab === 'fatura' && currentList.length > 1 && (() => {
-                  const totalAtual = Number(currentList.reduce((acc, curr) => acc + getClientTxUpdatedValue(curr).final, 0).toFixed(2));
-                  const currentIds = currentList.map(curr => curr.id);
-                  const totalFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(totalAtual);
-                  const bulkClass = "w-full mb-2 flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-[#B69D74]/20 to-[#B69D74]/10 hover:from-[#B69D74]/30 hover:to-[#B69D74]/20 border border-[#B69D74]/20 rounded-2xl text-xs font-bold uppercase tracking-widest text-[#B69D74] transition-all duration-300 shadow-lg";
-                  return pagamentosHabilitados ? (
-                    <button 
-                      onClick={() => handleOpenBulkPixPayment(currentIds, totalAtual)}
-                      className={bulkClass}
-                    >
-                      <QrCode className="w-4 h-4" />
-                      Pagar Fatura Atual ({totalFmt})
-                    </button>
-                  ) : (
-                    <a
-                      id="btn-pagar-fatura-whatsapp"
-                      href={buildFinanceiroWhatsAppUrl('Fatura atual', totalAtual)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={bulkClass}
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      Pagar Fatura via Financeiro ({totalFmt})
-                    </a>
-                  );
-                })()}
+            if (financeTab === 'extrato') {
+              return (
+                <div className="space-y-3">
+                  {sortedTransacoes.map(renderTransaction)}
+                </div>
+              );
+            }
 
-                {currentList.map(renderTransaction)}
+            const totalOverdue = Number(
+              overdueList.reduce((acc, curr) => acc + getClientTxUpdatedValue(curr).final, 0).toFixed(2)
+            );
+            const overdueIds = overdueList.map(curr => curr.id);
+            const totalOverdueFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(totalOverdue);
+
+            const upcomingIds = upcomingCurrentList.map(curr => curr.id);
+            const totalUpcoming = Number(
+              upcomingCurrentList.reduce((acc, curr) => acc + getClientTxUpdatedValue(curr).final, 0).toFixed(2)
+            );
+            const totalUpcomingFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(totalUpcoming);
+            const allCurrentList = [...overdueList, ...upcomingCurrentList];
+            const allCurrentIds = allCurrentList.map(curr => curr.id);
+            const totalAllCurrent = Number((totalOverdue + totalUpcoming).toFixed(2));
+            const totalAllCurrentFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(totalAllCurrent);
+
+            return (
+              <div className="space-y-5">
+                {overdueList.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[11px] font-bold uppercase tracking-widest text-rose-400">
+                        Títulos Vencidos ({overdueList.length})
+                      </span>
+                      <span className="text-[11px] font-mono font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/20 px-2.5 py-0.5 rounded-full">
+                        {totalOverdueFmt}
+                      </span>
+                    </div>
+
+                    {(() => {
+                      const overdueBtnClass = "w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-rose-500/20 to-[#B69D74]/15 hover:from-rose-500/30 hover:to-[#B69D74]/25 border border-rose-500/30 rounded-2xl text-xs font-bold uppercase tracking-widest text-rose-200 transition-all duration-300 shadow-lg cursor-pointer";
+                      const pixButtonLabel = upcomingCurrentList.length > 0
+                        ? (overdueList.length === 1
+                            ? `Quitar Apenas o Vencido via PIX (${totalOverdueFmt})`
+                            : `Quitar Apenas os Vencidos via PIX (${totalOverdueFmt})`)
+                        : (overdueList.length === 1
+                            ? `Quitar Vencido via PIX (${totalOverdueFmt})`
+                            : `Quitar Todos os Vencidos via PIX (${totalOverdueFmt})`);
+                      const whatsappButtonLabel = upcomingCurrentList.length > 0
+                        ? `Quitar Apenas os Vencidos via Financeiro (${totalOverdueFmt})`
+                        : `Quitar Vencidos via Financeiro (${totalOverdueFmt})`;
+
+                      return pagamentosHabilitados ? (
+                        <button
+                          onClick={() =>
+                            overdueList.length === 1
+                              ? handleOpenPixPayment(overdueList[0])
+                              : handleOpenBulkPixPayment(overdueIds, totalOverdue, 'Títulos Vencidos', true)
+                          }
+                          className={overdueBtnClass}
+                        >
+                          <QrCode className="w-4 h-4 text-rose-300" />
+                          {pixButtonLabel}
+                        </button>
+                      ) : (
+                        <a
+                          id="btn-pagar-fatura-whatsapp"
+                          href={buildFinanceiroWhatsAppUrl('Títulos vencidos', totalOverdue)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={overdueBtnClass}
+                        >
+                          <MessageCircle className="w-4 h-4 text-rose-300" />
+                          {whatsappButtonLabel}
+                        </a>
+                      );
+                    })()}
+
+                    <div className="space-y-3">
+                      {overdueList.map(renderTransaction)}
+                    </div>
+                  </div>
+                )}
+
+                {upcomingCurrentList.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="px-1 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-widest text-white/55">
+                          A Vencer · Opcional ({upcomingCurrentList.length})
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-white/40 leading-relaxed">
+                        Estes títulos ainda não venceram e não bloqueiam a liberação da sua embarcação. Toque em um item caso queira antecipar o pagamento.
+                      </p>
+                    </div>
+                    {(() => {
+                      const optionalBtnClass = "w-full flex items-center justify-center gap-2 py-2.5 bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 rounded-2xl text-[11px] font-semibold uppercase tracking-wider text-white/70 hover:text-white transition-all duration-300 cursor-pointer";
+                      if (overdueList.length > 0) {
+                        return pagamentosHabilitados ? (
+                          <button
+                            onClick={() =>
+                              handleOpenBulkPixPayment(
+                                allCurrentIds,
+                                totalAllCurrent,
+                                'Fatura Completa (Vencidos + A Vencer)',
+                                false
+                              )
+                            }
+                            className={optionalBtnClass}
+                          >
+                            <QrCode className="w-3.5 h-3.5 text-[#B69D74]" />
+                            {`Opcional: Pagar Tudo (Vencidos + A Vencer) via PIX (${totalAllCurrentFmt})`}
+                          </button>
+                        ) : (
+                          <a
+                            href={buildFinanceiroWhatsAppUrl('Fatura completa (vencidos + a vencer)', totalAllCurrent)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={optionalBtnClass}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 text-[#B69D74]" />
+                            {`Opcional: Pagar Tudo via Financeiro (${totalAllCurrentFmt})`}
+                          </a>
+                        );
+                      }
+                      if (upcomingCurrentList.length > 1) {
+                        return pagamentosHabilitados ? (
+                          <button
+                            onClick={() =>
+                              handleOpenBulkPixPayment(
+                                upcomingIds,
+                                totalUpcoming,
+                                'Antecipação de Títulos A Vencer',
+                                false
+                              )
+                            }
+                            className={optionalBtnClass}
+                          >
+                            <QrCode className="w-3.5 h-3.5 text-[#B69D74]" />
+                            {`Antecipar Todos A Vencer via PIX (${totalUpcomingFmt})`}
+                          </button>
+                        ) : (
+                          <a
+                            href={buildFinanceiroWhatsAppUrl('Antecipação de títulos a vencer', totalUpcoming)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={optionalBtnClass}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 text-[#B69D74]" />
+                            {`Antecipar Todos via Financeiro (${totalUpcomingFmt})`}
+                          </a>
+                        );
+                      }
+                      return null;
+                    })()}
+                    <div className="space-y-3">
+                      {upcomingCurrentList.map(renderTransaction)}
+                    </div>
+                  </div>
+                )}
 
                 {futureList.length > 0 && (
-                  <div className="pt-2">
+                  <div className="pt-1">
                     <button
                       onClick={() => setShowFutureInvoices(!showFutureInvoices)}
-                      className="w-full flex items-center justify-center gap-2 py-2 text-[11px] uppercase tracking-wider font-bold text-white/30 hover:text-white/60 transition-colors mt-2"
+                      className="w-full flex items-center justify-center gap-2 py-2 text-[11px] uppercase tracking-wider font-bold text-white/30 hover:text-white/60 transition-colors mt-1 cursor-pointer"
                     >
                       {showFutureInvoices ? 'Ocultar Lançamentos Futuros' : `Ver Lançamentos Futuros (${futureList.length})`}
                     </button>
@@ -2348,6 +2687,55 @@ export default function ClientDashboardPage({
     );
   };
 
+  const handleVoteOS = async (osId: string, decisao: 'aprovado' | 'reprovado') => {
+    const token = clientToken || localStorage.getItem('client_token') || (window as any).__CLIENT_TOKEN__;
+    if (!token) {
+      showToast('Aviso', 'Sessão expirada. Acesse novamente para votar.', 'warning');
+      return;
+    }
+
+    setVotingOsId(osId);
+    try {
+      const res = await fetch(`/api/client/manutencoes/${encodeURIComponent(osId)}/votar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          decisao,
+          comentario: (voteComments[osId] || '').trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || 'Não foi possível registrar seu voto.');
+      }
+
+      if (json.autoApproved) {
+        showToast('Quórum Atingido!', 'Sua aprovação completou o quórum e o serviço foi autorizado.', 'success');
+      } else {
+        showToast(
+          'Voto Registrado',
+          decisao === 'aprovado' ? 'Sua aprovação do orçamento foi registrada.' : 'Sua recusa do orçamento foi registrada.',
+          'success'
+        );
+      }
+
+      setVoteComments(prev => {
+        const next = { ...prev };
+        delete next[osId];
+        return next;
+      });
+      if (onRefresh) onRefresh(true);
+    } catch (err: any) {
+      console.error('Erro ao votar na OS:', err);
+      showToast('Erro', err?.message || 'Erro ao registrar seu voto.', 'error');
+    } finally {
+      setVotingOsId(null);
+    }
+  };
+
   const handleMaintenanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!maintenanceFormData.embarcacaoId || !maintenanceFormData.titulo || !maintenanceFormData.descricaoAvaria) {
@@ -2365,6 +2753,7 @@ export default function ClientDashboardPage({
         titulo: maintenanceFormData.titulo,
         descricaoAvaria: maintenanceFormData.descricaoAvaria,
         urgencia: maintenanceFormData.urgencia,
+        fotos: maintenanceFormData.fotos.length > 0 ? maintenanceFormData.fotos : undefined,
         status: 'pendente',
         dataAbertura: new Date().toISOString().split('T')[0]
       });
@@ -2380,7 +2769,8 @@ export default function ClientDashboardPage({
         embarcacaoId: boats.length === 1 ? boats[0].id : '',
         titulo: '',
         descricaoAvaria: '',
-        urgencia: 'baixa'
+        urgencia: 'baixa',
+        fotos: [],
       });
     } catch (err) {
       setIsMaintenanceSubmitting(false);
@@ -2402,6 +2792,15 @@ export default function ClientDashboardPage({
         }
         if (linkedOS.status === 'aguardando_aprovacao') {
           return <span className="bg-indigo-500/20 text-indigo-400 px-2.5 py-1 rounded-full text-xs font-medium border border-indigo-500/30">Aguard. Aprov. (O.S.)</span>;
+        }
+        if (linkedOS.status === 'aguardando_peca') {
+          return <span className="bg-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded-full text-xs font-medium border border-indigo-500/30">Aguard. Peça (O.S.)</span>;
+        }
+        if (linkedOS.status === 'em_execucao') {
+          return <span className="bg-blue-500/20 text-blue-400 px-2.5 py-1 rounded-full text-xs font-medium border border-blue-500/30">Em Execução (O.S.)</span>;
+        }
+        if (linkedOS.status === 'reprovado') {
+          return <span className="bg-rose-500/20 text-rose-400 px-2.5 py-1 rounded-full text-xs font-medium border border-rose-500/30">Orç. Reprovado</span>;
         }
         if (linkedOS.status === 'concluido') {
           return <span className="bg-emerald-500/20 text-emerald-400 px-2.5 py-1 rounded-full text-xs font-medium border border-emerald-500/30">Concluído</span>;
@@ -2440,17 +2839,28 @@ export default function ClientDashboardPage({
     );
 
     const qLower = maintenanceSearch.toLowerCase();
-    const filteredServicos = (manutencoes || []).filter(m =>
-      (m.titulo || '').toLowerCase().includes(qLower) ||
-      (m.tituloChamado || '').toLowerCase().includes(qLower) ||
-      (m.descricaoServico || '').toLowerCase().includes(qLower) ||
-      (m.codigoOS || '').toLowerCase().includes(qLower)
-    );
+    const filteredServicos = (manutencoes || [])
+      .filter(m =>
+        (m.titulo || '').toLowerCase().includes(qLower) ||
+        (m.tituloChamado || '').toLowerCase().includes(qLower) ||
+        (m.descricaoServico || '').toLowerCase().includes(qLower) ||
+        (m.codigoOS || '').toLowerCase().includes(qLower)
+      )
+      .sort((a: any, b: any) => {
+        if (highlightedOsId) {
+          if (a.id === highlightedOsId && b.id !== highlightedOsId) return -1;
+          if (b.id === highlightedOsId && a.id !== highlightedOsId) return 1;
+        }
+        const aApr = a.status === 'aguardando_aprovacao' ? 1 : 0;
+        const bApr = b.status === 'aguardando_aprovacao' ? 1 : 0;
+        return bApr - aApr;
+      });
 
     const getServicoStatus = (status) => {
       switch (status) {
         case 'aguardando_orcamento': return { label: 'Aguard. Orç.', color: 'text-amber-500', bg: 'bg-amber-500/10' };
         case 'aguardando_aprovacao': return { label: 'Aguard. Aprov.', color: 'text-indigo-400', bg: 'bg-indigo-400/10' };
+        case 'aguardando_peca': return { label: 'Aguard. Peça', color: 'text-indigo-300', bg: 'bg-indigo-400/10' };
         case 'em_execucao': return { label: 'Em Execução', color: 'text-blue-400', bg: 'bg-blue-400/10' };
         case 'concluido': return { label: 'Concluído', color: 'text-emerald-500', bg: 'bg-emerald-500/10' };
         case 'reprovado': return { label: 'Reprovado', color: 'text-rose-500', bg: 'bg-rose-500/10' };
@@ -2550,6 +2960,16 @@ export default function ClientDashboardPage({
                               <strong>Parecer Técnico:</strong> {(chamado as any).observacoesAnalise}
                             </p>
                           )}
+                          {Array.isArray((chamado as any).fotos) && (chamado as any).fotos.length > 0 && (
+                            <div className="pt-1.5">
+                              <PhotoGalleryUploader
+                                photos={(chamado as any).fotos}
+                                readOnly
+                                theme="dark"
+                                label="Fotos anexadas"
+                              />
+                            </div>
+                          )}
                           <div className="flex items-center gap-4 text-xs text-white/40 pt-1">
                             <p className="flex items-center gap-1.5">
                               <Clock className="w-3.5 h-3.5" />
@@ -2604,10 +3024,25 @@ export default function ClientDashboardPage({
                 filteredServicos.map(s => {
                   const boat = boats.find(b => b.id === s.embarcacaoId);
                   const st = getServicoStatus(s.status);
+                  const isEligibleForVote =
+                    s.status === 'aguardando_aprovacao' &&
+                    s.modalidadeCobranca !== 'garantia_sem_custo' &&
+                    (s.modalidadeCobranca === 'dano_individual'
+                      ? String(s.clienteResponsavelDanoId || '') === String(client?.id || '')
+                      : (!Array.isArray(s.cotistasSelecionados) || s.cotistasSelecionados.length === 0 || s.cotistasSelecionados.includes(client?.id)));
+                  const myVote = Array.isArray(s.aprovacoesCotistas)
+                    ? s.aprovacoesCotistas.find((v: any) => String(v?.clienteId || '') === String(client?.id || ''))
+                    : undefined;
+                  const isPendingMyVote = isEligibleForVote && !myVote;
+                  const isHighlighted = (highlightedOsId && s.id === highlightedOsId) || isPendingMyVote;
                   return (
                     <div
                       key={s.id}
-                      className="bg-white/[0.03] border border-white/[0.05] rounded-2xl p-4 shadow-sm relative overflow-hidden"
+                      className={`bg-white/[0.03] rounded-2xl p-4 shadow-sm relative overflow-hidden border transition-all ${
+                        isHighlighted
+                          ? 'border-[#B69D74]/60 ring-1 ring-[#B69D74]/40'
+                          : 'border-white/[0.05]'
+                      }`}
                     >
                       <div className="flex items-start justify-between mb-3">
                         <div className="flex-1 mr-3">
@@ -2675,6 +3110,179 @@ export default function ClientDashboardPage({
                           </div>
                         </div>
                       )}
+
+                      {s.status === 'aguardando_aprovacao' && s.modalidadeCobranca !== 'garantia_sem_custo' && (() => {
+                        const est = getPerQuotaEstimate(s, boat?.donos || []);
+                        const nonAdmPoolCount = (
+                          Array.isArray(s.cotistasSelecionados) && s.cotistasSelecionados.length > 0
+                            ? s.cotistasSelecionados
+                            : (boat?.donos || [])
+                        ).filter((id: string) => id && id !== 'cli_112').length;
+                        const quorumEval = evaluateApprovalQuorum(s, []);
+                        const quorumTarget = s.modalidadeCobranca === 'dano_individual'
+                          ? 1
+                          : Math.max(1, Math.min(Number(s.quorumMinimoAprovacao) || 3, Math.max(nonAdmPoolCount || 3, 1)));
+                        const quorumPct = Math.min(100, Math.round((quorumEval.approvedCount / quorumTarget) * 100));
+                        const isVotingBusy = votingOsId === s.id;
+
+                        return (
+                          <div className="mb-3 p-3.5 rounded-xl bg-[#B69D74]/[0.08] border border-[#B69D74]/30 space-y-3">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-white/70">
+                                {s.modalidadeCobranca === 'dano_individual'
+                                  ? 'Valor integral (Dano):'
+                                  : `Sua cota estimada (1/${est.quotasCount}):`}
+                              </span>
+                              <span className="font-bold text-[#e2cba6] font-mono">
+                                {est.perQuota.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] text-white/60">
+                                <span>Quórum de aprovação</span>
+                                <span className="font-mono font-semibold text-white/90">
+                                  {quorumEval.approvedCount}/{quorumTarget} aprovações
+                                  {quorumEval.rejectedCount > 0 ? ` • ${quorumEval.rejectedCount} recusa(s)` : ''}
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-[#B69D74] transition-all duration-300"
+                                  style={{ width: `${quorumPct}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            {myVote && (
+                              <div className={`text-xs px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 ${
+                                myVote.decisao === 'aprovado'
+                                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                  : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                              }`}>
+                                <span className="font-medium">
+                                  {myVote.decisao === 'aprovado' ? '✓ Você aprovou este orçamento' : '✕ Você reprovou este orçamento'}
+                                </span>
+                                <span className="text-[10px] opacity-75 font-mono">
+                                  {new Date(myVote.data).toLocaleDateString('pt-BR')}
+                                </span>
+                              </div>
+                            )}
+
+                            {isEligibleForVote && (
+                              <div className="space-y-2 pt-0.5">
+                                <input
+                                  type="text"
+                                  value={voteComments[s.id] || ''}
+                                  onChange={(e) => setVoteComments(prev => ({ ...prev, [s.id]: e.target.value }))}
+                                  placeholder="Observação opcional (ex.: de acordo, verificar detalhe)..."
+                                  className="w-full bg-[#050505]/80 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-white/30 outline-none focus:border-[#B69D74]"
+                                />
+                                <div className="grid grid-cols-2 gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isVotingBusy}
+                                    onClick={() => handleVoteOS(s.id, 'aprovado')}
+                                    className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+                                  >
+                                    <ThumbsUp className="w-3.5 h-3.5" />
+                                    {isVotingBusy ? 'Enviando...' : (myVote ? 'Alterar p/ Aprovar' : 'Aprovar Orçamento')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isVotingBusy}
+                                    onClick={() => handleVoteOS(s.id, 'reprovado')}
+                                    className="py-2.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-semibold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+                                  >
+                                    <ThumbsDown className="w-3.5 h-3.5" />
+                                    {myVote ? 'Alterar p/ Reprovar' : 'Reprovar'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {(() => {
+                        const isOpenOS = s.status !== 'concluido' && s.status !== 'reprovado';
+                        const sBlockInfo = getOSBlockDuration(s);
+                        const sForecast = s.prazoEntrega || s.previsaoTermino;
+                        if (!isOpenOS || (!sBlockInfo.isBlockingNow && !sForecast)) return null;
+
+                        return (
+                          <div className="mb-3 flex items-center gap-2 flex-wrap">
+                            {sBlockInfo.isBlockingNow && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/25 text-[11px] font-medium text-rose-300">
+                                <Lock className="w-3.5 h-3.5 text-rose-400" />
+                                {sBlockInfo.label}
+                              </span>
+                            )}
+                            {sForecast ? (
+                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#B69D74]/10 border border-[#B69D74]/25 text-[11px] font-medium text-[#e2cba6]">
+                                <Clock className="w-3.5 h-3.5 text-[#B69D74]" />
+                                Previsão de entrega: {formatDateBR(sForecast)}
+                              </div>
+                            ) : sBlockInfo.isBlockingNow ? (
+                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] font-medium text-amber-300">
+                                <Clock className="w-3.5 h-3.5 text-amber-400" />
+                                Previsão de retorno em definição
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
+
+                      {s.status !== 'concluido' && s.status !== 'reprovado' && s.ultimoRetornoResumo && (
+                        <div className="mb-3 p-3 rounded-xl bg-sky-500/10 border border-sky-500/25 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider font-mono text-sky-300">
+                            <span>Último retorno da equipe</span>
+                            {s.ultimoRetornoClienteEm && (
+                              <span className="text-sky-200/70">
+                                {new Date(s.ultimoRetornoClienteEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-white/90 leading-snug">{s.ultimoRetornoResumo}</p>
+                        </div>
+                      )}
+
+                      {Array.isArray(s.fotos) && s.fotos.length > 0 && (
+                        <div className="mb-3">
+                          <PhotoGalleryUploader
+                            photos={s.fotos}
+                            readOnly
+                            theme="dark"
+                            label="Fotos do Serviço"
+                          />
+                        </div>
+                      )}
+
+                      {(() => {
+                        const publicTimeline = Array.isArray(s.timeline)
+                          ? s.timeline.filter((t: any) => t?.visivelCliente)
+                          : [];
+                        if (publicTimeline.length === 0) return null;
+                        return (
+                          <div className="mb-3 p-3 bg-white/[0.02] rounded-xl border border-white/[0.05] space-y-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-white/40 block">
+                              Atualizações da Oficina
+                            </span>
+                            <div className="space-y-1.5">
+                              {[...publicTimeline].reverse().slice(0, 5).map((entry: any) => (
+                                <div key={entry.id || entry.data} className="text-xs text-white/80 flex items-start justify-between gap-2">
+                                  <span className="leading-snug">{entry.mensagem}</span>
+                                  {entry.data && (
+                                    <span className="text-[10px] text-white/35 shrink-0 font-mono">
+                                      {new Date(entry.data).toLocaleDateString('pt-BR')}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex items-center justify-between text-xs text-white/40 pt-3 border-t border-white/5 mt-1">
                         <div className="flex items-center gap-3">
@@ -2788,6 +3396,16 @@ export default function ClientDashboardPage({
                     className="w-full bg-[#050505] border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:border-[#B69D74] focus:ring-1 focus:ring-[#B69D74] outline-none transition-all placeholder-white/20 resize-none"
                     rows={4}
                     required
+                  />
+                </div>
+
+                <div>
+                  <PhotoGalleryUploader
+                    photos={maintenanceFormData.fotos}
+                    onChange={(fotos) => setMaintenanceFormData(p => ({ ...p, fotos }))}
+                    theme="dark"
+                    isClient
+                    label="Fotos do Problema (Opcional)"
                   />
                 </div>
               </div>
@@ -2931,7 +3549,7 @@ export default function ClientDashboardPage({
                 <button
                   onClick={() => {
                     setIsActionMenuOpen(false);
-                    if (totalAberto > 0) {
+                    if (isInadimplente) {
                       showToast('Aviso', 'Você possui valores em aberto. Regularize sua situação para realizar agendamentos.', 'warning');
                       return;
                     }
@@ -3079,8 +3697,13 @@ export default function ClientDashboardPage({
             onClick={() => handleTabChange('maintenance')}
             className="flex-1 flex flex-col items-center justify-center gap-1 py-1 z-10 cursor-pointer group"
           >
-            <div className={`p-1.5 rounded-xl transition-all duration-300 ${activeTab === 'maintenance' ? 'bg-[#B69D74]/15 text-[#B69D74]' : 'text-zinc-500 group-hover:text-zinc-300'}`}>
+            <div className={`relative p-1.5 rounded-xl transition-all duration-300 ${activeTab === 'maintenance' ? 'bg-[#B69D74]/15 text-[#B69D74]' : 'text-zinc-500 group-hover:text-zinc-300'}`}>
               <Wrench className="w-5 h-5" />
+              {pendingApprovalOSs.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#B69D74] text-slate-950 text-[9px] font-bold flex items-center justify-center shadow">
+                  {pendingApprovalOSs.length}
+                </span>
+              )}
             </div>
             <span className={`text-[9px] uppercase tracking-wider font-semibold transition-colors duration-300 ${activeTab === 'maintenance' ? 'text-[#B69D74]' : 'text-zinc-500'}`}>
               Serviços
@@ -3628,6 +4251,22 @@ export default function ClientDashboardPage({
           }
         }}
         onGoToFinance={() => handleTabChange('finance')}
+        onStartCheckin={(newRes, createdTx) => {
+          if (createdTx?.id) {
+            setOptimisticTransactions(prev => [...prev.filter(t => t.id !== createdTx.id), createdTx]);
+          }
+          if (newRes) {
+            setOptimisticReservations(prev => [...prev.filter(r => r.id !== newRes.id), newRes]);
+            setLastAddedResId(newRes.id);
+            setSelectedReservationForCheckin(newRes);
+            setIsCheckinModalOpen(true);
+          }
+          setIsReservationModalOpen(false);
+          handleTabChange('home');
+          if (onRefresh) {
+            onRefresh(true);
+          }
+        }}
       />
 
       <ClientCheckinModal
@@ -3642,6 +4281,7 @@ export default function ClientDashboardPage({
         isInadimplente={isInadimplente}
         totalAberto={totalAberto}
         transacoes={transacoesList}
+        getUpdatedTxValue={getClientTxUpdatedValue}
         onGoToPayments={() => {
           if (selectedReservationForCheckin) {
             setPendingCheckinAfterPayment(selectedReservationForCheckin);
@@ -3758,6 +4398,9 @@ export default function ClientDashboardPage({
         const detailCalc = getClientTxUpdatedValue(selectedTransactionDetails);
         const detailStatus = formatClientTxStatus(selectedTransactionDetails, detailCalc.isOverdue);
         const detailDesc = formatClientTxDescription(selectedTransactionDetails);
+        const detailDueYmd = normalizeDueDateYMD(selectedTransactionDetails.dataVencimento);
+        const detailIsClosed = isTransactionClosed(selectedTransactionDetails);
+        const detailIsFuture = Boolean(detailDueYmd && detailDueYmd > todayStr);
         return (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 z-[105] animate-in fade-in duration-300">
           <div className="bg-[#1A1A1A]/95 border border-white/10 rounded-3xl w-full max-w-sm p-6 relative shadow-2xl backdrop-blur-xl animate-in zoom-in-95 duration-300">
@@ -3783,7 +4426,7 @@ export default function ClientDashboardPage({
                   </span>
                   {detailCalc.isOverdue && detailCalc.fees > 0 && (
                     <span className="text-[10px] text-rose-400">
-                      Original: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(detailCalc.original)} (+{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(detailCalc.fees)} multa/juros)
+                      Original: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(detailCalc.original)} (+{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(detailCalc.fees)} {finConfig.taxaMultaAtraso > 0 ? 'multa/juros' : 'juros'})
                     </span>
                   )}
                 </div>
@@ -3792,7 +4435,7 @@ export default function ClientDashboardPage({
               <div className="flex justify-between items-center bg-white/[0.02] p-3 rounded-xl border border-white/5">
                 <span className="text-xs text-white/40 uppercase tracking-widest">Vencimento</span>
                 <span className="text-sm font-medium text-white/80">
-                  {selectedTransactionDetails.dataVencimento ? selectedTransactionDetails.dataVencimento.split('-').reverse().join('/') : '-'}
+                  {detailDueYmd ? detailDueYmd.split('-').reverse().join('/') : '-'}
                 </span>
               </div>
 
@@ -3802,25 +4445,31 @@ export default function ClientDashboardPage({
                   {detailStatus.label}
                 </span>
               </div>
+
+              {!detailCalc.isOverdue && !detailIsClosed && (
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 text-[11px] text-white/60 text-center leading-relaxed">
+                  Este título ainda não venceu — o pagamento antecipado é opcional.
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-3">
-              {selectedTransactionDetails.status !== 'pago' && (pagamentosHabilitados ? (
+              {!detailIsClosed && (pagamentosHabilitados ? (
                 <button 
                   onClick={() => {
                     setSelectedTransactionDetails(null);
                     handleOpenPixPayment(selectedTransactionDetails);
                   }}
-                  className="w-full flex items-center justify-center gap-2 py-3 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 rounded-2xl text-[11px] font-bold uppercase tracking-widest text-amber-400 transition-all shadow-lg"
+                  className="w-full flex items-center justify-center gap-2 py-3 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 rounded-2xl text-[11px] font-bold uppercase tracking-widest text-amber-400 transition-all shadow-lg cursor-pointer"
                 >
                   <QrCode className="w-4 h-4" />
-                  Pagar com PIX
+                  {detailIsFuture ? 'Antecipar com PIX' : 'Pagar com PIX'}
                 </button>
               ) : (
                 <a
                   id="btn-pagar-transacao-whatsapp"
                   href={buildFinanceiroWhatsAppUrl(
-                    `${detailDesc}${selectedTransactionDetails.dataVencimento ? ` - venc. ${selectedTransactionDetails.dataVencimento.split('-').reverse().join('/')}` : ''}`,
+                    `${detailDesc}${detailDueYmd ? ` - venc. ${detailDueYmd.split('-').reverse().join('/')}` : ''}`,
                     detailCalc.final
                   )}
                   target="_blank"
@@ -3828,7 +4477,7 @@ export default function ClientDashboardPage({
                   className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 rounded-2xl text-[11px] font-bold uppercase tracking-widest text-emerald-400 transition-all shadow-lg"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  Pagar via WhatsApp do Financeiro
+                  {detailIsFuture ? 'Antecipar via WhatsApp do Financeiro' : 'Pagar via WhatsApp do Financeiro'}
                 </a>
               ))}
               
@@ -4041,7 +4690,16 @@ export default function ClientDashboardPage({
                         </div>
                         <p className="text-sm font-medium text-white max-w-[240px] leading-relaxed">{pixError}</p>
                         <button 
-                          onClick={() => selectedTransactionForPix.id === 'bulk' ? handleOpenBulkPixPayment() : handleOpenPixPayment(selectedTransactionForPix)}
+                          onClick={() =>
+                            selectedTransactionForPix.id === 'bulk'
+                              ? handleOpenBulkPixPayment(
+                                  selectedTransactionForPix.transacoesIds,
+                                  selectedTransactionForPix.valor,
+                                  selectedTransactionForPix.descricao,
+                                  selectedTransactionForPix.onlyOverdue
+                                )
+                              : handleOpenPixPayment(selectedTransactionForPix)
+                          }
                           className="mt-4 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-full text-xs text-white transition-colors cursor-pointer"
                         >
                           Tentar Novamente

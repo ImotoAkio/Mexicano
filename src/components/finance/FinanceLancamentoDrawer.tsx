@@ -584,26 +584,59 @@ export default function FinanceLancamentoDrawer({
                     <Select
                       placeholder="Selecione o plano de contas..."
                       noOptionsMessage={() => "Nenhum plano encontrado"}
-                      options={planosContas
-                        .filter(p => !p.parentId && p.tipo === tipo)
-                        .map(parent => {
-                          const children = planosContas.filter(child => child.parentId === parent.id);
-                          const label = parent.codigoContabil ? `${parent.codigoContabil} - ${parent.descricao}` : parent.descricao;
-                          if (children.length > 0) {
-                            return {
-                              label,
-                              options: children.map(child => ({
-                                value: child.id,
-                                label: child.codigoContabil ? `${child.codigoContabil} - ${child.descricao}` : child.descricao
-                              }))
-                            };
+                      options={(() => {
+                        const byId = new Map<string, any>();
+                        planosContas.forEach((p: any) => { if (p.id) byId.set(p.id, p); });
+
+                        const analytical = planosContas
+                          .filter((p: any) => p.status !== 'inativo' && p.nivel !== 'S' && p.tipo === tipo)
+                          .sort((a: any, b: any) =>
+                            String(a.codigoContabil || 'zzzz').localeCompare(String(b.codigoContabil || 'zzzz'), 'pt-BR', { numeric: true })
+                          );
+
+                        const grouped = new Map<string, { label: string; sortKey: string; options: { value: string; label: string }[] }>();
+                        const ungrouped: { value: string; label: string }[] = [];
+
+                        analytical.forEach((p: any) => {
+                          const optLabel = p.codigoContabil ? `${p.codigoContabil} - ${p.descricao}` : p.descricao;
+                          const opt = { value: p.id, label: optLabel };
+                          const parent = p.parentId ? byId.get(p.parentId) : null;
+                          if (parent) {
+                            const groupLabel = parent.codigoContabil ? `${parent.codigoContabil} - ${parent.descricao}` : parent.descricao;
+                            if (!grouped.has(parent.id)) {
+                              grouped.set(parent.id, {
+                                label: groupLabel,
+                                sortKey: String(parent.codigoContabil || parent.descricao || 'zzzz'),
+                                options: []
+                              });
+                            }
+                            grouped.get(parent.id)!.options.push(opt);
+                          } else {
+                            ungrouped.push(opt);
                           }
-                          return { value: parent.id, label };
-                        })}
-                      value={planosContas.find(p => p.id === planoContasId) ? {
-                         value: planoContasId,
-                         label: planosContas.find(p => p.id === planoContasId)?.descricao
-                      } : null}
+                        });
+
+                        const result: any[] = Array.from(grouped.values())
+                          .sort((a, b) => a.sortKey.localeCompare(b.sortKey, 'pt-BR', { numeric: true }))
+                          .map(({ label, options }) => ({ label, options }));
+
+                        if (ungrouped.length > 0) {
+                          if (result.length > 0) {
+                            result.push({ label: 'Outras Contas Analíticas', options: ungrouped });
+                          } else {
+                            result.push(...ungrouped);
+                          }
+                        }
+                        return result;
+                      })()}
+                      value={(() => {
+                        const sel = planosContas.find((p: any) => p.id === planoContasId);
+                        if (!sel) return null;
+                        return {
+                          value: planoContasId,
+                          label: sel.codigoContabil ? `${sel.codigoContabil} - ${sel.descricao}` : sel.descricao
+                        };
+                      })()}
                       onChange={(opt: any) => setPlanoContasId(opt?.value || "")}
                       styles={selectCustomStyles}
                       menuPortalTarget={typeof document !== 'undefined' ? document.body : null}

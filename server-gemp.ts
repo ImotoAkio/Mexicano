@@ -19,6 +19,26 @@ export interface GempDbConfig {
   database: string;
 }
 
+export const GEMP_TIPO_DOC_MAP: Record<string, string> = {
+  BL: "Boleto",
+  PX: "PIX",
+  DP: "Duplicata",
+  DN: "Dinheiro",
+  CT: "Cartão",
+  CD: "Cartão Débito",
+  CP: "Cartão Prazo",
+  CR: "Crédito",
+  TR: "Transferência",
+  CH: "Cheque",
+  CN: "Carnê",
+  DS: "Depósito",
+  DD: "Débito Direto",
+  PP: "Pagar a Prazo",
+  VL: "Vale",
+  CB: "Cashback",
+  NG: "Negociado",
+};
+
 export function getGempConfigs(): Record<GempEmpresaKey, GempDbConfig> {
   const host = process.env.GEMP_FB_HOST || "200.150.193.41";
   const port = parseInt(process.env.GEMP_FB_PORT || "3050", 10);
@@ -69,7 +89,7 @@ export function queryFirebirdReadOnly<T = any>(
       password: config.password,
       lowercase_keys: false,
       encoding: "latin1", // Equivalente ao WIN1252 para acentuação PT-BR correta no driver node-firebird
-      timeout: 15000,
+      timeout: 20000,
     };
 
     Firebird.attach(options, (err: any, db: any) => {
@@ -126,24 +146,83 @@ function normalizeName(val?: string | null): string {
     .trim();
 }
 
+function makeSlug(val?: string | null, maxLen = 30): string {
+  return normalizeName(val)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, maxLen);
+}
+
+function isTruthyMeta(val: any): boolean {
+  return val === true || val === "true" || val === 1 || val === "1";
+}
+
 function cleanGempOperador(raw?: string | null): string {
   if (!raw) return "GEMP ERP";
   const str = String(raw).trim();
   if (!str) return "GEMP ERP";
-  // Ex: "02 - DIOGO-05/08/2026-11:13:59" -> "02 - DIOGO (GEMP)"
   const withoutDate = str.replace(/-\d{2}\/\d{2}\/\d{4}.*$/, "").trim();
   return withoutDate ? `${withoutDate} (GEMP)` : str.slice(0, 90);
 }
 
+function mapGempPlanoTipo(raw?: string | null): "receita" | "despesa" | "sem_fluxo" {
+  const t = String(raw || "").trim().toUpperCase();
+  if (t === "C") return "receita";
+  if (t === "S") return "sem_fluxo";
+  return "despesa";
+}
+
+function inferEmpresaFromBanco(row: any, fallbackEmpresa: string): string {
+  const cnpj = onlyDigits(row.BANCO_CNPJ);
+  const combined = normalizeName(`${row.TITULAR || ""} ${row.BANCO || ""}`);
+  if (cnpj === "42206594000131" || combined.includes("MEXICANO")) {
+    return "Mexicano";
+  }
+  if (combined.includes("MARINA") || combined.includes("MARI")) {
+    return "Marina Velho Chico";
+  }
+  if (
+    cnpj === "62794642000167" ||
+    combined.includes("VALE") ||
+    combined.includes("ADM") ||
+    combined.includes("SERVICO") ||
+    combined.includes("COMBUSTIVEL") ||
+    combined.includes("CAPPTA")
+  ) {
+    return "Vale Administradora";
+  }
+  return fallbackEmpresa;
+}
+
+function inferTipoContaFromBanco(row: any): "banco" | "caixa" | "maquininha" {
+  const name = normalizeName(row.BANCO);
+  if (name.includes("CAIXA")) return "caixa";
+  if (name.includes("CAPPTA")) return "maquininha";
+  return "banco";
+}
+
+function buildBancoDedupKey(row: any): string {
+  const codBanco = Number(row.CODBANCO || 0);
+  const agDigits = onlyDigits(row.AGENCIA);
+  const ccDigits = onlyDigits(row.CONTA);
+  const tipo = inferTipoContaFromBanco(row);
+
+  if (agDigits && ccDigits && agDigits !== "123" && ccDigits !== "123") {
+    return `${codBanco}_${agDigits}_${ccDigits.slice(0, 7)}`;
+  }
+  return `${tipo}_${makeSlug(row.BANCO || `banco_${row.CODIGO}`, 28)}`;
+}
+
 function inferCategoriaReceita(descricaoCobranca: string, servicosItens: string, empresaKey: GempEmpresaKey): string {
   const combined = `${descricaoCobranca} ${servicosItens}`.toUpperCase();
-  if (combined.includes("TAXA DE ADMIN") || combined.includes("ADMINI9STRA") || combined.includes("CONDOMINIO") || combined.includes("MENSALIDADE")) {
+  if (combined.includes("TAXA DE ADMIN") || combined.includes("ADMINI9STRA") || combined.includes("TAXA ADM") || combined.includes("CONDOMINIO") || combined.includes("MENSALIDADE")) {
     return "Taxa de Administração";
   }
   if (combined.includes("COMBUSTIVEL") || combined.includes("GASOLINA") || combined.includes("ABAST") || /\b\d+[,\.]?\d*\s*L(TS|ITROS)?\b/.test(combined)) {
     return "Abastecimento";
   }
-  if (combined.includes("REVIS") || combined.includes("OLEO") || combined.includes("ÓLEO") || combined.includes("FILTRO") || combined.includes("MANUTEN") || combined.includes("MAO DE OBRA") || combined.includes("MÃO DE OBRA") || combined.includes("PEÇA") || combined.includes("PECA") || combined.includes("RESGATE")) {
+  if (combined.includes("REVIS") || combined.includes("OLEO") || combined.includes("ÓLEO") || combined.includes("FILTRO") || combined.includes("MANUTEN") || combined.includes("MAO DE OBRA") || combined.includes("MÃO DE OBRA") || combined.includes("PEÇA") || combined.includes("PECA") || combined.includes("RESGATE") || combined.includes("SERVIC")) {
     return "Serviço";
   }
   if (combined.includes("COTA") || combined.includes("VENDA A PRAZO") || combined.includes("AGENCIAMENTO") || combined.includes("LANCHA") || combined.includes("JET")) {
@@ -177,7 +256,6 @@ function parseParcelaInfo(
   descCobranca: string,
   prcFallback: any
 ): { numeroParcela: number; totalParcelas: number } {
-  // 1. Tenta extrair de BL_OBS (ex: "Ref a Parcela 1/12" ou "Parcela 0/1")
   const matchRef = String(refParcela || "").match(/(\d+)\s*\/\s*(\d+)/);
   if (matchRef) {
     const num = parseInt(matchRef[1], 10);
@@ -187,7 +265,6 @@ function parseParcelaInfo(
     return { numeroParcela: safeNum, totalParcelas: Math.max(safeNum, safeTot) };
   }
 
-  // 2. Tenta extrair de DESCRICAO se tiver formato N/M sem ser data (ex: "TAXA DE ADMINISTRAÇÃO - JET 2/12")
   const matchDesc = String(descCobranca || "").match(/(?:PARC(?:ELA)?|JET|LANCHA|COTA|\s)(\d{1,2})\s*\/\s*(\d{1,2})(?!\s*\/\s*\d)/i);
   if (matchDesc) {
     const num = parseInt(matchDesc[1], 10);
@@ -200,6 +277,715 @@ function parseParcelaInfo(
   const p = prcFallback !== null && prcFallback !== undefined && !isNaN(Number(prcFallback)) ? Number(prcFallback) : 1;
   return { numeroParcela: p, totalParcelas: Math.max(1, p) };
 }
+
+// =========================================================================
+// SINCRONIZAÇÃO ESTRUTURAL GEMP (PLANODECONTA, BANCO, CENTROCUSTO, FORNECEDOR)
+// =========================================================================
+
+async function fetchRawGempCatalogs() {
+  const configs = getGempConfigs();
+  const keys: GempEmpresaKey[] = ["MEXICANO", "VALE_ADMINISTRADORA"];
+  const result: Record<
+    GempEmpresaKey,
+    { planos: any[]; bancos: any[]; centros: any[]; fornecedores: any[]; errors: string[] }
+  > = {
+    MEXICANO: { planos: [], bancos: [], centros: [], fornecedores: [], errors: [] },
+    VALE_ADMINISTRADORA: { planos: [], bancos: [], centros: [], fornecedores: [], errors: [] },
+  };
+
+  await Promise.all(
+    keys.map(async (empKey) => {
+      const cfg = configs[empKey];
+      try {
+        const [planos, bancos, centros, fornecedores] = await Promise.all([
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT PLANO_REDUZIDO, TRIM(PLANO_COD) AS PLANO_COD, TRIM(PLANO_DESCRICAO) AS PLANO_DESCRICAO,
+                    TRIM(PLANO_TIPO) AS PLANO_TIPO, PLANO_GRAU, TRIM(PLANO_NIVEL) AS PLANO_NIVEL
+             FROM PLANODECONTA
+             ORDER BY PLANO_COD, PLANO_REDUZIDO`
+          ),
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT CODIGO, CODBANCO, TRIM(COALESCE(BANCO, '')) AS BANCO,
+                    TRIM(COALESCE(AGENCIA, '')) AS AGENCIA, TRIM(COALESCE(AGENCIADIG, '')) AS AGENCIADIG,
+                    TRIM(COALESCE(CONTA, '')) AS CONTA, TRIM(COALESCE(CONTADIG, '')) AS CONTADIG,
+                    TRIM(COALESCE(TITULAR, '')) AS TITULAR, TRIM(COALESCE(BANCO_CNPJ, '')) AS BANCO_CNPJ
+             FROM BANCO
+             ORDER BY CODIGO`
+          ),
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT CC_CODIGO, TRIM(COALESCE(CC_DESCRICAO, '')) AS CC_DESCRICAO
+             FROM CENTROCUSTO
+             ORDER BY CC_CODIGO`
+          ),
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT CODIGO, TRIM(COALESCE(NOME, '')) AS NOME, TRIM(COALESCE(RAZAOSOCIAL, '')) AS RAZAOSOCIAL,
+                    TRIM(COALESCE(CNPJ, '')) AS CNPJ, TRIM(COALESCE(FONE1, FONE2, '')) AS TELEFONE,
+                    TRIM(COALESCE(EMAIL, '')) AS EMAIL, TRIM(COALESCE(FOR_BANCO_DESC, '')) AS BCO,
+                    TRIM(COALESCE(FOR_BANCO_AGENCIA, '')) AS AG, TRIM(COALESCE(FOR_BANCO_CONTA, '')) AS CC,
+                    TRIM(COALESCE(FOR_BANCO_TITULAR, '')) AS TIT, TRIM(COALESCE(FOR_PIX, '')) AS PIX
+             FROM FORNECEDOR
+             ORDER BY CODIGO`
+          ),
+        ]);
+        result[empKey] = { planos, bancos, centros, fornecedores, errors: [] };
+      } catch (err: any) {
+        result[empKey].errors.push(err?.message || String(err));
+      }
+    })
+  );
+
+  return result;
+}
+
+export async function fetchGempStructurePreview() {
+  const pool = getDbPool();
+  const raw = await fetchRawGempCatalogs();
+
+  let localStats = {
+    planosCount: 0,
+    planosGempCount: 0,
+    contasCount: 0,
+    contasGempCount: 0,
+    centrosCount: 0,
+    centrosGempCount: 0,
+    fornecedoresCount: 0,
+    fornecedoresGempCount: 0,
+    mapCount: 0,
+    protectedAsaasCount: 0,
+    conciliacaoPendentes: 0,
+  };
+
+  if (pool) {
+    try {
+      const [[pRows], [cbRows], [ccRows], [fRows], [mRows], [txRows]] = await Promise.all([
+        pool.query(`SELECT COUNT(*) total, SUM(origemSistema = 'GEMP' OR id LIKE 'gemp_%') gemp FROM PlanosDeContas`),
+        pool.query(`SELECT COUNT(*) total, SUM(gempBancoId IS NOT NULL OR id LIKE 'gemp_%') gemp FROM ContasBancarias`),
+        pool.query(`SELECT COUNT(*) total, SUM(origemSistema = 'GEMP' OR id LIKE 'gemp_%') gemp FROM CentrosDeCusto`),
+        pool.query(`SELECT COUNT(*) total, SUM(gempFornecedorId IS NOT NULL OR id LIKE 'gemp_%') gemp FROM Fornecedores`),
+        pool.query(`SELECT COUNT(*) total FROM GempCadastrosMap`),
+        pool.query(
+          `SELECT
+             SUM(origemPagamento = 'ASAAS' OR JSON_EXTRACT(metadata, '$.paidViaAsaas') = true OR (status = 'pago' AND asaasPaymentId IS NOT NULL)) protectedAsaas,
+             SUM(gempConciliacaoStatus IN ('pendente_baixa_gemp', 'divergente_gemp')) conciliacaoPendentes
+           FROM TransacoesFinanceiras
+           WHERE id LIKE 'gemp_%'`
+        ),
+      ]);
+      const p = (pRows as any[])[0] || {};
+      const cb = (cbRows as any[])[0] || {};
+      const cc = (ccRows as any[])[0] || {};
+      const f = (fRows as any[])[0] || {};
+      const m = (mRows as any[])[0] || {};
+      const tx = (txRows as any[])[0] || {};
+      localStats = {
+        planosCount: Number(p.total || 0),
+        planosGempCount: Number(p.gemp || 0),
+        contasCount: Number(cb.total || 0),
+        contasGempCount: Number(cb.gemp || 0),
+        centrosCount: Number(cc.total || 0),
+        centrosGempCount: Number(cc.gemp || 0),
+        fornecedoresCount: Number(f.total || 0),
+        fornecedoresGempCount: Number(f.gemp || 0),
+        mapCount: Number(m.total || 0),
+        protectedAsaasCount: Number(tx.protectedAsaas || 0),
+        conciliacaoPendentes: Number(tx.conciliacaoPendentes || 0),
+      };
+    } catch {}
+  }
+
+  return {
+    success: raw.MEXICANO.errors.length === 0 || raw.VALE_ADMINISTRADORA.errors.length === 0,
+    errors: [...raw.MEXICANO.errors, ...raw.VALE_ADMINISTRADORA.errors],
+    firebird: {
+      MEXICANO: {
+        planos: raw.MEXICANO.planos.length,
+        bancos: raw.MEXICANO.bancos.length,
+        centros: raw.MEXICANO.centros.length,
+        fornecedores: raw.MEXICANO.fornecedores.length,
+      },
+      VALE_ADMINISTRADORA: {
+        planos: raw.VALE_ADMINISTRADORA.planos.length,
+        bancos: raw.VALE_ADMINISTRADORA.bancos.length,
+        centros: raw.VALE_ADMINISTRADORA.centros.length,
+        fornecedores: raw.VALE_ADMINISTRADORA.fornecedores.length,
+      },
+    },
+    local: localStats,
+    amostraBancos: {
+      MEXICANO: raw.MEXICANO.bancos.map((b) => ({
+        codigo: b.CODIGO,
+        banco: b.BANCO,
+        agencia: b.AGENCIA,
+        conta: b.CONTA,
+        titular: b.TITULAR,
+        empresaInferida: inferEmpresaFromBanco(b, "Mexicano"),
+      })),
+      VALE_ADMINISTRADORA: raw.VALE_ADMINISTRADORA.bancos.map((b) => ({
+        codigo: b.CODIGO,
+        banco: b.BANCO,
+        agencia: b.AGENCIA,
+        conta: b.CONTA,
+        titular: b.TITULAR,
+        empresaInferida: inferEmpresaFromBanco(b, "Vale Administradora"),
+      })),
+    },
+  };
+}
+
+export async function syncGempStructuralCatalogs() {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+
+  const raw = await fetchRawGempCatalogs();
+  const configs = getGempConfigs();
+  const nowIso = new Date().toISOString();
+
+  // Garantir existência de GempCadastrosMap
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS GempCadastrosMap (
+      entidade VARCHAR(30) NOT NULL,
+      origemEmpresa VARCHAR(30) NOT NULL,
+      gempCodigo INT NOT NULL,
+      localId VARCHAR(50) NOT NULL,
+      gempCodigoStr VARCHAR(50) NULL,
+      gempNomeOriginal VARCHAR(255) NULL,
+      updatedAt VARCHAR(50) NOT NULL,
+      PRIMARY KEY (entidade, origemEmpresa, gempCodigo),
+      INDEX idx_gcm_local (entidade, localId)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  const mapRows: Array<{
+    entidade: string;
+    origemEmpresa: GempEmpresaKey;
+    gempCodigo: number;
+    localId: string;
+    gempCodigoStr: string | null;
+    gempNomeOriginal: string | null;
+  }> = [];
+
+  // -----------------------------------------------------------------------
+  // 1. PLANODECONTA -> Árvore corporativa unificada de 3 níveis + Mapa
+  // -----------------------------------------------------------------------
+  interface PlanoNode {
+    id: string;
+    codigoContabil: string;
+    descricao: string;
+    tipo: "receita" | "despesa" | "sem_fluxo";
+    grau: number;
+    nivel: "S" | "A";
+    parentCode: string | null;
+    parentId: string | null;
+    gempCodReduzido: number | null;
+  }
+
+  const synthNodes = new Map<string, PlanoNode>();
+  const ensureSynth = (
+    code: string,
+    descricao: string,
+    tipo: "receita" | "despesa" | "sem_fluxo",
+    grau: number,
+    parentCode: string | null
+  ) => {
+    if (!synthNodes.has(code)) {
+      synthNodes.set(code, {
+        id: `gemp_pcs_${code.replace(/[^a-zA-Z0-9]/g, "_")}`.slice(0, 50),
+        codigoContabil: code,
+        descricao,
+        tipo,
+        grau,
+        nivel: "S",
+        parentCode,
+        parentId: null,
+        gempCodReduzido: null,
+      });
+    }
+  };
+
+  // Nós sintéticos base garantindo hierarquia completa (inclusive grupos implícitos no GEMP)
+  ensureSynth("1", "FATURAMENTO", "receita", 1, null);
+  ensureSynth("1.00", "FATURAMENTO OPERACIONAL", "receita", 2, "1");
+  ensureSynth("2", "SALDO INICIAL", "receita", 1, null);
+  ensureSynth("2.00", "SALDOS INICIAIS", "receita", 2, "2");
+  ensureSynth("3", "RECEITA TOTAL", "receita", 1, null);
+  ensureSynth("4", "DESPESAS OPERACIONAIS", "despesa", 1, null);
+  ensureSynth("4.05", "DESPESAS COM VEICULOS / EMBARCACOES", "despesa", 2, "4");
+  ensureSynth("5", "CLASSIFICAÇÃO SEM FLUXO", "sem_fluxo", 1, null);
+  ensureSynth("5.00", "CLASSIFICAÇÃO SEM FLUXO", "sem_fluxo", 2, "5");
+  ensureSynth("6", "OUTRAS OPERAÇÕES", "despesa", 1, null);
+  ensureSynth("6.00", "APONTAMENTOS E OUTRAS SAÍDAS", "despesa", 2, "6");
+
+  const analyticNodes = new Map<string, PlanoNode>();
+
+  const registerAnalytic = (
+    id: string,
+    codigoContabil: string,
+    descricao: string,
+    tipo: "receita" | "despesa" | "sem_fluxo",
+    grau: number,
+    gempCodReduzido: number,
+    empKey: GempEmpresaKey,
+    origCodStr: string,
+    origDesc: string
+  ) => {
+    const parts = codigoContabil.split(".").filter(Boolean);
+    let parentCode: string | null = null;
+    if (parts.length >= 3) parentCode = `${parts[0]}.${parts[1]}`;
+    else if (parts.length === 2) parentCode = parts[0];
+
+    if (!analyticNodes.has(id)) {
+      analyticNodes.set(id, {
+        id: id.slice(0, 50),
+        codigoContabil,
+        descricao,
+        tipo,
+        grau,
+        nivel: "A",
+        parentCode,
+        parentId: null,
+        gempCodReduzido,
+      });
+    }
+
+    mapRows.push({
+      entidade: "PLANO",
+      origemEmpresa: empKey,
+      gempCodigo: gempCodReduzido,
+      localId: id.slice(0, 50),
+      gempCodigoStr: origCodStr,
+      gempNomeOriginal: origDesc,
+    });
+  };
+
+  for (const empKey of ["VALE_ADMINISTRADORA", "MEXICANO"] as GempEmpresaKey[]) {
+    for (const row of raw[empKey].planos) {
+      const codStr = String(row.PLANO_COD || "").trim();
+      const desc = String(row.PLANO_DESCRICAO || "").trim() || `Plano ${codStr || row.PLANO_REDUZIDO}`;
+      const tipo = mapGempPlanoTipo(row.PLANO_TIPO);
+      const grau = Number(row.PLANO_GRAU || 3);
+      const nivel = String(row.PLANO_NIVEL || "A").trim().toUpperCase() === "S" ? "S" : "A";
+      const red = row.PLANO_REDUZIDO !== null && row.PLANO_REDUZIDO !== undefined ? Number(row.PLANO_REDUZIDO) : null;
+
+      if (nivel === "S" || red === null) {
+        if (!codStr) continue;
+        // Normalizar 4.05.000 -> grupo 4.05 e 2.00.000 -> grupo 2.00
+        const normCode = codStr === "4.05.000" ? "4.05" : codStr === "2.00.000" ? "2.00" : codStr;
+        const normGrau = normCode === "4.05" || normCode === "2.00" ? 2 : grau;
+        const parts = normCode.split(".").filter(Boolean);
+        const parentCode = parts.length >= 2 ? parts[0] : null;
+        if (synthNodes.has(normCode)) {
+          const cur = synthNodes.get(normCode)!;
+          cur.descricao = desc;
+          cur.tipo = tipo;
+        } else {
+          ensureSynth(normCode, desc, tipo, normGrau, parentCode);
+        }
+        continue;
+      }
+
+      // Tratamento explícito das colisões conhecidas entre Mexicano (VTDADOS) e Vale Adm (VTDADOS2)
+      if (empKey === "MEXICANO" && red === 168 && codStr === "3.00.010") {
+        registerAnalytic("gemp_pc_mex_168", "3.00.016", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
+      if (empKey === "VALE_ADMINISTRADORA" && red === 171 && codStr === "3.00.010") {
+        registerAnalytic("gemp_pc_3_00_010", "3.00.010", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
+      if (red === 67 && codStr === "4.05.007") {
+        registerAnalytic(
+          "gemp_pc_4_05_007",
+          "4.05.007",
+          "SERVICOS - PECAS / REVISAO PERIODICA",
+          "despesa",
+          3,
+          red,
+          empKey,
+          codStr,
+          desc
+        );
+        continue;
+      }
+      if (red === 147) {
+        registerAnalytic(
+          "gemp_pc_6_00_000",
+          "6.00.000",
+          "APONTAMENTO DE TITULO(S)",
+          "despesa",
+          3,
+          red,
+          empKey,
+          codStr,
+          desc
+        );
+        continue;
+      }
+      if (empKey === "MEXICANO" && red === 170) {
+        registerAnalytic("gemp_pc_2_00_001", "2.00.001", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
+      if (empKey === "VALE_ADMINISTRADORA" && red === 170) {
+        registerAnalytic("gemp_pc_2_00_000", "2.00.000", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
+
+      // Regra geral: chave por código contábil se padronizado, senão reduzido
+      const slugCod = codStr ? codStr.replace(/[^a-zA-Z0-9]/g, "_") : `red_${red}`;
+      let targetId = `gemp_pc_${slugCod}`.slice(0, 50);
+
+      // Se já houver outro registro com mesmo targetId porém descrição totalmente diferente, separar por empresa/reduzido
+      const existingNode = analyticNodes.get(targetId);
+      if (existingNode && normalizeName(existingNode.descricao) !== normalizeName(desc)) {
+        const empPrefix = empKey === "MEXICANO" ? "mex" : "vale";
+        targetId = `gemp_pc_${empPrefix}_${red}`.slice(0, 50);
+      }
+
+      // Garantir pai sintético caso surja um código grau 2 não previsto (ex: 4.99.001)
+      const parts = codStr.split(".").filter(Boolean);
+      if (parts.length >= 2) {
+        const grp1 = parts[0];
+        if (!synthNodes.has(grp1)) ensureSynth(grp1, `GRUPO ${grp1}`, tipo, 1, null);
+        if (parts.length >= 3) {
+          const grp2 = `${parts[0]}.${parts[1]}`;
+          if (!synthNodes.has(grp2)) ensureSynth(grp2, `SUBGRUPO ${grp2}`, tipo, 2, grp1);
+        }
+      }
+
+      registerAnalytic(targetId, codStr || String(red), desc, tipo, grau, red, empKey, codStr, desc);
+    }
+  }
+
+  // Resolver parentId de todos os nós (sintéticos grau 2 -> grau 1; analíticos -> grau 2 ou grau 1)
+  for (const s of synthNodes.values()) {
+    if (s.parentCode && synthNodes.has(s.parentCode)) {
+      s.parentId = synthNodes.get(s.parentCode)!.id;
+    }
+  }
+  for (const a of analyticNodes.values()) {
+    if (a.parentCode && synthNodes.has(a.parentCode)) {
+      a.parentId = synthNodes.get(a.parentCode)!.id;
+    } else if (a.codigoContabil.includes(".")) {
+      const root = a.codigoContabil.split(".")[0];
+      if (synthNodes.has(root)) a.parentId = synthNodes.get(root)!.id;
+    }
+  }
+
+  const allPlanoNodes = [
+    ...Array.from(synthNodes.values()).sort((a, b) => a.grau - b.grau),
+    ...Array.from(analyticNodes.values()),
+  ];
+
+  for (const p of allPlanoNodes) {
+    await pool.query(
+      `INSERT INTO PlanosDeContas (id, codigoContabil, descricao, tipo, empresa, status, parentId, grau, nivel, gempCodReduzido, origemSistema, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, 'Todos', 'ativo', ?, ?, ?, ?, 'GEMP', ?, ?)
+       ON DUPLICATE KEY UPDATE
+         codigoContabil=VALUES(codigoContabil),
+         descricao=VALUES(descricao),
+         tipo=VALUES(tipo),
+         empresa=VALUES(empresa),
+         parentId=VALUES(parentId),
+         grau=VALUES(grau),
+         nivel=VALUES(nivel),
+         gempCodReduzido=VALUES(gempCodReduzido),
+         origemSistema='GEMP',
+         updatedAt=VALUES(updatedAt)`,
+      [p.id, p.codigoContabil, p.descricao, p.tipo, p.parentId, p.grau, p.nivel, p.gempCodReduzido, nowIso, nowIso]
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // 2. BANCO -> ContasBancarias (sem sobrescrever Asaas/Split/Saldo) + Mapa
+  // -----------------------------------------------------------------------
+  const syncedContas = new Set<string>();
+  for (const empKey of ["VALE_ADMINISTRADORA", "MEXICANO"] as GempEmpresaKey[]) {
+    const cfg = configs[empKey];
+    for (const row of raw[empKey].bancos) {
+      const gempCodigo = Number(row.CODIGO);
+      const nomeBanco = String(row.BANCO || "").trim() || `Banco GEMP #${gempCodigo}`;
+      const dedupKey = buildBancoDedupKey(row);
+      const localId = `gemp_bco_${dedupKey}`.slice(0, 50);
+      const empresaConta = inferEmpresaFromBanco(row, cfg.empresaSistema);
+      const tipoConta = inferTipoContaFromBanco(row);
+      const codBancoFebraban = row.CODBANCO ? String(row.CODBANCO).padStart(3, "0") : null;
+      const agFull = row.AGENCIA ? `${row.AGENCIA}${row.AGENCIADIG ? `-${row.AGENCIADIG}` : ""}` : null;
+      const ccFull = row.CONTA ? `${row.CONTA}${row.CONTADIG ? `-${row.CONTADIG}` : ""}` : null;
+      const titular = String(row.TITULAR || "").trim() || null;
+      const cnpjTitular = String(row.BANCO_CNPJ || "").trim() || null;
+
+      if (!syncedContas.has(localId)) {
+        syncedContas.add(localId);
+        await pool.query(
+          `INSERT INTO ContasBancarias (
+             id, nome, empresa, banco, agencia, conta, saldoInicial, status,
+             tipoConta, codBancoFebraban, titular, cnpjTitular, gempBancoId,
+             createdAt, updatedAt
+           )
+           VALUES (?, ?, ?, ?, ?, ?, 0, 'ativo', ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             nome=VALUES(nome),
+             empresa=VALUES(empresa),
+             banco=VALUES(banco),
+             agencia=COALESCE(VALUES(agencia), ContasBancarias.agencia),
+             conta=COALESCE(VALUES(conta), ContasBancarias.conta),
+             tipoConta=VALUES(tipoConta),
+             codBancoFebraban=VALUES(codBancoFebraban),
+             titular=COALESCE(VALUES(titular), ContasBancarias.titular),
+             cnpjTitular=COALESCE(VALUES(cnpjTitular), ContasBancarias.cnpjTitular),
+             gempBancoId=VALUES(gempBancoId),
+             updatedAt=VALUES(updatedAt)`,
+          [
+            localId,
+            nomeBanco,
+            empresaConta,
+            nomeBanco,
+            agFull,
+            ccFull,
+            tipoConta,
+            codBancoFebraban,
+            titular,
+            cnpjTitular,
+            gempCodigo,
+            nowIso,
+            nowIso,
+          ]
+        );
+      }
+
+      mapRows.push({
+        entidade: "BANCO",
+        origemEmpresa: empKey,
+        gempCodigo,
+        localId,
+        gempCodigoStr: codBancoFebraban,
+        gempNomeOriginal: nomeBanco,
+      });
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // 3. CENTROCUSTO -> CentrosDeCusto + Mapa
+  // -----------------------------------------------------------------------
+  const ccByNorm = new Map<
+    string,
+    { id: string; nome: string; empresas: Set<string>; gempCodigo: number; mappings: Array<{ empKey: GempEmpresaKey; code: number; orig: string }> }
+  >();
+
+  for (const empKey of ["MEXICANO", "VALE_ADMINISTRADORA"] as GempEmpresaKey[]) {
+    const cfg = configs[empKey];
+    for (const row of raw[empKey].centros) {
+      const ccCod = Number(row.CC_CODIGO);
+      const ccDesc = String(row.CC_DESCRICAO || "").trim();
+      if (!ccDesc) continue;
+      // Normaliza plural 'CUSTOS DE INVESTIMENTOS' vs 'CUSTOS DE INVESTIMENTO'
+      let norm = normalizeName(ccDesc);
+      if (norm === "CUSTOS DE INVESTIMENTOS") norm = "CUSTOS DE INVESTIMENTO";
+
+      if (!ccByNorm.has(norm)) {
+        ccByNorm.set(norm, {
+          id: `gemp_cc_${makeSlug(norm, 40)}`.slice(0, 50),
+          nome: ccDesc,
+          empresas: new Set([cfg.empresaSistema]),
+          gempCodigo: ccCod,
+          mappings: [],
+        });
+      } else {
+        ccByNorm.get(norm)!.empresas.add(cfg.empresaSistema);
+      }
+      ccByNorm.get(norm)!.mappings.push({ empKey, code: ccCod, orig: ccDesc });
+    }
+  }
+
+  for (const cc of ccByNorm.values()) {
+    const empLabel = cc.empresas.size > 1 ? "Todos" : Array.from(cc.empresas)[0];
+    await pool.query(
+      `INSERT INTO CentrosDeCusto (id, nome, empresa, status, gempCcCodigo, origemSistema, createdAt, updatedAt)
+       VALUES (?, ?, ?, 'ativo', ?, 'GEMP', ?, ?)
+       ON DUPLICATE KEY UPDATE
+         nome=VALUES(nome),
+         empresa=VALUES(empresa),
+         gempCcCodigo=VALUES(gempCcCodigo),
+         origemSistema='GEMP',
+         updatedAt=VALUES(updatedAt)`,
+      [cc.id, cc.nome, empLabel, cc.gempCodigo, nowIso, nowIso]
+    );
+    for (const m of cc.mappings) {
+      mapRows.push({
+        entidade: "CENTRO_CUSTO",
+        origemEmpresa: m.empKey,
+        gempCodigo: m.code,
+        localId: cc.id,
+        gempCodigoStr: String(m.code),
+        gempNomeOriginal: m.orig,
+      });
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // 4. FORNECEDOR -> Fornecedores + Mapa + Fornecedor Gateway Asaas
+  // -----------------------------------------------------------------------
+  const [existingFornRows] = await pool.query("SELECT id, nomeFantasia, razaoSocial, cnpjCpf FROM Fornecedores");
+  const existingFornByDoc = new Map<string, any>();
+  const existingFornByName = new Map<string, any>();
+  for (const ef of existingFornRows as any[]) {
+    const d = onlyDigits(ef.cnpjCpf);
+    if (d.length === 11 || d.length === 14) existingFornByDoc.set(d, ef);
+    const n1 = normalizeName(ef.nomeFantasia);
+    const n2 = normalizeName(ef.razaoSocial);
+    if (n1) existingFornByName.set(n1, ef);
+    if (n2) existingFornByName.set(n2, ef);
+  }
+
+  const syncedForns = new Set<string>();
+  for (const empKey of ["MEXICANO", "VALE_ADMINISTRADORA"] as GempEmpresaKey[]) {
+    const cfg = configs[empKey];
+    for (const row of raw[empKey].fornecedores) {
+      const fCod = Number(row.CODIGO);
+      const nome = String(row.NOME || "").trim() || String(row.RAZAOSOCIAL || "").trim() || `Fornecedor GEMP #${fCod}`;
+      const razao = String(row.RAZAOSOCIAL || "").trim() || nome;
+      const cnpjRaw = String(row.CNPJ || "").trim();
+      const cnpjDigits = onlyDigits(cnpjRaw);
+      const normF = normalizeName(nome);
+      const tel = String(row.TELEFONE || "").trim() || null;
+      const email = String(row.EMAIL || "").trim() || null;
+
+      const bankParts: string[] = [];
+      if (row.BCO) bankParts.push(`Banco: ${row.BCO}`);
+      if (row.AG) bankParts.push(`Ag: ${row.AG}`);
+      if (row.CC) bankParts.push(`CC: ${row.CC}`);
+      if (row.TIT) bankParts.push(`Titular: ${row.TIT}`);
+      if (row.PIX) bankParts.push(`PIX: ${row.PIX}`);
+      const dadosBancarios = bankParts.length > 0 ? bankParts.join(" | ") : null;
+
+      let matchedExisting =
+        (cnpjDigits.length === 11 || cnpjDigits.length === 14 ? existingFornByDoc.get(cnpjDigits) : null) ||
+        (normF ? existingFornByName.get(normF) : null) ||
+        null;
+
+      let localId: string;
+      if (matchedExisting) {
+        localId = matchedExisting.id;
+      } else if (cnpjDigits.length === 11 || cnpjDigits.length === 14) {
+        localId = `gemp_forn_${cnpjDigits}`.slice(0, 50);
+      } else {
+        const empPrefix = empKey === "MEXICANO" ? "mex" : "vale";
+        localId = `gemp_forn_${empPrefix}_${fCod}`.slice(0, 50);
+      }
+
+      if (!syncedForns.has(localId)) {
+        syncedForns.add(localId);
+        await pool.query(
+          `INSERT INTO Fornecedores (id, nomeFantasia, razaoSocial, cnpjCpf, empresaId, dadosBancarios, telefone, email, gempFornecedorId, status, createdAt, updatedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ativo', ?, ?)
+           ON DUPLICATE KEY UPDATE
+             nomeFantasia=COALESCE(NULLIF(Fornecedores.nomeFantasia, ''), VALUES(nomeFantasia)),
+             razaoSocial=COALESCE(NULLIF(Fornecedores.razaoSocial, ''), VALUES(razaoSocial)),
+             cnpjCpf=COALESCE(NULLIF(Fornecedores.cnpjCpf, ''), VALUES(cnpjCpf)),
+             dadosBancarios=COALESCE(NULLIF(Fornecedores.dadosBancarios, ''), VALUES(dadosBancarios)),
+             telefone=COALESCE(NULLIF(Fornecedores.telefone, ''), VALUES(telefone)),
+             email=COALESCE(NULLIF(Fornecedores.email, ''), VALUES(email)),
+             gempFornecedorId=COALESCE(Fornecedores.gempFornecedorId, VALUES(gempFornecedorId)),
+             updatedAt=VALUES(updatedAt)`,
+          [localId, nome, razao, cnpjRaw || null, cfg.empresaSistema, dadosBancarios, tel, email, fCod, nowIso, nowIso]
+        );
+        const infoObj = { id: localId, nomeFantasia: nome, razaoSocial: razao, cnpjCpf: cnpjRaw };
+        if (cnpjDigits.length === 11 || cnpjDigits.length === 14) existingFornByDoc.set(cnpjDigits, infoObj);
+        if (normF) existingFornByName.set(normF, infoObj);
+      }
+
+      mapRows.push({
+        entidade: "FORNECEDOR",
+        origemEmpresa: empKey,
+        gempCodigo: fCod,
+        localId,
+        gempCodigoStr: cnpjRaw || String(fCod),
+        gempNomeOriginal: nome,
+      });
+    }
+  }
+
+  // Garantir fornecedor fixo do Gateway Asaas
+  await pool.query(
+    `INSERT INTO Fornecedores (id, nomeFantasia, razaoSocial, cnpjCpf, empresaId, dadosBancarios, status, createdAt, updatedAt)
+     VALUES ('forn_asaas_gateway', 'Asaas Gestão Financeira', 'ASAAS GESTAO FINANCEIRA INSTITUICAO DE PAGAMENTO S.A.', '19.540.550/0001-21', 'Todos', 'Gateway de Pagamentos Asaas (Tarifas Bancárias)', 'ativo', ?, ?)
+     ON DUPLICATE KEY UPDATE
+       nomeFantasia=VALUES(nomeFantasia),
+       razaoSocial=VALUES(razaoSocial),
+       cnpjCpf=VALUES(cnpjCpf),
+       empresaId='Todos',
+       updatedAt=VALUES(updatedAt)`,
+    [nowIso, nowIso]
+  );
+
+  // Gravar mapa De-Para em lotes
+  const MAP_BATCH = 250;
+  for (let i = 0; i < mapRows.length; i += MAP_BATCH) {
+    const slice = mapRows.slice(i, i + MAP_BATCH);
+    const placeholders = slice.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ");
+    const params: any[] = [];
+    for (const m of slice) {
+      params.push(
+        m.entidade,
+        m.origemEmpresa,
+        m.gempCodigo,
+        m.localId,
+        m.gempCodigoStr,
+        m.gempNomeOriginal ? m.gempNomeOriginal.slice(0, 255) : null,
+        nowIso
+      );
+    }
+    await pool.query(
+      `INSERT INTO GempCadastrosMap (entidade, origemEmpresa, gempCodigo, localId, gempCodigoStr, gempNomeOriginal, updatedAt)
+       VALUES ${placeholders}
+       ON DUPLICATE KEY UPDATE
+         localId=VALUES(localId),
+         gempCodigoStr=VALUES(gempCodigoStr),
+         gempNomeOriginal=VALUES(gempNomeOriginal),
+         updatedAt=VALUES(updatedAt)`,
+      params
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // 5. Configurações padrão automáticas (se ainda vazias)
+  // -----------------------------------------------------------------------
+  const curTaxaPlano = await getConfigValue("fin_asaas_taxa_plano_contas_id");
+  if (!curTaxaPlano) {
+    if (analyticNodes.has("gemp_pc_4_10_006")) {
+      await setConfigValue("fin_asaas_taxa_plano_contas_id", "gemp_pc_4_10_006");
+    } else if (analyticNodes.has("gemp_pc_4_10_001")) {
+      await setConfigValue("fin_asaas_taxa_plano_contas_id", "gemp_pc_4_10_001");
+    }
+  }
+  const curVendaPlano = await getConfigValue("venda_padrao_plano_contas_id");
+  if (!curVendaPlano && analyticNodes.has("gemp_pc_1_00_011")) {
+    await setConfigValue("venda_padrao_plano_contas_id", "gemp_pc_1_00_011");
+  }
+  const curTaxaAdmPlano = await getConfigValue("taxa_adm_padrao_plano_contas_id");
+  if (!curTaxaAdmPlano && analyticNodes.has("gemp_pc_1_00_005")) {
+    await setConfigValue("taxa_adm_padrao_plano_contas_id", "gemp_pc_1_00_005");
+  }
+
+  invalidateDbCache();
+
+  return {
+    success: true,
+    errors: [...raw.MEXICANO.errors, ...raw.VALE_ADMINISTRADORA.errors],
+    planosSincronizados: allPlanoNodes.length,
+    contasSincronizadas: syncedContas.size,
+    centrosSincronizados: ccByNorm.size,
+    fornecedoresSincronizados: syncedForns.size + 1,
+    mapeamentosGravados: mapRows.length,
+  };
+}
+
+// =========================================================================
+// PRÉ-VISUALIZAÇÃO & IMPORTAÇÃO DE TÍTULOS (RECEBER & PAGAR)
+// =========================================================================
 
 export interface GempPreviewOptions {
   empresas?: GempEmpresaKey[];
@@ -217,11 +1003,15 @@ export interface GempPreviewItem {
   categoria: string;
   valor: number;
   valorOriginal: number;
+  valorDesconto: number;
+  valorJuros: number;
+  valorMulta: number;
   valorPago: number;
+  valorSaldo: number;
   dataEmissao: string | null;
   dataVencimento: string;
   dataPagamento: string | null;
-  status: "lancado" | "vencido" | "pago" | "cancelado";
+  status: "lancado" | "vencido" | "pago" | "cancelado" | "negociado";
   situacaoGemp: string;
   descricao: string;
   documento: number;
@@ -229,15 +1019,17 @@ export interface GempPreviewItem {
   totalParcelas: number;
   grupoParcelamentoId: string | null;
   operador: string;
+  tipoDocumento: string | null;
   metodoPagamento: string | null;
-  // Classificação contábil auto-mapeada (ou padrão)
+  // Classificação contábil auto-mapeada
   planoContasId: string | null;
+  planoContasCodigoLocal: string | null;
   planoContasNomeLocal: string | null;
   contaBancariaId: string | null;
   contaBancariaNomeLocal: string | null;
   centroCustoId: string | null;
   centroCustoNomeLocal: string | null;
-  // Vínculos com o sistema local (apenas se já existirem no MySQL)
+  // Vínculos com o sistema local
   clienteId: string | null;
   clienteNomeLocal: string | null;
   embarcacaoId: string | null;
@@ -254,9 +1046,13 @@ export interface GempPreviewItem {
   gempReferenciaParcela: string;
   gempDescricaoOriginal: string;
   gempCodPlano: number | null;
+  gempCodBanco: number | null;
+  gempCodCc: number | null;
   gempNomeBanco: string;
-  // Estado de sincronização
-  acaoSincronizacao: "novo" | "atualizar" | "inalterado";
+  // Estado de sincronização e conciliação híbrida
+  acaoSincronizacao: "novo" | "atualizar" | "inalterado" | "protegido_asaas" | "conciliar_gemp";
+  gempConciliacaoStatus: "pendente_baixa_gemp" | "conciliado_gemp" | "divergente_gemp" | null;
+  origemPagamento: "ASAAS" | "GEMP" | "MANUAL" | null;
   statusAnteriorLocal?: string | null;
   metadata: Record<string, any>;
 }
@@ -281,7 +1077,6 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       ? options.dataCorteQuitados
       : defaultCutoff.toISOString().split("T")[0];
 
-  // 1. Carregar Clientes, Embarcações, Fornecedores, Planos de Contas, Contas Bancárias, Centros de Custo e Transações do MySQL
   const pool = getDbPool();
   const clientByCpf = new Map<string, any>();
   const clientByName = new Map<string, any>();
@@ -290,6 +1085,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
   const boatByName = new Map<string, any>();
   const fornByDoc = new Map<string, any>();
   const fornByName = new Map<string, any>();
+  const fornsAll = new Map<string, any>();
   const planoByCodigo = new Map<string, any>();
   const planoByDesc = new Map<string, any>();
   const planosAll = new Map<string, any>();
@@ -299,7 +1095,12 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
   const centrosAll = new Map<string, any>();
   const existingTxMap = new Map<string, any>();
 
-  // Configurações padrão do sistema financeiro
+  // Mapas De-Para GempCadastrosMap
+  const gempPlanoMap = new Map<string, string>();
+  const gempBancoMap = new Map<string, string>();
+  const gempCcMap = new Map<string, string>();
+  const gempFornMap = new Map<string, string>();
+
   const vendaPadraoPlanoId = (await getConfigValue("venda_padrao_plano_contas_id")) || "";
   const vendaPadraoCentroId = (await getConfigValue("venda_padrao_centro_custo_id")) || "";
   const vendaPadraoContaId = (await getConfigValue("venda_padrao_conta_bancaria_id")) || "";
@@ -347,6 +1148,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
 
     const [fornRows] = await pool.query("SELECT id, nomeFantasia, razaoSocial, cnpjCpf FROM Fornecedores");
     for (const f of fornRows as any[]) {
+      fornsAll.set(f.id, f);
       const cleanDoc = onlyDigits(f.cnpjCpf);
       if (cleanDoc.length >= 11) fornByDoc.set(cleanDoc, f);
       const normFant = normalizeName(f.nomeFantasia);
@@ -355,7 +1157,9 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       if (normRazao) fornByName.set(normRazao, f);
     }
 
-    const [planoRows] = await pool.query("SELECT id, codigoContabil, descricao, tipo, empresa FROM PlanosDeContas WHERE status = 'ativo' OR status IS NULL");
+    const [planoRows] = await pool.query(
+      "SELECT id, codigoContabil, descricao, tipo, empresa, nivel FROM PlanosDeContas WHERE status = 'ativo' OR status IS NULL"
+    );
     for (const p of planoRows as any[]) {
       planosAll.set(p.id, p);
       if (p.codigoContabil) {
@@ -369,7 +1173,9 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       }
     }
 
-    const [contaRows] = await pool.query("SELECT id, nome, empresa, banco FROM ContasBancarias WHERE status = 'ativo' OR status IS NULL");
+    const [contaRows] = await pool.query(
+      "SELECT id, nome, empresa, banco FROM ContasBancarias WHERE status = 'ativo' OR status IS NULL"
+    );
     for (const cb of contaRows as any[]) {
       contasAll.set(cb.id, cb);
       const normNome = normalizeName(cb.nome);
@@ -378,18 +1184,42 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       if (normBanco) contaByName.set(`${cb.empresa}_${normBanco}`, cb);
     }
 
-    const [centroRows] = await pool.query("SELECT id, nome, empresa FROM CentrosDeCusto WHERE status = 'ativo' OR status IS NULL");
+    const [centroRows] = await pool.query(
+      "SELECT id, nome, empresa FROM CentrosDeCusto WHERE status = 'ativo' OR status IS NULL"
+    );
     for (const cc of centroRows as any[]) {
       centrosAll.set(cc.id, cc);
-      if (cc.empresa && !centroByEmpresa.has(cc.empresa)) {
+      if (cc.empresa && cc.empresa !== "Todos" && !centroByEmpresa.has(cc.empresa)) {
         centroByEmpresa.set(cc.empresa, cc);
       }
     }
 
+    try {
+      const [mapDbRows] = await pool.query("SELECT entidade, origemEmpresa, gempCodigo, localId FROM GempCadastrosMap");
+      for (const m of mapDbRows as any[]) {
+        const key = `${m.origemEmpresa}_${m.gempCodigo}`;
+        if (m.entidade === "PLANO") gempPlanoMap.set(key, m.localId);
+        else if (m.entidade === "BANCO") gempBancoMap.set(key, m.localId);
+        else if (m.entidade === "CENTRO_CUSTO") gempCcMap.set(key, m.localId);
+        else if (m.entidade === "FORNECEDOR") gempFornMap.set(key, m.localId);
+      }
+    } catch {}
+
     const [txRows] = await pool.query(
-      "SELECT id, tipo, empresa, status, valor, dataVencimento, dataPagamento, clienteId, embarcacaoId, fornecedorId, planoContasId, contaBancariaId, centroCustoId, JSON_EXTRACT(metadata, '$.manualOverride') AS manualOverride FROM TransacoesFinanceiras WHERE id LIKE 'gemp_%'"
+      `SELECT id, tipo, empresa, status, valor, valorOriginal, valorPago, valorSaldo, valorJuros, valorDesconto,
+              dataVencimento, dataPagamento, tipoDocumento, metodoPagamento, asaasPaymentId,
+              gempConciliacaoStatus, origemPagamento,
+              clienteId, embarcacaoId, fornecedorId, planoContasId, contaBancariaId, centroCustoId,
+              metadata,
+              JSON_EXTRACT(metadata, '$.manualOverride') AS manualOverride,
+              JSON_EXTRACT(metadata, '$.paidViaAsaas') AS paidViaAsaas
+       FROM TransacoesFinanceiras
+       WHERE id LIKE 'gemp_%'`
     );
     for (const tx of txRows as any[]) {
+      if (typeof tx.metadata === "string") {
+        try { tx.metadata = JSON.parse(tx.metadata); } catch { tx.metadata = {}; }
+      }
       existingTxMap.set(tx.id, tx);
       alreadyImportedStats.totalImported++;
       if (tx.id.startsWith("gemp_rec_mex_")) alreadyImportedStats.mexicanoRec++;
@@ -399,41 +1229,66 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
     }
   }
 
-  // Helper para auto-vincular Plano de Contas, Conta Bancária e Centro de Custo
   function resolveAccountingLinks(
     tipo: "receita" | "despesa",
     categoria: string,
     empresaSistema: string,
     empKey: GempEmpresaKey,
     codPlanoGemp: number | null,
+    codBancoGemp: number | null,
+    codCcGemp: number | null,
     nomeBancoGemp: string,
+    isProtectedLocal: boolean,
     existingLocal?: any
   ) {
-    let planoObj: any = existingLocal?.planoContasId ? planosAll.get(existingLocal.planoContasId) : null;
+    // 1. Plano de Contas (prioridade: proteção local -> GempCadastrosMap -> código -> existente -> categoria)
+    let planoObj: any = null;
+    if (isProtectedLocal && existingLocal?.planoContasId) {
+      planoObj = planosAll.get(existingLocal.planoContasId) || null;
+    }
     if (!planoObj && codPlanoGemp && codPlanoGemp > 0) {
-      planoObj = planoByCodigo.get(`${tipo}_${codPlanoGemp}`) || planoByCodigo.get(String(codPlanoGemp)) || null;
+      const mappedPlanoId = gempPlanoMap.get(`${empKey}_${codPlanoGemp}`);
+      if (mappedPlanoId) planoObj = planosAll.get(mappedPlanoId) || null;
+      if (!planoObj) {
+        planoObj = planoByCodigo.get(`${tipo}_${codPlanoGemp}`) || planoByCodigo.get(String(codPlanoGemp)) || null;
+      }
+    }
+    if (!planoObj && existingLocal?.planoContasId) {
+      planoObj = planosAll.get(existingLocal.planoContasId) || null;
     }
     if (!planoObj) {
       const normCat = normalizeName(categoria);
       planoObj = planoByDesc.get(`${tipo}_${normCat}`) || null;
       if (!planoObj && normCat.includes("ABASTECIMENTO")) {
-        planoObj = planoByDesc.get("receita_ABASTECIMENTO") || null;
+        planoObj = planosAll.get("gemp_pc_3_00_010") || planoByDesc.get("receita_ABASTECIMENTO") || null;
       } else if (!planoObj && (normCat.includes("SERVICO") || normCat.includes("MANUTENCAO"))) {
-        planoObj = planoByDesc.get("receita_SERVICO") || null;
+        planoObj = planosAll.get("gemp_pc_3_00_012") || planoByDesc.get("receita_SERVICO") || null;
       } else if (!planoObj && normCat.includes("TAXA DE ADMINISTRACAO")) {
         planoObj =
+          planosAll.get("gemp_pc_1_00_005") ||
           planoByDesc.get("receita_TAXA DE ADMINISTRACAO") ||
           (taxaAdmPadraoPlanoId ? planosAll.get(taxaAdmPadraoPlanoId) : null) ||
           null;
       } else if (!planoObj && normCat.includes("VENDA DE COTA")) {
-        planoObj = vendaPadraoPlanoId ? planosAll.get(vendaPadraoPlanoId) : null;
+        planoObj = planosAll.get("gemp_pc_1_00_011") || (vendaPadraoPlanoId ? planosAll.get(vendaPadraoPlanoId) : null) || null;
       }
     }
 
-    let contaObj: any = existingLocal?.contaBancariaId ? contasAll.get(existingLocal.contaBancariaId) : null;
+    // 2. Conta Bancária (prioridade: proteção local -> GempCadastrosMap -> nomeBanco -> existente -> padrão)
+    let contaObj: any = null;
+    if (isProtectedLocal && existingLocal?.contaBancariaId) {
+      contaObj = contasAll.get(existingLocal.contaBancariaId) || null;
+    }
+    if (!contaObj && codBancoGemp && codBancoGemp > 0) {
+      const mappedBancoId = gempBancoMap.get(`${empKey}_${codBancoGemp}`);
+      if (mappedBancoId) contaObj = contasAll.get(mappedBancoId) || null;
+    }
     if (!contaObj && nomeBancoGemp) {
       const normBanco = normalizeName(nomeBancoGemp);
       contaObj = contaByName.get(`${empresaSistema}_${normBanco}`) || null;
+    }
+    if (!contaObj && existingLocal?.contaBancariaId) {
+      contaObj = contasAll.get(existingLocal.contaBancariaId) || null;
     }
     if (!contaObj && tipo === "receita") {
       if (categoria === "Taxa de Administração") {
@@ -448,7 +1303,18 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       }
     }
 
-    let centroObj: any = existingLocal?.centroCustoId ? centrosAll.get(existingLocal.centroCustoId) : null;
+    // 3. Centro de Custo (prioridade: proteção local -> GempCadastrosMap -> existente -> padrão)
+    let centroObj: any = null;
+    if (isProtectedLocal && existingLocal?.centroCustoId) {
+      centroObj = centrosAll.get(existingLocal.centroCustoId) || null;
+    }
+    if (!centroObj && codCcGemp && codCcGemp > 0) {
+      const mappedCcId = gempCcMap.get(`${empKey}_${codCcGemp}`);
+      if (mappedCcId) centroObj = centrosAll.get(mappedCcId) || null;
+    }
+    if (!centroObj && existingLocal?.centroCustoId) {
+      centroObj = centrosAll.get(existingLocal.centroCustoId) || null;
+    }
     if (!centroObj) {
       if (empKey === "VALE_ADMINISTRADORA" && taxaAdmPadraoCentroId && centrosAll.has(taxaAdmPadraoCentroId)) {
         centroObj = centrosAll.get(taxaAdmPadraoCentroId);
@@ -461,6 +1327,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
 
     return {
       planoContasId: planoObj ? planoObj.id : null,
+      planoContasCodigoLocal: planoObj ? planoObj.codigoContabil : null,
       planoContasNomeLocal: planoObj ? planoObj.descricao : null,
       contaBancariaId: contaObj ? contaObj.id : null,
       contaBancariaNomeLocal: contaObj ? contaObj.nome : null,
@@ -480,31 +1347,37 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
 
     // A) CONTAS A RECEBER
     if (tiposToQuery.includes("receita")) {
-      let whereClause = "WHERE R.SIT IN ('A', 'Q')";
+      let whereClause = "WHERE R.SIT IN ('A', 'Q', 'N')";
       const queryParams: any[] = [];
 
       if (escopo === "apenas_abertos") {
         whereClause = "WHERE R.SIT = 'A'";
       } else if (escopo === "abertos_e_quitados_corte") {
-        whereClause = "WHERE (R.SIT = 'A' OR (R.SIT = 'Q' AND (R.DATAEMIS >= ? OR R.DATAVENC >= ? OR R.DTPAG >= ?)))";
+        whereClause = "WHERE (R.SIT = 'A' OR (R.SIT IN ('Q', 'N') AND (R.DATAEMIS >= ? OR R.DATAVENC >= ? OR R.DTPAG >= ?)))";
         queryParams.push(dataCorte, dataCorte, dataCorte);
       }
 
       const sqlReceber = `
         SELECT
           R.CODREC AS ID_RECEBER,
+          TRIM(COALESCE(R.TIPO, '')) AS TIPO_DOC,
           COALESCE(R.DOC, 0) AS DOCUMENTO,
           COALESCE(R.PRC, 1) AS PARCELA,
           R.DATAEMIS AS DATA_EMISSAO,
           R.DATAVENC AS DATA_VENCIMENTO,
           CAST(COALESCE(R.VALOR, 0) AS DOUBLE PRECISION) AS VALOR_ORIGINAL,
+          CAST(COALESCE(R.VALORDESC, 0) AS DOUBLE PRECISION) AS VALOR_DESC,
+          CAST(COALESCE(R.JUROS, 0) AS DOUBLE PRECISION) AS VALOR_JUROS,
+          CAST(COALESCE(R.DIFERENCA, 0) AS DOUBLE PRECISION) AS VALOR_SALDO,
           CAST(COALESCE(R.VALORPAG, 0) AS DOUBLE PRECISION) AS VALOR_PAGO,
           R.DTPAG AS DATA_PAGAMENTO,
-          TRIM(CASE 
+          TRIM(CASE
             WHEN R.SIT = 'Q' THEN 'QUITADO'
             WHEN R.SIT = 'A' THEN 'ABERTO'
-            ELSE R.SIT
+            WHEN R.SIT = 'N' THEN 'NEGOCIADO'
+            ELSE COALESCE(R.SIT, '')
           END) AS SITUACAO,
+          COALESCE(R.NEGOCIADO, 0) AS NEGOCIADO_ID,
           COALESCE(C.CODIGO, 0) AS CLIENTE_ID,
           TRIM(COALESCE(C.NOME, '')) AS CLIENTE_NOME,
           TRIM(COALESCE(C.CPFCNPJ, '')) AS CLIENTE_CPF_CNPJ,
@@ -512,6 +1385,8 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           TRIM(COALESCE(R.DESCRICAO, '')) AS DESCRICAO_COBRANCA,
           TRIM(COALESCE(R.BL_OBS, '')) AS REFERENCIA_PARCELA,
           COALESCE(R.CODPLANO, 0) AS COD_PLANO,
+          COALESCE(R.CODBANCO, 0) AS COD_BANCO,
+          COALESCE(R.ID_CC, 0) AS COD_CC,
           TRIM(COALESCE(R.NOMEBANCO, '')) AS NOME_BANCO,
           TRIM(COALESCE(R.OPERADOR, '')) AS OPERADOR_GEMP,
           TRIM(COALESCE(R.TIPOPAG, '')) AS TIPO_PAG,
@@ -533,7 +1408,61 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       `;
 
       try {
-        const rows = await queryFirebirdReadOnly(cfg, sqlReceber, queryParams);
+        const [rows, rpgRows, parcRows] = await Promise.all([
+          queryFirebirdReadOnly(cfg, sqlReceber, queryParams),
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT RPG_CODMOV, TRIM(COALESCE(RPG_TIPO, '')) AS RPG_TIPO,
+                    CAST(COALESCE(RPG_VLRACRESC, 0) AS DOUBLE PRECISION) AS RPG_VLRACRESC,
+                    CAST(COALESCE(RPG_VLRDESC, 0) AS DOUBLE PRECISION) AS RPG_VLRDESC,
+                    CAST(COALESCE(RPG_VALORPGTO, 0) AS DOUBLE PRECISION) AS RPG_VALORPGTO,
+                    COALESCE(RPG_PLANOCONTA, 0) AS RPG_PLANOCONTA,
+                    COALESCE(RPG_CODBANCO, 0) AS RPG_CODBANCO,
+                    COALESCE(RPG_ID_CC, 0) AS RPG_ID_CC
+             FROM RECEBERPAGO
+             ORDER BY RPG_DATAPGTO ASC, RPG_CODIGO ASC`
+          ),
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT RECEBERID, COUNT(*) AS CNT, CAST(SUM(COALESCE(VALOR, 0)) AS DOUBLE PRECISION) AS SUM_VALOR
+             FROM RECEBERPARCIAL
+             GROUP BY RECEBERID`
+          ),
+        ]);
+
+        const rpgByCodMov = new Map<number, any>();
+        for (const rpg of rpgRows) {
+          const k = Number(rpg.RPG_CODMOV);
+          if (!k) continue;
+          const prev = rpgByCodMov.get(k) || {
+            count: 0,
+            acresc: 0,
+            desc: 0,
+            pgto: 0,
+            plano: 0,
+            banco: 0,
+            cc: 0,
+            tipo: "",
+          };
+          prev.count += 1;
+          prev.acresc += Number(rpg.RPG_VLRACRESC || 0);
+          prev.desc += Number(rpg.RPG_VLRDESC || 0);
+          prev.pgto += Number(rpg.RPG_VALORPGTO || 0);
+          if (Number(rpg.RPG_PLANOCONTA || 0) > 0) prev.plano = Number(rpg.RPG_PLANOCONTA);
+          if (Number(rpg.RPG_CODBANCO || 0) > 0) prev.banco = Number(rpg.RPG_CODBANCO);
+          if (Number(rpg.RPG_ID_CC || 0) > 0) prev.cc = Number(rpg.RPG_ID_CC);
+          if (rpg.RPG_TIPO) prev.tipo = String(rpg.RPG_TIPO).trim();
+          rpgByCodMov.set(k, prev);
+        }
+
+        const parcByRecId = new Map<number, { count: number; sumValor: number }>();
+        for (const pr of parcRows) {
+          parcByRecId.set(Number(pr.RECEBERID), {
+            count: Number(pr.CNT || 0),
+            sumValor: Number(pr.SUM_VALOR || 0),
+          });
+        }
+
         for (const r of rows) {
           const idReceber = Number(r.ID_RECEBER);
           const txId = `gemp_rec_${prefixEmp}_${idReceber}`;
@@ -542,20 +1471,37 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           const dataPagamento = formatDateISO(r.DATA_PAGAMENTO);
           const situacao = String(r.SITUACAO || "").trim().toUpperCase();
 
-          let status: "lancado" | "vencido" | "pago" | "cancelado" = "lancado";
+          let statusGemp: "lancado" | "vencido" | "pago" | "cancelado" | "negociado" = "lancado";
           if (situacao === "QUITADO" || situacao === "Q") {
-            status = "pago";
+            statusGemp = "pago";
           } else if (situacao === "ABERTO" || situacao === "A") {
-            status = dataVencimento < todayStr ? "vencido" : "lancado";
+            statusGemp = dataVencimento < todayStr ? "vencido" : "lancado";
+          } else if (situacao === "NEGOCIADO" || situacao === "N") {
+            statusGemp = "negociado";
           } else {
-            status = "cancelado";
+            statusGemp = "cancelado";
           }
 
-          const valorOriginal = Number(r.VALOR_ORIGINAL || 0);
-          const valorPago = Number(r.VALOR_PAGO || 0);
-          const valorFinal = status === "pago" && valorPago > 0 ? valorPago : valorOriginal;
+          const rpgAgg = rpgByCodMov.get(idReceber);
+          const parcAgg = parcByRecId.get(idReceber);
 
-          // Match cliente existente (por CPF/CNPJ ou Nome exato)
+          const valorOriginal = Number(r.VALOR_ORIGINAL || 0);
+          const valorJuros = Number(Math.max(Number(r.VALOR_JUROS || 0), rpgAgg?.acresc || 0).toFixed(2));
+          const valorDesconto = Number(Math.max(Number(r.VALOR_DESC || 0), rpgAgg?.desc || 0).toFixed(2));
+          const valorPagoGemp = Number((Number(r.VALOR_PAGO || 0) || rpgAgg?.pgto || 0).toFixed(2));
+          const rawDiff = Number(r.VALOR_SALDO || 0);
+          const valorSaldoGemp =
+            statusGemp === "pago" || statusGemp === "negociado" || statusGemp === "cancelado"
+              ? 0
+              : Number((rawDiff > 0.005 ? rawDiff : Math.max(0, valorOriginal - valorPagoGemp)).toFixed(2));
+
+          const valorFinalGemp =
+            statusGemp === "pago" && valorPagoGemp > 0
+              ? valorPagoGemp
+              : statusGemp !== "pago" && valorPagoGemp > 0 && valorSaldoGemp > 0.01
+              ? valorSaldoGemp
+              : valorOriginal;
+
           const cleanCpfCnpj = onlyDigits(r.CLIENTE_CPF_CNPJ);
           const normCliName = normalizeName(r.CLIENTE_NOME);
           const matchedClient =
@@ -563,8 +1509,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             (normCliName ? clientByName.get(normCliName) : null) ||
             null;
 
-          // REGRA DE EXCEÇÃO / ACORDO INTERNO:
-          // Cliente Aurélio possui acordo interno e não deve receber cobranças nem ser importado do GEMP
+          // REGRA DE EXCEÇÃO / ACORDO INTERNO: Aurélio
           const isAurelioReceber =
             cleanCpfCnpj === "06530608400" ||
             normCliName === "AURELIO" ||
@@ -576,7 +1521,6 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             continue;
           }
 
-          // Match embarcação existente (pelo texto EMBARCACAO_VAGA / SERVICOS_ITENS / DESCRICAO ou pelo cliente vinculado)
           const embVagaStr = String(r.EMBARCACAO_VAGA || "").trim();
           const servicosStr = String(r.SERVICOS_ITENS || "").trim();
           const descCobStr = String(r.DESCRICAO_COBRANCA || "").trim();
@@ -607,7 +1551,6 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
                 : `gemp_parc_${prefixEmp}_${cliGempId}_${normalizeName(descCobStr).replace(/\s*\d+\/\d+.*$/, "").slice(0, 20)}`
               : null;
 
-          // Montar descrição enriquecida mantendo dados do GEMP caso cliente não esteja cadastrado
           const descParts: string[] = [];
           if (descCobStr) descParts.push(descCobStr);
           if (servicosStr && !descCobStr.toUpperCase().includes(servicosStr.toUpperCase())) {
@@ -624,23 +1567,40 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
 
           const descricaoFinal = descParts.join(" ") || `Título a Receber GEMP #${idReceber}`;
           const categoria = inferCategoriaReceita(descCobStr, servicosStr, empKey);
-          const codPlano = Number(r.COD_PLANO || 0) || null;
+          const codPlano = Number(r.COD_PLANO || 0) || rpgAgg?.plano || null;
+          const codBanco = rpgAgg?.banco || Number(r.COD_BANCO || 0) || null;
+          const codCc = Number(r.COD_CC || 0) || rpgAgg?.cc || null;
           const nomeBanco = String(r.NOME_BANCO || "").trim();
           const operadorClean = cleanGempOperador(r.OPERADOR_GEMP);
-          const metodoPagamento = String(r.TIPO_PAG || nomeBanco || "").trim() || null;
+          const rawTipoDoc = String(rpgAgg?.tipo || r.TIPO_DOC || r.TIPO_PAG || "").trim().toUpperCase() || null;
+          const metodoPagamento = (rawTipoDoc && GEMP_TIPO_DOC_MAP[rawTipoDoc]) || rawTipoDoc || nomeBanco || null;
 
           const existing = existingTxMap.get(txId);
+          const isPaidViaAsaas = Boolean(
+            existing &&
+              (existing.origemPagamento === "ASAAS" ||
+                isTruthyMeta(existing.paidViaAsaas) ||
+                (existing.status === "pago" && existing.asaasPaymentId))
+          );
+          const isManualOverride = Boolean(existing && isTruthyMeta(existing.manualOverride));
+          const isProtectedLocal = isPaidViaAsaas || isManualOverride;
+
           const accLinks = resolveAccountingLinks(
             "receita",
             categoria,
             cfg.empresaSistema,
             empKey,
             codPlano,
+            codBanco,
+            codCc,
             nomeBanco,
+            isProtectedLocal,
             existing
           );
 
-          const metadata = {
+          const baseExistingMeta = existing?.metadata && typeof existing.metadata === "object" ? existing.metadata : {};
+          const metadata: Record<string, any> = {
+            ...(isProtectedLocal ? baseExistingMeta : {}),
             origemSistema: "GEMP_FIREBIRD",
             origem_empresa: empKey,
             gempTipo: "RECEBER",
@@ -649,8 +1609,16 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempParcela: Number(r.PARCELA ?? 1),
             gempReferenciaParcela: refParcStr,
             gempSituacao: situacao,
+            gempNegociadoId: Number(r.NEGOCIADO_ID || 0) || null,
+            gempTipoDoc: rawTipoDoc,
             gempValorOriginal: valorOriginal,
-            gempValorPago: valorPago,
+            gempValorPago: valorPagoGemp,
+            gempValorSaldo: valorSaldoGemp,
+            gempValorJuros: valorJuros,
+            gempValorDesconto: valorDesconto,
+            gempBaixasCount: rpgAgg?.count || 0,
+            gempParciaisCount: parcAgg?.count || 0,
+            gempParciaisValor: parcAgg?.sumValor || 0,
             gempDataEmissao: dataEmissao,
             gempClienteId: cliGempId,
             gempClienteNome: r.CLIENTE_NOME || "",
@@ -660,18 +1628,90 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempEmbarcacaoVaga: embVagaStr,
             gempDescricaoOriginal: descCobStr,
             gempCodPlano: codPlano,
+            gempCodBanco: codBanco,
+            gempCodCc: codCc,
             gempNomeBanco: nomeBanco,
             gempOperadorOriginal: r.OPERADOR_GEMP || "",
           };
 
-          let acaoSincronizacao: "novo" | "atualizar" | "inalterado" = "novo";
-          if (existing) {
-            const sameStatus = existing.status === status;
-            const sameVal = Math.abs(Number(existing.valor || 0) - valorFinal) < 0.01;
-            const sameVenc = existing.dataVencimento === dataVencimento;
-            const samePagto = (existing.dataPagamento || null) === (status === "pago" ? (dataPagamento || dataVencimento) : null);
-            const isManualOverride = existing.manualOverride === true || existing.manualOverride === 'true' || existing.manualOverride === 1 || existing.manualOverride === '1';
-            acaoSincronizacao = isManualOverride ? "inalterado" : (sameStatus && sameVal && sameVenc && samePagto ? "inalterado" : "atualizar");
+          let acaoSincronizacao: GempPreviewItem["acaoSincronizacao"] = "novo";
+          let gempConciliacaoStatus: GempPreviewItem["gempConciliacaoStatus"] = null;
+          let origemPagamento: GempPreviewItem["origemPagamento"] = "GEMP";
+
+          let outStatus = statusGemp;
+          let outValor = Number(valorFinalGemp.toFixed(2));
+          let outValorPago = valorPagoGemp;
+          let outValorSaldo = valorSaldoGemp;
+          let outDataPagamento = statusGemp === "pago" ? dataPagamento || dataVencimento : null;
+
+          if (isPaidViaAsaas) {
+            origemPagamento = "ASAAS";
+            outStatus = existing.status;
+            outValor = Number(existing.valor || valorFinalGemp);
+            outValorPago = Number(existing.valorPago || existing.valor || 0);
+            outValorSaldo = 0;
+            outDataPagamento = existing.dataPagamento || outDataPagamento;
+            metadata.paidViaAsaas = true;
+            metadata.manualOverride = true;
+
+            if (statusGemp !== "pago") {
+              gempConciliacaoStatus = "pendente_baixa_gemp";
+              acaoSincronizacao = "protegido_asaas";
+            } else {
+              const diffPaid = Math.abs(valorPagoGemp - outValorPago);
+              if (diffPaid <= 0.05) {
+                gempConciliacaoStatus = "conciliado_gemp";
+                delete metadata.gempDivergencia;
+              } else {
+                gempConciliacaoStatus = "divergente_gemp";
+                metadata.gempDivergencia = {
+                  gempValorPago: valorPagoGemp,
+                  asaasValorPago: outValorPago,
+                  gempDataPagamento: dataPagamento,
+                  asaasDataPagamento: existing.dataPagamento,
+                };
+              }
+              acaoSincronizacao = existing.gempConciliacaoStatus !== gempConciliacaoStatus ? "conciliar_gemp" : "protegido_asaas";
+            }
+          } else if (existing) {
+            gempConciliacaoStatus = existing.gempConciliacaoStatus || null;
+            origemPagamento = existing.origemPagamento || (statusGemp === "pago" ? "GEMP" : null);
+
+            if (isManualOverride) {
+              acaoSincronizacao = "inalterado";
+              outStatus = existing.status;
+              outValor = Number(existing.valor || valorFinalGemp);
+              outDataPagamento = existing.dataPagamento || outDataPagamento;
+            } else {
+              const sameStatus = existing.status === outStatus;
+              const sameVal = Math.abs(Number(existing.valor || 0) - outValor) < 0.01;
+              const sameVenc = existing.dataVencimento === dataVencimento;
+              const samePagto = (existing.dataPagamento || null) === outDataPagamento;
+              const samePlano = (existing.planoContasId || null) === (accLinks.planoContasId || null);
+              const sameConta = (existing.contaBancariaId || null) === (accLinks.contaBancariaId || null);
+              const sameCc = (existing.centroCustoId || null) === (accLinks.centroCustoId || null);
+              const sameCli = (existing.clienteId || null) === (matchedClient?.id || null);
+              const sameEmb = (existing.embarcacaoId || null) === (matchedBoat?.id || null);
+              const sameTipoDoc = (existing.tipoDocumento || null) === (rawTipoDoc || null);
+              const hasValorOrig = existing.valorOriginal !== null && existing.valorOriginal !== undefined;
+
+              acaoSincronizacao =
+                sameStatus &&
+                sameVal &&
+                sameVenc &&
+                samePagto &&
+                samePlano &&
+                sameConta &&
+                sameCc &&
+                sameCli &&
+                sameEmb &&
+                sameTipoDoc &&
+                hasValorOrig
+                  ? "inalterado"
+                  : "atualizar";
+            }
+          } else {
+            origemPagamento = statusGemp === "pago" ? "GEMP" : null;
           }
 
           items.push({
@@ -681,25 +1721,30 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             empresa: cfg.empresaSistema,
             tipo: "receita",
             categoria: accLinks.planoContasNomeLocal || categoria,
-            valor: Number(valorFinal.toFixed(2)),
+            valor: outValor,
             valorOriginal: Number(valorOriginal.toFixed(2)),
-            valorPago: Number(valorPago.toFixed(2)),
+            valorDesconto,
+            valorJuros,
+            valorMulta: 0,
+            valorPago: outValorPago,
+            valorSaldo: outValorSaldo,
             dataEmissao,
             dataVencimento,
-            dataPagamento: status === "pago" ? (dataPagamento || dataVencimento) : null,
-            status,
+            dataPagamento: outDataPagamento,
+            status: outStatus,
             situacaoGemp: situacao,
-            descricao: descricaoFinal,
+            descricao: isProtectedLocal && existing?.descricao ? existing.descricao : descricaoFinal,
             documento: docNum,
             numeroParcela,
             totalParcelas,
             grupoParcelamentoId: grupoParcelamentoId ? grupoParcelamentoId.slice(0, 50) : null,
             operador: operadorClean,
+            tipoDocumento: rawTipoDoc,
             metodoPagamento: metodoPagamento ? metodoPagamento.slice(0, 50) : null,
             ...accLinks,
-            clienteId: matchedClient ? matchedClient.id : null,
+            clienteId: matchedClient ? matchedClient.id : existing?.clienteId || null,
             clienteNomeLocal: matchedClient ? matchedClient.nome : null,
-            embarcacaoId: matchedBoat ? matchedBoat.id : null,
+            embarcacaoId: matchedBoat ? matchedBoat.id : existing?.embarcacaoId || null,
             embarcacaoNomeLocal: matchedBoat ? matchedBoat.nome : null,
             fornecedorId: null,
             fornecedorNomeLocal: null,
@@ -712,8 +1757,12 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempReferenciaParcela: refParcStr,
             gempDescricaoOriginal: descCobStr,
             gempCodPlano: codPlano,
+            gempCodBanco: codBanco,
+            gempCodCc: codCc,
             gempNomeBanco: nomeBanco,
             acaoSincronizacao,
+            gempConciliacaoStatus,
+            origemPagamento,
             statusAnteriorLocal: existing ? existing.status : null,
             metadata,
           });
@@ -725,36 +1774,43 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
 
     // B) CONTAS A PAGAR
     if (tiposToQuery.includes("despesa")) {
-      let whereClause = "WHERE P.SIT IN ('A', 'Q')";
+      let whereClause = "WHERE P.SIT IN ('A', 'Q', 'N')";
       const queryParams: any[] = [];
 
       if (escopo === "apenas_abertos") {
         whereClause = "WHERE P.SIT = 'A'";
       } else if (escopo === "abertos_e_quitados_corte") {
-        whereClause = "WHERE (P.SIT = 'A' OR (P.SIT = 'Q' AND (P.DATAEMIS >= ? OR P.DATAVENC >= ? OR P.DTPAG >= ?)))";
+        whereClause = "WHERE (P.SIT = 'A' OR (P.SIT IN ('Q', 'N') AND (P.DATAEMIS >= ? OR P.DATAVENC >= ? OR P.DTPAG >= ?)))";
         queryParams.push(dataCorte, dataCorte, dataCorte);
       }
 
       const sqlPagar = `
         SELECT
           P.CODPAG AS ID_PAGAR,
+          TRIM(COALESCE(P.TIPO, '')) AS TIPO_DOC,
           COALESCE(P.DOC, 0) AS DOCUMENTO,
           COALESCE(P.PRC, 1) AS PARCELA,
           P.DATAEMIS AS DATA_EMISSAO,
           P.DATAVENC AS DATA_VENCIMENTO,
           CAST(COALESCE(P.VALOR, 0) AS DOUBLE PRECISION) AS VALOR_ORIGINAL,
+          CAST(COALESCE(P.VALORDESC, 0) AS DOUBLE PRECISION) AS VALOR_DESC,
+          CAST(COALESCE(P.JUROS, 0) AS DOUBLE PRECISION) AS VALOR_JUROS,
+          CAST(COALESCE(P.DIFERENCA, 0) AS DOUBLE PRECISION) AS VALOR_SALDO,
           CAST(COALESCE(P.VALORPAG, 0) AS DOUBLE PRECISION) AS VALOR_PAGO,
           P.DTPAG AS DATA_PAGAMENTO,
-          TRIM(CASE 
+          TRIM(CASE
             WHEN P.SIT = 'Q' THEN 'QUITADO'
             WHEN P.SIT = 'A' THEN 'ABERTO'
-            ELSE P.SIT
+            WHEN P.SIT = 'N' THEN 'NEGOCIADO'
+            ELSE COALESCE(P.SIT, '')
           END) AS SITUACAO,
           COALESCE(F.CODIGO, 0) AS FORNECEDOR_ID,
           TRIM(COALESCE(F.NOME, '')) AS FORNECEDOR_NOME,
           TRIM(COALESCE(F.CNPJ, '')) AS FORNECEDOR_CNPJ,
           TRIM(COALESCE(P.DESCRICAO, '')) AS DESCRICAO_DESPESA,
           COALESCE(P.CODPLANO, 0) AS COD_PLANO,
+          COALESCE(P.CODBANCO, P.BANCO, 0) AS COD_BANCO,
+          COALESCE(P.ID_CC, 0) AS COD_CC,
           TRIM(COALESCE(P.NOMEBANCO, '')) AS NOME_BANCO,
           TRIM(COALESCE(P.OPERADOR, '')) AS OPERADOR_GEMP,
           TRIM(COALESCE(P.TIPOPAG, '')) AS TIPO_PAG
@@ -765,9 +1821,47 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
       `;
 
       try {
-        const rows = await queryFirebirdReadOnly(cfg, sqlPagar, queryParams);
+        const [rows, ppgRows] = await Promise.all([
+          queryFirebirdReadOnly(cfg, sqlPagar, queryParams),
+          queryFirebirdReadOnly(
+            cfg,
+            `SELECT PPG_CODMOV, TRIM(COALESCE(PPG_TIPO, '')) AS PPG_TIPO,
+                    CAST(COALESCE(PPG_VLRACRESC, 0) AS DOUBLE PRECISION) AS PPG_VLRACRESC,
+                    CAST(COALESCE(PPG_VLRDESC, 0) AS DOUBLE PRECISION) AS PPG_VLRDESC,
+                    CAST(COALESCE(PPG_VALORPGTO, 0) AS DOUBLE PRECISION) AS PPG_VALORPGTO,
+                    COALESCE(PPG_PLANOCONTA, 0) AS PPG_PLANOCONTA,
+                    COALESCE(PPG_CODBANCO, 0) AS PPG_CODBANCO,
+                    COALESCE(PPG_ID_CC, 0) AS PPG_ID_CC
+             FROM PAGARPAGO
+             ORDER BY PPG_DATAPGTO ASC, PPG_CODIGO ASC`
+          ),
+        ]);
 
-        // Descobrir total de parcelas por (FORNECEDOR_ID, DOCUMENTO) quando DOC > 0
+        const ppgByCodMov = new Map<number, any>();
+        for (const ppg of ppgRows) {
+          const k = Number(ppg.PPG_CODMOV);
+          if (!k) continue;
+          const prev = ppgByCodMov.get(k) || {
+            count: 0,
+            acresc: 0,
+            desc: 0,
+            pgto: 0,
+            plano: 0,
+            banco: 0,
+            cc: 0,
+            tipo: "",
+          };
+          prev.count += 1;
+          prev.acresc += Number(ppg.PPG_VLRACRESC || 0);
+          prev.desc += Number(ppg.PPG_VLRDESC || 0);
+          prev.pgto += Number(ppg.PPG_VALORPGTO || 0);
+          if (Number(ppg.PPG_PLANOCONTA || 0) > 0) prev.plano = Number(ppg.PPG_PLANOCONTA);
+          if (Number(ppg.PPG_CODBANCO || 0) > 0) prev.banco = Number(ppg.PPG_CODBANCO);
+          if (Number(ppg.PPG_ID_CC || 0) > 0) prev.cc = Number(ppg.PPG_ID_CC);
+          if (ppg.PPG_TIPO) prev.tipo = String(ppg.PPG_TIPO).trim();
+          ppgByCodMov.set(k, prev);
+        }
+
         const maxParcelaByFornDoc = new Map<string, number>();
         for (const p of rows) {
           const dNum = Number(p.DOCUMENTO || 0);
@@ -788,30 +1882,49 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           const dataPagamento = formatDateISO(p.DATA_PAGAMENTO);
           const situacao = String(p.SITUACAO || "").trim().toUpperCase();
 
-          let status: "lancado" | "vencido" | "pago" | "cancelado" = "lancado";
+          let statusGemp: "lancado" | "vencido" | "pago" | "cancelado" | "negociado" = "lancado";
           if (situacao === "QUITADO" || situacao === "Q") {
-            status = "pago";
+            statusGemp = "pago";
           } else if (situacao === "ABERTO" || situacao === "A") {
-            status = dataVencimento < todayStr ? "vencido" : "lancado";
+            statusGemp = dataVencimento < todayStr ? "vencido" : "lancado";
+          } else if (situacao === "NEGOCIADO" || situacao === "N") {
+            statusGemp = "negociado";
           } else {
-            status = "cancelado";
+            statusGemp = "cancelado";
           }
 
-          const valorOriginal = Number(p.VALOR_ORIGINAL || 0);
-          const valorPago = Number(p.VALOR_PAGO || 0);
-          const valorFinal = status === "pago" && valorPago > 0 ? valorPago : valorOriginal;
+          const ppgAgg = ppgByCodMov.get(idPagar);
 
+          const valorOriginal = Number(p.VALOR_ORIGINAL || 0);
+          const valorJuros = Number(Math.max(Number(p.VALOR_JUROS || 0), ppgAgg?.acresc || 0).toFixed(2));
+          const valorDesconto = Number(Math.max(Number(p.VALOR_DESC || 0), ppgAgg?.desc || 0).toFixed(2));
+          const valorPagoGemp = Number((Number(p.VALOR_PAGO || 0) || ppgAgg?.pgto || 0).toFixed(2));
+          const rawDiff = Number(p.VALOR_SALDO || 0);
+          const valorSaldoGemp =
+            statusGemp === "pago" || statusGemp === "negociado" || statusGemp === "cancelado"
+              ? 0
+              : Number((rawDiff > 0.005 ? rawDiff : Math.max(0, valorOriginal - valorPagoGemp)).toFixed(2));
+
+          const valorFinalGemp =
+            statusGemp === "pago" && valorPagoGemp > 0
+              ? valorPagoGemp
+              : statusGemp !== "pago" && valorPagoGemp > 0 && valorSaldoGemp > 0.01
+              ? valorSaldoGemp
+              : valorOriginal;
+
+          const fornGempId = Number(p.FORNECEDOR_ID || 0);
           const cleanFornDoc = onlyDigits(p.FORNECEDOR_CNPJ);
           const normFornName = normalizeName(p.FORNECEDOR_NOME);
+          const mappedFornId = fornGempId > 0 ? gempFornMap.get(`${empKey}_${fornGempId}`) : undefined;
           const matchedForn =
+            (mappedFornId ? fornsAll.get(mappedFornId) : null) ||
             (cleanFornDoc.length >= 11 ? fornByDoc.get(cleanFornDoc) : null) ||
             (normFornName ? fornByName.get(normFornName) : null) ||
             null;
 
           const descDespStr = String(p.DESCRICAO_DESPESA || "").trim();
 
-          // REGRA DE EXCEÇÃO / ACORDO INTERNO:
-          // Aurélio possui acordo interno, não importar despesas/fornecedor vinculado
+          // REGRA DE EXCEÇÃO / ACORDO INTERNO: Aurélio
           const isAurelioPagar =
             cleanFornDoc === "06530608400" ||
             normFornName.includes("AURELIO") ||
@@ -820,15 +1933,15 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           if (isAurelioPagar) {
             continue;
           }
+
           const docNum = Number(p.DOCUMENTO || 0);
-          const fornGempId = Number(p.FORNECEDOR_ID || 0);
           const prcNum = Number(p.PARCELA || 1);
           const totParc = docNum > 0 ? Math.max(prcNum, maxParcelaByFornDoc.get(`${fornGempId}_${docNum}`) || 1) : prcNum;
           const grupoParcelamentoId =
             docNum > 0 && totParc > 1 ? `gemp_pagdoc_${prefixEmp}_${fornGempId}_${docNum}` : null;
 
           const descParts: string[] = [];
-          if (descDespStr) {
+          if (descDespStr && descDespStr !== ".") {
             descParts.push(descDespStr);
           } else if (p.FORNECEDOR_NOME) {
             descParts.push(`Despesa / Compra — ${p.FORNECEDOR_NOME}`);
@@ -841,23 +1954,32 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
 
           const descricaoFinal = descParts.join(" ") || `Despesa GEMP #${idPagar}`;
           const categoria = inferCategoriaDespesa(descDespStr, p.FORNECEDOR_NOME || "");
-          const codPlano = Number(p.COD_PLANO || 0) || null;
+          const codPlano = Number(p.COD_PLANO || 0) || ppgAgg?.plano || null;
+          const codBanco = ppgAgg?.banco || Number(p.COD_BANCO || 0) || null;
+          const codCc = Number(p.COD_CC || 0) || ppgAgg?.cc || null;
           const nomeBanco = String(p.NOME_BANCO || "").trim();
           const operadorClean = cleanGempOperador(p.OPERADOR_GEMP);
-          const metodoPagamento = String(p.TIPO_PAG || nomeBanco || "").trim() || null;
+          const rawTipoDoc = String(ppgAgg?.tipo || p.TIPO_DOC || p.TIPO_PAG || "").trim().toUpperCase() || null;
+          const metodoPagamento = (rawTipoDoc && GEMP_TIPO_DOC_MAP[rawTipoDoc]) || rawTipoDoc || nomeBanco || null;
 
           const existing = existingTxMap.get(txId);
+          const isManualOverride = Boolean(existing && isTruthyMeta(existing.manualOverride));
+
           const accLinks = resolveAccountingLinks(
             "despesa",
             categoria,
             cfg.empresaSistema,
             empKey,
             codPlano,
+            codBanco,
+            codCc,
             nomeBanco,
+            isManualOverride,
             existing
           );
 
-          const metadata = {
+          const metadata: Record<string, any> = {
+            ...(isManualOverride && existing?.metadata ? existing.metadata : {}),
             origemSistema: "GEMP_FIREBIRD",
             origem_empresa: empKey,
             gempTipo: "PAGAR",
@@ -866,26 +1988,57 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempParcela: prcNum,
             gempTotalParcelas: totParc,
             gempSituacao: situacao,
+            gempTipoDoc: rawTipoDoc,
             gempValorOriginal: valorOriginal,
-            gempValorPago: valorPago,
+            gempValorPago: valorPagoGemp,
+            gempValorSaldo: valorSaldoGemp,
+            gempValorJuros: valorJuros,
+            gempValorDesconto: valorDesconto,
+            gempBaixasCount: ppgAgg?.count || 0,
             gempDataEmissao: dataEmissao,
             gempFornecedorId: fornGempId,
             gempFornecedorNome: p.FORNECEDOR_NOME || "",
             gempFornecedorCnpj: p.FORNECEDOR_CNPJ || "",
             gempDescricaoOriginal: descDespStr,
             gempCodPlano: codPlano,
+            gempCodBanco: codBanco,
+            gempCodCc: codCc,
             gempNomeBanco: nomeBanco,
             gempOperadorOriginal: p.OPERADOR_GEMP || "",
           };
 
-          let acaoSincronizacao: "novo" | "atualizar" | "inalterado" = "novo";
+          const outDataPagamento = statusGemp === "pago" ? dataPagamento || dataVencimento : null;
+          let acaoSincronizacao: GempPreviewItem["acaoSincronizacao"] = "novo";
+
           if (existing) {
-            const sameStatus = existing.status === status;
-            const sameVal = Math.abs(Number(existing.valor || 0) - valorFinal) < 0.01;
-            const sameVenc = existing.dataVencimento === dataVencimento;
-            const samePagto = (existing.dataPagamento || null) === (status === "pago" ? (dataPagamento || dataVencimento) : null);
-            const isManualOverride = existing.manualOverride === true || existing.manualOverride === 'true' || existing.manualOverride === 1 || existing.manualOverride === '1';
-            acaoSincronizacao = isManualOverride ? "inalterado" : (sameStatus && sameVal && sameVenc && samePagto ? "inalterado" : "atualizar");
+            if (isManualOverride) {
+              acaoSincronizacao = "inalterado";
+            } else {
+              const sameStatus = existing.status === statusGemp;
+              const sameVal = Math.abs(Number(existing.valor || 0) - Number(valorFinalGemp.toFixed(2))) < 0.01;
+              const sameVenc = existing.dataVencimento === dataVencimento;
+              const samePagto = (existing.dataPagamento || null) === outDataPagamento;
+              const samePlano = (existing.planoContasId || null) === (accLinks.planoContasId || null);
+              const sameConta = (existing.contaBancariaId || null) === (accLinks.contaBancariaId || null);
+              const sameCc = (existing.centroCustoId || null) === (accLinks.centroCustoId || null);
+              const sameForn = (existing.fornecedorId || null) === (matchedForn?.id || null);
+              const sameTipoDoc = (existing.tipoDocumento || null) === (rawTipoDoc || null);
+              const hasValorOrig = existing.valorOriginal !== null && existing.valorOriginal !== undefined;
+
+              acaoSincronizacao =
+                sameStatus &&
+                sameVal &&
+                sameVenc &&
+                samePagto &&
+                samePlano &&
+                sameConta &&
+                sameCc &&
+                sameForn &&
+                sameTipoDoc &&
+                hasValorOrig
+                  ? "inalterado"
+                  : "atualizar";
+            }
           }
 
           items.push({
@@ -895,28 +2048,33 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             empresa: cfg.empresaSistema,
             tipo: "despesa",
             categoria: accLinks.planoContasNomeLocal || categoria,
-            valor: Number(valorFinal.toFixed(2)),
+            valor: isManualOverride && existing ? Number(existing.valor || valorFinalGemp) : Number(valorFinalGemp.toFixed(2)),
             valorOriginal: Number(valorOriginal.toFixed(2)),
-            valorPago: Number(valorPago.toFixed(2)),
+            valorDesconto,
+            valorJuros,
+            valorMulta: 0,
+            valorPago: valorPagoGemp,
+            valorSaldo: valorSaldoGemp,
             dataEmissao,
             dataVencimento,
-            dataPagamento: status === "pago" ? (dataPagamento || dataVencimento) : null,
-            status,
+            dataPagamento: isManualOverride && existing ? existing.dataPagamento || outDataPagamento : outDataPagamento,
+            status: isManualOverride && existing ? existing.status : statusGemp,
             situacaoGemp: situacao,
-            descricao: descricaoFinal,
+            descricao: isManualOverride && existing?.descricao ? existing.descricao : descricaoFinal,
             documento: docNum,
             numeroParcela: prcNum,
             totalParcelas: totParc,
             grupoParcelamentoId: grupoParcelamentoId ? grupoParcelamentoId.slice(0, 50) : null,
             operador: operadorClean,
+            tipoDocumento: rawTipoDoc,
             metodoPagamento: metodoPagamento ? metodoPagamento.slice(0, 50) : null,
             ...accLinks,
             clienteId: null,
             clienteNomeLocal: null,
             embarcacaoId: null,
             embarcacaoNomeLocal: null,
-            fornecedorId: matchedForn ? matchedForn.id : null,
-            fornecedorNomeLocal: matchedForn ? (matchedForn.nomeFantasia || matchedForn.razaoSocial) : null,
+            fornecedorId: matchedForn ? matchedForn.id : existing?.fornecedorId || null,
+            fornecedorNomeLocal: matchedForn ? matchedForn.nomeFantasia || matchedForn.razaoSocial : null,
             gempFavorecidoId: fornGempId,
             gempFavorecidoNome: p.FORNECEDOR_NOME || "Fornecedor Não Informado",
             gempFavorecidoDoc: p.FORNECEDOR_CNPJ || "",
@@ -926,8 +2084,12 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempReferenciaParcela: totParc > 1 ? `Parcela ${prcNum}/${totParc}` : prcNum > 1 ? `Parcela ${prcNum}` : "",
             gempDescricaoOriginal: descDespStr,
             gempCodPlano: codPlano,
+            gempCodBanco: codBanco,
+            gempCodCc: codCc,
             gempNomeBanco: nomeBanco,
             acaoSincronizacao,
+            gempConciliacaoStatus: existing?.gempConciliacaoStatus || null,
+            origemPagamento: existing?.origemPagamento || (statusGemp === "pago" ? "GEMP" : null),
             statusAnteriorLocal: existing ? existing.status : null,
             metadata,
           });
@@ -943,6 +2105,8 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
     novos: items.filter((i) => i.acaoSincronizacao === "novo").length,
     atualizacoes: items.filter((i) => i.acaoSincronizacao === "atualizar").length,
     inalterados: items.filter((i) => i.acaoSincronizacao === "inalterado").length,
+    protegidosAsaas: items.filter((i) => i.acaoSincronizacao === "protegido_asaas").length,
+    conciliarGemp: items.filter((i) => i.acaoSincronizacao === "conciliar_gemp").length,
     receitasCount: items.filter((i) => i.tipo === "receita").length,
     despesasCount: items.filter((i) => i.tipo === "despesa").length,
     valorTotalReceitas: Number(
@@ -986,8 +2150,7 @@ export interface GempImportCommitPayload {
 
 /**
  * Grava em lote (batch upsert) os lançamentos selecionados na pré-visualização,
- * preenchendo rigorosamente todos os campos de TransacoesFinanceiras e preservando
- * vínculos locais (Asaas, comprovantes, classificações manuais já existentes).
+ * preservando rigorosamente títulos protegidos pelo Asaas / manualOverride.
  */
 export async function importGempItemsToDb(payload: GempImportCommitPayload) {
   const pool = getDbPool();
@@ -998,7 +2161,6 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
     return { insertedOrUpdated: 0, affectedClients: 0 };
   }
 
-  // Garantir coluna origem_empresa na tabela TransacoesFinanceiras conforme recomendação do Briefing
   try {
     await pool.query("ALTER TABLE TransacoesFinanceiras ADD COLUMN origem_empresa VARCHAR(50) NULL;");
   } catch {}
@@ -1011,14 +2173,14 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
     await connection.beginTransaction();
 
     const nowIso = new Date().toISOString();
-    const BATCH_SIZE = 200;
+    const BATCH_SIZE = 150;
 
     for (let i = 0; i < items.length; i += BATCH_SIZE) {
       const slice = items.slice(i, i + BATCH_SIZE);
       const values: any[] = [];
+      let sliceInserted = 0;
 
       for (const item of slice) {
-        // Regra de segurança: ignora qualquer lançamento referente ao Aurélio (acordo interno)
         const descUpper = String(item.descricao || "").toUpperCase();
         if (
           item.clienteId === "cli_1784736364967" ||
@@ -1040,18 +2202,39 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
         const resolvedContaId = item.contaBancariaId || payload.contaBancariaIdPadrao || null;
         const resolvedCentroId = item.centroCustoId || payload.centroCustoIdPadrao || null;
 
-        // Data de emissão original do GEMP preservada em createdAt quando disponível
         const createdAtToUse = item.dataEmissao ? `${item.dataEmissao}T12:00:00.000Z` : nowIso;
         const enrichedMeta = {
           ...(item.metadata || {}),
           importedAt: nowIso,
         };
 
+        const valorOrig = item.valorOriginal !== undefined && item.valorOriginal !== null ? Number(item.valorOriginal) : Number(item.valor || 0);
+        const valorDesc = Number(item.valorDesconto || 0);
+        const valorJuros = Number(item.valorJuros || 0);
+        const valorMulta = Number(item.valorMulta || 0);
+        const valorPago = Number(item.valorPago || 0);
+        const valorSaldo =
+          item.valorSaldo !== undefined && item.valorSaldo !== null
+            ? Number(item.valorSaldo)
+            : ["pago", "negociado", "cancelado"].includes(item.status)
+            ? 0
+            : Math.max(0, Number(item.valor || 0) - valorPago);
+        const valorLiquido = item.status === "pago" ? Number(item.valor || valorPago || 0) : null;
+
         values.push(
           String(item.id).slice(0, 50),
           item.tipo === "despesa" ? "despesa" : "receita",
           String(item.categoria || "Geral").slice(0, 100),
           Number(item.valor || 0),
+          valorOrig,
+          valorDesc,
+          valorJuros,
+          valorMulta,
+          valorPago,
+          valorSaldo,
+          0, // taxaGateway (preenchida pelo Asaas)
+          valorLiquido,
+          item.dataEmissao ? String(item.dataEmissao).slice(0, 20) : null,
           String(item.dataVencimento).slice(0, 20),
           item.dataPagamento ? String(item.dataPagamento).slice(0, 20) : null,
           String(item.status || "lancado").slice(0, 20),
@@ -1059,6 +2242,7 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
           item.clienteId ? String(item.clienteId).slice(0, 50) : null,
           item.embarcacaoId ? String(item.embarcacaoId).slice(0, 50) : null,
           createdAtToUse,
+          item.tipoDocumento ? String(item.tipoDocumento).slice(0, 10) : null,
           item.metodoPagamento ? String(item.metodoPagamento).slice(0, 50) : null,
           String(item.operador || "GEMP ERP").slice(0, 100),
           JSON.stringify(enrichedMeta),
@@ -1070,49 +2254,87 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
           item.fornecedorId ? String(item.fornecedorId).slice(0, 50) : null,
           item.grupoParcelamentoId ? String(item.grupoParcelamentoId).slice(0, 50) : null,
           Number(item.numeroParcela ?? 1),
-          Number(item.totalParcelas ?? 1)
+          Number(item.totalParcelas ?? 1),
+          item.gempConciliacaoStatus ? String(item.gempConciliacaoStatus).slice(0, 30) : null,
+          item.origemPagamento ? String(item.origemPagamento).slice(0, 30) : null
         );
+        sliceInserted++;
       }
 
       if (values.length === 0) continue;
-      const rowCount = values.length / 23;
+      const rowCount = values.length / 35;
       const rowPlaceholders = Array(rowCount)
-        .fill("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .fill(`(${Array(35).fill("?").join(", ")})`)
         .join(", ");
+
+      // ATENÇÃO À ORDEM DE AVALIAÇÃO DO ON DUPLICATE KEY UPDATE NO MYSQL:
+      // Todas as colunas protegidas verificam (origemPagamento, metadata, status, asaasPaymentId)
+      // ANTES de atualizar status, origemPagamento e metadata!
+      const isProtExpr = `(
+        TransacoesFinanceiras.origemPagamento = 'ASAAS'
+        OR JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.paidViaAsaas') = true
+        OR JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true
+        OR (TransacoesFinanceiras.status = 'pago' AND TransacoesFinanceiras.asaasPaymentId IS NOT NULL)
+      )`;
 
       await connection.query(
         `INSERT INTO TransacoesFinanceiras (
-          id, tipo, categoria, valor, dataVencimento, dataPagamento, status, descricao,
-          clienteId, embarcacaoId, createdAt, metodoPagamento, operador, metadata,
+          id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta,
+          valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao,
+          dataVencimento, dataPagamento, status, descricao,
+          clienteId, embarcacaoId, createdAt, tipoDocumento, metodoPagamento, operador, metadata,
           empresa, origem_empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId,
-          grupoParcelamentoId, numeroParcela, totalParcelas
+          grupoParcelamentoId, numeroParcela, totalParcelas, gempConciliacaoStatus, origemPagamento
         ) VALUES ${rowPlaceholders}
         ON DUPLICATE KEY UPDATE
-          tipo = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.tipo, VALUES(tipo)),
-          categoria = COALESCE(NULLIF(TransacoesFinanceiras.categoria, ''), VALUES(categoria)),
-          valor = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.valor, VALUES(valor)),
-          dataVencimento = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.dataVencimento, VALUES(dataVencimento)),
-          dataPagamento = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.dataPagamento, VALUES(dataPagamento)),
-          status = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.status, VALUES(status)),
-          descricao = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.descricao, VALUES(descricao)),
-          metodoPagamento = COALESCE(VALUES(metodoPagamento), TransacoesFinanceiras.metodoPagamento),
+          tipo = IF(${isProtExpr}, TransacoesFinanceiras.tipo, VALUES(tipo)),
+          categoria = IF(${isProtExpr}, COALESCE(NULLIF(TransacoesFinanceiras.categoria, ''), VALUES(categoria)), COALESCE(VALUES(categoria), TransacoesFinanceiras.categoria)),
+          valor = IF(${isProtExpr}, TransacoesFinanceiras.valor, VALUES(valor)),
+          valorOriginal = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.valorOriginal, VALUES(valorOriginal)), VALUES(valorOriginal)),
+          valorDesconto = IF(${isProtExpr}, TransacoesFinanceiras.valorDesconto, VALUES(valorDesconto)),
+          valorJuros = IF(${isProtExpr}, TransacoesFinanceiras.valorJuros, VALUES(valorJuros)),
+          valorMulta = IF(${isProtExpr}, TransacoesFinanceiras.valorMulta, VALUES(valorMulta)),
+          valorPago = IF(${isProtExpr}, TransacoesFinanceiras.valorPago, VALUES(valorPago)),
+          valorSaldo = IF(${isProtExpr}, TransacoesFinanceiras.valorSaldo, VALUES(valorSaldo)),
+          valorLiquido = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.valorLiquido, VALUES(valorLiquido)), VALUES(valorLiquido)),
+          dataEmissao = COALESCE(VALUES(dataEmissao), TransacoesFinanceiras.dataEmissao),
+          dataVencimento = IF(${isProtExpr}, TransacoesFinanceiras.dataVencimento, VALUES(dataVencimento)),
+          dataPagamento = IF(${isProtExpr}, TransacoesFinanceiras.dataPagamento, VALUES(dataPagamento)),
+          descricao = IF(${isProtExpr}, TransacoesFinanceiras.descricao, VALUES(descricao)),
+          tipoDocumento = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.tipoDocumento, VALUES(tipoDocumento)), COALESCE(VALUES(tipoDocumento), TransacoesFinanceiras.tipoDocumento)),
+          metodoPagamento = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.metodoPagamento, VALUES(metodoPagamento)), COALESCE(VALUES(metodoPagamento), TransacoesFinanceiras.metodoPagamento)),
           operador = COALESCE(VALUES(operador), TransacoesFinanceiras.operador),
           clienteId = COALESCE(VALUES(clienteId), TransacoesFinanceiras.clienteId),
           embarcacaoId = COALESCE(VALUES(embarcacaoId), TransacoesFinanceiras.embarcacaoId),
-          fornecedorId = COALESCE(VALUES(fornecedorId), TransacoesFinanceiras.fornecedorId),
-          contaBancariaId = COALESCE(VALUES(contaBancariaId), TransacoesFinanceiras.contaBancariaId),
-          planoContasId = COALESCE(VALUES(planoContasId), TransacoesFinanceiras.planoContasId),
-          centroCustoId = COALESCE(VALUES(centroCustoId), TransacoesFinanceiras.centroCustoId),
-          metadata = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.metadata, VALUES(metadata)),
-          empresa = IF(JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.manualOverride') = true, TransacoesFinanceiras.empresa, VALUES(empresa)),
+          fornecedorId = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.fornecedorId, VALUES(fornecedorId)), COALESCE(VALUES(fornecedorId), TransacoesFinanceiras.fornecedorId)),
+          contaBancariaId = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.contaBancariaId, VALUES(contaBancariaId)), COALESCE(VALUES(contaBancariaId), TransacoesFinanceiras.contaBancariaId)),
+          planoContasId = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.planoContasId, VALUES(planoContasId)), COALESCE(VALUES(planoContasId), TransacoesFinanceiras.planoContasId)),
+          centroCustoId = IF(${isProtExpr}, COALESCE(TransacoesFinanceiras.centroCustoId, VALUES(centroCustoId)), COALESCE(VALUES(centroCustoId), TransacoesFinanceiras.centroCustoId)),
+          empresa = IF(${isProtExpr}, TransacoesFinanceiras.empresa, VALUES(empresa)),
           origem_empresa = VALUES(origem_empresa),
           grupoParcelamentoId = COALESCE(VALUES(grupoParcelamentoId), TransacoesFinanceiras.grupoParcelamentoId),
           numeroParcela = VALUES(numeroParcela),
-          totalParcelas = VALUES(totalParcelas)`,
+          totalParcelas = VALUES(totalParcelas),
+          gempConciliacaoStatus = IF(
+            TransacoesFinanceiras.gempConciliacaoStatus = 'conciliado_gemp' AND VALUES(gempConciliacaoStatus) = 'conciliado_gemp',
+            'conciliado_gemp',
+            COALESCE(VALUES(gempConciliacaoStatus), TransacoesFinanceiras.gempConciliacaoStatus)
+          ),
+          status = IF(${isProtExpr}, TransacoesFinanceiras.status, VALUES(status)),
+          origemPagamento = IF(
+            TransacoesFinanceiras.origemPagamento = 'ASAAS' OR JSON_EXTRACT(TransacoesFinanceiras.metadata, '$.paidViaAsaas') = true OR (TransacoesFinanceiras.status = 'pago' AND TransacoesFinanceiras.asaasPaymentId IS NOT NULL),
+            'ASAAS',
+            IF(${isProtExpr}, TransacoesFinanceiras.origemPagamento, VALUES(origemPagamento))
+          ),
+          metadata = IF(
+            ${isProtExpr},
+            IF(JSON_EXTRACT(VALUES(metadata), '$.paidViaAsaas') = true, VALUES(metadata), TransacoesFinanceiras.metadata),
+            VALUES(metadata)
+          )`,
         values
       );
 
-      processed += slice.length;
+      processed += sliceInserted;
     }
 
     await connection.commit();
@@ -1132,6 +2354,188 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
     insertedOrUpdated: processed,
     affectedClients: affectedClientIds.size,
   };
+}
+
+/**
+ * Repara proteção de lançamentos Asaas existentes e classifica taxas Asaas órfãs.
+ */
+export async function repairAsaasGempProtection() {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+
+  // 1. Proteger títulos GEMP já pagos via Asaas que estavam sem manualOverride/paidViaAsaas/origemPagamento
+  const [protectedRes]: any = await pool.query(`
+    UPDATE TransacoesFinanceiras
+    SET origemPagamento = 'ASAAS',
+        gempConciliacaoStatus = COALESCE(gempConciliacaoStatus, 'pendente_baixa_gemp'),
+        valorOriginal = COALESCE(valorOriginal, CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempValorOriginal')), '') AS DECIMAL(12,2)), valor),
+        valorPago = COALESCE(NULLIF(valorPago, 0), valor),
+        valorSaldo = 0,
+        metadata = JSON_MERGE_PATCH(
+          COALESCE(metadata, '{}'),
+          JSON_OBJECT('manualOverride', true, 'paidViaAsaas', true)
+        )
+    WHERE id LIKE 'gemp_%'
+      AND status = 'pago'
+      AND asaasPaymentId IS NOT NULL
+      AND (
+        origemPagamento IS NULL
+        OR origemPagamento != 'ASAAS'
+        OR JSON_EXTRACT(metadata, '$.paidViaAsaas') IS NOT TRUE
+        OR JSON_EXTRACT(metadata, '$.manualOverride') IS NOT TRUE
+        OR gempConciliacaoStatus IS NULL
+      )
+  `);
+
+  // 2. Resolver plano, fornecedor e contas por empresa para taxas Asaas
+  const configuredTaxaPlano = await getConfigValue("fin_asaas_taxa_plano_contas_id");
+  const [planoRows]: any = await pool.query(
+    `SELECT id FROM PlanosDeContas
+     WHERE id IN (?, 'gemp_pc_4_10_006', 'gemp_pc_4_10_001') OR codigoContabil IN ('4.10.006', '4.10.001')
+     ORDER BY CASE WHEN id = ? THEN 0 WHEN codigoContabil = '4.10.006' THEN 1 ELSE 2 END
+     LIMIT 1`,
+    [configuredTaxaPlano || "", configuredTaxaPlano || ""]
+  );
+  const taxaPlanoId = planoRows?.[0]?.id || null;
+
+  const [fornRows]: any = await pool.query("SELECT id FROM Fornecedores WHERE id = 'forn_asaas_gateway' LIMIT 1");
+  const asaasFornId = fornRows?.[0]?.id || null;
+  const taxaCentroId = (await getConfigValue("fin_asaas_taxa_centro_custo_id")) || null;
+
+  const [contasRows]: any = await pool.query("SELECT id, empresa, isContaPrincipalAsaas FROM ContasBancarias WHERE status != 'inativo'");
+  const contasById = new Map<string, any>();
+  const defaultContaByEmpresa = new Map<string, string>();
+  for (const c of contasRows || []) {
+    contasById.set(c.id, c);
+    if (c.empresa && (!defaultContaByEmpresa.has(c.empresa) || c.isContaPrincipalAsaas)) {
+      defaultContaByEmpresa.set(c.empresa, c.id);
+    }
+  }
+
+  const [feeRows]: any = await pool.query(
+    "SELECT id, empresa, contaBancariaId, planoContasId, fornecedorId, valor FROM TransacoesFinanceiras WHERE id LIKE 'tx_fee_%'"
+  );
+  let feesUpdated = 0;
+
+  for (const fee of feeRows || []) {
+    let targetContaId = fee.contaBancariaId;
+    const currentConta = targetContaId ? contasById.get(targetContaId) : null;
+    if (fee.empresa && (!currentConta || (currentConta.empresa && currentConta.empresa !== fee.empresa && currentConta.empresa !== "Todos"))) {
+      const empConta = defaultContaByEmpresa.get(fee.empresa);
+      if (empConta) targetContaId = empConta;
+    }
+
+    await pool.query(
+      `UPDATE TransacoesFinanceiras
+       SET planoContasId = COALESCE(planoContasId, ?),
+           fornecedorId = COALESCE(fornecedorId, ?),
+           centroCustoId = COALESCE(centroCustoId, ?),
+           contaBancariaId = COALESCE(?, contaBancariaId),
+           origemPagamento = COALESCE(origemPagamento, 'ASAAS'),
+           tipoDocumento = COALESCE(tipoDocumento, 'DD'),
+           valorOriginal = COALESCE(valorOriginal, valor),
+           valorPago = COALESCE(NULLIF(valorPago, 0), valor),
+           valorSaldo = 0,
+           valorLiquido = COALESCE(valorLiquido, valor)
+       WHERE id = ?`,
+      [taxaPlanoId, asaasFornId, taxaCentroId, targetContaId, fee.id]
+    );
+    feesUpdated++;
+  }
+
+  invalidateDbCache();
+  return {
+    protectedTransactionsFixed: protectedRes?.affectedRows || 0,
+    gatewayFeesFixed: feesUpdated,
+  };
+}
+
+/**
+ * Lista a fila de conciliação Asaas/Portal <-> GEMP (títulos pagos online pendentes de baixa no Firebird ou com divergência).
+ */
+export async function getGempConciliacaoQueue() {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+
+  const [rows]: any = await pool.query(
+    `SELECT tf.id, tf.empresa, tf.origem_empresa, tf.tipo, tf.status, tf.categoria, tf.descricao,
+            tf.valor, tf.valorOriginal, tf.valorJuros, tf.valorMulta, tf.valorDesconto,
+            tf.valorPago, tf.taxaGateway, tf.valorLiquido,
+            tf.dataVencimento, tf.dataPagamento, tf.asaasPaymentId, tf.asaasBatchId,
+            tf.gempConciliacaoStatus, tf.origemPagamento, tf.metodoPagamento,
+            tf.contaBancariaId, tf.planoContasId, tf.clienteId, tf.metadata,
+            c.nome AS clienteNome, c.cpf AS clienteCpf,
+            cb.nome AS contaBancariaNome
+     FROM TransacoesFinanceiras tf
+     LEFT JOIN Clientes c ON c.id = tf.clienteId
+     LEFT JOIN ContasBancarias cb ON cb.id = tf.contaBancariaId
+     WHERE tf.gempConciliacaoStatus IN ('pendente_baixa_gemp', 'divergente_gemp')
+     ORDER BY tf.dataPagamento DESC, tf.dataVencimento DESC`
+  );
+
+  const [countRows]: any = await pool.query(
+    `SELECT
+       SUM(gempConciliacaoStatus = 'pendente_baixa_gemp') AS pendentes,
+       SUM(gempConciliacaoStatus = 'divergente_gemp') AS divergentes,
+       SUM(gempConciliacaoStatus = 'conciliado_gemp') AS conciliados
+     FROM TransacoesFinanceiras`
+  );
+  const counts = countRows?.[0] || {};
+
+  const items = (rows || []).map((r: any) => {
+    let meta = r.metadata;
+    if (typeof meta === "string") {
+      try { meta = JSON.parse(meta); } catch { meta = {}; }
+    }
+    return {
+      ...r,
+      valor: Number(r.valor || 0),
+      valorOriginal: r.valorOriginal !== null ? Number(r.valorOriginal) : Number(r.valor || 0),
+      valorJuros: Number(r.valorJuros || 0),
+      valorMulta: Number(r.valorMulta || 0),
+      valorDesconto: Number(r.valorDesconto || 0),
+      valorPago: Number(r.valorPago || r.valor || 0),
+      taxaGateway: Number(r.taxaGateway || 0),
+      valorLiquido: r.valorLiquido !== null ? Number(r.valorLiquido) : null,
+      metadata: meta || {},
+      gempCodRec: meta?.gempId || null,
+      gempDivergencia: meta?.gempDivergencia || null,
+    };
+  });
+
+  return {
+    success: true,
+    summary: {
+      pendentes: Number(counts.pendentes || 0),
+      divergentes: Number(counts.divergentes || 0),
+      conciliados: Number(counts.conciliados || 0),
+    },
+    items,
+  };
+}
+
+export async function marcarConciliadoGemp(id: string, observacao?: string, operador?: string) {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+
+  const nowIso = new Date().toISOString();
+  await pool.query(
+    `UPDATE TransacoesFinanceiras
+     SET gempConciliacaoStatus = 'conciliado_gemp',
+         metadata = JSON_MERGE_PATCH(
+           COALESCE(metadata, '{}'),
+           JSON_OBJECT(
+             'conciliadoManualPor', ?,
+             'conciliadoManualEm', ?,
+             'conciliadoObservacao', ?
+           )
+         )
+     WHERE id = ?`,
+    [operador || "Financeiro", nowIso, observacao || "", id]
+  );
+
+  invalidateDbCache();
+  return { success: true, id };
 }
 
 /**
@@ -1172,21 +2576,21 @@ export async function clearGempImportedItems(origemEmpresa?: GempEmpresaKey | "T
 /**
  * Executa uma rodada completa de sincronização automática diária/periódica:
  * 1. Consulta títulos em aberto + quitados nos últimos 90 dias no Firebird.
- * 2. Compara com os registros locais no MySQL.
- * 3. Se houver novidades ou alterações (baixa de título, alteração de valor, prorrogação de vencimento),
- *    atualiza TransacoesFinanceiras e recalcula o status financeiro de todos os clientes impactados.
+ * 2. Compara com os registros locais no MySQL (respeitando proteção Asaas/manualOverride).
+ * 3. Atualiza TransacoesFinanceiras, fila de conciliação e status financeiro dos clientes.
  */
 export async function syncGempDailyIncremental(): Promise<{
   executed: boolean;
   insertedOrUpdated: number;
   novos: number;
   atualizados: number;
+  conciliados: number;
   affectedClients: number;
   errors: any[];
 }> {
   try {
     const d = new Date();
-    d.setDate(d.getDate() - 90); // 90 dias de corte para títulos quitados ou baixados recentemente
+    d.setDate(d.getDate() - 90);
     const dataCorte = d.toISOString().split("T")[0];
 
     const preview = await fetchGempPreview({
@@ -1196,8 +2600,23 @@ export async function syncGempDailyIncremental(): Promise<{
       dataCorteQuitados: dataCorte,
     });
 
+    const pool = getDbPool();
+    const missingConcIds = new Set<string>();
+    if (pool) {
+      try {
+        const [rows]: any = await pool.query(
+          "SELECT id FROM TransacoesFinanceiras WHERE id LIKE 'gemp_%' AND origemPagamento = 'ASAAS' AND gempConciliacaoStatus IS NULL"
+        );
+        for (const r of rows || []) missingConcIds.add(r.id);
+      } catch {}
+    }
+
     const itemsToUpsert = (preview.items || []).filter(
-      (item) => item.acaoSincronizacao === "novo" || item.acaoSincronizacao === "atualizar"
+      (item) =>
+        item.acaoSincronizacao === "novo" ||
+        item.acaoSincronizacao === "atualizar" ||
+        item.acaoSincronizacao === "conciliar_gemp" ||
+        (item.acaoSincronizacao === "protegido_asaas" && missingConcIds.has(item.id))
     );
 
     if (itemsToUpsert.length === 0) {
@@ -1206,6 +2625,7 @@ export async function syncGempDailyIncremental(): Promise<{
         insertedOrUpdated: 0,
         novos: 0,
         atualizados: 0,
+        conciliados: 0,
         affectedClients: 0,
         errors: preview.errors || [],
       };
@@ -1213,6 +2633,9 @@ export async function syncGempDailyIncremental(): Promise<{
 
     const novos = itemsToUpsert.filter((i) => i.acaoSincronizacao === "novo").length;
     const atualizados = itemsToUpsert.filter((i) => i.acaoSincronizacao === "atualizar").length;
+    const conciliados = itemsToUpsert.filter(
+      (i) => i.acaoSincronizacao === "conciliar_gemp" || i.acaoSincronizacao === "protegido_asaas"
+    ).length;
 
     const result = await importGempItemsToDb({ items: itemsToUpsert });
     const nowIso = new Date().toISOString();
@@ -1223,6 +2646,7 @@ export async function syncGempDailyIncremental(): Promise<{
       insertedOrUpdated: result.insertedOrUpdated,
       novos,
       atualizados,
+      conciliados,
       affectedClients: result.affectedClients,
       errors: preview.errors || [],
     };
@@ -1233,9 +2657,9 @@ export async function syncGempDailyIncremental(): Promise<{
       insertedOrUpdated: 0,
       novos: 0,
       atualizados: 0,
+      conciliados: 0,
       affectedClients: 0,
       errors: [err.message || String(err)],
     };
   }
 }
-

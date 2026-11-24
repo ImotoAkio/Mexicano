@@ -1,4 +1,10 @@
 import { getDbPool, getConfigValue } from "./server-db";
+import {
+  getTodayBrasiliaStr,
+  normalizeDueDateYMD,
+  getTransactionBaseAmount,
+  parseFinancialRate,
+} from "./src/utils/financeOverdue";
 
 /**
  * Intelligently resolves Asaas environment and endpoint.
@@ -235,31 +241,21 @@ export async function calculateTransactionAsaasValue(
   t: any,
   preloadedRates?: { taxaJuros: number; taxaMulta: number; todayStr?: string }
 ) {
-  const now = new Date();
-  const todayStr =
-    preloadedRates?.todayStr ||
-    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayStr = preloadedRates?.todayStr || getTodayBrasiliaStr();
 
   const taxaJuros =
     preloadedRates?.taxaJuros !== undefined
       ? preloadedRates.taxaJuros
-      : Number((await getConfigValue("fin_taxa_juros_mensal")) ?? "2.2");
+      : parseFinancialRate(await getConfigValue("fin_taxa_juros_mensal"), 2.2);
   const taxaMulta =
     preloadedRates?.taxaMulta !== undefined
       ? preloadedRates.taxaMulta
-      : Number((await getConfigValue("fin_taxa_multa_atraso")) ?? "2.0");
+      : parseFinancialRate(await getConfigValue("fin_taxa_multa_atraso"), 0);
 
-  const originalValue = Number(t.valor || 0);
+  const originalValue = getTransactionBaseAmount(t);
   let finalValue = originalValue;
 
-  let rawDue = t.dataVencimento ? String(t.dataVencimento).split("T")[0].trim() : todayStr;
-  if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawDue)) {
-    const [d, m, y] = rawDue.split("/");
-    rawDue = `${y}-${m}-${d}`;
-  }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDue)) {
-    rawDue = todayStr;
-  }
+  const rawDue = normalizeDueDateYMD(t.dataVencimento) || todayStr;
 
   let finalDueDate = rawDue;
   let descriptionNote = "";
@@ -285,7 +281,8 @@ export async function calculateTransactionAsaasValue(
       const totalFees = fineAmount + interestAmount;
       finalValue = Number((originalValue + totalFees).toFixed(2));
       if (totalFees > 0) {
-        descriptionNote = ` (Original: R$ ${originalValue.toFixed(2)} + R$ ${totalFees.toFixed(2)} multa/juros)`;
+        const feesLabel = fineAmount > 0 ? "multa/juros" : "juros";
+        descriptionNote = ` (Original: R$ ${originalValue.toFixed(2)} + R$ ${totalFees.toFixed(2)} ${feesLabel})`;
       }
     }
   }
@@ -309,40 +306,124 @@ export async function calculateTransactionAsaasValue(
 }
 
 /**
+ * Resolves the appropriate bank account for an Asaas charge/settlement strictly respecting the company (empresa).
+ */
+export async function resolveCompanyAsaasAccountId(
+  empresa?: string | null,
+  txContaId?: string | null,
+  preloaded?: { contasMap?: Map<string, any>; configMap?: Map<string, string> }
+): Promise<string | null> {
+  const currentPool = getDbPool();
+  if (!currentPool) return txContaId || null;
+
+  let contasMap = preloaded?.contasMap;
+  if (!contasMap) {
+    const [contasRows] = await currentPool.query("SELECT * FROM ContasBancarias WHERE status != 'inativo'");
+    contasMap = new Map<string, any>();
+    for (const c of contasRows as any[]) {
+      contasMap.set(c.id, c);
+    }
+  }
+
+  // 1. Se txContaId existe e está ativa, respeita a conta da transação
+  if (txContaId && contasMap.has(txContaId)) {
+    return txContaId;
+  }
+
+  const getCfg = async (key: string) => {
+    if (preloaded?.configMap && preloaded.configMap.has(key)) {
+      return preloaded.configMap.get(key) || "";
+    }
+    return (await getConfigValue(key)) || "";
+  };
+
+  const empNorm = String(empresa || "").trim();
+  const empLower = empNorm.toLowerCase();
+
+  // 2. Config explícita por empresa
+  let companyConfigKey = "";
+  if (empLower === "mexicano") companyConfigKey = "fin_asaas_conta_mexicano";
+  else if (empLower === "vale administradora") companyConfigKey = "fin_asaas_conta_vale";
+  else if (empLower.includes("marina")) companyConfigKey = "fin_asaas_conta_marina";
+
+  if (companyConfigKey) {
+    const cfgContaId = await getCfg(companyConfigKey);
+    if (cfgContaId && contasMap.has(cfgContaId)) {
+      return cfgContaId;
+    }
+  }
+
+  // 3. Conta ativa da própria empresa marcada como Principal Asaas ou com Split Ativo
+  if (empNorm) {
+    const companyAccounts = Array.from(contasMap.values()).filter(
+      (c) => String(c.empresa || "").toLowerCase() === empLower
+    );
+    const principalOrSplit =
+      companyAccounts.find((c) => Boolean(Number(c.isContaPrincipalAsaas || 0))) ||
+      companyAccounts.find((c) => Boolean(Number(c.asaasSplitAtivo || 0)) && Boolean(c.asaasWalletId));
+    if (principalOrSplit) {
+      return principalOrSplit.id;
+    }
+  }
+
+  // 4. Fallback global SOMENTE se a conta pertencer à mesma empresa (ou empresa for vazia)
+  const fallbackContaId =
+    (await getCfg("fin_asaas_conta_bancaria_id")) ||
+    (await getCfg("fin_conta_bancaria_asaas"));
+  if (fallbackContaId && contasMap.has(fallbackContaId)) {
+    const fbConta = contasMap.get(fallbackContaId);
+    if (
+      !empNorm ||
+      !fbConta.empresa ||
+      fbConta.empresa === "Todos" ||
+      String(fbConta.empresa).toLowerCase() === empLower
+    ) {
+      return fallbackContaId;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Dynamically builds the Asaas `split` array based on system and bank account settings.
- * Respects:
- * - Global toggle `fin_asaas_split_enabled`
- * - Default fallback account `fin_conta_bancaria_asaas`
- * - Per-account `asaasWalletId`, `asaasSplitAtivo`, `asaasSplitTipo` ('PERCENTAGE' | 'FIXED'), `asaasSplitValor`, and `isContaPrincipalAsaas`
  */
 async function buildAsaasSplitPayload(
-  items: Array<{ tx: any; finalValue: number }>,
+  items: Array<{ tx: any; finalValue: number; contaBancariaId?: string | null }>,
   totalChargeValue: number
-): Promise<any[] | undefined> {
+): Promise<{ splitPayload?: any[]; splitBreakdown: any[] }> {
   const splitEnabled = (await getConfigValue("fin_asaas_split_enabled")) === "1";
-  if (!splitEnabled || totalChargeValue <= 0) return undefined;
+  if (!splitEnabled || totalChargeValue <= 0) return { splitPayload: undefined, splitBreakdown: [] };
 
   const currentPool = getDbPool();
-  if (!currentPool) return undefined;
+  if (!currentPool) return { splitPayload: undefined, splitBreakdown: [] };
 
-  const defaultContaId =
-    (await getConfigValue("fin_asaas_conta_bancaria_id")) ||
-    (await getConfigValue("fin_conta_bancaria_asaas")) ||
-    "";
   const [contasRows] = await currentPool.query("SELECT * FROM ContasBancarias WHERE status != 'inativo'");
   const contasMap = new Map<string, any>();
   for (const c of contasRows as any[]) {
     contasMap.set(c.id, c);
   }
 
+  const configKeys = [
+    "fin_asaas_conta_mexicano",
+    "fin_asaas_conta_vale",
+    "fin_asaas_conta_marina",
+    "fin_asaas_conta_bancaria_id",
+    "fin_conta_bancaria_asaas",
+  ];
+  const configMap = new Map<string, string>();
+  for (const k of configKeys) {
+    configMap.set(k, (await getConfigValue(k)) || "");
+  }
+
   // Single transaction charge
   if (items.length === 1) {
-    const { tx, finalValue } = items[0];
-    const contaId = tx.contaBancariaId || defaultContaId;
-    if (!contaId) return undefined;
+    const { tx, finalValue, contaBancariaId } = items[0];
+    const contaId = contaBancariaId || (await resolveCompanyAsaasAccountId(tx.empresa, tx.contaBancariaId, { contasMap, configMap }));
+    if (!contaId) return { splitPayload: undefined, splitBreakdown: [] };
 
     const conta = contasMap.get(contaId);
-    if (!conta) return undefined;
+    if (!conta) return { splitPayload: undefined, splitBreakdown: [] };
 
     const walletId = conta.asaasWalletId ? String(conta.asaasWalletId).trim() : "";
     const isPrincipal = Boolean(Number(conta.isContaPrincipalAsaas || 0));
@@ -353,7 +434,7 @@ async function buildAsaasSplitPayload(
 
     // Master/issuer Asaas account receives net funds automatically and cannot be in split[]
     if (!walletId || isPrincipal || !isSplitAtivo) {
-      return undefined;
+      return { splitPayload: undefined, splitBreakdown: [] };
     }
 
     const splitTipo = conta.asaasSplitTipo === "FIXED" ? "FIXED" : "PERCENTAGE";
@@ -362,31 +443,29 @@ async function buildAsaasSplitPayload(
         ? Number(conta.asaasSplitValor)
         : 100;
 
-    if (splitValor <= 0) return undefined;
+    if (splitValor <= 0) return { splitPayload: undefined, splitBreakdown: [] };
 
     if (splitTipo === "FIXED") {
-      return [
-        {
-          walletId,
-          fixedValue: Number(Math.min(finalValue, splitValor).toFixed(2))
-        }
-      ];
+      const fixedValue = Number(Math.min(finalValue, splitValor).toFixed(2));
+      return {
+        splitPayload: [{ walletId, fixedValue }],
+        splitBreakdown: [{ walletId, contaId, contaNome: conta.nome, empresa: conta.empresa, type: "FIXED", value: fixedValue }],
+      };
     }
 
-    return [
-      {
-        walletId,
-        percentualValue: Number(Math.min(100, splitValor).toFixed(2))
-      }
-    ];
+    const percentualValue = Number(Math.min(100, splitValor).toFixed(2));
+    return {
+      splitPayload: [{ walletId, percentualValue }],
+      splitBreakdown: [{ walletId, contaId, contaNome: conta.nome, empresa: conta.empresa, type: "PERCENTAGE", value: percentualValue }],
+    };
   }
 
   // Bulk charge across multiple transactions
-  const walletFixedMap = new Map<string, number>();
-  const walletPercentReaisMap = new Map<string, number>();
+  const walletFixedMap = new Map<string, { val: number; conta: any }>();
+  const walletPercentReaisMap = new Map<string, { valReais: number; conta: any }>();
 
-  for (const { tx, finalValue } of items) {
-    const contaId = tx.contaBancariaId || defaultContaId;
+  for (const { tx, finalValue, contaBancariaId } of items) {
+    const contaId = contaBancariaId || (await resolveCompanyAsaasAccountId(tx.empresa, tx.contaBancariaId, { contasMap, configMap }));
     if (!contaId) continue;
 
     const conta = contasMap.get(contaId);
@@ -411,36 +490,44 @@ async function buildAsaasSplitPayload(
 
     if (splitTipo === "FIXED") {
       const val = Math.min(finalValue, splitValor);
-      walletFixedMap.set(walletId, (walletFixedMap.get(walletId) || 0) + val);
+      const prev = walletFixedMap.get(walletId);
+      walletFixedMap.set(walletId, { val: (prev?.val || 0) + val, conta });
     } else {
       const pct = Math.min(100, splitValor);
       const valReais = finalValue * (pct / 100);
-      walletPercentReaisMap.set(walletId, (walletPercentReaisMap.get(walletId) || 0) + valReais);
+      const prev = walletPercentReaisMap.get(walletId);
+      walletPercentReaisMap.set(walletId, { valReais: (prev?.valReais || 0) + valReais, conta });
     }
   }
 
   const splitArray: any[] = [];
-  for (const [walletId, valReais] of walletPercentReaisMap.entries()) {
-    const effectivePct = Number(Math.min(100, (valReais / totalChargeValue) * 100).toFixed(2));
+  const splitBreakdown: any[] = [];
+  let sumPct = 0;
+
+  for (const [walletId, { valReais, conta }] of walletPercentReaisMap.entries()) {
+    let effectivePct = Number(Math.min(100, (valReais / totalChargeValue) * 100).toFixed(2));
+    if (sumPct + effectivePct > 100) {
+      effectivePct = Number(Math.max(0, 100 - sumPct).toFixed(2));
+    }
     if (effectivePct > 0) {
-      splitArray.push({
-        walletId,
-        percentualValue: effectivePct
-      });
+      sumPct = Number((sumPct + effectivePct).toFixed(2));
+      splitArray.push({ walletId, percentualValue: effectivePct });
+      splitBreakdown.push({ walletId, contaId: conta.id, contaNome: conta.nome, empresa: conta.empresa, type: "PERCENTAGE", value: effectivePct });
     }
   }
 
-  for (const [walletId, fixedVal] of walletFixedMap.entries()) {
-    const rounded = Number(Math.min(totalChargeValue, fixedVal).toFixed(2));
+  for (const [walletId, { val, conta }] of walletFixedMap.entries()) {
+    const rounded = Number(Math.min(totalChargeValue, val).toFixed(2));
     if (rounded > 0) {
-      splitArray.push({
-        walletId,
-        fixedValue: rounded
-      });
+      splitArray.push({ walletId, fixedValue: rounded });
+      splitBreakdown.push({ walletId, contaId: conta.id, contaNome: conta.nome, empresa: conta.empresa, type: "FIXED", value: rounded });
     }
   }
 
-  return splitArray.length > 0 ? splitArray : undefined;
+  return {
+    splitPayload: splitArray.length > 0 ? splitArray : undefined,
+    splitBreakdown,
+  };
 }
 
 /**
@@ -485,6 +572,42 @@ export async function getOrReuseAsaasCharge(
 }
 
 /**
+ * Checks whether an asaasPaymentId is currently shared by other open transactions
+ * outside the provided `includedTxIds` set, preventing accidental reuse or deletion
+ * of a broader consolidated charge when billing a narrower subset (e.g., overdue-only).
+ */
+async function isAsaasPaymentSharedWithOtherOpenTxs(
+  paymentId: string,
+  includedTxIds: string[]
+): Promise<boolean> {
+  if (!paymentId) return false;
+  const currentPool = getDbPool();
+  if (!currentPool) return false;
+  try {
+    const cleanIds = includedTxIds.map(String).filter(Boolean);
+    if (cleanIds.length === 0) {
+      const [rows] = await currentPool.query(
+        `SELECT COUNT(*) AS cnt FROM TransacoesFinanceiras
+         WHERE asaasPaymentId = ?
+           AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')`,
+        [paymentId]
+      );
+      return Number((rows as any[])[0]?.cnt || 0) > 0;
+    }
+    const placeholders = cleanIds.map(() => "?").join(",");
+    const [rows] = await currentPool.query(
+      `SELECT COUNT(*) AS cnt FROM TransacoesFinanceiras
+       WHERE asaasPaymentId = ? AND id NOT IN (${placeholders})
+         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')`,
+      [paymentId, ...cleanIds]
+    );
+    return Number((rows as any[])[0]?.cnt || 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Safely cancels/deletes a pending/overdue charge on Asaas when it is replaced by a new charge.
  */
 export async function cancelAsaasChargeIfOpen(paymentId: string): Promise<void> {
@@ -509,21 +632,38 @@ export async function createAsaasCharge(
   options?: { forceNew?: boolean }
 ) {
   const calc = await calculateTransactionAsaasValue(t);
+  const contaBancariaId = await resolveCompanyAsaasAccountId(t.empresa, t.contaBancariaId);
+  const itemCalcs: Record<string, { originalValue: number; fineAmount: number; interestAmount: number; finalValue: number; contaBancariaId: string | null }> = {
+    [t.id]: {
+      originalValue: calc.originalValue,
+      fineAmount: calc.fineAmount,
+      interestAmount: calc.interestAmount,
+      finalValue: calc.finalValue,
+      contaBancariaId,
+    }
+  };
 
-  if (t.asaasPaymentId && !options?.forceNew) {
+  const isSharedWithOtherOpenTxs =
+    t.asaasPaymentId
+      ? await isAsaasPaymentSharedWithOtherOpenTxs(t.asaasPaymentId, [String(t.id)])
+      : false;
+
+  if (t.asaasPaymentId && !t.asaasBatchId && !options?.forceNew && !isSharedWithOtherOpenTxs) {
     const reused = await getOrReuseAsaasCharge(t.asaasPaymentId, calc.finalValue, billingType);
     if (reused) {
       return {
         asaasPaymentId: reused.asaasPaymentId,
         asaasPaymentUrl: reused.asaasPaymentUrl,
         finalValue: reused.value,
-        reused: true
+        reused: true,
+        itemCalcs,
+        splitBreakdown: [],
       };
     }
   }
 
   // If replacing an old open charge on a single transaction (and it's not shared by a bulk batch), clean it up
-  if (t.asaasPaymentId && !t.asaasBatchId) {
+  if (t.asaasPaymentId && !t.asaasBatchId && !isSharedWithOtherOpenTxs) {
     await cancelAsaasChargeIfOpen(t.asaasPaymentId);
   }
 
@@ -554,7 +694,10 @@ export async function createAsaasCharge(
     }
   }
 
-  const splitPayload = await buildAsaasSplitPayload([{ tx: t, finalValue: calc.finalValue }], calc.finalValue);
+  const { splitPayload, splitBreakdown } = await buildAsaasSplitPayload(
+    [{ tx: t, finalValue: calc.finalValue, contaBancariaId }],
+    calc.finalValue
+  );
   if (splitPayload) {
     payload.split = splitPayload;
   }
@@ -568,7 +711,9 @@ export async function createAsaasCharge(
     asaasPaymentId: result.id,
     asaasPaymentUrl: result.invoiceUrl || result.bankSlipUrl || result.paymentLink || "",
     finalValue: calc.finalValue,
-    reused: false
+    reused: false,
+    itemCalcs,
+    splitBreakdown,
   };
 }
 
@@ -593,29 +738,38 @@ export async function createAsaasBulkCharge(
   billingType: "PIX" | "BOLETO" | "CREDIT_CARD" | "UNDEFINED",
   options?: { forceNew?: boolean }
 ) {
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayStr = getTodayBrasiliaStr();
 
-  const taxaJuros = Number((await getConfigValue("fin_taxa_juros_mensal")) ?? "2.2");
-  const taxaMulta = Number((await getConfigValue("fin_taxa_multa_atraso")) ?? "2.0");
+  const taxaJuros = parseFinancialRate(await getConfigValue("fin_taxa_juros_mensal"), 2.2);
+  const taxaMulta = parseFinancialRate(await getConfigValue("fin_taxa_multa_atraso"), 0);
 
   let totalFinalValue = 0;
-  const itemsWithValues: Array<{ tx: any; finalValue: number }> = [];
+  const itemsWithValues: Array<{ tx: any; finalValue: number; contaBancariaId: string | null }> = [];
+  const itemCalcs: Record<string, { originalValue: number; fineAmount: number; interestAmount: number; finalValue: number; contaBancariaId: string | null }> = {};
 
   for (const t of transactions) {
     const calc = await calculateTransactionAsaasValue(t, { taxaJuros, taxaMulta, todayStr });
+    const contaBancariaId = await resolveCompanyAsaasAccountId(t.empresa, t.contaBancariaId);
     totalFinalValue += calc.finalValue;
-    itemsWithValues.push({ tx: t, finalValue: calc.finalValue });
+    itemsWithValues.push({ tx: t, finalValue: calc.finalValue, contaBancariaId });
+    itemCalcs[t.id] = {
+      originalValue: calc.originalValue,
+      fineAmount: calc.fineAmount,
+      interestAmount: calc.interestAmount,
+      finalValue: calc.finalValue,
+      contaBancariaId,
+    };
   }
 
   totalFinalValue = Number(totalFinalValue.toFixed(2));
 
-  // Check if all transactions already share the exact same open asaasPaymentId and can be reused
+  // Check if all transactions already share the exact same open asaasPaymentId (and no excluded open txs share it) and can be reused
   const sharedPaymentIds = Array.from(new Set(transactions.map((t) => t.asaasPaymentId).filter(Boolean)));
   if (
     !options?.forceNew &&
     sharedPaymentIds.length === 1 &&
-    transactions.every((t) => t.asaasPaymentId === sharedPaymentIds[0])
+    transactions.every((t) => t.asaasPaymentId === sharedPaymentIds[0]) &&
+    !(await isAsaasPaymentSharedWithOtherOpenTxs(sharedPaymentIds[0], transactions.map((t) => String(t.id))))
   ) {
     const reused = await getOrReuseAsaasCharge(sharedPaymentIds[0], totalFinalValue, billingType);
     if (reused) {
@@ -624,7 +778,9 @@ export async function createAsaasBulkCharge(
         asaasPaymentUrl: reused.asaasPaymentUrl,
         bulkRef: transactions[0]?.asaasBatchId || `BULK_${sharedPaymentIds[0]}`,
         totalFinalValue: reused.value,
-        reused: true
+        reused: true,
+        itemCalcs,
+        splitBreakdown: [],
       };
     }
   }
@@ -646,7 +802,7 @@ export async function createAsaasBulkCharge(
     notificationDisabled: true
   };
 
-  const splitPayload = await buildAsaasSplitPayload(itemsWithValues, totalFinalValue);
+  const { splitPayload, splitBreakdown } = await buildAsaasSplitPayload(itemsWithValues, totalFinalValue);
   if (splitPayload) {
     payload.split = splitPayload;
   }
@@ -661,6 +817,8 @@ export async function createAsaasBulkCharge(
     asaasPaymentUrl: result.invoiceUrl || result.bankSlipUrl || result.paymentLink || "",
     bulkRef,
     totalFinalValue,
-    reused: false
+    reused: false,
+    itemCalcs,
+    splitBreakdown,
   };
 }

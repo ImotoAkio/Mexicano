@@ -22,6 +22,13 @@ import {
   Trash2,
   AlertTriangle
 } from 'lucide-react';
+import {
+  getTodayBrasiliaStr,
+  normalizeDueDateYMD,
+  isTransactionStrictlyOverdue,
+  isBlockingReservationTransaction,
+  getTransactionBaseAmount
+} from '../utils/financeOverdue';
 
 interface ClientCheckinModalProps {
   isOpen: boolean;
@@ -35,6 +42,7 @@ interface ClientCheckinModalProps {
   isInadimplente?: boolean; // Bloqueio por valores em aberto
   totalAberto?: number; // Total em aberto (vencido)
   transacoes?: any[]; // Lista de transacoes do cliente para checar cobranca pendente da reserva
+  getUpdatedTxValue?: (t: any) => { original: number; final: number; fees: number; isOverdue: boolean };
   onGoToPayments?: () => void; // Direciona para a pagina de pagamentos
   onPaymentConfirmed?: () => void; // Callback ao quitar PIX dentro do próprio modal
   onCancelReservation?: (reservaId: string) => Promise<void> | void; // Cancelar reserva direto pelo modal
@@ -69,6 +77,7 @@ export default function ClientCheckinModal({
   isInadimplente = false,
   totalAberto = 0,
   transacoes = [],
+  getUpdatedTxValue,
   onGoToPayments,
   onPaymentConfirmed,
   onCancelReservation,
@@ -95,6 +104,15 @@ export default function ClientCheckinModal({
   const [inlinePixPayload, setInlinePixPayload] = useState<string | null>(null);
   const [inlinePixPaymentId, setInlinePixPaymentId] = useState<string | null>(null);
   const [inlinePixFinalValue, setInlinePixFinalValue] = useState<number | null>(null);
+  const [inlinePixItems, setInlinePixItems] = useState<Array<{
+    id: string;
+    descricao: string;
+    categoria?: string;
+    dataVencimento?: string;
+    valorOriginal?: number;
+    finalValue: number;
+    isOverdue?: boolean;
+  }>>([]);
   const [inlinePixError, setInlinePixError] = useState<string | null>(null);
   const [copiedInlinePix, setCopiedInlinePix] = useState(false);
 
@@ -119,14 +137,40 @@ export default function ClientCheckinModal({
     embarcacaoReserva?.acessorios?.bancosCadeiras;
   const maxSteps = hasAcessorios ? 4 : 3;
 
+  const todayBrasiliaStr = getTodayBrasiliaStr();
   const checkinTxSource = (transacoes && transacoes.length > 0) ? transacoes : (client?.transacoes || []);
-  const pendingReservationTx = checkinTxSource.find(
-    (t: any) =>
-      t.reservaId === reservation?.id &&
-      (!t.tipo || t.tipo === 'receita') &&
-      !['pago', 'cancelado', 'realizado', 'estornado'].includes(String(t.status || '').toLowerCase())
+  const overdueBlockingTxs = checkinTxSource.filter((t: any) =>
+    isTransactionStrictlyOverdue(t, todayBrasiliaStr)
   );
-  const hasOpenDebts = !inPlacePixCleared && (isInadimplente || totalAberto > 0 || Boolean(pendingReservationTx) || serverFinancialBlock);
+  const pendingReservationTx = checkinTxSource.find((t: any) =>
+    isBlockingReservationTransaction(t, reservation?.id, todayBrasiliaStr)
+  );
+  const blockingTxs = (() => {
+    const seen = new Set<string>();
+    const list: any[] = [];
+    for (const t of overdueBlockingTxs) {
+      const k = String(t?.id || '');
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        list.push(t);
+      }
+    }
+    if (pendingReservationTx) {
+      const k = String(pendingReservationTx.id || '');
+      if (!k || !seen.has(k)) {
+        if (k) seen.add(k);
+        list.push(pendingReservationTx);
+      }
+    }
+    return list;
+  })();
+  const hasOpenDebts =
+    !inPlacePixCleared &&
+    (isInadimplente ||
+      totalAberto > 0 ||
+      overdueBlockingTxs.length > 0 ||
+      Boolean(pendingReservationTx) ||
+      serverFinancialBlock);
   const hasMultipleBoatsToday = allTodayReservations.length > 1;
 
   useEffect(() => {
@@ -141,6 +185,7 @@ export default function ClientCheckinModal({
       setInlinePixPayload(null);
       setInlinePixPaymentId(null);
       setInlinePixFinalValue(null);
+      setInlinePixItems([]);
       setInlinePixError(null);
       setShowCancelConfirm(false);
       setTakeTenda(false);
@@ -213,6 +258,7 @@ export default function ClientCheckinModal({
       setServerFinancialBlock(false);
       setInlinePixQrCode(null);
       setInlinePixPayload(null);
+      setInlinePixItems([]);
       setStep(1);
       if (onPaymentConfirmed) {
         onPaymentConfirmed();
@@ -241,11 +287,11 @@ export default function ClientCheckinModal({
 
   // Caso o estado externo de inadimplência mude para falso (via Socket.io Asaas webhook), libera imediatamente
   useEffect(() => {
-    if (isOpen && !isInadimplente && totalAberto <= 0 && inlinePixPaymentId) {
+    if (isOpen && !isInadimplente && totalAberto <= 0 && !pendingReservationTx && inlinePixPaymentId) {
       setInPlacePixCleared(true);
       setServerFinancialBlock(false);
     }
-  }, [isOpen, isInadimplente, totalAberto, inlinePixPaymentId]);
+  }, [isOpen, isInadimplente, totalAberto, pendingReservationTx, inlinePixPaymentId]);
 
   if (!isOpen || !reservation) return null;
 
@@ -261,13 +307,29 @@ export default function ClientCheckinModal({
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ billingType: 'PIX' })
+        body: JSON.stringify({
+          billingType: 'PIX',
+          onlyOverdue: true,
+          ...(reservation?.id ? { reservaId: reservation.id } : {})
+        })
       });
 
       const resData = await response.json();
+      if (!response.ok && resData?.code === 'NO_OVERDUE_DEBTS') {
+        setInPlacePixCleared(true);
+        setServerFinancialBlock(false);
+        setInlinePixError(null);
+        setStep(1);
+        if (onPaymentConfirmed) {
+          onPaymentConfirmed();
+        }
+        return;
+      }
+
       if (response.ok && resData.success) {
         if (resData.asaasPaymentId) setInlinePixPaymentId(resData.asaasPaymentId);
         if (resData.finalValue !== undefined) setInlinePixFinalValue(Number(resData.finalValue));
+        setInlinePixItems(Array.isArray(resData.items) ? resData.items : []);
         if (resData.qrCode) {
           setInlinePixQrCode(resData.qrCode.encodedImage);
           setInlinePixPayload(resData.qrCode.payload);
@@ -486,10 +548,28 @@ export default function ClientCheckinModal({
     );
   };
 
-  const effectiveOpenValue = inlinePixFinalValue ?? (totalAberto > 0 ? totalAberto : Number(pendingReservationTx?.valor || 0));
+  const blockingTxsSum = blockingTxs.reduce((acc: number, t: any) => {
+    const val = getUpdatedTxValue ? getUpdatedTxValue(t).final : getTransactionBaseAmount(t);
+    return acc + val;
+  }, 0);
+  const effectiveOpenValue =
+    inlinePixFinalValue !== null
+      ? inlinePixFinalValue
+      : blockingTxs.length > 0
+        ? Number(blockingTxsSum.toFixed(2))
+        : (totalAberto > 0 ? totalAberto : getTransactionBaseAmount(pendingReservationTx));
   const formattedOpenAmount = effectiveOpenValue > 0
     ? new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(effectiveOpenValue)
     : null;
+  const formatBRL = (value: number) =>
+    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value) || 0);
+  const formatYmdBr = (raw: any) => {
+    const ymd = normalizeDueDateYMD(raw);
+    return ymd ? ymd.split('-').reverse().join('/') : '';
+  };
+  const hasAnyOverdueInPix = inlinePixItems.length > 0
+    ? inlinePixItems.some((item) => item.isOverdue)
+    : overdueBlockingTxs.length > 0 || totalAberto > 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
@@ -686,6 +766,27 @@ export default function ClientCheckinModal({
                         </span>
                       </div>
                     )}
+                    {blockingTxs.length > 0 && (
+                      <div className="space-y-1.5 pb-2.5 border-b border-white/[0.06] max-h-28 overflow-y-auto custom-scrollbar pr-1">
+                        {blockingTxs.map((t: any, idx: number) => {
+                          const txVal = getUpdatedTxValue ? getUpdatedTxValue(t).final : getTransactionBaseAmount(t);
+                          const dueBr = formatYmdBr(t.dataVencimento);
+                          return (
+                            <div key={t.id || idx} className="flex items-center justify-between gap-2 text-[11px]">
+                              <div className="min-w-0">
+                                <p className="text-white/80 truncate">{t.descricao || t.categoria || 'Cobrança'}</p>
+                                {dueBr && (
+                                  <p className="text-[10px] text-white/40 font-mono">Venc. {dueBr}</p>
+                                )}
+                              </div>
+                              <span className="text-white/90 font-mono font-medium shrink-0">
+                                {formatBRL(txVal)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-white/50">Embarcação agendada hoje</span>
                       <span className="text-white font-medium">
@@ -701,6 +802,10 @@ export default function ClientCheckinModal({
                       <span className="text-emerald-400 font-mono text-[11px]">Imediato após PIX</span>
                     </div>
                   </div>
+
+                  <p className="text-[11px] text-white/45 text-center leading-relaxed px-2">
+                    Somente títulos vencidos são cobrados para liberação. Títulos a vencer não são exigidos.
+                  </p>
 
                   {inlinePixError && (
                     <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs text-center">
@@ -718,8 +823,31 @@ export default function ClientCheckinModal({
 
                   {formattedOpenAmount && (
                     <div>
-                      <p className="text-[10px] font-mono uppercase tracking-widest text-white/40">Valor para Quitação</p>
+                      <p className="text-[10px] font-mono uppercase tracking-widest text-white/40">
+                        {hasAnyOverdueInPix ? 'Valor para Quitação (Apenas Vencidos)' : 'Valor para Quitação'}
+                      </p>
                       <p className="text-xl font-semibold text-[#B69D74] font-mono mt-0.5">{formattedOpenAmount}</p>
+                    </div>
+                  )}
+
+                  {inlinePixItems.length > 0 && (
+                    <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-3 space-y-1.5 text-left max-h-28 overflow-y-auto custom-scrollbar">
+                      {inlinePixItems.map((item) => {
+                        const dueBr = formatYmdBr(item.dataVencimento);
+                        return (
+                          <div key={item.id} className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="min-w-0">
+                              <p className="text-white/80 truncate">{item.descricao || item.categoria || 'Cobrança'}</p>
+                              {dueBr && (
+                                <p className="text-[10px] text-white/40 font-mono">Venc. {dueBr}</p>
+                              )}
+                            </div>
+                            <span className="text-[#B69D74] font-mono font-medium shrink-0">
+                              {formatBRL(item.finalValue)}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

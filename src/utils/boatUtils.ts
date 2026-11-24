@@ -1,4 +1,43 @@
-import { Embarcacao } from '../types';
+import { Embarcacao, Manutencao } from '../types';
+
+export const MEXICANO_INTERNAL_CLIENT_ID = 'cli_112';
+
+export function isAdministradoraClient(clientOrId?: { id?: string; nome?: string } | string | null): boolean {
+  if (!clientOrId) return false;
+  if (typeof clientOrId === 'string') {
+    const s = clientOrId.trim().toLowerCase();
+    return (
+      s === MEXICANO_INTERNAL_CLIENT_ID ||
+      s === 'cli_mexicano_internal' ||
+      s === 'mexicano lanchas ltda' ||
+      s === 'mexicano lanchas' ||
+      s === 'el mexicano' ||
+      s === 'mexicano'
+    );
+  }
+  const id = String(clientOrId.id || '').trim().toLowerCase();
+  const nome = String(clientOrId.nome || '').trim().toLowerCase();
+  return (
+    id === MEXICANO_INTERNAL_CLIENT_ID ||
+    id === 'cli_mexicano_internal' ||
+    nome === 'mexicano lanchas ltda' ||
+    nome === 'mexicano lanchas' ||
+    nome === 'el mexicano' ||
+    nome === 'mexicano'
+  );
+}
+
+export function doesOSBlockBoat(m?: Pick<Manutencao, 'status' | 'modoBloqueio'> | null): boolean {
+  if (!m) return false;
+  const st = String(m.status || '');
+  if (st === 'concluido' || st === 'concluida' || st === 'reprovado' || st === 'cancelado' || st === 'cancelada') {
+    return false;
+  }
+  const mode = m.modoBloqueio || 'imediato';
+  if (mode === 'nao_bloqueia') return false;
+  if (mode === 'na_execucao') return st === 'em_execucao';
+  return true;
+}
 
 /**
  * Returns the standardized vessel code (Mxx, e.g., M03, M58, M99, M100).

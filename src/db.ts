@@ -1,5 +1,6 @@
 import { Cliente, Embarcacao, Reserva, Manutencao, Chamado, TipoManutencao, Funcionario, Folga, Mecanico, EpiEntrega, CatalogoEpi, HistoricoEPIMensal, RegistroHoras, RegistroAcessorios, Fornecedor } from './types';
 import { normalizeCotaCode, getFirstAvailableCota, normalizeClientsCotasInPlace, DEFAULT_TOTAL_COTAS, parseExplicitCotaCode } from './utils/cotaUtils';
+import { doesOSBlockBoat } from './utils/boatUtils';
 
 // In-Memory Database Arrays (No LocalStorage)
 let memoryClients: Cliente[] = [];
@@ -44,8 +45,15 @@ export function notifyDbUpdate(reason = 'update') {
   }
 }
 
-// Helper: Get admin JWT token for authenticated API calls
+// Helper: Get admin or client JWT token for authenticated API calls
 export function getAdminToken(): string | null {
+  if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin')) {
+    return (
+      localStorage.getItem('client_token') ||
+      (window as any).__CLIENT_TOKEN__ ||
+      localStorage.getItem('admin_token')
+    );
+  }
   return localStorage.getItem('admin_token') || localStorage.getItem('client_token');
 }
 
@@ -686,6 +694,29 @@ export const chamadoDB = {
 
     return updated;
   },
+  updateAsync: async (id: string, updatedFields: Partial<Chamado>): Promise<Chamado> => {
+    const idx = memoryChamados.findIndex(c => c.id === id);
+    if (idx === -1) throw new Error('Chamado não encontrado.');
+    const updated = { ...memoryChamados[idx], ...updatedFields };
+
+    const token = getAdminToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/chamados/save', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action: 'upsert', data: updated })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      throw new Error(errBody?.message || `Erro ao atualizar chamado (HTTP ${res.status}).`);
+    }
+
+    memoryChamados[idx] = updated;
+    return updated;
+  },
   delete: (id: string): void => {
     memoryChamados = memoryChamados.filter(c => c.id !== id);
 
@@ -757,6 +788,30 @@ export const tipoManutencaoDB = {
   }
 };
 
+function getNextLocalOSCode(): string {
+  const year = new Date().getFullYear();
+  const prefix = `OS-${year}-`;
+  let maxNum = 0;
+  for (const m of memoryManutencoes) {
+    if (m.codigoOS && m.codigoOS.startsWith(prefix)) {
+      const num = parseInt(m.codigoOS.slice(prefix.length), 10);
+      if (!Number.isNaN(num) && num > maxNum) maxNum = num;
+    }
+  }
+  return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+function syncBoatMaintenanceState(boatId: string, horasMotorAtual?: number) {
+  const boat = memoryBoats.find(b => b.id === boatId);
+  if (!boat) return;
+  boat.emManutencao = memoryManutencoes.some(
+    item => item.embarcacaoId === boatId && doesOSBlockBoat(item)
+  );
+  if (horasMotorAtual !== undefined && horasMotorAtual > 0) {
+    boatDB.update(boat.id, { horasMotor: horasMotorAtual });
+  }
+}
+
 // Maintenance DB Operations
 export const maintenanceDB = {
   getAll: (): Manutencao[] => {
@@ -769,9 +824,7 @@ export const maintenanceDB = {
     return memoryManutencoes.filter(m => m.embarcacaoId === embarcacaoId);
   },
   create: (manutencao: Omit<Manutencao, 'id' | 'createdAt'>): Manutencao => {
-    const year = new Date().getFullYear();
-    const existingCount = memoryManutencoes.filter(m => m.codigoOS && m.codigoOS.startsWith(`OS-${year}`)).length;
-    const generatedCodigoOS = `OS-${year}-${String(existingCount + 1).padStart(3, '0')}`;
+    const generatedCodigoOS = getNextLocalOSCode();
 
     const newManutencao: Manutencao = {
       ...manutencao,
@@ -781,14 +834,7 @@ export const maintenanceDB = {
       createdAt: new Date().toISOString()
     };
     memoryManutencoes.push(newManutencao);
-    
-    const boat = memoryBoats.find(b => b.id === newManutencao.embarcacaoId);
-    if (boat) {
-      boat.emManutencao = memoryManutencoes.some(m => m.embarcacaoId === newManutencao.embarcacaoId && m.status !== 'concluido' && m.status !== 'reprovado');
-      if (newManutencao.horasMotorAtual !== undefined && newManutencao.horasMotorAtual > 0) {
-        boatDB.update(boat.id, { horasMotor: newManutencao.horasMotorAtual });
-      }
-    }
+    syncBoatMaintenanceState(newManutencao.embarcacaoId, newManutencao.horasMotorAtual);
     
     // save to new API
     const token = getAdminToken();
@@ -801,20 +847,57 @@ export const maintenanceDB = {
     }).catch(console.error);
     return newManutencao;
   },
+  createAsync: async (manutencao: Omit<Manutencao, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<Manutencao> => {
+    const token = getAdminToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    let resolvedCodigoOS = manutencao.codigoOS;
+    if (!resolvedCodigoOS) {
+      try {
+        const codeRes = await fetch('/api/manutencoes/next-code', { headers });
+        if (codeRes.ok) {
+          const codeJson = await codeRes.json();
+          if (codeJson?.code) resolvedCodigoOS = codeJson.code;
+        }
+      } catch {
+        // fallback handled below
+      }
+      if (!resolvedCodigoOS) {
+        resolvedCodigoOS = getNextLocalOSCode();
+      }
+    }
+
+    const newManutencao: Manutencao = {
+      ...manutencao,
+      id: manutencao.id || `man_${Date.now()}`,
+      codigoOS: resolvedCodigoOS,
+      dataSaida: manutencao.dataSaida || manutencao.dataChamado || new Date().toISOString().split('T')[0],
+      createdAt: manutencao.createdAt || new Date().toISOString()
+    };
+
+    const res = await fetch('/api/manutencoes/save', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action: 'upsert', data: newManutencao })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      throw new Error(errBody?.message || `Erro ao salvar Ordem de Serviço (HTTP ${res.status}).`);
+    }
+
+    memoryManutencoes.push(newManutencao);
+    syncBoatMaintenanceState(newManutencao.embarcacaoId, newManutencao.horasMotorAtual);
+    return newManutencao;
+  },
   update: (id: string, updatedFields: Partial<Omit<Manutencao, 'id' | 'createdAt'>>): Manutencao => {
     if (!id) throw new Error('ID de manutenção não informado.');
     const idx = memoryManutencoes.findIndex(m => m.id === id);
     if (idx === -1) throw new Error('Manutenção não encontrada.');
     const updated = { ...memoryManutencoes[idx], ...updatedFields };
     memoryManutencoes[idx] = updated;
-
-    const boat = memoryBoats.find(b => b.id === updated.embarcacaoId);
-    if (boat) {
-      boat.emManutencao = memoryManutencoes.some(m => m.embarcacaoId === updated.embarcacaoId && m.status !== 'concluido' && m.status !== 'reprovado');
-      if (updated.horasMotorAtual !== undefined && updated.horasMotorAtual > 0) {
-        boatDB.update(boat.id, { horasMotor: updated.horasMotorAtual });
-      }
-    }
+    syncBoatMaintenanceState(updated.embarcacaoId, updated.horasMotorAtual);
 
     const token = getAdminToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -826,17 +909,51 @@ export const maintenanceDB = {
     }).catch(console.error);
     return updated;
   },
+  updateAsync: async (
+    id: string,
+    updatedFields: Partial<Omit<Manutencao, 'id' | 'createdAt'>>
+  ): Promise<{ manutencao: Manutencao; transacoesGeradas: string[] }> => {
+    if (!id) throw new Error('ID de manutenção não informado.');
+    const idx = memoryManutencoes.findIndex(m => m.id === id);
+    if (idx === -1) throw new Error('Manutenção não encontrada.');
+    const updated: Manutencao = { ...memoryManutencoes[idx], ...updatedFields };
+
+    const token = getAdminToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/manutencoes/save', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action: 'upsert', data: updated })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      throw new Error(errBody?.message || `Erro ao atualizar Ordem de Serviço (HTTP ${res.status}).`);
+    }
+
+    const result = await res.json().catch(() => null);
+    const transacoesGeradas: string[] = Array.isArray(result?.transacoesGeradas)
+      ? result.transacoesGeradas
+      : (Array.isArray(updated.transacoesGeradas) ? updated.transacoesGeradas : []);
+
+    const finalUpdated: Manutencao = {
+      ...updated,
+      ...(Array.isArray(result?.transacoesGeradas) ? { transacoesGeradas: result.transacoesGeradas } : {})
+    };
+    memoryManutencoes[idx] = finalUpdated;
+    syncBoatMaintenanceState(finalUpdated.embarcacaoId, finalUpdated.horasMotorAtual);
+    return { manutencao: finalUpdated, transacoesGeradas };
+  },
   delete: (id: string): void => {
     const m = memoryManutencoes.find(item => item.id === id);
     const boatId = m?.embarcacaoId;
 
-    memoryManutencoes = memoryManutencoes.filter(m => m.id !== id);
+    memoryManutencoes = memoryManutencoes.filter(item => item.id !== id);
     
     if (boatId) {
-      const boat = memoryBoats.find(b => b.id === boatId);
-      if (boat) {
-        boat.emManutencao = memoryManutencoes.some(item => item.embarcacaoId === boatId && item.status !== 'concluido' && m.status !== 'reprovado');
-      }
+      syncBoatMaintenanceState(boatId);
     }
     
     // save to new API
@@ -907,6 +1024,7 @@ export const fornecedorDB = {
       id: fornecedor.id || `forn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       nomeFantasia: fornecedor.nomeFantasia || '',
       status: fornecedor.status || 'ativo',
+      categoria: fornecedor.categoria || 'geral',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -1175,10 +1293,15 @@ export async function loadFromRemote(forceRefresh = false) {
 
       // Migração em tempo de leitura para compatibilidade (1:1 -> 1:N)
       memoryChamados = (remoteData.chamados || []).map((ch: any) => {
-        if (ch.manutencaoId && (!ch.osIds || ch.osIds.length === 0)) {
-          ch.osIds = [ch.manutencaoId];
-        }
-        return ch;
+        const idsSet = new Set<string>(Array.isArray(ch.osIds) ? ch.osIds.filter(Boolean) : []);
+        if (ch.osId) idsSet.add(ch.osId);
+        if (ch.manutencaoId) idsSet.add(ch.manutencaoId);
+        const consolidated = Array.from(idsSet);
+        return {
+          ...ch,
+          osId: ch.osId || (consolidated.length > 0 ? consolidated[consolidated.length - 1] : undefined),
+          osIds: consolidated.length > 0 ? consolidated : undefined,
+        };
       });
 
       memoryManutencoes = (remoteData.manutencoes || []).map((m: any) => {

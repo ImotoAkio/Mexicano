@@ -8,6 +8,7 @@ export interface TransacoesPaginatedParams {
   fornecedorId?: string;
   categoria?: string;
   origemEmpresa?: string;
+  gempConciliacaoStatus?: string;
   month?: string;
   dataInicio?: string;
   dataFim?: string;
@@ -18,17 +19,20 @@ export interface TransacoesPaginatedParams {
 }
 
 const LITE_TF_SELECT = `
-  tf.id, tf.tipo, tf.categoria, tf.valor, tf.dataVencimento, tf.dataPagamento,
+  tf.id, tf.tipo, tf.categoria, tf.valor, tf.valorOriginal, tf.valorDesconto,
+  tf.valorJuros, tf.valorMulta, tf.valorPago, tf.valorSaldo, tf.taxaGateway, tf.valorLiquido,
+  tf.dataEmissao, tf.dataVencimento, tf.dataPagamento,
   tf.status, tf.descricao, tf.clienteId, tf.embarcacaoId, tf.comprovante,
   tf.createdAt, tf.asaasPaymentId, tf.asaasPaymentUrl, tf.asaasBatchId,
-  tf.reservaId, tf.metodoPagamento, tf.operador, tf.empresa,
+  tf.reservaId, tf.tipoDocumento, tf.metodoPagamento, tf.operador, tf.empresa,
   tf.contaBancariaId, tf.planoContasId, tf.centroCustoId, tf.fornecedorId,
   tf.grupoParcelamentoId, tf.numeroParcela, tf.totalParcelas,
-  tf.notificacaoEnviada, tf.origem_empresa,
+  tf.notificacaoEnviada, tf.origem_empresa, tf.gempConciliacaoStatus, tf.origemPagamento,
   JSON_UNQUOTE(JSON_EXTRACT(tf.metadata, '$.gempClienteNome')) AS gempClienteNome,
   JSON_UNQUOTE(JSON_EXTRACT(tf.metadata, '$.gempFornecedorNome')) AS gempFornecedorNome,
   JSON_UNQUOTE(JSON_EXTRACT(tf.metadata, '$.origemSistema')) AS origemSistema,
-  JSON_EXTRACT(tf.metadata, '$.manualOverride') AS manualOverride
+  JSON_EXTRACT(tf.metadata, '$.manualOverride') AS manualOverride,
+  JSON_EXTRACT(tf.metadata, '$.paidViaAsaas') AS paidViaAsaas
 `;
 
 function mapLiteRow(r: any) {
@@ -37,14 +41,20 @@ function mapLiteRow(r: any) {
     r.manualOverride === "true" ||
     r.manualOverride === 1 ||
     r.manualOverride === "1";
+  const paidViaAsaas =
+    r.paidViaAsaas === true ||
+    r.paidViaAsaas === "true" ||
+    r.paidViaAsaas === 1 ||
+    r.paidViaAsaas === "1";
 
-  const hasLiteMeta = r.gempClienteNome || r.gempFornecedorNome || r.origemSistema || manualOverride;
+  const hasLiteMeta = r.gempClienteNome || r.gempFornecedorNome || r.origemSistema || manualOverride || paidViaAsaas;
   const metadata = hasLiteMeta
     ? {
         ...(r.gempClienteNome ? { gempClienteNome: r.gempClienteNome } : {}),
         ...(r.gempFornecedorNome ? { gempFornecedorNome: r.gempFornecedorNome } : {}),
         ...(r.origemSistema ? { origemSistema: r.origemSistema } : {}),
         ...(manualOverride ? { manualOverride: true } : {}),
+        ...(paidViaAsaas ? { paidViaAsaas: true } : {}),
       }
     : null;
 
@@ -77,8 +87,8 @@ export async function getTransacoesResumo(empresa?: string) {
     `SELECT
        COUNT(*) AS totalCount,
        SUM(CASE WHEN tipo = 'receita' AND (status = 'vencido' OR (status = 'lancado' AND dataVencimento < ?)) THEN 1 ELSE 0 END) AS vencidosCount,
-       SUM(CASE WHEN tipo = 'receita' AND status NOT IN ('pago', 'cancelado') THEN valor ELSE 0 END) AS aReceber,
-       SUM(CASE WHEN tipo = 'despesa' AND status NOT IN ('pago', 'cancelado') THEN valor ELSE 0 END) AS aPagar,
+       SUM(CASE WHEN tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'negociado') THEN valor ELSE 0 END) AS aReceber,
+       SUM(CASE WHEN tipo = 'despesa' AND status NOT IN ('pago', 'cancelado', 'negociado') THEN valor ELSE 0 END) AS aPagar,
        SUM(CASE WHEN tipo = 'receita' AND status = 'pago' THEN valor ELSE 0 END) AS totalRecebido,
        SUM(CASE WHEN tipo = 'despesa' AND status = 'pago' THEN valor ELSE 0 END) AS totalPago
      FROM TransacoesFinanceiras
@@ -164,6 +174,11 @@ export async function getTransacoesPaginated(input: TransacoesPaginatedParams) {
     }
   }
 
+  if (input.gempConciliacaoStatus && input.gempConciliacaoStatus !== "all") {
+    where.push("tf.gempConciliacaoStatus = ?");
+    params.push(input.gempConciliacaoStatus);
+  }
+
   if (input.status && input.status !== "all") {
     if (input.status === "em_atraso" || input.status === "vencido") {
       where.push("(tf.status = 'vencido' OR (tf.status = 'lancado' AND tf.dataVencimento < ?))");
@@ -238,9 +253,9 @@ export async function getTransacoesPaginated(input: TransacoesPaginatedParams) {
       `SELECT
          COUNT(*) AS total,
          SUM(CASE WHEN tf.tipo = 'receita' AND tf.status = 'pago' THEN tf.valor ELSE 0 END) AS totalRecebido,
-         SUM(CASE WHEN tf.tipo = 'receita' AND tf.status NOT IN ('pago', 'cancelado') THEN tf.valor ELSE 0 END) AS aReceber,
+         SUM(CASE WHEN tf.tipo = 'receita' AND tf.status NOT IN ('pago', 'cancelado', 'negociado') THEN tf.valor ELSE 0 END) AS aReceber,
          SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status = 'pago' THEN tf.valor ELSE 0 END) AS totalPago,
-         SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status NOT IN ('pago', 'cancelado') THEN tf.valor ELSE 0 END) AS aPagar,
+         SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status NOT IN ('pago', 'cancelado', 'negociado') THEN tf.valor ELSE 0 END) AS aPagar,
          SUM(CASE WHEN tf.tipo = 'receita' AND (tf.status = 'vencido' OR (tf.status = 'lancado' AND tf.dataVencimento < ?)) THEN tf.valor ELSE 0 END) AS totalVencido,
          SUM(CASE WHEN tf.tipo = 'receita' AND (tf.status = 'vencido' OR (tf.status = 'lancado' AND tf.dataVencimento < ?)) THEN 1 ELSE 0 END) AS countVencido,
          SUM(CASE WHEN tf.tipo = 'receita' THEN 1 ELSE 0 END) AS countReceita,

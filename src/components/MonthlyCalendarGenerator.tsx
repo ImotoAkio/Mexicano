@@ -169,7 +169,7 @@ export default function MonthlyCalendarGenerator({
       setIsSendingWhatsapp(false);
     }
   };
-  const boatCode = activeBoat ? `M${(activeBoat.numero || '').padStart(2, '0')}` : 'M00';
+  const boatCode = activeBoat ? getBoatCode(activeBoat) : 'M00';
 
   useEffect(() => {
     if (initialDate) {
@@ -235,9 +235,14 @@ export default function MonthlyCalendarGenerator({
       const mappedLocalEvents: CalendarEvent[] = localResRange.map(res => {
          const b = boatsList.find(x => x.id === res.embarcacaoId);
          const c = clientsList.find(x => x.id === res.clienteId);
-         const boatCodeStr = b ? (b.numero ? `M${b.numero.padStart(2, '0')}` : b.nome) : 'MXX';
-         let shortName = c ? getFirstTwoNames(c.nome) : 'Desconhecido';
-         const isMex = c ? isInternalMexicano(c.id) || isInternalMexicano(c.nome) : res.origem === 'comercial';
+         const boatCodeStr = b ? getBoatCode(b) : 'MXX';
+         const rawResName = (res as any).clienteNome || (res as any).nomeAvulso || '';
+         let shortName = c
+           ? getFirstTwoNames(c.nome)
+           : (rawResName ? getFirstTwoNames(rawResName) : 'RESERVADO');
+         const isMex = c
+           ? isInternalMexicano(c.id) || isInternalMexicano(c.nome)
+           : (res.origem === 'comercial' || isInternalMexicano(rawResName));
          if (isMex) {
            const finalidade = res.finalidadeComercial === 'sea_trial'
              ? 'TEST DRIVE'

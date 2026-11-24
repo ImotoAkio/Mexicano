@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import {
   Plus, Edit2, CheckCircle, XCircle, Trash2, Building, GripHorizontal,
-  Building2, User, Landmark, Layers, Briefcase, AlertCircle, Save, X
+  Building2, User, Landmark, Layers, Briefcase, AlertCircle, Save, X,
+  RefreshCw, Search
 } from 'lucide-react';
 import { CentroDeCusto } from "../../types";
 
@@ -12,6 +13,9 @@ interface ContaBancaria {
   banco: string;
   agencia: string;
   conta: string;
+  tipoConta?: 'corrente' | 'caixa' | 'poupanca' | 'cartao' | 'asaas';
+  titular?: string;
+  gempBancoId?: number | null;
   saldoInicial?: number;
   status: 'ativo' | 'inativo';
   asaasWalletId?: string;
@@ -25,9 +29,13 @@ interface PlanoDeConta {
   id?: string;
   codigoContabil: string;
   descricao: string;
-  tipo: 'receita' | 'despesa';
+  tipo: 'receita' | 'despesa' | 'sem_fluxo';
   empresa: string;
   status: 'ativo' | 'inativo';
+  parentId?: string | null;
+  grau?: number;
+  nivel?: 'S' | 'A';
+  origemSistema?: string;
 }
 
 interface Fornecedor {
@@ -63,6 +71,11 @@ export default function FinanceConfig({
     taxaJurosMensal: string;
     taxaMultaAtraso?: string;
     asaasContaBancariaId?: string;
+    asaasContaMexicanoId?: string;
+    asaasContaValeId?: string;
+    asaasContaMarinaId?: string;
+    asaasTaxaPlanoContasId?: string;
+    asaasTaxaCentroCustoId?: string;
     fin_asaas_split_enabled?: boolean;
     diasFaturaAtual?: string;
     billingTypePadrao?: string;
@@ -80,8 +93,13 @@ export default function FinanceConfig({
     taxaAdmPadraoValor?: string;
   }>({
     taxaJurosMensal: "2.2",
-    taxaMultaAtraso: "2.0",
+    taxaMultaAtraso: "0",
     asaasContaBancariaId: "",
+    asaasContaMexicanoId: "",
+    asaasContaValeId: "",
+    asaasContaMarinaId: "",
+    asaasTaxaPlanoContasId: "",
+    asaasTaxaCentroCustoId: "",
     fin_asaas_split_enabled: false,
     diasFaturaAtual: "30",
     billingTypePadrao: "PIX",
@@ -99,6 +117,9 @@ export default function FinanceConfig({
     taxaAdmPadraoValor: "850.00"
   });
   const [loading, setLoading] = useState(false);
+  const [planoSearch, setPlanoSearch] = useState('');
+  const [planoTipoFilter, setPlanoTipoFilter] = useState<'todos' | 'receita' | 'despesa' | 'sem_fluxo'>('todos');
+  const [syncingGemp, setSyncingGemp] = useState(false);
 
   // Modals / Form State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -116,6 +137,8 @@ export default function FinanceConfig({
     banco: '',
     agencia: '',
     conta: '',
+    tipoConta: 'corrente',
+    titular: '',
     saldoInicial: 0,
     status: 'ativo',
     asaasWalletId: '',
@@ -136,7 +159,10 @@ export default function FinanceConfig({
     descricao: '',
     tipo: 'despesa',
     empresa: empresa && empresa !== 'Todos' ? empresa : 'Todos',
-    status: 'ativo'
+    status: 'ativo',
+    parentId: '',
+    grau: 3,
+    nivel: 'A'
   });
 
   const [fornecedorForm, setFornecedorForm] = useState<Partial<Fornecedor>>({
@@ -153,6 +179,35 @@ export default function FinanceConfig({
     return token ? { 'Authorization': `Bearer ${token}` } : {};
   };
 
+
+  const handleSyncGempEstrutura = async () => {
+    setSyncingGemp(true);
+    try {
+      const res = await fetch('/api/financeiro/gemp/sync-estrutura', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeader()
+        }
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        alert(data.message || 'Erro ao sincronizar estrutura do GEMP.');
+        return;
+      }
+      alert(
+        `Sincronização GEMP concluída:\n• Planos de Contas: ${data.planosSincronizados}\n• Contas/Caixas: ${data.contasSincronizadas}\n• Centros de Custo: ${data.centrosSincronizados}\n• Fornecedores: ${data.fornecedoresSincronizados}`
+      );
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      alert('Falha de comunicação ao sincronizar com o ERP GEMP.');
+    } finally {
+      setSyncingGemp(false);
+    }
+  };
 
   const handleSaveCentro = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -452,9 +507,14 @@ export default function FinanceConfig({
           ...getAuthHeader()
         },
         body: JSON.stringify({
-          taxaJurosMensal: parseFloat(globalConfig.taxaJurosMensal || '0'),
-          taxaMultaAtraso: parseFloat(globalConfig.taxaMultaAtraso || '0'),
+          taxaJurosMensal: Number.isFinite(parseFloat(String(globalConfig.taxaJurosMensal ?? ''))) ? parseFloat(String(globalConfig.taxaJurosMensal)) : 0,
+          taxaMultaAtraso: Number.isFinite(parseFloat(String(globalConfig.taxaMultaAtraso ?? ''))) ? parseFloat(String(globalConfig.taxaMultaAtraso)) : 0,
           asaasContaBancariaId: globalConfig.asaasContaBancariaId,
+          asaasContaMexicanoId: globalConfig.asaasContaMexicanoId || '',
+          asaasContaValeId: globalConfig.asaasContaValeId || '',
+          asaasContaMarinaId: globalConfig.asaasContaMarinaId || '',
+          asaasTaxaPlanoContasId: globalConfig.asaasTaxaPlanoContasId || '',
+          asaasTaxaCentroCustoId: globalConfig.asaasTaxaCentroCustoId || '',
           fin_asaas_split_enabled: globalConfig.fin_asaas_split_enabled ? '1' : '0',
           diasFaturaAtual: parseInt(globalConfig.diasFaturaAtual || '30', 10) || 30,
           billingTypePadrao: globalConfig.billingTypePadrao || 'PIX',
@@ -603,10 +663,30 @@ export default function FinanceConfig({
                     <tbody className="divide-y divide-slate-100">
                       {contasBancarias.map((conta) => (
                         <tr key={conta.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-6 py-4 font-bold text-slate-800">{conta.nome}</td>
+                          <td className="px-6 py-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-slate-800">{conta.nome}</span>
+                              {conta.tipoConta && (
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                  conta.tipoConta === 'caixa'
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : conta.tipoConta === 'asaas'
+                                    ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}>
+                                  {conta.tipoConta}
+                                </span>
+                              )}
+                            </div>
+                            {conta.titular && (
+                              <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[240px]">
+                                Titular: {conta.titular}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-6 py-4 text-slate-600">{conta.banco}</td>
                           <td className="px-6 py-4 text-slate-600">
-                            {conta.agencia} / {conta.conta}
+                            {conta.agencia || '—'} / {conta.conta || '—'}
                           </td>
                           <td className="px-6 py-4">
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
@@ -682,88 +762,186 @@ export default function FinanceConfig({
             )}
 
             {/* SUBTAB 2: PLANOS DE CONTAS */}
-            {activeSubTab === 'planos_contas' && (
-              <div className="overflow-x-auto">
-                {planosContas.length === 0 ? (
-                  <div className="p-12 text-center text-slate-400 text-xs">
-                    Nenhum plano de contas cadastrado.
+            {activeSubTab === 'planos_contas' && (() => {
+              const qPlano = planoSearch.trim().toLowerCase();
+              const sortedPlanos = [...planosContas]
+                .filter((p) => {
+                  if (planoTipoFilter !== 'todos' && p.tipo !== planoTipoFilter) return false;
+                  if (qPlano) {
+                    return (
+                      (p.codigoContabil || '').toLowerCase().includes(qPlano) ||
+                      (p.descricao || '').toLowerCase().includes(qPlano)
+                    );
+                  }
+                  return true;
+                })
+                .sort((a, b) =>
+                  (a.codigoContabil || 'zzzz').localeCompare(b.codigoContabil || 'zzzz', 'pt-BR', { numeric: true })
+                );
+
+              return (
+                <div className="space-y-4">
+                  <div className="px-6 pt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2 flex-1">
+                      <div className="relative flex-1 min-w-[200px] max-w-xs">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={planoSearch}
+                          onChange={(e) => setPlanoSearch(e.target.value)}
+                          placeholder="Buscar código ou conta..."
+                          className="w-full h-9 pl-8 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:border-indigo-400"
+                        />
+                      </div>
+                      <select
+                        value={planoTipoFilter}
+                        onChange={(e) => setPlanoTipoFilter(e.target.value as any)}
+                        className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+                      >
+                        <option value="todos">Todos os Tipos</option>
+                        <option value="receita">Receitas</option>
+                        <option value="despesa">Despesas</option>
+                        <option value="sem_fluxo">Sem Fluxo / Transitório</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSyncGempEstrutura}
+                      disabled={syncingGemp}
+                      className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingGemp ? 'animate-spin' : ''}`} />
+                      <span>{syncingGemp ? 'Sincronizando...' : 'Sincronizar do GEMP'}</span>
+                    </button>
                   </div>
-                ) : (
-                  <table className="w-full text-left text-xs whitespace-nowrap">
-                    <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
-                      <tr>
-                        <th className="px-6 py-4">Código Contábil</th>
-                        <th className="px-6 py-4">Descrição</th>
-                        <th className="px-6 py-4">Tipo</th>
-                        <th className="px-6 py-4">Empresa</th>
-                        <th className="px-6 py-4 text-center">Status</th>
-                        <th className="px-6 py-4 text-right">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {planosContas.map((plano) => (
-                        <tr key={plano.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-6 py-4 font-bold text-slate-800 font-mono">
-                            {plano.codigoContabil}
-                          </td>
-                          <td className="px-6 py-4 text-slate-700 font-semibold">{plano.descricao}</td>
-                          <td className="px-6 py-4">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                plano.tipo === 'receita'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                  : 'bg-rose-50 text-rose-700 border border-rose-100'
-                              }`}
-                            >
-                              {plano.tipo === 'receita' ? 'Receita' : 'Despesa'}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                              {plano.empresa}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                                plano.status === 'ativo'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
-                              }`}
-                            >
-                              <div
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  plano.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
+
+                  <div className="overflow-x-auto">
+                    {sortedPlanos.length === 0 ? (
+                      <div className="p-12 text-center text-slate-400 text-xs">
+                        Nenhum plano de contas encontrado.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-xs whitespace-nowrap">
+                        <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
+                          <tr>
+                            <th className="px-6 py-4">Código / Hierarquia</th>
+                            <th className="px-6 py-4">Descrição / Nível</th>
+                            <th className="px-6 py-4">Tipo</th>
+                            <th className="px-6 py-4">Empresa</th>
+                            <th className="px-6 py-4 text-center">Status</th>
+                            <th className="px-6 py-4 text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {sortedPlanos.map((plano) => {
+                            const inferredGrau =
+                              plano.grau ||
+                              (plano.codigoContabil
+                                ? Math.min(3, Math.max(1, plano.codigoContabil.split('.').filter(Boolean).length))
+                                : 3);
+                            const isSintetico = plano.nivel === 'S';
+                            const indentClass =
+                              inferredGrau <= 1 ? '' : inferredGrau === 2 ? 'pl-6' : 'pl-12';
+
+                            return (
+                              <tr
+                                key={plano.id}
+                                className={`transition-colors ${
+                                  isSintetico || inferredGrau === 1
+                                    ? 'bg-slate-50/90 hover:bg-slate-100/70'
+                                    : 'hover:bg-slate-50/60'
                                 }`}
-                              />
-                              {plano.status === 'ativo' ? 'Ativo' : 'Inativo'}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-right space-x-2">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditPlano(plano)}
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
-                              title="Editar"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => plano.id && handleDelete('planos-contas', plano.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                              title="Excluir"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            )}
+                              >
+                                <td className="px-6 py-3.5 font-mono text-slate-800">
+                                  <div className={`flex items-center gap-2 ${indentClass}`}>
+                                    {inferredGrau > 1 && <span className="text-slate-300">└</span>}
+                                    <span className={isSintetico ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-700'}>
+                                      {plano.codigoContabil || '—'}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                        isSintetico
+                                          ? 'bg-slate-200 text-slate-700'
+                                          : 'bg-indigo-50 text-indigo-700'
+                                      }`}
+                                      title={isSintetico ? 'Conta Sintética (Agrupadora)' : 'Conta Analítica (Aceita Lançamentos)'}
+                                    >
+                                      {isSintetico ? 'S' : 'A'}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <div className={`${indentClass} ${isSintetico ? 'font-extrabold text-slate-900' : 'font-medium text-slate-700'}`}>
+                                    {plano.descricao}
+                                  </div>
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      plano.tipo === 'receita'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                        : plano.tipo === 'sem_fluxo'
+                                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                        : 'bg-rose-50 text-rose-700 border border-rose-100'
+                                    }`}
+                                  >
+                                    {plano.tipo === 'receita'
+                                      ? 'Receita'
+                                      : plano.tipo === 'sem_fluxo'
+                                      ? 'Sem Fluxo'
+                                      : 'Despesa'}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-3.5">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                    {plano.empresa}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-3.5 text-center">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                                      plano.status === 'ativo'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                        : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                    }`}
+                                  >
+                                    <div
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        plano.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
+                                      }`}
+                                    />
+                                    {plano.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-3.5 text-right space-x-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditPlano(plano)}
+                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Editar"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => plano.id && handleDelete('planos-contas', plano.id)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Excluir"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* SUBTAB 3: FORNECEDORES */}
             
@@ -949,10 +1127,10 @@ export default function FinanceConfig({
                               <input
                                 type="number"
                                 step="0.01"
-                                value={globalConfig.taxaMultaAtraso || ''}
+                                value={globalConfig.taxaMultaAtraso ?? '0'}
                                 onChange={(e) => setGlobalConfig(prev => ({ ...prev, taxaMultaAtraso: e.target.value }))}
                                 className="pl-4 pr-8 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all w-40"
-                                placeholder="2.00"
+                                placeholder="0.00"
                               />
                               <span className="absolute left-32 top-1/2 -translate-y-1/2 text-slate-400 font-bold">%</span>
                             </div>
@@ -1010,6 +1188,113 @@ export default function FinanceConfig({
                             <p className="text-[10px] text-slate-400 mt-1">
                               Filtra vencidos + próximos X dias na Fatura Atual do cliente.
                             </p>
+                          </div>
+                        </div>
+
+                        <div className="pt-4 mt-4 border-t border-slate-100 space-y-3">
+                          <div>
+                            <h5 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                              Roteamento Asaas por Empresa & Classificação da Taxa Gateway
+                            </h5>
+                            <p className="text-[11px] text-slate-500">
+                              Define em qual conta bancária cada empresa recebe liquidações do Asaas e qual Plano de Contas / Centro de Custo classifica as taxas do gateway.
+                            </p>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                                Conta Asaas — Mexicano
+                              </label>
+                              <select
+                                value={globalConfig.asaasContaMexicanoId || ''}
+                                onChange={(e) => setGlobalConfig(prev => ({ ...prev, asaasContaMexicanoId: e.target.value }))}
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                              >
+                                <option value="">-- Usar Padrão Asaas --</option>
+                                {(allContasBancarias.length > 0 ? allContasBancarias : contasBancarias)
+                                  .filter(cb => cb.status === 'ativo' && (!cb.empresa || cb.empresa === 'Mexicano' || cb.empresa === 'Todos'))
+                                  .map(cb => (
+                                    <option key={cb.id} value={cb.id}>{cb.nome} ({cb.banco})</option>
+                                  ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                                Conta Asaas — Vale Administradora
+                              </label>
+                              <select
+                                value={globalConfig.asaasContaValeId || ''}
+                                onChange={(e) => setGlobalConfig(prev => ({ ...prev, asaasContaValeId: e.target.value }))}
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                              >
+                                <option value="">-- Usar Padrão Asaas --</option>
+                                {(allContasBancarias.length > 0 ? allContasBancarias : contasBancarias)
+                                  .filter(cb => cb.status === 'ativo' && (!cb.empresa || cb.empresa === 'Vale Administradora' || cb.empresa === 'Todos'))
+                                  .map(cb => (
+                                    <option key={cb.id} value={cb.id}>{cb.nome} ({cb.banco})</option>
+                                  ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                                Conta Asaas — Marina Velho Chico
+                              </label>
+                              <select
+                                value={globalConfig.asaasContaMarinaId || ''}
+                                onChange={(e) => setGlobalConfig(prev => ({ ...prev, asaasContaMarinaId: e.target.value }))}
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                              >
+                                <option value="">-- Usar Padrão Asaas --</option>
+                                {(allContasBancarias.length > 0 ? allContasBancarias : contasBancarias)
+                                  .filter(cb => cb.status === 'ativo' && (!cb.empresa || cb.empresa === 'Marina Velho Chico' || cb.empresa === 'Todos'))
+                                  .map(cb => (
+                                    <option key={cb.id} value={cb.id}>{cb.nome} ({cb.banco})</option>
+                                  ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                                Plano de Contas da Taxa Asaas (Despesa)
+                              </label>
+                              <select
+                                value={globalConfig.asaasTaxaPlanoContasId || ''}
+                                onChange={(e) => setGlobalConfig(prev => ({ ...prev, asaasTaxaPlanoContasId: e.target.value }))}
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                              >
+                                <option value="">-- Automático (4.10.006 Taxas Bancárias) --</option>
+                                {(allPlanosContas.length > 0 ? allPlanosContas : planosContas)
+                                  .filter(p => p.status === 'ativo' && p.nivel !== 'S' && p.tipo === 'despesa')
+                                  .map(p => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.codigoContabil ? `${p.codigoContabil} - ` : ''}{p.descricao}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                                Centro de Custo da Taxa Asaas
+                              </label>
+                              <select
+                                value={globalConfig.asaasTaxaCentroCustoId || ''}
+                                onChange={(e) => setGlobalConfig(prev => ({ ...prev, asaasTaxaCentroCustoId: e.target.value }))}
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                              >
+                                <option value="">-- Opcional / Automático --</option>
+                                {(allCentrosCusto.length > 0 ? allCentrosCusto : centrosCusto)
+                                  .filter(c => c.status === 'ativo')
+                                  .map(c => (
+                                    <option key={c.id} value={c.id}>{c.nome} ({c.empresa})</option>
+                                  ))}
+                              </select>
+                            </div>
                           </div>
                         </div>
 
@@ -1109,7 +1394,7 @@ export default function FinanceConfig({
                           >
                             <option value="">-- Selecionar Plano de Contas --</option>
                             {(allPlanosContas.length > 0 ? allPlanosContas : planosContas)
-                              .filter(p => p.status === 'ativo' && (p.empresa === 'Todos' || !globalConfig.vendaPadraoEmpresa || p.empresa === globalConfig.vendaPadraoEmpresa))
+                              .filter(p => p.status === 'ativo' && p.nivel !== 'S' && (p.empresa === 'Todos' || !globalConfig.vendaPadraoEmpresa || p.empresa === globalConfig.vendaPadraoEmpresa))
                               .map(p => (
                                 <option key={p.id} value={p.id}>
                                   {p.codigoContabil ? `${p.codigoContabil} - ` : ''}{p.descricao} ({p.tipo})
@@ -1220,7 +1505,7 @@ export default function FinanceConfig({
                           >
                             <option value="">-- Selecionar Plano de Contas --</option>
                             {(allPlanosContas.length > 0 ? allPlanosContas : planosContas)
-                              .filter(p => p.status === 'ativo' && (p.empresa === 'Todos' || !globalConfig.taxaAdmPadraoEmpresa || p.empresa === globalConfig.taxaAdmPadraoEmpresa))
+                              .filter(p => p.status === 'ativo' && p.nivel !== 'S' && (p.empresa === 'Todos' || !globalConfig.taxaAdmPadraoEmpresa || p.empresa === globalConfig.taxaAdmPadraoEmpresa))
                               .map(p => (
                                 <option key={p.id} value={p.id}>
                                   {p.codigoContabil ? `${p.codigoContabil} - ` : ''}{p.descricao} ({p.tipo})
@@ -1327,6 +1612,33 @@ export default function FinanceConfig({
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
+                      <label className="block mb-1.5">Tipo da Conta *</label>
+                      <select
+                        value={contaForm.tipoConta || 'corrente'}
+                        onChange={(e) => setContaForm({ ...contaForm, tipoConta: e.target.value as any })}
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-normal"
+                      >
+                        <option value="corrente">Conta Corrente</option>
+                        <option value="caixa">Caixa Interno / Cofre</option>
+                        <option value="asaas">Conta Gateway Asaas</option>
+                        <option value="poupanca">Poupança / Aplicação</option>
+                        <option value="cartao">Cartão Corporativo</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block mb-1.5">Titular</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: Mexicano Lanchas Ltda"
+                        value={contaForm.titular || ''}
+                        onChange={(e) => setContaForm({ ...contaForm, titular: e.target.value })}
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-normal"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
                       <label className="block mb-1.5">Banco *</label>
                       <input
                         type="text"
@@ -1353,10 +1665,12 @@ export default function FinanceConfig({
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block mb-1.5">Agência *</label>
+                      <label className="block mb-1.5">
+                        Agência {contaForm.tipoConta !== 'caixa' ? '*' : '(Opcional)'}
+                      </label>
                       <input
                         type="text"
-                        required
+                        required={contaForm.tipoConta !== 'caixa'}
                         placeholder="Ex: 1234"
                         value={contaForm.agencia || ''}
                         onChange={(e) => setContaForm({ ...contaForm, agencia: e.target.value })}
@@ -1364,10 +1678,12 @@ export default function FinanceConfig({
                       />
                     </div>
                     <div>
-                      <label className="block mb-1.5">Conta com Dígito *</label>
+                      <label className="block mb-1.5">
+                        Conta com Dígito {contaForm.tipoConta !== 'caixa' ? '*' : '(Opcional)'}
+                      </label>
                       <input
                         type="text"
-                        required
+                        required={contaForm.tipoConta !== 'caixa'}
                         placeholder="Ex: 56789-0"
                         value={contaForm.conta || ''}
                         onChange={(e) => setContaForm({ ...contaForm, conta: e.target.value })}
@@ -1532,11 +1848,55 @@ export default function FinanceConfig({
                       <label className="block mb-1.5">Tipo *</label>
                       <select
                         value={planoForm.tipo || 'despesa'}
-                        onChange={(e) => setPlanoForm({ ...planoForm, tipo: e.target.value as 'receita' | 'despesa' })}
+                        onChange={(e) => setPlanoForm({ ...planoForm, tipo: e.target.value as 'receita' | 'despesa' | 'sem_fluxo' })}
                         className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-normal"
                       >
                         <option value="despesa">Despesa</option>
                         <option value="receita">Receita</option>
+                        <option value="sem_fluxo">Sem Fluxo / Transitório</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block mb-1.5">Nível *</label>
+                      <select
+                        value={planoForm.nivel || 'A'}
+                        onChange={(e) => setPlanoForm({ ...planoForm, nivel: e.target.value as 'S' | 'A' })}
+                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-normal"
+                      >
+                        <option value="A">Analítico (A)</option>
+                        <option value="S">Sintético (S)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block mb-1.5">Grau *</label>
+                      <select
+                        value={planoForm.grau || 3}
+                        onChange={(e) => setPlanoForm({ ...planoForm, grau: Number(e.target.value) })}
+                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-normal"
+                      >
+                        <option value={1}>Grau 1 (Raiz)</option>
+                        <option value={2}>Grau 2 (Grupo)</option>
+                        <option value={3}>Grau 3 (Conta)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block mb-1.5">Conta Pai</label>
+                      <select
+                        value={planoForm.parentId || ''}
+                        onChange={(e) => setPlanoForm({ ...planoForm, parentId: e.target.value || null })}
+                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-normal"
+                      >
+                        <option value="">(Raiz / Sem Pai)</option>
+                        {(allPlanosContas.length > 0 ? allPlanosContas : planosContas)
+                          .filter(p => p.nivel === 'S' && p.id !== planoForm.id)
+                          .map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.codigoContabil ? `${p.codigoContabil} - ` : ''}{p.descricao}
+                            </option>
+                          ))}
                       </select>
                     </div>
                   </div>

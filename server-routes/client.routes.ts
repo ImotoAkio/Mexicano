@@ -4,6 +4,7 @@ import { getDbPool, pullDatabase, getClientPortalData, invalidateDbCache, invali
 import { requireClientAuth, sensitiveLimiter, whatsappLimiter } from "./middlewares";
 import { writeAuditLog } from "./middlewares";
 import { getVapidKeys, saveClientPushSubscription, removeClientPushSubscription } from "../server-push";
+import { triggerSameDayReservationNotification } from "../server-notifications-scheduler";
 import {
   getBoatOperationRules,
   getClientWeekendUsageInMonth,
@@ -11,10 +12,23 @@ import {
   evaluateDateRestrictionsForClient,
   canClientContestExtraReservation
 } from "../src/utils/boatRules";
+import { getTodayBrasiliaStr, isTransactionStrictlyOverdue } from "../src/utils/financeOverdue";
+import { applyVoteToOS, ApprovalHttpError } from "../server-maintenance-approval";
 import https from "https";
 import http from "http";
 
 const evolutionHttpsAgent = new https.Agent({ rejectUnauthorized: false });
+
+/** Helper: Extrai a origem HTTP da requisição com segurança */
+function extractRequestOrigin(req: any): string | undefined {
+  if (req?.headers?.origin) return String(req.headers.origin);
+  if (req?.headers?.referer) {
+    try {
+      return new URL(String(req.headers.referer)).origin;
+    } catch {}
+  }
+  return undefined;
+}
 
 /** Helper: Retorna a data atual no fuso horário oficial de Brasília (YYYY-MM-DD) */
 function getTodayBrasilia(): string {
@@ -34,13 +48,17 @@ function isHoliday(dateStr: string, holidays: string[]): boolean {
 /** Helper: check if a client has overdue unpaid revenue transactions */
 function hasClientOverdueDebt(client: any, transacoes: any[]): boolean {
   if (client?.statusFinanceiro === 'inadimplente') return true;
-  const todayStr = getTodayBrasilia();
+  const todayStr = getTodayBrasiliaStr();
   return (transacoes || []).some((t: any) =>
-    t.clienteId === client?.id &&
-    t.tipo === 'receita' &&
-    !['pago', 'cancelado', 'realizado', 'estornado'].includes(String(t.status || '').toLowerCase()) &&
-    (t.status === 'vencido' || (t.dataVencimento && t.dataVencimento < todayStr))
+    t.clienteId === client?.id && isTransactionStrictlyOverdue(t, todayStr)
   );
+}
+
+function getFirstTwoNames(fullName?: string | null): string {
+  if (!fullName || typeof fullName !== 'string') return '';
+  const parts = fullName.trim().replace(/\s+/g, ' ').split(' ');
+  if (parts.length <= 2) return parts.join(' ');
+  return `${parts[0]} ${parts[1]}`;
 }
 
 /** Helper: sanitize client data and shared boat records before sending to client browser */
@@ -58,6 +76,9 @@ export function sanitizeClientPayload(client: any, reservations: any[], transaco
       status: r.status,
       statusMarina: r.statusMarina,
       tipoReserva: r.tipoReserva,
+      origem: r.origem,
+      finalidadeComercial: r.finalidadeComercial,
+      clienteNome: getFirstTwoNames(r.clienteNome),
       clienteId: 'outro_cotista'
     };
   });
@@ -79,6 +100,27 @@ export function sanitizeClientPayload(client: any, reservations: any[], transaco
     delete safeM.custo;
     delete safeM.fornecedorId;
     delete safeM.oficinaNome;
+    if (Array.isArray(safeM.pecas)) {
+      safeM.pecas = safeM.pecas.map((p: any) => {
+        if (!p || typeof p !== 'object') return p;
+        const { custoUnitario, ...rest } = p;
+        return rest;
+      });
+    }
+    if (Array.isArray(safeM.timeline)) {
+      safeM.timeline = safeM.timeline.filter((t: any) => Boolean(t?.visivelCliente));
+    }
+    if (Array.isArray(safeM.aprovacoesCotistas)) {
+      safeM.aprovacoesCotistas = safeM.aprovacoesCotistas.map((v: any, idx: number) => {
+        if (!v || typeof v !== 'object') return v;
+        if (String(v.clienteId) === String(client.id)) return v;
+        return {
+          ...v,
+          clienteId: `outro_cotista_${idx + 1}`,
+          clienteNome: getFirstTwoNames(v.clienteNome) || 'Outro Cotista',
+        };
+      });
+    }
     return safeM;
   });
 
@@ -514,7 +556,22 @@ clientRoutes.post("/reserve", requireClientAuth, sensitiveLimiter, async (req, r
     } else {
       writeAuditLog(client.nome, "client", "CREATE_RESERVATION", req.ip, `Reserva criada: ${date} - ${embarcacaoId}`);
     }
-    res.json({ success: true, reservation: newRes, financialTransaction: createdTx });
+
+    const isSameDay = date === todayStr;
+    if (isSameDay) {
+      const requestOrigin = extractRequestOrigin(req);
+      void triggerSameDayReservationNotification({
+        reserva: newRes,
+        client,
+        boat: fetchedBoat,
+        financialTransaction: createdTx,
+        origin: requestOrigin
+      }).catch((notifErr: any) => {
+        console.error("[Reserva Mesmo Dia] Erro ao enviar notificação imediata:", notifErr?.message || notifErr);
+      });
+    }
+
+    res.json({ success: true, reservation: newRes, financialTransaction: createdTx, isSameDay });
   } catch (err: any) {
     console.error("Client reserve error:", err);
     res.status(500).json({ error: true, message: "Erro ao realizar agendamento." });
@@ -643,9 +700,10 @@ clientRoutes.post("/checkin", requireClientAuth, async (req, res) => {
     const [pendingResTxRows] = await currentPool.query(
       `SELECT id, valor FROM TransacoesFinanceiras
        WHERE reservaId = ? AND clienteId = ? AND tipo = 'receita'
-         AND status NOT IN ('pago', 'realizado', 'cancelado', 'estornado')
+         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'realizado', 'cancelado', 'estornado', 'negociado')
+         AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) <= ?)
        LIMIT 1`,
-      [reserva.id, userId]
+      [reserva.id, userId, todayStr]
     );
     if ((pendingResTxRows as any[]).length > 0) {
       return res.status(403).json({
@@ -1057,6 +1115,19 @@ clientRoutes.post("/contestar", requireClientAuth, sensitiveLimiter, async (req,
     }
 
     writeAuditLog(client.nome, "client", "CONTESTACAO", req.ip, `Contestou reserva ${reservaId} e criou ${newRes.id} para ${targetRes.data}`);
+
+    if (targetRes.data === todayStr) {
+      const fetchedBoatCont = dbData.boats.find((b: any) => b.id === embarcacaoId);
+      void triggerSameDayReservationNotification({
+        reserva: newRes,
+        client,
+        boat: fetchedBoatCont,
+        origin: extractRequestOrigin(req)
+      }).catch((notifErr: any) => {
+        console.error("[Reserva Mesmo Dia - Contestação] Erro ao enviar notificação imediata:", notifErr?.message || notifErr);
+      });
+    }
+
     res.json({ success: true, reservation: newRes, cancelledReservationId: reservaId });
   } catch (err: any) {
     console.error("Client contestar error:", err);
@@ -1067,9 +1138,12 @@ clientRoutes.post("/contestar", requireClientAuth, sensitiveLimiter, async (req,
 // Route: Get financial parameters for client UI
 clientRoutes.get("/financeiro-config", requireClientAuth, async (req, res) => {
   try {
-    const taxaJurosMensal = await getConfigValue('fin_taxa_juros_mensal') || '2.2';
-    const taxaMultaAtraso = await getConfigValue('fin_taxa_multa_atraso') || '2.0';
-    const diasFaturaAtual = await getConfigValue('fin_asaas_dias_fatura_atual') || '30';
+    const rawJuros = await getConfigValue('fin_taxa_juros_mensal');
+    const rawMulta = await getConfigValue('fin_taxa_multa_atraso');
+    const rawDias = await getConfigValue('fin_asaas_dias_fatura_atual');
+    const taxaJurosMensal = rawJuros !== null && rawJuros !== undefined && rawJuros.trim() !== '' ? rawJuros : '2.2';
+    const taxaMultaAtraso = rawMulta !== null && rawMulta !== undefined && rawMulta.trim() !== '' ? rawMulta : '0';
+    const diasFaturaAtual = rawDias !== null && rawDias !== undefined && rawDias.trim() !== '' ? rawDias : '30';
 
     res.json({
       success: true,
@@ -1304,6 +1378,53 @@ clientRoutes.post("/push/unsubscribe", requireClientAuth, async (req, res) => {
   } catch (err: any) {
     console.error("Client push unsubscribe error:", err);
     res.status(500).json({ error: true, message: "Erro ao desativar notificações." });
+  }
+});
+
+// Route: Voto individual de cotista para aprovação de orçamento no Portal do Cliente
+clientRoutes.post("/manutencoes/:id/votar", requireClientAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const userId = (req as any).user.id;
+    const osId = req.params.id;
+    const { decisao, comentario } = req.body || {};
+
+    if (decisao !== 'aprovado' && decisao !== 'reprovado') {
+      return res.status(400).json({ error: true, message: "Decisão inválida. Informe 'aprovado' ou 'reprovado'." });
+    }
+
+    const portalData = await getClientPortalData(userId);
+    const client = portalData.client;
+    if (!client) {
+      return res.status(404).json({ error: true, message: "Cliente não encontrado." });
+    }
+
+    const result = await applyVoteToOS({
+      osId,
+      clienteId: userId,
+      clienteNome: client.nome || (req as any).user?.nome || 'Cotista',
+      decisao,
+      comentario: typeof comentario === 'string' ? comentario : undefined,
+      canal: 'portal',
+      actorName: client.nome || (req as any).user?.nome || 'Cotista',
+      allowAdminOverride: false,
+    });
+
+    writeAuditLog(client.nome, "client", "VOTE_MAINTENANCE", req.ip, `OS: ${osId} | ${decisao}`);
+    req.app.locals.io?.emit("manutencao_update", { action: "upsert", id: osId, status: result.os.status });
+
+    const { safeManutencoes } = sanitizeClientPayload(client, [], [], [result.os]);
+    return res.json({
+      success: true,
+      manutencao: safeManutencoes[0],
+      quorum: result.quorum,
+      autoApproved: result.autoApproved,
+    });
+  } catch (err: any) {
+    if (err instanceof ApprovalHttpError) {
+      return res.status(err.statusCode).json({ error: true, message: err.message });
+    }
+    console.error("Client maintenance vote error:", err);
+    return res.status(500).json({ error: true, message: "Erro ao registrar seu voto na Ordem de Serviço." });
   }
 });
 

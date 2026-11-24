@@ -15,9 +15,17 @@ import {
   Check,
   ChevronRight,
   ShieldCheck,
+  ShieldAlert,
   SlidersHorizontal,
   ArrowUpRight,
-  Filter
+  ArrowLeftRight,
+  Filter,
+  Layers,
+  Landmark,
+  FolderTree,
+  Users,
+  Copy,
+  Wrench
 } from 'lucide-react';
 
 export default function FinanceGempMigrationPage() {
@@ -65,12 +73,64 @@ export default function FinanceGempMigrationPage() {
   const [situacaoFilter, setSituacaoFilter] = useState<string>('todos');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+  // Abas principais do módulo GEMP
+  const [activeTab, setActiveTab] = useState<'estrutura' | 'titulos' | 'conciliacao'>('estrutura');
+
+  // Estado Aba 1: Estrutura & Cadastros GEMP
+  const [structureData, setStructureData] = useState<any | null>(null);
+  const [loadingStructure, setLoadingStructure] = useState(false);
+  const [syncingStructure, setSyncingStructure] = useState(false);
+  const [reclassifying, setReclassifying] = useState(false);
+
+  // Estado Aba 3: Fila de Conciliação Asaas <-> GEMP
+  const [conciliacaoData, setConciliacaoData] = useState<any | null>(null);
+  const [loadingConciliacao, setLoadingConciliacao] = useState(false);
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+
   // Auditoria e inspeção detalhada
   const [showSchemaAudit, setShowSchemaAudit] = useState(false);
   const [inspectingItem, setInspectingItem] = useState<any | null>(null);
 
+  const handleFetchStructurePreview = async () => {
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
+    setLoadingStructure(true);
+    try {
+      const res = await fetch('/api/financeiro/gemp/estrutura-preview', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (res.ok && !data.error) {
+        setStructureData(data);
+      }
+    } catch (e) {
+      console.error('Erro ao buscar estrutura GEMP:', e);
+    } finally {
+      setLoadingStructure(false);
+    }
+  };
+
+  const handleFetchConciliacao = async () => {
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
+    setLoadingConciliacao(true);
+    try {
+      const res = await fetch('/api/financeiro/gemp/conciliacao', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (res.ok && !data.error) {
+        setConciliacaoData(data);
+      }
+    } catch (e) {
+      console.error('Erro ao buscar fila de conciliação:', e);
+    } finally {
+      setLoadingConciliacao(false);
+    }
+  };
+
   // Carregar dados contábeis locais
-  useEffect(() => {
+  const loadLocalCatalogs = () => {
     const token = localStorage.getItem('admin_token');
     if (!token) return;
 
@@ -85,8 +145,17 @@ export default function FinanceGempMigrationPage() {
         if (rCentros.ok) setCentrosDeCusto(await rCentros.json());
       })
       .catch(console.error);
+  };
 
+  useEffect(() => {
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
+
+    loadLocalCatalogs();
+    handleFetchStructurePreview();
+    handleFetchConciliacao();
     handleFetchPreview();
+
     fetch('/api/financeiro/gemp/auto-sync', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (d && typeof d.autoSyncAtiva === 'boolean') setAutoSyncAtiva(d.autoSyncAtiva); })
@@ -120,13 +189,17 @@ export default function FinanceGempMigrationPage() {
 
 
 
-  const handleFetchPreview = async () => {
+  const handleFetchPreview = async (
+    overrideEscopo?: 'abertos_e_quitados_corte' | 'apenas_abertos' | 'todo_historico'
+  ) => {
     setLoadingPreview(true);
     setErrorMsg(null);
 
     try {
       const token = localStorage.getItem('admin_token');
       const params = new URLSearchParams();
+      const targetEscopo = overrideEscopo || escopoQuery;
+      if (overrideEscopo) setEscopoQuery(overrideEscopo);
 
       if (empresaQuery === 'MEXICANO') params.set('empresas', 'MEXICANO');
       else if (empresaQuery === 'VALE_ADMINISTRADORA') params.set('empresas', 'VALE_ADMINISTRADORA');
@@ -136,8 +209,8 @@ export default function FinanceGempMigrationPage() {
       else if (tipoQuery === 'DESPESA') params.set('tipos', 'despesa');
       else params.set('tipos', 'receita,despesa');
 
-      params.set('escopo', escopoQuery);
-      if (escopoQuery === 'abertos_e_quitados_corte' && dataCorteQuitados) {
+      params.set('escopo', targetEscopo);
+      if (targetEscopo === 'abertos_e_quitados_corte' && dataCorteQuitados) {
         params.set('dataCorteQuitados', dataCorteQuitados);
       }
 
@@ -147,7 +220,7 @@ export default function FinanceGempMigrationPage() {
 
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        const textSnippet = await res.text();
+        await res.text();
         throw new Error(`O servidor respondeu com HTML em vez de JSON. Reinicie o backend ou verifique suas credenciais de administrador.`);
       }
 
@@ -160,7 +233,11 @@ export default function FinanceGempMigrationPage() {
 
       const autoSelected = new Set<string>();
       (data.items || []).forEach((item: any) => {
-        if (item.acaoSincronizacao === 'novo' || item.acaoSincronizacao === 'atualizar') {
+        if (
+          item.acaoSincronizacao === 'novo' ||
+          item.acaoSincronizacao === 'atualizar' ||
+          item.acaoSincronizacao === 'conciliar_gemp'
+        ) {
           autoSelected.add(item.id);
         }
       });
@@ -171,10 +248,165 @@ export default function FinanceGempMigrationPage() {
       } else {
         setAcaoFilter('pendentes');
       }
+      return data;
     } catch (err: any) {
       setErrorMsg(err.message || 'Falha de conexão com o servidor Firebird.');
+      return null;
     } finally {
       setLoadingPreview(false);
+    }
+  };
+
+  const handleSyncEstrutura = async () => {
+    setSyncingStructure(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await fetch('/api/financeiro/gemp/sync-estrutura', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao sincronizar cadastros estruturais do GEMP.');
+      }
+      setSuccessMsg(
+        `Estrutura GEMP sincronizada: ${data.planosSincronizados} planos, ${data.contasSincronizadas} bancos, ${data.centrosSincronizados} centros de custo, ${data.fornecedoresSincronizados} fornecedores (${data.mapeamentosGravados} mapeamentos). Proteção Asaas: ${data.protectedTransactionsFixed || 0} títulos protegidos e ${data.gatewayFeesFixed || 0} taxas corrigidas.`
+      );
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      loadLocalCatalogs();
+      await Promise.all([handleFetchStructurePreview(), handleFetchConciliacao(), handleFetchPreview()]);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Erro ao sincronizar estrutura do GEMP.');
+    } finally {
+      setSyncingStructure(false);
+    }
+  };
+
+  const handleReclassificarExistentes = async () => {
+    setReclassifying(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      setEmpresaQuery('AMBAS');
+      setTipoQuery('AMBOS');
+      const params = new URLSearchParams({
+        empresas: 'MEXICANO,VALE_ADMINISTRADORA',
+        tipos: 'receita,despesa',
+        escopo: 'todo_historico',
+      });
+      const prevRes = await fetch(`/api/financeiro/gemp/preview?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const prevData = await prevRes.json();
+      if (!prevRes.ok || prevData.error) {
+        throw new Error(prevData.message || 'Falha ao carregar prévia completa do GEMP.');
+      }
+      setPreviewData(prevData);
+      setEscopoQuery('todo_historico');
+
+      // Seleciona apenas títulos não protegidos que precisam de atualização/reclassificação ou conciliação
+      const toReclassify = (prevData.items || []).filter(
+        (i: any) =>
+          i.acaoSincronizacao === 'atualizar' || i.acaoSincronizacao === 'conciliar_gemp'
+      );
+
+      if (toReclassify.length === 0) {
+        setSuccessMsg('Nenhum título existente pendente de reclassificação ou conciliação no histórico GEMP.');
+        return;
+      }
+
+      const impRes = await fetch('/api/financeiro/gemp/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          items: toReclassify,
+          contaBancariaIdPadrao: contaBancariaIdPadrao || null,
+          planoContasReceitaIdPadrao: planoContasReceitaIdPadrao || null,
+          planoContasDespesaIdPadrao: planoContasDespesaIdPadrao || null,
+          centroCustoIdPadrao: centroCustoIdPadrao || null,
+        }),
+      });
+      const impData = await impRes.json();
+      if (!impRes.ok || impData.error) {
+        throw new Error(impData.message || 'Falha ao reclassificar lançamentos existentes.');
+      }
+
+      setSuccessMsg(
+        `Reclassificação concluída: ${impData.insertedOrUpdated} lançamentos existentes atualizados com Plano de Contas, Conta Bancária, Centro de Custo, Tipo de Documento e Status Negociado (títulos pagos via Asaas permaneceram protegidos).`
+      );
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      await Promise.all([handleFetchStructurePreview(), handleFetchConciliacao(), handleFetchPreview('todo_historico')]);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Erro ao reclassificar títulos existentes.');
+    } finally {
+      setReclassifying(false);
+    }
+  };
+
+  const handleMarcarConciliado = async (item: any) => {
+    const observacao = window.prompt(
+      `Confirmar baixa/conciliação no GEMP para "${item.clienteNome || item.descricao}" (${formatBRL(item.valorPago || item.valor)})?\nOpcionalmente informe uma observação (ex: número da baixa no GEMP):`,
+      item.gempCodRec ? `Baixa confirmada no GEMP (CODREC ${item.gempCodRec})` : 'Baixa confirmada no GEMP'
+    );
+    if (observacao === null) return;
+
+    setReconcilingId(item.id);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await fetch(`/api/financeiro/gemp/conciliacao/${encodeURIComponent(item.id)}/marcar-conciliado`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ observacao }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao marcar título como conciliado.');
+      }
+      setSuccessMsg(`Título "${item.descricao}" marcado como conciliado com o GEMP.`);
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      await Promise.all([handleFetchConciliacao(), handleFetchStructurePreview()]);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Erro ao marcar título como conciliado.');
+    } finally {
+      setReconcilingId(null);
+    }
+  };
+
+  const handleVerificarNoGempAgora = async () => {
+    await handleSyncDailyIncremental();
+    await Promise.all([handleFetchConciliacao(), handleFetchStructurePreview()]);
+  };
+
+  const handleCopyGempBaixa = async (item: any) => {
+    const resumo = [
+      `EMPRESA: ${item.empresa}`,
+      `CODREC GEMP: ${item.gempCodRec || item.id}`,
+      `CLIENTE: ${item.clienteNome || 'N/I'} (${item.clienteCpf || 'S/DOC'})`,
+      `VENCIMENTO: ${item.dataVencimento || '-'}`,
+      `DATA PGTO ASAAS: ${item.dataPagamento || '-'}`,
+      `ORIGINAL: ${formatBRL(item.valorOriginal)} | JUROS/MULTA: ${formatBRL((item.valorJuros || 0) + (item.valorMulta || 0))} | PAGO: ${formatBRL(item.valorPago || item.valor)}`,
+      `TAXA ASAAS: ${formatBRL(item.taxaGateway || 0)} | LIQUIDO: ${formatBRL(item.valorLiquido ?? ((item.valorPago || item.valor) - (item.taxaGateway || 0)))}`,
+      `ASAAS ID: ${item.asaasPaymentId || '-'}`,
+    ].join(' | ');
+    try {
+      await navigator.clipboard.writeText(resumo);
+      setSuccessMsg('Dados de pagamento copiados para lançar baixa no GEMP!');
+    } catch {
+      setErrorMsg('Não foi possível acessar a área de transferência.');
     }
   };
 
@@ -184,7 +416,13 @@ export default function FinanceGempMigrationPage() {
 
     return previewData.items.filter((item: any) => {
       if (acaoFilter === 'pendentes') {
-        if (item.acaoSincronizacao !== 'novo' && item.acaoSincronizacao !== 'atualizar') return false;
+        if (
+          item.acaoSincronizacao !== 'novo' &&
+          item.acaoSincronizacao !== 'atualizar' &&
+          item.acaoSincronizacao !== 'conciliar_gemp'
+        ) {
+          return false;
+        }
       } else if (acaoFilter !== 'todos' && item.acaoSincronizacao !== acaoFilter) {
         return false;
       }
@@ -192,13 +430,16 @@ export default function FinanceGempMigrationPage() {
       if (empresaLocalFilter !== 'todas' && item.origemEmpresa !== empresaLocalFilter) return false;
       if (tipoLocalFilter !== 'todos' && item.tipo !== tipoLocalFilter) return false;
 
-      if (situacaoFilter === 'aberto' && item.status === 'pago') return false;
+      if (situacaoFilter === 'aberto' && (item.status === 'pago' || item.status === 'negociado')) return false;
       if (situacaoFilter === 'pago' && item.status !== 'pago') return false;
+      if (situacaoFilter === 'negociado' && item.status !== 'negociado') return false;
 
       if (q) {
         const hay = `${item.gempFavorecidoNome} ${item.gempFavorecidoDoc} ${item.clienteNomeLocal || ''} ${
           item.fornecedorNomeLocal || ''
-        } ${item.descricao} ${item.documento} ${item.embarcacaoNomeLocal || ''} ${item.gempServicosItens || ''}`.toLowerCase();
+        } ${item.descricao} ${item.documento} ${item.embarcacaoNomeLocal || ''} ${item.gempServicosItens || ''} ${
+          item.planoContasCodigoLocal || ''
+        } ${item.planoContasNomeLocal || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -206,25 +447,31 @@ export default function FinanceGempMigrationPage() {
     });
   }, [previewData, searchTerm, acaoFilter, empresaLocalFilter, tipoLocalFilter, situacaoFilter]);
 
+  const selectableFilteredItems = useMemo(
+    () => filteredItems.filter((item: any) => item.acaoSincronizacao !== 'protegido_asaas'),
+    [filteredItems]
+  );
+
   const allFilteredSelected = useMemo(() => {
-    if (filteredItems.length === 0) return false;
-    return filteredItems.every((item: any) => selectedIds.has(item.id));
-  }, [filteredItems, selectedIds]);
+    if (selectableFilteredItems.length === 0) return false;
+    return selectableFilteredItems.every((item: any) => selectedIds.has(item.id));
+  }, [selectableFilteredItems, selectedIds]);
 
   const toggleSelectAllFiltered = () => {
     const next = new Set(selectedIds);
     if (allFilteredSelected) {
-      filteredItems.forEach((i: any) => next.delete(i.id));
+      selectableFilteredItems.forEach((i: any) => next.delete(i.id));
     } else {
-      filteredItems.forEach((i: any) => next.add(i.id));
+      selectableFilteredItems.forEach((i: any) => next.add(i.id));
     }
     setSelectedIds(next);
   };
 
-  const toggleSelectItem = (id: string) => {
+  const toggleSelectItem = (item: any) => {
+    if (item.acaoSincronizacao === 'protegido_asaas') return;
     const next = new Set(selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    if (next.has(item.id)) next.delete(item.id);
+    else next.add(item.id);
     setSelectedIds(next);
   };
 
@@ -619,7 +866,271 @@ export default function FinanceGempMigrationPage() {
         </div>
       )}
 
-      {/* 2. Filtros de Consulta do Servidor Firebird */}
+      {/* Abas do Módulo GEMP */}
+      <div className="bg-white rounded-2xl border border-stone-200/80 p-1.5 shadow-xs flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('estrutura')}
+          className={`flex-1 min-w-[200px] h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeTab === 'estrutura'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>1. Estrutura & Cadastros GEMP</span>
+          {structureData?.local?.mapCount > 0 && (
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              activeTab === 'estrutura' ? 'bg-amber-400 text-stone-950' : 'bg-stone-200 text-stone-700'
+            }`}>
+              {structureData.local.mapCount} mapas
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('titulos')}
+          className={`flex-1 min-w-[200px] h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeTab === 'titulos'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <Database className="w-4 h-4" />
+          <span>2. Títulos (Receber & Pagar)</span>
+          {previewData?.summary && (
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              activeTab === 'titulos' ? 'bg-amber-400 text-stone-950' : 'bg-stone-200 text-stone-700'
+            }`}>
+              {previewData.summary.total}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('conciliacao');
+            handleFetchConciliacao();
+          }}
+          className={`flex-1 min-w-[200px] h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeTab === 'conciliacao'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <ArrowLeftRight className="w-4 h-4" />
+          <span>3. Conciliação Asaas ↔ GEMP</span>
+          {(conciliacaoData?.summary?.pendentes > 0 || conciliacaoData?.summary?.divergentes > 0 || structureData?.local?.conciliacaoPendentes > 0) && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-white">
+              {(conciliacaoData?.summary
+                ? (conciliacaoData.summary.pendentes || 0) + (conciliacaoData.summary.divergentes || 0)
+                : structureData?.local?.conciliacaoPendentes) || 0}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Feedback Global */}
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-2 animate-fade-in">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-rose-500 hover:text-rose-800 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between gap-2 animate-fade-in">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+          <button onClick={() => setSuccessMsg(null)} className="text-emerald-500 hover:text-emerald-800 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* ABA 1: ESTRUTURA & CADASTROS GEMP */}
+      {activeTab === 'estrutura' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
+                <FolderTree className="w-4 h-4 text-amber-600" />
+                Espelho Estrutural do ERP GEMP (Firebird → Web)
+              </h2>
+              <p className="text-xs text-stone-500 mt-1">
+                Sincroniza em modo somente-leitura o Plano de Contas hierárquico (3 níveis), Contas Bancárias/Caixas, Centros de Custo e Fornecedores das bases Mexicano e Vale Administradora, mantendo isolamento Asaas por empresa.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleFetchStructurePreview}
+                disabled={loadingStructure}
+                className="h-9 px-3.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingStructure ? 'animate-spin' : ''}`} />
+                <span>Atualizar Diagnóstico</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSyncEstrutura}
+                disabled={syncingStructure}
+                className="h-9 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                <Wrench className={`w-3.5 h-3.5 ${syncingStructure ? 'animate-spin' : ''}`} />
+                <span>{syncingStructure ? 'Sincronizando...' : 'Sincronizar Cadastros + Proteger Asaas'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleReclassificarExistentes}
+                disabled={reclassifying}
+                className="h-9 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                <ArrowDownToLine className={`w-3.5 h-3.5 ${reclassifying ? 'animate-bounce' : ''}`} />
+                <span>{reclassifying ? 'Reclassificando...' : 'Reclassificar Títulos Existentes'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Cards Comparativos Firebird vs MySQL */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-stone-200/80 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Plano de Contas</span>
+                <FolderTree className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-2xl font-bold text-stone-900">
+                {structureData?.local?.planosCount ?? 0}
+                <span className="text-xs font-medium text-stone-400 ml-1.5">locais ({structureData?.local?.planosGempCount ?? 0} GEMP)</span>
+              </div>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
+                <span>GEMP Mex: {structureData?.firebird?.MEXICANO?.planos ?? '—'}</span>
+                <span>GEMP Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.planos ?? '—'}</span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-stone-200/80 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Bancos & Caixas</span>
+                <Landmark className="w-4 h-4 text-blue-600" />
+              </div>
+              <div className="text-2xl font-bold text-stone-900">
+                {structureData?.local?.contasCount ?? 0}
+                <span className="text-xs font-medium text-stone-400 ml-1.5">locais ({structureData?.local?.contasGempCount ?? 0} GEMP)</span>
+              </div>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
+                <span>GEMP Mex: {structureData?.firebird?.MEXICANO?.bancos ?? '—'}</span>
+                <span>GEMP Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.bancos ?? '—'}</span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-stone-200/80 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Centros de Custo</span>
+                <Building2 className="w-4 h-4 text-amber-600" />
+              </div>
+              <div className="text-2xl font-bold text-stone-900">
+                {structureData?.local?.centrosCount ?? 0}
+                <span className="text-xs font-medium text-stone-400 ml-1.5">locais ({structureData?.local?.centrosGempCount ?? 0} GEMP)</span>
+              </div>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
+                <span>GEMP Mex: {structureData?.firebird?.MEXICANO?.centros ?? '—'}</span>
+                <span>GEMP Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.centros ?? '—'}</span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-stone-200/80 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Fornecedores & Asaas</span>
+                <Users className="w-4 h-4 text-purple-600" />
+              </div>
+              <div className="text-2xl font-bold text-stone-900">
+                {structureData?.local?.fornecedoresCount ?? 0}
+                <span className="text-xs font-medium text-stone-400 ml-1.5">fornec. ({structureData?.local?.fornecedoresGempCount ?? 0} GEMP)</span>
+              </div>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
+                <span className="text-emerald-700 font-semibold">Protegidos Asaas: {structureData?.local?.protectedAsaasCount ?? 0}</span>
+                <span className="text-amber-700 font-semibold">Fila GEMP: {structureData?.local?.conciliacaoPendentes ?? 0}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Tabela de Bancos / Caixas detectados nas duas bases Firebird */}
+          {structureData?.amostraBancos && (
+            <div className="bg-white rounded-2xl border border-stone-200/80 shadow-xs overflow-hidden">
+              <div className="p-4 border-b border-stone-200/80 bg-stone-50/60 flex items-center justify-between">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-stone-700">
+                    Contas Bancárias & Caixas Mapeados do GEMP (Firebird)
+                  </h3>
+                  <p className="text-[11px] text-stone-500">
+                    Ao sincronizar, configurações de Wallet Asaas e saldo inicial já cadastrados localmente são preservados.
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono text-stone-500">
+                  Mapeamentos gravados: {structureData.local?.mapCount ?? 0}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-stone-200 bg-stone-50 text-[11px] font-semibold text-stone-500 uppercase">
+                      <th className="py-2.5 px-4">Base Firebird</th>
+                      <th className="py-2.5 px-3">CODBANCO</th>
+                      <th className="py-2.5 px-3">Nome / Banco</th>
+                      <th className="py-2.5 px-3">Agência / Conta</th>
+                      <th className="py-2.5 px-3">Titular</th>
+                      <th className="py-2.5 px-4">Empresa Local Inferida</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {[
+                      ...(structureData.amostraBancos.MEXICANO || []).map((b: any) => ({ ...b, base: 'MEXICANO' })),
+                      ...(structureData.amostraBancos.VALE_ADMINISTRADORA || []).map((b: any) => ({ ...b, base: 'VALE_ADMINISTRADORA' })),
+                    ].map((b: any, idx: number) => (
+                      <tr key={`${b.base}_${b.codigo}_${idx}`} className="hover:bg-stone-50/70">
+                        <td className="py-2.5 px-4">
+                          <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-semibold text-[10px]">
+                            {b.base === 'MEXICANO' ? 'Mexicano' : 'Vale Adm.'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-stone-700">#{b.codigo}</td>
+                        <td className="py-2.5 px-3 font-semibold text-stone-900">{b.banco}</td>
+                        <td className="py-2.5 px-3 text-stone-600 font-mono text-[11px]">
+                          {b.agencia || '—'} / {b.conta || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-stone-600">{b.titular || '—'}</td>
+                        <td className="py-2.5 px-4">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                            {b.empresaInferida}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ABA 2: TÍTULOS (RECEBER & PAGAR) */}
+      {activeTab === 'titulos' && (
+        <>
+          {/* 2. Filtros de Consulta do Servidor Firebird */}
       <div className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 flex-1">
@@ -677,7 +1188,7 @@ export default function FinanceGempMigrationPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleFetchPreview}
+              onClick={() => handleFetchPreview()}
               disabled={loadingPreview}
               className="h-10 px-5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
             >
@@ -686,31 +1197,6 @@ export default function FinanceGempMigrationPage() {
             </button>
           </div>
         </div>
-
-        {/* Feedback Messages */}
-        {errorMsg && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-2 animate-fade-in">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-            <button onClick={() => setErrorMsg(null)} className="text-rose-500 hover:text-rose-800 cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between gap-2 animate-fade-in">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>{successMsg}</span>
-            </div>
-            <button onClick={() => setSuccessMsg(null)} className="text-emerald-500 hover:text-emerald-800 cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
       </div>
 
       {/* 3. Indicadores Resumidos dos Títulos */}
@@ -727,10 +1213,10 @@ export default function FinanceGempMigrationPage() {
           <div className="bg-white p-4 rounded-2xl border border-stone-200/80 shadow-xs">
             <span className="text-[11px] font-semibold text-blue-600 uppercase tracking-wider">Para Sincronizar</span>
             <div className="text-2xl font-bold text-blue-700 mt-1">
-              {previewData.summary.novos + previewData.summary.atualizacoes}
+              {(previewData.summary.novos || 0) + (previewData.summary.atualizacoes || 0) + (previewData.summary.conciliarGemp || 0)}
             </div>
             <span className="text-[11px] text-blue-600/80 mt-0.5 block">
-              {previewData.summary.novos} novos • {previewData.summary.atualizacoes} atualiz.
+              {previewData.summary.novos} novos • {previewData.summary.atualizacoes} atualiz. • {previewData.summary.conciliarGemp || 0} concil.
             </span>
           </div>
 
@@ -755,19 +1241,23 @@ export default function FinanceGempMigrationPage() {
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-stone-200/80 shadow-xs">
-            <span className="text-[11px] font-semibold text-amber-600 uppercase tracking-wider">Embarcações</span>
+            <span className="text-[11px] font-semibold text-amber-600 uppercase tracking-wider">Classificação GEMP</span>
             <div className="text-2xl font-bold text-amber-700 mt-1">
-              {previewData.summary.embarcacoesVinculadas}
+              {previewData.summary.planosVinculados ?? previewData.summary.embarcacoesVinculadas}
             </div>
-            <span className="text-[11px] text-amber-600/80 mt-0.5 block">Identificadas pelo GEMP</span>
+            <span className="text-[11px] text-amber-600/80 mt-0.5 block">
+              {previewData.summary.contasVinculadas ?? 0} bancos • {previewData.summary.embarcacoesVinculadas} barcos
+            </span>
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-stone-200/80 shadow-xs">
-            <span className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">Status no Banco</span>
+            <span className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">Asaas / Banco</span>
             <div className="text-2xl font-bold text-stone-800 mt-1">
               {importedStats.totalImported}
             </div>
-            <span className="text-[11px] text-stone-500 mt-0.5 block">Já migrados anteriormente</span>
+            <span className="text-[11px] text-emerald-700 font-medium mt-0.5 block">
+              {previewData.summary.protegidosAsaas || 0} protegidos Asaas
+            </span>
           </div>
         </div>
       )}
@@ -796,6 +1286,8 @@ export default function FinanceGempMigrationPage() {
               <option value="pendentes">Pendentes de Importação</option>
               <option value="novo">Apenas Novos</option>
               <option value="atualizar">Apenas Atualizações</option>
+              <option value="conciliar_gemp">Conciliar GEMP</option>
+              <option value="protegido_asaas">Protegidos Asaas</option>
               <option value="inalterado">Já Importados</option>
               <option value="todos">Todos os Registros</option>
             </select>
@@ -818,6 +1310,7 @@ export default function FinanceGempMigrationPage() {
               <option value="todos">Todas as Situações</option>
               <option value="aberto">Em Aberto</option>
               <option value="pago">Quitados</option>
+              <option value="negociado">Negociados (N)</option>
             </select>
           </div>
 
@@ -854,6 +1347,7 @@ export default function FinanceGempMigrationPage() {
                 <th className="py-3 px-3">Origem</th>
                 <th className="py-3 px-3">Tipo / Doc</th>
                 <th className="py-3 px-3">Favorecido (Cliente / Fornecedor)</th>
+                <th className="py-3 px-3">Classificação Contábil</th>
                 <th className="py-3 px-3">Embarcação / Itens</th>
                 <th className="py-3 px-3">Vencimento</th>
                 <th className="py-3 px-3 text-right">Valor</th>
@@ -865,7 +1359,7 @@ export default function FinanceGempMigrationPage() {
             <tbody className="divide-y divide-stone-100">
               {filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-xs text-stone-400">
+                  <td colSpan={11} className="py-12 text-center text-xs text-stone-400">
                     {loadingPreview
                       ? 'Consultando banco Firebird 5.0...'
                       : 'Nenhum lançamento encontrado para os filtros selecionados.'}
@@ -888,8 +1382,14 @@ export default function FinanceGempMigrationPage() {
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          onChange={() => toggleSelectItem(item.id)}
-                          className="rounded border-stone-300 text-stone-900 focus:ring-0 cursor-pointer"
+                          disabled={item.acaoSincronizacao === 'protegido_asaas'}
+                          onChange={() => toggleSelectItem(item)}
+                          title={
+                            item.acaoSincronizacao === 'protegido_asaas'
+                              ? 'Título quitado via Asaas/Portal — protegido contra sobrescrita do GEMP'
+                              : ''
+                          }
+                          className="rounded border-stone-300 text-stone-900 focus:ring-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         />
                       </td>
 
@@ -907,6 +1407,11 @@ export default function FinanceGempMigrationPage() {
                             }`}
                           />
                           <span>{isReceita ? 'Receber' : 'Pagar'}</span>
+                          {item.tipoDocumento && (
+                            <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 font-mono text-[9px] font-bold border border-stone-200">
+                              {item.tipoDocumento}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-stone-400 font-mono mt-0.5">
                           Doc #{item.documento || item.gempId}
@@ -928,6 +1433,31 @@ export default function FinanceGempMigrationPage() {
                               Doc: {item.gempFavorecidoDoc || 'Sem CPF/CNPJ'}
                             </span>
                           )}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3 max-w-[220px]">
+                        <div
+                          className="font-medium text-stone-800 truncate"
+                          title={
+                            item.planoContasCodigoLocal
+                              ? `${item.planoContasCodigoLocal} - ${item.planoContasNomeLocal}`
+                              : ''
+                          }
+                        >
+                          {item.planoContasCodigoLocal ? (
+                            <span className="text-indigo-700 font-semibold">
+                              <span className="font-mono">{item.planoContasCodigoLocal}</span> - {item.planoContasNomeLocal}
+                            </span>
+                          ) : item.gempCodPlano ? (
+                            <span className="text-amber-700">Plano GEMP #{item.gempCodPlano}</span>
+                          ) : (
+                            <span className="text-stone-400">Sem plano</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-stone-500 truncate mt-0.5">
+                          {item.contaBancariaNomeLocal || item.gempNomeBanco || 'Sem banco'}
+                          {item.centroCustoNomeLocal ? ` • ${item.centroCustoNomeLocal}` : ''}
                         </div>
                       </td>
 
@@ -963,11 +1493,22 @@ export default function FinanceGempMigrationPage() {
                         >
                           {formatBRL(item.valor)}
                         </div>
-                        {isQuitado && item.valorPago > 0 && (
-                          <div className="text-[10px] text-stone-400 tabular-nums">
-                            Pago: {formatBRL(item.valorPago)}
-                          </div>
-                        )}
+                        <div className="text-[10px] text-stone-400 tabular-nums space-y-0.5 mt-0.5">
+                          {Number(item.valorOriginal) > 0 && Math.abs(Number(item.valorOriginal) - Number(item.valor)) > 0.01 && (
+                            <div>Orig: {formatBRL(item.valorOriginal)}</div>
+                          )}
+                          {(Number(item.valorJuros || 0) + Number(item.valorMulta || 0)) > 0 && (
+                            <div className="text-rose-600">
+                              +J/M: {formatBRL(Number(item.valorJuros || 0) + Number(item.valorMulta || 0))}
+                            </div>
+                          )}
+                          {Number(item.valorDesconto || 0) > 0 && (
+                            <div className="text-emerald-600">-Desc: {formatBRL(item.valorDesconto)}</div>
+                          )}
+                          {Number(item.valorPago || 0) > 0 && (
+                            <div className="text-stone-500">Pago: {formatBRL(item.valorPago)}</div>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-3 text-center">
@@ -975,10 +1516,14 @@ export default function FinanceGempMigrationPage() {
                           className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             isQuitado
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : item.status === 'negociado'
+                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                               : 'bg-amber-50 text-amber-800 border border-amber-200'
                           }`}
                         >
-                          {item.situacaoGemp || (isQuitado ? 'QUITADO' : 'ABERTO')}
+                          {item.status === 'negociado'
+                            ? 'NEGOCIADO (N)'
+                            : item.situacaoGemp || (isQuitado ? 'QUITADO' : 'ABERTO')}
                         </span>
                       </td>
 
@@ -989,6 +1534,10 @@ export default function FinanceGempMigrationPage() {
                               ? 'bg-blue-50 text-blue-700'
                               : item.acaoSincronizacao === 'atualizar'
                               ? 'bg-purple-50 text-purple-700'
+                              : item.acaoSincronizacao === 'protegido_asaas'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : item.acaoSincronizacao === 'conciliar_gemp'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
                               : 'bg-stone-100 text-stone-500'
                           }`}
                         >
@@ -996,6 +1545,10 @@ export default function FinanceGempMigrationPage() {
                             ? 'Novo'
                             : item.acaoSincronizacao === 'atualizar'
                             ? 'Atualizar'
+                            : item.acaoSincronizacao === 'protegido_asaas'
+                            ? 'Protegido Asaas'
+                            : item.acaoSincronizacao === 'conciliar_gemp'
+                            ? 'Conciliar GEMP'
                             : 'Já Importado'}
                         </span>
                       </td>
@@ -1018,6 +1571,183 @@ export default function FinanceGempMigrationPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
+
+      {/* ABA 3: FILA DE CONCILIAÇÃO ASAAS <-> GEMP */}
+      {activeTab === 'conciliacao' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-amber-600" />
+                Fila de Conciliação Asaas ↔ GEMP
+              </h2>
+              <p className="text-xs text-stone-500 mt-1">
+                Títulos originados no GEMP que foram quitados via Asaas/Portal (ou apresentam diferença de juros/desconto/valores). Como o Firebird é somente-leitura, confirme a baixa no ERP GEMP e marque como conciliado abaixo.
+              </p>
+              {conciliacaoData?.summary && (
+                <div className="flex flex-wrap items-center gap-2 mt-2.5 text-[11px]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                    {conciliacaoData.summary.pendentes || 0} Pendentes de Baixa no GEMP
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-bold">
+                    {conciliacaoData.summary.divergentes || 0} Divergentes
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                    {conciliacaoData.summary.conciliados || 0} Já Conciliados
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleFetchConciliacao}
+                disabled={loadingConciliacao}
+                className="h-9 px-3.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingConciliacao ? 'animate-spin' : ''}`} />
+                <span>Atualizar Fila</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleVerificarNoGempAgora}
+                disabled={syncingDaily || loadingConciliacao}
+                className="h-9 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                <Database className={`w-3.5 h-3.5 ${syncingDaily ? 'animate-spin' : ''}`} />
+                <span>{syncingDaily ? 'Verificando no GEMP...' : 'Verificar no GEMP Agora'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-stone-200/80 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-stone-200/80 bg-stone-50 text-[11px] font-semibold text-stone-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Empresa / CODREC</th>
+                    <th className="py-3 px-3">Cliente / Descrição</th>
+                    <th className="py-3 px-3 text-center">Status Conciliação</th>
+                    <th className="py-3 px-3 text-right">Valores (Asaas)</th>
+                    <th className="py-3 px-3">Data Pgto / Conta</th>
+                    <th className="py-3 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {(!conciliacaoData?.items || conciliacaoData.items.length === 0) ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-xs text-stone-400">
+                        {loadingConciliacao
+                          ? 'Carregando fila de conciliação...'
+                          : 'Nenhum título pendente de baixa ou divergente entre Asaas e GEMP no momento.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    conciliacaoData.items.map((item: any) => (
+                      <tr key={item.id} className="hover:bg-stone-50/70 transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-stone-800">{item.empresa}</div>
+                          <div className="text-[11px] font-mono text-stone-500 mt-0.5">
+                            CODREC: {item.gempCodRec || item.id}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 max-w-[260px]">
+                          <div className="font-semibold text-stone-900 truncate">
+                            {item.clienteNome || 'Cliente não vinculado'}
+                          </div>
+                          <div className="text-[11px] text-stone-500 truncate" title={item.descricao}>
+                            {item.descricao}
+                          </div>
+                          {item.asaasPaymentId && (
+                            <div className="text-[10px] font-mono text-stone-400 mt-0.5">
+                              Asaas: {item.asaasPaymentId}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                              item.gempConciliacaoStatus === 'divergente_gemp'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {item.gempConciliacaoStatus === 'divergente_gemp'
+                              ? 'Divergente no GEMP'
+                              : 'Pendente Baixa no GEMP'}
+                          </span>
+                          {item.gempDivergencia && (
+                            <div className="text-[10px] text-rose-600 mt-1 max-w-[220px] mx-auto leading-snug">
+                              {item.gempDivergencia}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular-nums">
+                          <div className="font-bold text-emerald-700">
+                            Pago: {formatBRL(item.valorPago || item.valor)}
+                          </div>
+                          <div className="text-[10px] text-stone-500 space-y-0.5 mt-0.5">
+                            <div>
+                              Orig: {formatBRL(item.valorOriginal)}
+                              {(Number(item.valorJuros || 0) + Number(item.valorMulta || 0)) > 0 && (
+                                <span className="text-rose-600 ml-1">
+                                  (+J/M {formatBRL((item.valorJuros || 0) + (item.valorMulta || 0))})
+                                </span>
+                              )}
+                            </div>
+                            <div>
+                              Taxa: {formatBRL(item.taxaGateway || 0)} • Líq:{' '}
+                              <strong>
+                                {formatBRL(
+                                  item.valorLiquido ?? (item.valorPago || item.valor) - (item.taxaGateway || 0)
+                                )}
+                              </strong>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-semibold text-stone-800">
+                            {item.dataPagamento ? item.dataPagamento.split('-').reverse().join('/') : '—'}
+                          </div>
+                          <div className="text-[10px] text-stone-500 mt-0.5">
+                            {item.contaBancariaNome || 'Conta Asaas'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyGempBaixa(item)}
+                              className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              title="Copiar resumo para lançar baixa manual no ERP GEMP"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copiar p/ GEMP</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMarcarConciliado(item)}
+                              disabled={reconcilingId === item.id}
+                              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{reconcilingId === item.id ? 'Salvando...' : 'Marcar Conciliado'}</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Inspeção Detalhada da Linha */}
       {inspectingItem && (
@@ -1075,9 +1805,43 @@ export default function FinanceGempMigrationPage() {
                 </div>
 
                 <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
-                  <span className="text-[10px] text-stone-400 uppercase font-semibold">Valor Original / Pago</span>
+                  <span className="text-[10px] text-stone-400 uppercase font-semibold">Plano de Contas</span>
+                  <div className="font-bold text-stone-800 mt-0.5">
+                    {inspectingItem.planoContasCodigoLocal
+                      ? `${inspectingItem.planoContasCodigoLocal} - ${inspectingItem.planoContasNomeLocal}`
+                      : inspectingItem.gempCodPlano
+                      ? `Plano GEMP #${inspectingItem.gempCodPlano}`
+                      : 'Sem plano vinculado'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
+                  <span className="text-[10px] text-stone-400 uppercase font-semibold">Conta Bancária / Centro de Custo</span>
+                  <div className="font-bold text-stone-800 mt-0.5">
+                    {inspectingItem.contaBancariaNomeLocal || inspectingItem.gempNomeBanco || 'Sem conta'}
+                  </div>
+                  <div className="text-[11px] text-stone-500 mt-0.5">
+                    CC: {inspectingItem.centroCustoNomeLocal || 'Sem centro de custo'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
+                  <span className="text-[10px] text-stone-400 uppercase font-semibold">Documento / Pagamento</span>
+                  <div className="font-bold text-stone-800 mt-0.5">
+                    Tipo Doc: {inspectingItem.tipoDocumento || '—'} • Método: {inspectingItem.metodoPagamento || '—'}
+                  </div>
+                  <div className="text-[11px] text-stone-500 mt-0.5">
+                    Origem Pgto: {inspectingItem.origemPagamento || '—'} • Conciliação: {inspectingItem.gempConciliacaoStatus || '—'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
+                  <span className="text-[10px] text-stone-400 uppercase font-semibold">Decomposição Financeira</span>
                   <div className="font-bold text-stone-800 mt-0.5 tabular-nums">
-                    {formatBRL(inspectingItem.valorOriginal)} / {formatBRL(inspectingItem.valorPago)}
+                    Final: {formatBRL(inspectingItem.valor)} • Orig: {formatBRL(inspectingItem.valorOriginal)}
+                  </div>
+                  <div className="text-[11px] text-stone-500 mt-0.5 tabular-nums">
+                    Juros: {formatBRL(inspectingItem.valorJuros || 0)} • Multa: {formatBRL(inspectingItem.valorMulta || 0)} • Desc: {formatBRL(inspectingItem.valorDesconto || 0)} • Pago: {formatBRL(inspectingItem.valorPago || 0)} • Saldo: {formatBRL(inspectingItem.valorSaldo || 0)}
                   </div>
                 </div>
 
@@ -1086,6 +1850,11 @@ export default function FinanceGempMigrationPage() {
                   <div className="font-bold text-stone-800 mt-0.5">
                     {inspectingItem.dataVencimento} (Emissão: {inspectingItem.dataEmissao})
                   </div>
+                  {inspectingItem.dataPagamento && (
+                    <div className="text-[11px] text-emerald-700 mt-0.5">
+                      Pago em: {inspectingItem.dataPagamento}
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -46,6 +46,19 @@ export default function McpAdminPage() {
   const [mcpAtivo, setMcpAtivo] = useState(true);
   const [permitirReservas, setPermitirReservas] = useState(true);
   const [permitirWhatsapp, setPermitirWhatsapp] = useState(true);
+  const [permitirLeituraWhatsapp, setPermitirLeituraWhatsapp] = useState(true);
+  const [whatsappInstanciasPermitidas, setWhatsappInstanciasPermitidas] = useState<string[]>(['mexicano']);
+  const [availableWhatsappInstances, setAvailableWhatsappInstances] = useState<
+    Array<{
+      instancia: string;
+      status: string;
+      conectada: boolean;
+      instanciaPadrao: boolean;
+      nomePerfil?: string;
+      estatisticas?: { totalMensagens?: number; totalConversas?: number };
+    }>
+  >([]);
+  const [tokenVersion, setTokenVersion] = useState(1);
   const [sandboxAtiva, setSandboxAtiva] = useState(false);
   const [sandboxTelefone, setSandboxTelefone] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -68,7 +81,7 @@ export default function McpAdminPage() {
     {
       id: 'welcome',
       role: 'model',
-      text: 'Olá! Sou o **Gemini conectado ao Servidor MCP da Marina El Mexicano**. Tenho acesso em tempo real às **22 ferramentas** do sistema (Visão 360°, Clientes, Embarcações, Reservas, Financeiro, Manutenções, UTV, Combustível e WhatsApp).\n\nO que você gostaria de consultar ou executar agora?',
+      text: 'Olá! Sou o **Gemini conectado ao Servidor MCP da Marina El Mexicano**. Tenho acesso em tempo real às ferramentas do sistema (Visão 360°, Clientes, Embarcações, Reservas, Financeiro, Manutenções, UTV, Combustível e **leitura/envio de WhatsApp via Evolution API**).\n\nO que você gostaria de consultar ou executar agora?',
       timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -99,12 +112,24 @@ export default function McpAdminPage() {
   const fetchMcpData = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/admin/mcp/config', { headers: getAuthHeaders() });
-      const data = await res.json();
+      const [cfgRes, instRes] = await Promise.all([
+        fetch('/api/admin/mcp/config', { headers: getAuthHeaders() }),
+        fetch('/api/admin/mcp/whatsapp-instances', { headers: getAuthHeaders() }).catch(() => null),
+      ]);
+      const data = await cfgRes.json();
       if (data.success) {
         setMcpAtivo(Boolean(data.config.mcpAtivo));
         setPermitirReservas(Boolean(data.config.permitirReservas));
         setPermitirWhatsapp(Boolean(data.config.permitirWhatsapp));
+        setPermitirLeituraWhatsapp(
+          data.config.permitirLeituraWhatsapp === undefined ? true : Boolean(data.config.permitirLeituraWhatsapp)
+        );
+        setWhatsappInstanciasPermitidas(
+          Array.isArray(data.config.whatsappInstanciasPermitidas) && data.config.whatsappInstanciasPermitidas.length > 0
+            ? data.config.whatsappInstanciasPermitidas
+            : ['mexicano']
+        );
+        setTokenVersion(Number(data.config.tokenVersion) || 1);
         setSandboxAtiva(Boolean(data.config.sandboxAtiva));
         setSandboxTelefone(data.config.sandboxTelefone || '');
         setApiKey(data.config.apiKey || '');
@@ -113,6 +138,15 @@ export default function McpAdminPage() {
         setGeminiModel(data.config.geminiModel || 'gemini-2.5-flash');
         setTools(data.tools || []);
         setRecentLogs(data.recentLogs || []);
+      } else {
+        showToast(data.message || 'Acesso negado às configurações do MCP', 'error');
+      }
+
+      if (instRes && instRes.ok) {
+        const instData = await instRes.json().catch(() => null);
+        if (instData?.success && Array.isArray(instData.instancias)) {
+          setAvailableWhatsappInstances(instData.instancias);
+        }
       }
     } catch (err: any) {
       showToast('Erro ao carregar configurações do MCP', 'error');
@@ -139,6 +173,8 @@ export default function McpAdminPage() {
     mcpAtivo: boolean;
     permitirReservas: boolean;
     permitirWhatsapp: boolean;
+    permitirLeituraWhatsapp: boolean;
+    whatsappInstanciasPermitidas: string[];
     geminiApiKey: string;
     geminiModel: string;
   }>) => {
@@ -148,6 +184,8 @@ export default function McpAdminPage() {
         mcpAtivo: overrides?.mcpAtivo ?? mcpAtivo,
         permitirReservas: overrides?.permitirReservas ?? permitirReservas,
         permitirWhatsapp: overrides?.permitirWhatsapp ?? permitirWhatsapp,
+        permitirLeituraWhatsapp: overrides?.permitirLeituraWhatsapp ?? permitirLeituraWhatsapp,
+        whatsappInstanciasPermitidas: overrides?.whatsappInstanciasPermitidas ?? whatsappInstanciasPermitidas,
         geminiApiKey: overrides?.geminiApiKey ?? (geminiKeyInput.trim() || undefined),
         geminiModel: overrides?.geminiModel ?? geminiModel,
       };
@@ -161,6 +199,15 @@ export default function McpAdminPage() {
         setMcpAtivo(Boolean(data.config.mcpAtivo));
         setPermitirReservas(Boolean(data.config.permitirReservas));
         setPermitirWhatsapp(Boolean(data.config.permitirWhatsapp));
+        setPermitirLeituraWhatsapp(
+          data.config.permitirLeituraWhatsapp === undefined ? true : Boolean(data.config.permitirLeituraWhatsapp)
+        );
+        if (Array.isArray(data.config.whatsappInstanciasPermitidas)) {
+          setWhatsappInstanciasPermitidas(data.config.whatsappInstanciasPermitidas);
+        }
+        if (data.config.tokenVersion) {
+          setTokenVersion(Number(data.config.tokenVersion) || 1);
+        }
         setHasGeminiKey(Boolean(data.config.hasGeminiKey));
         setGeminiKeyMasked(data.config.geminiKeyMasked || '');
         setGeminiModel(data.config.geminiModel || 'gemini-2.5-flash');
@@ -177,7 +224,7 @@ export default function McpAdminPage() {
   };
 
   const handleRegenerateKey = async () => {
-    if (!window.confirm('Deseja gerar uma nova chave MCP_API_KEY? Qualquer integração externa usando a chave antiga precisará ser atualizada.')) {
+    if (!window.confirm('Deseja gerar uma nova chave MCP_API_KEY? Isso também revogará todas as sessões OAuth ativas.')) {
       return;
     }
     try {
@@ -189,11 +236,38 @@ export default function McpAdminPage() {
       const data = await res.json();
       if (data.success) {
         setApiKey(data.apiKey);
+        if (data.tokenVersion) setTokenVersion(Number(data.tokenVersion));
         setShowApiKey(true);
-        showToast('Nova MCP_API_KEY gerada com sucesso!');
+        showToast(data.message || 'Nova MCP_API_KEY gerada e sessões OAuth revogadas!');
+      } else {
+        showToast(data.message || 'Erro ao regenerar chave', 'error');
       }
     } catch {
       showToast('Erro ao regenerar chave', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRevokeOAuthSessions = async () => {
+    if (!window.confirm('Deseja revogar todos os tokens OAuth do Gemini/Claude emitidos anteriormente? Será necessário reconectar o conector OAuth.')) {
+      return;
+    }
+    try {
+      setSaving(true);
+      const res = await fetch('/api/admin/mcp/revoke-sessions', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.tokenVersion) setTokenVersion(Number(data.tokenVersion));
+        showToast(data.message || 'Sessões OAuth revogadas com sucesso!');
+      } else {
+        showToast(data.message || 'Erro ao revogar sessões OAuth', 'error');
+      }
+    } catch {
+      showToast('Falha ao revogar sessões OAuth', 'error');
     } finally {
       setSaving(false);
     }
@@ -310,6 +384,8 @@ export default function McpAdminPage() {
 
   const quickPrompts = [
     'Quais são as saídas de barcos agendadas para hoje?',
+    'Liste as últimas conversas recebidas no WhatsApp e identifique os clientes',
+    'Busque nas mensagens recentes do WhatsApp pedidos de reserva ou comprovantes',
     'Me dê a visão 360 completa da embarcação EL MEXICANO 99',
     'Qual o resumo financeiro deste mês?',
     'Liste os clientes inadimplentes com maior valor em aberto',
@@ -429,7 +505,7 @@ export default function McpAdminPage() {
               <div className="flex items-center gap-2.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
-                  Console Gemini ({geminiModel}) + 22 Tools MCP Ativas
+                  Console Gemini ({geminiModel}) + {tools.length || 26} Tools MCP Ativas
                 </span>
               </div>
               <button
@@ -689,15 +765,20 @@ export default function McpAdminPage() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Chave de Autenticação Secreta (MCP_API_KEY)
-                </label>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-bold uppercase text-slate-500">
+                    Chave de Autenticação Secreta (MCP_API_KEY)
+                  </label>
+                  <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                    Sessões OAuth: v{tokenVersion}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     type={showApiKey ? 'text' : 'password'}
                     readOnly
                     value={apiKey}
-                    className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-800"
+                    className="flex-1 min-w-[180px] px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-800"
                   />
                   <button
                     onClick={() => setShowApiKey(!showApiKey)}
@@ -717,24 +798,33 @@ export default function McpAdminPage() {
                     onClick={handleRegenerateKey}
                     disabled={saving}
                     className="px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl text-xs font-bold text-amber-800 flex items-center gap-1.5 cursor-pointer"
-                    title="Gerar nova chave e invalidar a anterior"
+                    title="Gerar nova chave e revogar tokens OAuth anteriores"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Trocar
                   </button>
+                  <button
+                    onClick={handleRevokeOAuthSessions}
+                    disabled={saving}
+                    className="px-3 py-2 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl text-xs font-bold text-red-700 flex items-center gap-1.5 cursor-pointer"
+                    title="Invalidar todos os tokens OAuth 2.1 emitidos para Gemini/Claude"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Revogar Sessões OAuth
+                  </button>
                 </div>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Envie no cabeçalho <code className="bg-slate-100 px-1 rounded text-slate-600">Authorization: Bearer {'<MCP_API_KEY>'}</code> ou na URL <code className="bg-slate-100 px-1 rounded text-slate-600">?apiKey={'<MCP_API_KEY>'}</code>.
+                  Envie exclusivamente no cabeçalho <code className="bg-slate-100 px-1 rounded text-slate-600">Authorization: Bearer {'<MCP_API_KEY>'}</code> ou <code className="bg-slate-100 px-1 rounded text-slate-600">X-MCP-API-Key</code> (tokens na URL são bloqueados por segurança).
                 </p>
               </div>
 
               <div className="pt-2 border-t border-slate-100 space-y-2.5">
                 <div className="text-[11px] font-extrabold uppercase text-[#186b77] flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5" />
-                  Conexão OAuth 2.1 para Google Gemini Web (gemini.google.com/customize/connectors)
+                  Conexão OAuth 2.1 (PKCE S256) para Google Gemini Web (gemini.google.com/customize/connectors)
                 </div>
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  O servidor possui descoberta automática <strong>OAuth 2.1 (RFC 9728 / RFC 8414 / PKCE)</strong> integrada. Basta colar a URL <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono">{streamableHttpUrl}</code> em <strong>Conectar-se a um servidor MCP</strong> e clicar em <strong>Avançar</strong>. Caso abra <em>Configurações avançadas</em>, use:
+                  O servidor possui descoberta automática <strong>OAuth 2.1 (RFC 9728 / RFC 8414 / PKCE S256 obrigatório)</strong> integrada. Basta colar a URL <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono">{streamableHttpUrl}</code> em <strong>Conectar-se a um servidor MCP</strong> e autorizar com seu usuário <strong>Administrador</strong>. Caso abra <em>Configurações avançadas</em>, use:
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
@@ -751,7 +841,7 @@ export default function McpAdminPage() {
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                     <div className="truncate">
-                      <span className="text-slate-400 font-bold block text-[10px] uppercase">OAuth Client Secret</span>
+                      <span className="text-slate-400 font-bold block text-[10px] uppercase">OAuth Client Secret (Opcional)</span>
                       <code className="font-mono font-bold text-slate-800">{showApiKey ? apiKey : 'Usa sua MCP_API_KEY acima'}</code>
                     </div>
                     <button
@@ -776,7 +866,10 @@ export default function McpAdminPage() {
                           {
                             mcpServers: {
                               'mexicano-gestao-nautica': {
-                                url: `${streamableHttpUrl}?apiKey=${apiKey}`,
+                                url: streamableHttpUrl,
+                                headers: {
+                                  Authorization: `Bearer ${apiKey}`,
+                                },
                               },
                             },
                           },
@@ -796,7 +889,10 @@ export default function McpAdminPage() {
 {`{
   "mcpServers": {
     "mexicano-gestao-nautica": {
-      "url": "${streamableHttpUrl}?apiKey=${showApiKey ? apiKey : '••••••••••••••••••••••••'}"
+      "url": "${streamableHttpUrl}",
+      "headers": {
+        "Authorization": "Bearer ${showApiKey ? apiKey : '••••••••••••••••••••••••'}"
+      }
     }
   }
 }`}
@@ -873,7 +969,36 @@ export default function McpAdminPage() {
                   </button>
                 </div>
 
-                {/* Toggle 3: Permitir Envio de WhatsApp */}
+                {/* Toggle 3: Permitir Leitura de WhatsApp */}
+                <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Permitir Leitura de Mensagens WhatsApp via IA
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Habilita <code className="text-[10px]">listar_conversas_whatsapp</code>, <code className="text-[10px]">consultar_mensagens_whatsapp</code> e <code className="text-[10px]">buscar_mensagens_whatsapp</code>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !permitirLeituraWhatsapp;
+                      setPermitirLeituraWhatsapp(next);
+                      handleSaveConfig({ permitirLeituraWhatsapp: next });
+                    }}
+                    className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
+                      permitirLeituraWhatsapp ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+                        permitirLeituraWhatsapp ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Toggle 4: Permitir Envio de WhatsApp */}
                 <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                   <div>
                     <div className="text-xs font-bold text-slate-900">
@@ -900,6 +1025,83 @@ export default function McpAdminPage() {
                       }`}
                     />
                   </button>
+                </div>
+
+                {/* Seletor de Instâncias WhatsApp Permitidas no MCP */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        Instâncias WhatsApp Liberadas no MCP
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Por padrão, apenas <code className="text-[10px]">mexicano</code> fica acessível ao Gemini. Selecione abaixo quais instâncias da Evolution API o MCP pode consultar/usar.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(() => {
+                      const knownMap = new Map<string, { instancia: string; conectada: boolean; status: string; totalMensagens?: number }>();
+                      for (const inst of availableWhatsappInstances) {
+                        if (inst.instancia) {
+                          knownMap.set(inst.instancia, {
+                            instancia: inst.instancia,
+                            conectada: Boolean(inst.conectada),
+                            status: inst.status || 'unknown',
+                            totalMensagens: inst.estatisticas?.totalMensagens,
+                          });
+                        }
+                      }
+                      for (const saved of whatsappInstanciasPermitidas) {
+                        if (!knownMap.has(saved)) {
+                          knownMap.set(saved, { instancia: saved, conectada: false, status: 'salva' });
+                        }
+                      }
+                      if (knownMap.size === 0) {
+                        knownMap.set('mexicano', { instancia: 'mexicano', conectada: true, status: 'padrão' });
+                      }
+
+                      return Array.from(knownMap.values()).map((item) => {
+                        const selected = whatsappInstanciasPermitidas.includes(item.instancia);
+                        return (
+                          <button
+                            key={item.instancia}
+                            type="button"
+                            disabled={saving}
+                            onClick={() => {
+                              const exists = whatsappInstanciasPermitidas.includes(item.instancia);
+                              if (exists && whatsappInstanciasPermitidas.length <= 1) {
+                                showToast('Mantenha pelo menos uma instância WhatsApp liberada (padrão: mexicano).', 'error');
+                                return;
+                              }
+                              const next = exists
+                                ? whatsappInstanciasPermitidas.filter((n) => n !== item.instancia)
+                                : [...whatsappInstanciasPermitidas, item.instancia];
+                              setWhatsappInstanciasPermitidas(next);
+                              handleSaveConfig({ whatsappInstanciasPermitidas: next });
+                            }}
+                            className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+                              selected
+                                ? 'bg-[#186b77] text-white border-[#186b77] shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                item.conectada ? 'bg-emerald-400' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span className="font-mono">{item.instancia}</span>
+                            {typeof item.totalMensagens === 'number' && (
+                              <span className={`text-[10px] ${selected ? 'text-teal-100' : 'text-slate-400'}`}>
+                                ({item.totalMensagens.toLocaleString('pt-BR')} msgs)
+                              </span>
+                            )}
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
                 </div>
               </div>
             </div>
@@ -959,7 +1161,7 @@ export default function McpAdminPage() {
       {activeSubTab === 'tools' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Lista das 22 Tools */}
+            {/* Lista das Tools */}
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs max-h-[560px] overflow-y-auto space-y-1.5">
               <div className="px-2 py-1 text-xs font-extrabold uppercase tracking-wider text-slate-500">
                 Catálogo ({tools.length} Tools)

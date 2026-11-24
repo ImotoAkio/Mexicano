@@ -5,10 +5,11 @@ import {
   ArrowDownCircle, ArrowUpCircle, Anchor, Image as ImageIcon,
   Clock, CheckCircle2, MoreVertical, X, List, LayoutList, GitCommit,
   Link as LinkIcon, Share2, Compass, AlertTriangle, Shield, Flame, Activity, FileText, Pocket, LifeBuoy,
-  ChevronLeft, ChevronRight, Sliders
+  ChevronLeft, ChevronRight, Sliders, Wrench
 } from 'lucide-react';
 import { Cliente, Embarcacao, Reserva } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
+import { chamadoDB } from '../db';
 import { ZoomableImage } from './ZoomableImage';
 import UserAvatarMenu from './header/UserAvatarMenu';
 import SystemSettingsModal from './header/SystemSettingsModal';
@@ -57,6 +58,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
 
   const [editingRes, setEditingRes] = useState<string | null>(null);
   const [editTimes, setEditTimes] = useState({ descida: '', chegada: '', subida: '' });
+  const [creatingChamadoId, setCreatingChamadoId] = useState<string | null>(null);
 
   const [storageSize, setStorageSize] = useState<{ totalBytes: number, checklistsBytes: number } | null>(null);
   
@@ -284,6 +286,78 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
       }
     } catch (e) {
       alert("Erro ao salvar horários.");
+    }
+  };
+
+  const handleOpenChamadoFromChecklist = async (res: Reserva) => {
+    setCreatingChamadoId(res.id);
+    try {
+      const raw = res as any;
+      const SAFETY_LABELS: Record<string, string> = {
+        coletes: 'Coletes',
+        extintor: 'Extintor',
+        cortaCorrente: 'Corta-Corrente',
+        ancora: 'Âncora',
+        documento: 'Documentos',
+        boiaCircular: 'Bóia Circular',
+        primeirosSocorros: 'P. Socorros',
+      };
+      const eq = (raw.checklistEquipamentos || {}) as Record<string, boolean | undefined>;
+      const failedItems = Object.entries(SAFETY_LABELS)
+        .filter(([key]) => eq[key] === false)
+        .map(([, label]) => label);
+
+      const boat = data.boats?.find(b => b.id === res.embarcacaoId);
+      const client = data.clients?.find(c => c.id === res.clienteId);
+      const resDate = raw.data || raw.date || '';
+
+      const rawFotos = [
+        ...parseFotos(res.fotosChecklistSubida, res.fotosExtrasSubida),
+        ...parseFotos(res.fotosChecklistChegada),
+        ...parseFotos(res.fotosChecklistDescida || res.fotosChecklistSaida, res.fotosExtrasDescida),
+      ];
+      const collectedPhotos = Array.from(
+        new Set(
+          rawFotos
+            .map(f => f.url)
+            .filter(u => typeof u === 'string' && (u.startsWith('/uploads/') || u.startsWith('http')))
+        )
+      ).slice(0, 5);
+
+      const titleBase = failedItems.length > 0
+        ? `Avaria no Checklist (${failedItems.slice(0, 2).join(', ')})`
+        : `Ocorrência no Checklist (${getBoatCode(boat)})`;
+
+      const descParts: string[] = [
+        `Origem: Checklist Operacional${resDate ? ` em ${new Date(resDate + 'T12:00:00').toLocaleDateString('pt-BR')}` : ''}`,
+      ];
+      if (client?.nome) descParts.push(`Cliente da reserva: ${client.nome}`);
+      if (failedItems.length > 0) descParts.push(`Itens apontados com avaria: ${failedItems.join(', ')}`);
+      if (raw.checklistObservacoes) descParts.push(`Observações do marinheiro:\n${raw.checklistObservacoes}`);
+
+      const created = await chamadoDB.create({
+        embarcacaoId: res.embarcacaoId,
+        solicitanteTipo: 'administrador',
+        solicitanteNome: localStorage.getItem('admin_name') || 'Administração (Checklist)',
+        reservaRelacionadaId: res.id,
+        clienteId: res.clienteId,
+        possivelDanoCliente: failedItems.length > 0,
+        clienteCausadorId: failedItems.length > 0 ? res.clienteId : undefined,
+        titulo: titleBase,
+        descricaoAvaria: descParts.join('\n\n'),
+        urgencia: failedItems.length > 0 ? 'alta' : 'media',
+        fotos: collectedPhotos.length > 0 ? collectedPhotos : undefined,
+        status: 'pendente',
+        dataAbertura: new Date().toISOString().split('T')[0],
+      });
+
+      alert(`✅ Chamado ${created.codigoChamado} aberto e enviado para Peças & Serviços!`);
+      if (reloadData) reloadData();
+    } catch (err: any) {
+      console.error('Erro ao abrir chamado do checklist:', err);
+      alert(err?.message || 'Erro ao abrir chamado a partir do checklist.');
+    } finally {
+      setCreatingChamadoId(null);
     }
   };
 
@@ -747,19 +821,34 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
 
             </div>
             
-            <div className="p-4 border-t border-slate-100 bg-white flex justify-between">
+            <div className="p-4 border-t border-slate-100 bg-white flex flex-wrap items-center justify-between gap-2">
               <button 
                 onClick={() => handleDeleteChecklist(viewingRes.id)}
                 className="text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg font-medium text-sm transition-colors flex items-center gap-2"
               >
                 <Trash2 className="w-4 h-4" /> Apagar Dados do Checklist
               </button>
-              <button 
-                onClick={() => setViewingRes(null)}
-                className="bg-slate-800 hover:bg-slate-900 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm"
-              >
-                Fechar
-              </button>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => handleOpenChamadoFromChecklist(viewingRes)}
+                  disabled={creatingChamadoId === viewingRes.id}
+                  className={`px-4 py-2 rounded-lg font-semibold text-sm transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
+                    Object.values((viewingRes as any).checklistEquipamentos || {}).some(v => v === false)
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200'
+                  }`}
+                >
+                  <Wrench className="w-4 h-4" />
+                  {creatingChamadoId === viewingRes.id ? 'Abrindo Chamado...' : 'Abrir Chamado'}
+                </button>
+                <button 
+                  onClick={() => setViewingRes(null)}
+                  className="bg-slate-800 hover:bg-slate-900 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm"
+                >
+                  Fechar
+                </button>
+              </div>
             </div>
           </div>
         </div>

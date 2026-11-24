@@ -45,9 +45,20 @@ import {
   importGempItemsToDb,
   clearGempImportedItems,
   syncGempDailyIncremental,
+  fetchGempStructurePreview,
+  syncGempStructuralCatalogs,
+  repairAsaasGempProtection,
+  getGempConciliacaoQueue,
+  marcarConciliadoGemp,
   GempEmpresaKey
 } from "../server-gemp";
 import { getTransacoesResumo, getTransacoesPaginated, getTransacaoById } from "../server-finance-queries";
+import {
+  getTodayBrasiliaStr,
+  normalizeDueDateYMD,
+  isTransactionStrictlyOverdue,
+  isBlockingReservationTransaction
+} from "../src/utils/financeOverdue";
 
 function getGlobalEmpresaFromRole(role: string): string | null {
   const r = role.toLowerCase().trim();
@@ -156,6 +167,7 @@ router.get("/transacoes", requireAdminAuth, async (req, res) => {
         dataFim: typeof req.query.dataFim === 'string' ? req.query.dataFim : undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
         sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : undefined,
+        gempConciliacaoStatus: typeof req.query.gempConciliacaoStatus === 'string' ? req.query.gempConciliacaoStatus : undefined,
         page: req.query.page ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : 50,
       });
@@ -444,9 +456,13 @@ router.post("/transacoes/:id/gerar-asaas", requireAnyAuth, sensitiveLimiter, asy
       }
     }
 
+    const chargeMetaPatch = JSON.stringify({
+      asaasChargeCalc: (charge as any).itemCalcs?.[tx.id] || null,
+      asaasSplitBreakdown: (charge as any).splitBreakdown || null
+    });
     await currentPool.query(
-      "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = NULL WHERE id = ?",
-      [charge.asaasPaymentId, charge.asaasPaymentUrl, tx.id]
+      "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = NULL, metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+      [charge.asaasPaymentId, charge.asaasPaymentUrl, chargeMetaPatch, tx.id]
     );
     invalidateDbCache();
 
@@ -478,7 +494,7 @@ router.post("/transacoes/:id/gerar-asaas", requireAnyAuth, sensitiveLimiter, asy
 });
 
 router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (req, res) => {
-  const { billingType = "PIX", transacoesIds, forceNew } = req.body || {};
+  const { billingType = "PIX", transacoesIds, forceNew, onlyOverdue, reservaId } = req.body || {};
 
   if (!["PIX", "BOLETO", "UNDEFINED"].includes(billingType)) {
     return res.status(400).json({ error: true, message: "Tipo de cobrança inválido para fatura." });
@@ -495,30 +511,56 @@ router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (r
 
   try {
     const user = (req as any).user;
+    const todayStr = getTodayBrasiliaStr();
+
+    const [openTxRows] = await currentPool.query(
+      `SELECT * FROM TransacoesFinanceiras
+       WHERE clienteId = ? AND tipo = 'receita'
+         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')
+       ORDER BY dataVencimento ASC`,
+      [user.id]
+    );
+    const allOpenTxs = openTxRows as any[];
     let txs: any[] = [];
 
-    if (Array.isArray(transacoesIds) && transacoesIds.length > 0) {
-      const placeholders = transacoesIds.map(() => "?").join(",");
-      const [txRows] = await currentPool.query(
-        `SELECT * FROM TransacoesFinanceiras WHERE clienteId = ? AND id IN (${placeholders}) AND tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'realizado', 'estornado')`,
-        [user.id, ...transacoesIds]
+    if (Boolean(onlyOverdue)) {
+      const overdueEligible = allOpenTxs.filter(
+        (t) =>
+          isTransactionStrictlyOverdue(t, todayStr) ||
+          isBlockingReservationTransaction(t, reservaId, todayStr)
       );
-      txs = txRows as any[];
+      if (Array.isArray(transacoesIds) && transacoesIds.length > 0 && !reservaId) {
+        const idSet = new Set(transacoesIds.map(String));
+        txs = overdueEligible.filter((t) => idSet.has(String(t.id)));
+      } else {
+        txs = overdueEligible;
+      }
+      if (txs.length === 0) {
+        return res.status(400).json({
+          error: true,
+          code: "NO_OVERDUE_DEBTS",
+          message: "Não há títulos vencidos em aberto para liberação."
+        });
+      }
+    } else if (Array.isArray(transacoesIds) && transacoesIds.length > 0) {
+      const idSet = new Set(transacoesIds.map(String));
+      txs = allOpenTxs.filter((t) => idSet.has(String(t.id)));
+      if (txs.length === 0) {
+        return res.status(400).json({
+          error: true,
+          message: "Nenhum título elegível encontrado para gerar cobrança."
+        });
+      }
     } else {
-      const diasJanela = Math.max(1, Number((await getConfigValue("fin_asaas_dias_fatura_atual")) || "30"));
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() + diasJanela);
-      const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
-
-      const [txRows] = await currentPool.query(
-        "SELECT * FROM TransacoesFinanceiras WHERE clienteId = ? AND tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'realizado', 'estornado') AND dataVencimento <= ?",
-        [user.id, cutoffStr]
-      );
-      txs = txRows as any[];
-    }
-
-    if (txs.length === 0) {
-      return res.status(400).json({ error: true, message: "Não há faturas pendentes no período atual para gerar cobrança." });
+      // Fallback seguro (inclusive para clientes com PWA antigo em cache): cobra APENAS títulos vencidos
+      txs = allOpenTxs.filter((t) => isTransactionStrictlyOverdue(t, todayStr));
+      if (txs.length === 0) {
+        return res.status(400).json({
+          error: true,
+          code: "NO_OVERDUE_DEBTS",
+          message: "Não há títulos vencidos em aberto para gerar cobrança."
+        });
+      }
     }
 
     const [clientRows] = await currentPool.query("SELECT * FROM Clientes WHERE id = ?", [user.id]);
@@ -552,9 +594,13 @@ router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (r
     }
 
     for (const tx of txs) {
+      const chargeMetaPatch = JSON.stringify({
+        asaasChargeCalc: (charge as any).itemCalcs?.[tx.id] || null,
+        asaasSplitBreakdown: (charge as any).splitBreakdown || null
+      });
       await currentPool.query(
-        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ? WHERE id = ?",
-        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, tx.id]
+        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ?, metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, chargeMetaPatch, tx.id]
       );
     }
     invalidateDbCache();
@@ -575,6 +621,18 @@ router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (r
       finalValue: charge.totalFinalValue,
       reused: charge.reused,
       transacoesCount: txs.length,
+      items: txs.map((tx) => {
+        const calc = (charge as any).itemCalcs?.[tx.id];
+        return {
+          id: tx.id,
+          descricao: tx.descricao || tx.categoria || "Cobrança",
+          categoria: tx.categoria || "",
+          dataVencimento: normalizeDueDateYMD(tx.dataVencimento) || tx.dataVencimento || "",
+          valorOriginal: calc?.originalValue ?? Number(tx.valor || 0),
+          finalValue: calc?.finalValue ?? Number(tx.valor || 0),
+          isOverdue: isTransactionStrictlyOverdue(tx, todayStr),
+        };
+      }),
       qrCode
     });
   } catch (err: any) {
@@ -601,7 +659,7 @@ router.post("/transacoes/gerar-asaas-lote", requireAdminAuth, sensitiveLimiter, 
   try {
     const listPlaceholders = transacoesIds.map(() => '?').join(',');
     const [txRows] = await currentPool.query(
-      `SELECT * FROM TransacoesFinanceiras WHERE clienteId = ? AND id IN (${listPlaceholders}) AND tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'realizado', 'estornado')`,
+      `SELECT * FROM TransacoesFinanceiras WHERE clienteId = ? AND id IN (${listPlaceholders}) AND tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')`,
       [clienteId, ...transacoesIds]
     );
     const txs = (txRows as any[]);
@@ -643,9 +701,13 @@ router.post("/transacoes/gerar-asaas-lote", requireAdminAuth, sensitiveLimiter, 
 
     // Associa o ID, a URL e o BatchId (se lote) a todas as transações incluídas
     for (const tx of txs) {
+      const chargeMetaPatch = JSON.stringify({
+        asaasChargeCalc: (charge as any).itemCalcs?.[tx.id] || null,
+        asaasSplitBreakdown: (charge as any).splitBreakdown || null
+      });
       await currentPool.query(
-        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ? WHERE id = ?",
-        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, tx.id]
+        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ?, metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, chargeMetaPatch, tx.id]
       );
     }
     invalidateDbCache();
@@ -720,9 +782,16 @@ router.post("/centros-custo/save", requireAdminAuth, async (req, res) => {
 router.get("/configuracoes", requireAdminAuth, async (req, res) => {
   try {
     const allConfigs = await getAllConfigValues();
-    const taxaJurosMensal = allConfigs.get('fin_taxa_juros_mensal') || '2.2';
-    const taxaMultaAtraso = allConfigs.get('fin_taxa_multa_atraso') || '2.0';
+    const rawJuros = allConfigs.get('fin_taxa_juros_mensal');
+    const rawMulta = allConfigs.get('fin_taxa_multa_atraso');
+    const taxaJurosMensal = rawJuros !== null && rawJuros !== undefined && rawJuros.trim() !== '' ? rawJuros : '2.2';
+    const taxaMultaAtraso = rawMulta !== null && rawMulta !== undefined && rawMulta.trim() !== '' ? rawMulta : '0';
     const asaasContaBancariaId = allConfigs.get('fin_asaas_conta_bancaria_id') || '';
+    const asaasContaMexicanoId = allConfigs.get('fin_asaas_conta_mexicano') || '';
+    const asaasContaValeId = allConfigs.get('fin_asaas_conta_vale') || '';
+    const asaasContaMarinaId = allConfigs.get('fin_asaas_conta_marina') || '';
+    const asaasTaxaPlanoContasId = allConfigs.get('fin_asaas_taxa_plano_contas_id') || '';
+    const asaasTaxaCentroCustoId = allConfigs.get('fin_asaas_taxa_centro_custo_id') || '';
     const fin_asaas_split_enabled = allConfigs.get('fin_asaas_split_enabled') === '1';
     const diasFaturaAtual = allConfigs.get('fin_asaas_dias_fatura_atual') || '30';
     const billingTypePadrao = allConfigs.get('fin_asaas_billing_type_padrao') || 'PIX';
@@ -752,6 +821,11 @@ router.get("/configuracoes", requireAdminAuth, async (req, res) => {
         taxaJurosMensal,
         taxaMultaAtraso,
         asaasContaBancariaId,
+        asaasContaMexicanoId,
+        asaasContaValeId,
+        asaasContaMarinaId,
+        asaasTaxaPlanoContasId,
+        asaasTaxaCentroCustoId,
         fin_asaas_split_enabled,
         diasFaturaAtual,
         billingTypePadrao,
@@ -781,6 +855,11 @@ router.post("/configuracoes", requireAdminAuth, async (req, res) => {
       taxaJurosMensal,
       taxaMultaAtraso,
       asaasContaBancariaId,
+      asaasContaMexicanoId,
+      asaasContaValeId,
+      asaasContaMarinaId,
+      asaasTaxaPlanoContasId,
+      asaasTaxaCentroCustoId,
       fin_asaas_split_enabled,
       diasFaturaAtual,
       billingTypePadrao,
@@ -806,6 +885,21 @@ router.post("/configuracoes", requireAdminAuth, async (req, res) => {
     }
     if (asaasContaBancariaId !== undefined) {
       await setConfigValue('fin_asaas_conta_bancaria_id', String(asaasContaBancariaId));
+    }
+    if (asaasContaMexicanoId !== undefined) {
+      await setConfigValue('fin_asaas_conta_mexicano', String(asaasContaMexicanoId));
+    }
+    if (asaasContaValeId !== undefined) {
+      await setConfigValue('fin_asaas_conta_vale', String(asaasContaValeId));
+    }
+    if (asaasContaMarinaId !== undefined) {
+      await setConfigValue('fin_asaas_conta_marina', String(asaasContaMarinaId));
+    }
+    if (asaasTaxaPlanoContasId !== undefined) {
+      await setConfigValue('fin_asaas_taxa_plano_contas_id', String(asaasTaxaPlanoContasId));
+    }
+    if (asaasTaxaCentroCustoId !== undefined) {
+      await setConfigValue('fin_asaas_taxa_centro_custo_id', String(asaasTaxaCentroCustoId));
     }
     if (fin_asaas_split_enabled !== undefined) {
       await setConfigValue('fin_asaas_split_enabled', fin_asaas_split_enabled === '1' || fin_asaas_split_enabled === true ? '1' : '0');
@@ -1110,6 +1204,90 @@ router.post("/gemp/clear", requireAdminAuth, sensitiveLimiter, async (req, res) 
     return res.status(500).json({
       error: true,
       message: err.message || "Falha ao remover lançamentos migrados do GEMP.",
+    });
+  }
+});
+
+// ----------------------------------------------------------------------
+// GEMP ESTRUTURA & CONCILIAÇÃO ASAAS <-> GEMP
+// ----------------------------------------------------------------------
+router.get("/gemp/estrutura-preview", requireAdminAuth, async (req, res) => {
+  try {
+    const result = await fetchGempStructurePreview();
+    return res.json(result);
+  } catch (err: any) {
+    console.error("[GEMP Estrutura Preview Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao consultar estrutura no ERP GEMP."
+    });
+  }
+});
+
+router.post("/gemp/sync-estrutura", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const structResult = await syncGempStructuralCatalogs();
+    const repairResult = await repairAsaasGempProtection();
+    invalidateDbCache();
+
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_updated", {
+        source: "gemp_sync_estrutura",
+        planos: structResult.planosSincronizados,
+        contas: structResult.contasSincronizadas,
+        centros: structResult.centrosSincronizados,
+        fornecedores: structResult.fornecedoresSincronizados
+      });
+    }
+
+    return res.json({
+      ...structResult,
+      ...repairResult
+    });
+  } catch (err: any) {
+    console.error("[GEMP Sync Estrutura Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao sincronizar cadastros estruturais do GEMP."
+    });
+  }
+});
+
+router.get("/gemp/conciliacao", requireAdminAuth, async (req, res) => {
+  try {
+    const result = await getGempConciliacaoQueue();
+    return res.json(result);
+  } catch (err: any) {
+    console.error("[GEMP Conciliacao Queue Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao carregar fila de conciliação Asaas <-> GEMP."
+    });
+  }
+});
+
+router.post("/gemp/conciliacao/:id/marcar-conciliado", requireAdminAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const observacao = typeof req.body?.observacao === "string" ? req.body.observacao : undefined;
+    const user = (req as any).user;
+    const operador = user?.name || user?.username || user?.email || user?.role || "Admin";
+
+    const result = await marcarConciliadoGemp(id, observacao, operador);
+    invalidateDbCache();
+
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_updated", { source: "gemp_marcar_conciliado", id });
+    }
+
+    return res.json(result);
+  } catch (err: any) {
+    console.error("[GEMP Marcar Conciliado Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao marcar título como conciliado no GEMP."
     });
   }
 });

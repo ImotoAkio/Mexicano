@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import Select from 'react-select';
 import { 
-  Anchor, X, Ship, User, Zap, ChevronDown, RefreshCw, 
-  ImageIcon, Edit2, Upload, Check, Trash2,
-  ShieldCheck, ShieldAlert, Calendar, AlertCircle, Clock, Flame, MessageSquare } from 'lucide-react';
+  Anchor, X, Ship, Users, Sliders, Calendar, FileText, 
+  Trash2, Upload, ImageIcon, Volume2, RefreshCw, MessageSquare, 
+  ExternalLink, Clock, Check, Eye, Edit2, Wrench, AlertCircle
+} from 'lucide-react';
 import { boatDB, clientDB, getAdminToken } from '../db';
 import { fetchWhatsAppGroups, getCachedWhatsAppGroups, findWhatsAppGroup, WhatsAppGroup } from '../utils/whatsappGroups';
 import { Embarcacao, Cliente, RegrasOperacaoEmbarcacao } from '../types';
@@ -21,7 +22,10 @@ interface BoatModalProps {
   showWhatsAppMapping?: boolean;
   userRole?: string;
   lockEmpresa?: string;
+  initialMode?: 'view' | 'edit';
 }
+
+type TabType = 'ficha' | 'cotistas' | 'documentos' | 'regras';
 
 export default function BoatModal({
   isOpen,
@@ -32,9 +36,15 @@ export default function BoatModal({
   clients: propClients,
   showWhatsAppMapping = true,
   userRole,
-  lockEmpresa
+  lockEmpresa,
+  initialMode = 'view'
 }: BoatModalProps) {
+  const [activeTab, setActiveTab] = useState<TabType>('ficha');
+  const [isEditing, setIsEditing] = useState<boolean>(false);
   const [clients, setClients] = useState<Cliente[]>([]);
+  const [selectedPhotoPreview, setSelectedPhotoPreview] = useState<string | null>(null);
+  
+  // Identificação e especificações
   const [tipo, setTipo] = useState<'jet' | 'lancha'>('lancha');
   const [nome, setNome] = useState('');
   const [numero, setNumero] = useState('');
@@ -49,34 +59,54 @@ export default function BoatModal({
   const [tipoPropulsao, setTipoPropulsao] = useState('MOTOR');
   const [capacidadePassageiros, setCapacidadePassageiros] = useState<number | ''>('');
   const [potencia, setPotencia] = useState('');
+  
+  // Cotistas
   const [selectedDonos, setSelectedDonos] = useState<string[]>([]);
+  
+  // Status Operacionais
+  const [emManutencao, setEmManutencao] = useState(false);
+  const [temSom, setTemSom] = useState(false);
+  
+  // Integrações
   const [googleCalendarId, setGoogleCalendarId] = useState('');
   const [whatsappGroupId, setWhatsappGroupId] = useState('');
   const [availableGroups, setAvailableGroups] = useState<WhatsAppGroup[]>(() => getCachedWhatsAppGroups());
   const [isManualInput, setIsManualInput] = useState(false);
   const [isFetchingGroups, setIsFetchingGroups] = useState(false);
-  const [emManutencao, setEmManutencao] = useState(false);
-  const [temSom, setTemSom] = useState(false);
-  const [imagemUrl, setImagemUrl] = useState('');
-  const [fotos, setFotos] = useState<string[]>([]);
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  
+  // Documentos, Validades & Mídia
+  const [validadeSeguro, setValidadeSeguro] = useState('');
+  const [validadeExtintor, setValidadeExtintor] = useState('');
+  const [validadeTie, setValidadeTie] = useState('');
   const [documentoUrl, setDocumentoUrl] = useState('');
   const [isUploadingDocumento, setIsUploadingDocumento] = useState(false);
   const [seguroUrl, setSeguroUrl] = useState('');
   const [isUploadingSeguro, setIsUploadingSeguro] = useState(false);
-  const [empresas, setEmpresas] = useState<string[]>(['VALE']);
-  const [validadeSeguro, setValidadeSeguro] = useState('');
-  const [validadeExtintor, setValidadeExtintor] = useState('');
-  const [validadeTie, setValidadeTie] = useState('');
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+  const [imagemUrl, setImagemUrl] = useState('');
+  const [fotos, setFotos] = useState<string[]>([]);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  
+  // Regras de Operação
   const [regrasOperacao, setRegrasOperacao] = useState<RegrasOperacaoEmbarcacao>(() => ({ ...DEFAULT_FLEET_RULES }));
   const [hasEditedRules, setHasEditedRules] = useState(false);
+  
+  // Toast & Loading
+  const [isSaving, setIsSaving] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  const isMarinaGerente = userRole === 'marina_gerente' || lockEmpresa === 'MARINA';
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  };
 
   const getValidityBadge = (dateStr?: string) => {
-    if (!dateStr) return null;
+    if (!dateStr) {
+      return (
+        <span className="inline-flex items-center text-[10px] font-medium text-slate-400 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200">
+          Não cadastrado
+        </span>
+      );
+    }
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const target = new Date(dateStr);
@@ -85,28 +115,104 @@ export default function BoatModal({
 
     if (diffDays < 0) {
       return (
-        <span className="inline-flex items-center gap-1 text-[9px] font-black text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
-          <AlertCircle className="w-2.5 h-2.5" /> VENCIDO
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-700 bg-red-50 px-2 py-0.5 rounded-md border border-red-200">
+          <AlertCircle className="w-3 h-3 text-red-500" /> Vencido há {Math.abs(diffDays)}d
         </span>
       );
     }
     if (diffDays <= 30) {
       return (
-        <span className="inline-flex items-center gap-1 text-[9px] font-black text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-          <Clock className="w-2.5 h-2.5" /> EM {diffDays}d
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-300">
+          <Clock className="w-3 h-3 text-slate-500" /> Vence em {diffDays}d
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-        <Check className="w-2.5 h-2.5" /> EM DIA
+      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+        <Check className="w-3 h-3 text-slate-600" /> Em dia ({diffDays}d)
       </span>
     );
   };
 
-  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+  const resetFormToBoat = (boat: Embarcacao) => {
+    setTipo(boat.tipo || 'lancha');
+    setNome(boat.nome || '');
+    setNumero(boat.numero || '');
+    setModelo(boat.modelo || '');
+    setFabricante(boat.fabricante || '');
+    setAno(boat.ano || new Date().getFullYear());
+    setVaga(boat.vaga || '');
+    setHorasMotor(boat.horasMotor !== undefined ? boat.horasMotor : '');
+    setTamanho(boat.tamanho || (boat.comprimento ? String(boat.comprimento) : '') || '');
+    setChassi(boat.chassi || '');
+    setInscricao(boat.inscricao || '');
+    setTipoPropulsao(boat.tipo_propulsao || 'MOTOR');
+    setCapacidadePassageiros(boat.capacidadePassageiros || '');
+    setPotencia(boat.potencia || '');
+    setSelectedDonos(boat.donos || []);
+    
+    let mappedId = boat.googleCalendarId || '';
+    if (!mappedId) {
+      try {
+        const mappingsStr = localStorage.getItem('nautical_calendar_mappings');
+        if (mappingsStr) {
+          const mappings = JSON.parse(mappingsStr);
+          mappedId = mappings[boat.nome] || mappings[boat.id] || '';
+        }
+      } catch (e) {}
+    }
+    setGoogleCalendarId(mappedId);
+    setWhatsappGroupId(boat.whatsappGroupId || '');
+    setEmManutencao(Boolean(boat.emManutencao));
+    setTemSom(Boolean(boat.temSom));
+    
+    const loadedFotos: string[] = [];
+    if (boat.imagemUrl && boat.imagemUrl.trim()) loadedFotos.push(boat.imagemUrl.trim());
+    if (Array.isArray(boat.fotos)) {
+      boat.fotos.forEach(f => {
+        if (f && typeof f === 'string' && f.trim() && !loadedFotos.includes(f.trim())) loadedFotos.push(f.trim());
+      });
+    }
+    setFotos(loadedFotos);
+    setImagemUrl(loadedFotos[0] || boat.imagemUrl || '');
+    setDocumentoUrl(boat.documentoUrl || '');
+    setSeguroUrl(boat.seguroUrl || '');
+    setValidadeTie(boat.validadeTie || boat.validadeDocumento || (boat.acessorios as any)?.validadeTie || (boat.acessorios as any)?.validadeDocumento || '');
+    setValidadeSeguro(boat.validadeSeguro || (boat.acessorios as any)?.validadeSeguro || '');
+    setValidadeExtintor(boat.validadeExtintor || (boat.acessorios as any)?.validadeExtintor || '');
+    setRegrasOperacao(getBoatOperationRules(boat));
+    setHasEditedRules(true);
+  };
+
+  const resetFormNew = () => {
+    setTipo('lancha');
+    setNome('');
+    setNumero('');
+    setModelo('');
+    setFabricante('');
+    setAno(new Date().getFullYear());
+    setVaga('');
+    setHorasMotor('');
+    setTamanho('');
+    setChassi('');
+    setInscricao('');
+    setTipoPropulsao('MOTOR');
+    setCapacidadePassageiros('');
+    setPotencia('');
+    setSelectedDonos([]);
+    setGoogleCalendarId('');
+    setWhatsappGroupId('');
+    setEmManutencao(false);
+    setTemSom(false);
+    setImagemUrl('');
+    setFotos([]);
+    setDocumentoUrl('');
+    setSeguroUrl('');
+    setValidadeTie('');
+    setValidadeSeguro('');
+    setValidadeExtintor('');
+    setRegrasOperacao({ ...DEFAULT_FLEET_RULES });
+    setHasEditedRules(false);
   };
 
   useEffect(() => {
@@ -119,90 +225,16 @@ export default function BoatModal({
 
   useEffect(() => {
     if (isOpen) {
-      const defaultEmps = isMarinaGerente ? ['MARINA'] : ['VALE'];
+      setActiveTab('ficha');
+      setSelectedPhotoPreview(null);
       if (editingBoat) {
-        setTipo(editingBoat.tipo || 'lancha');
-        setNome(editingBoat.nome || '');
-        setNumero(editingBoat.numero || '');
-        setModelo(editingBoat.modelo || '');
-        setFabricante(editingBoat.fabricante || '');
-        setAno(editingBoat.ano || new Date().getFullYear());
-        setVaga(editingBoat.vaga || '');
-        setHorasMotor(editingBoat.horasMotor !== undefined ? editingBoat.horasMotor : '');
-        setTamanho(editingBoat.tamanho || (editingBoat.comprimento ? String(editingBoat.comprimento) : '') || '');
-        setChassi(editingBoat.chassi || '');
-        setInscricao(editingBoat.inscricao || '');
-        setTipoPropulsao(editingBoat.tipo_propulsao || 'MOTOR');
-        setCapacidadePassageiros(editingBoat.capacidadePassageiros || '');
-        setPotencia(editingBoat.potencia || '');
-        setSelectedDonos(editingBoat.donos || []);
-        
-        let mappedId = editingBoat.googleCalendarId || '';
-        if (!mappedId) {
-          try {
-            const mappingsStr = localStorage.getItem('nautical_calendar_mappings');
-            if (mappingsStr) {
-              const mappings = JSON.parse(mappingsStr);
-              mappedId = mappings[editingBoat.nome] || mappings[editingBoat.id] || '';
-            }
-          } catch (e) {}
-        }
-        setGoogleCalendarId(mappedId);
-        setWhatsappGroupId(editingBoat.whatsappGroupId || '');
-        setEmManutencao(editingBoat.emManutencao || false);
-        setTemSom(editingBoat.temSom || false);
-        const loadedFotos: string[] = [];
-        if (editingBoat.imagemUrl && editingBoat.imagemUrl.trim()) loadedFotos.push(editingBoat.imagemUrl.trim());
-        if (Array.isArray(editingBoat.fotos)) {
-          editingBoat.fotos.forEach(f => {
-            if (f && typeof f === 'string' && f.trim() && !loadedFotos.includes(f.trim())) loadedFotos.push(f.trim());
-          });
-        }
-        setFotos(loadedFotos);
-        setImagemUrl(loadedFotos[0] || editingBoat.imagemUrl || '');
-        setDocumentoUrl(editingBoat.documentoUrl || '');
-        setSeguroUrl(editingBoat.seguroUrl || '');
-        setValidadeTie(editingBoat.validadeTie || editingBoat.validadeDocumento || (editingBoat.acessorios as any)?.validadeTie || (editingBoat.acessorios as any)?.validadeDocumento || '');
-        setValidadeSeguro(editingBoat.validadeSeguro || (editingBoat.acessorios as any)?.validadeSeguro || '');
-        setValidadeExtintor(editingBoat.validadeExtintor || (editingBoat.acessorios as any)?.validadeExtintor || '');
-        setEmpresas(editingBoat.empresas && editingBoat.empresas.length > 0 ? editingBoat.empresas : defaultEmps);
-        setRegrasOperacao(getBoatOperationRules(editingBoat));
-        setHasEditedRules(true);
-        setIsAdvancedOpen(Boolean(mappedId || editingBoat.whatsappGroupId));
+        setIsEditing(initialMode === 'edit');
+        resetFormToBoat(editingBoat);
       } else {
-        setTipo('lancha');
-        setNome('');
-        setNumero('');
-        setModelo('');
-        setFabricante('');
-        setAno(new Date().getFullYear());
-        setVaga('');
-        setHorasMotor('');
-        setTamanho('');
-        setChassi('');
-        setInscricao('');
-        setTipoPropulsao('MOTOR');
-        setCapacidadePassageiros('');
-        setPotencia('');
-        setSelectedDonos([]);
-        setGoogleCalendarId('');
-        setWhatsappGroupId('');
-        setEmManutencao(false);
-        setTemSom(false);
-        setImagemUrl('');
-        setFotos([]);
-        setDocumentoUrl('');
-        setSeguroUrl('');
-        setValidadeTie('');
-        setValidadeSeguro('');
-        setValidadeExtintor('');
-        setEmpresas(defaultEmps);
-        setRegrasOperacao({ ...DEFAULT_FLEET_RULES });
-        setHasEditedRules(false);
-        setIsAdvancedOpen(false);
+        setIsEditing(true);
+        resetFormNew();
       }
 
-      // Carregar grupos do WhatsApp automaticamente se necessário
       const cached = getCachedWhatsAppGroups();
       if (cached && cached.length > 0) {
         setAvailableGroups(cached);
@@ -215,7 +247,7 @@ export default function BoatModal({
         });
       }
     }
-  }, [isOpen, editingBoat, isMarinaGerente]);
+  }, [isOpen, editingBoat, initialMode]);
 
   useEffect(() => {
     if (isOpen && !editingBoat && !hasEditedRules) {
@@ -232,7 +264,7 @@ export default function BoatModal({
       setAvailableGroups(groups);
       if (notify) {
         if (groups.length > 0) {
-          showToast(`Foram carregados ${groups.length} grupos do WhatsApp!`);
+          showToast(`Foram carregados ${groups.length} grupos do WhatsApp.`);
         } else {
           showToast('Nenhum grupo encontrado na API.', 'error');
         }
@@ -282,7 +314,7 @@ export default function BoatModal({
         });
         setFotos(nextFotos);
         setImagemUrl(nextFotos[0] || '');
-        showToast(uploaded.length === 1 ? 'Imagem carregada com sucesso!' : `${uploaded.length} imagens carregadas!`);
+        showToast(uploaded.length === 1 ? 'Foto adicionada à galeria.' : `${uploaded.length} fotos adicionadas com sucesso.`);
       }
     } catch (err: any) {
       showToast('Falha na comunicação com o servidor para envio de imagem', 'error');
@@ -292,11 +324,11 @@ export default function BoatModal({
     }
   };
 
-  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'documento' | 'seguro') => {
+  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>, docType: 'documento' | 'seguro') => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (type === 'documento') setIsUploadingDocumento(true);
+    if (docType === 'documento') setIsUploadingDocumento(true);
     else setIsUploadingSeguro(true);
 
     const formData = new FormData();
@@ -314,42 +346,39 @@ export default function BoatModal({
 
       const data = await res.json();
       if (res.ok && data.success) {
-        if (type === 'documento') setDocumentoUrl(data.documentUrl);
+        if (docType === 'documento') setDocumentoUrl(data.documentUrl);
         else setSeguroUrl(data.documentUrl);
-        showToast('Arquivo carregado com sucesso!');
+        showToast('Documento anexado com sucesso.');
       } else {
         showToast(data.message || 'Erro ao fazer upload do arquivo', 'error');
       }
     } catch (err: any) {
       showToast('Falha na comunicação com o servidor', 'error');
     } finally {
-      if (type === 'documento') setIsUploadingDocumento(false);
+      if (docType === 'documento') setIsUploadingDocumento(false);
       else setIsUploadingSeguro(false);
+      e.target.value = '';
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isEditing) return;
+
     if (!nome.trim() || !numero.trim()) {
-      showToast('Nome e número do veículo são campos obrigatórios.', 'error');
+      showToast('Nome e número do veículo são obrigatórios.', 'error');
+      setActiveTab('ficha');
       return;
     }
 
     const cleanNum = numero.trim().toUpperCase().replace(/M/g, '').replace(/\D/g, '');
     if (!cleanNum) {
-      showToast('Por favor, informe uma numeração válida para o veículo.', 'error');
+      showToast('Informe uma numeração válida para a embarcação.', 'error');
+      setActiveTab('ficha');
       return;
     }
 
-    if (isMarinaGerente && empresas.includes('VALE')) {
-      showToast('O Gerente da Marina não tem permissão para vincular veículos à Vale Náutica.', 'error');
-      return;
-    }
-
-    const finalEmpresas = isMarinaGerente
-      ? (empresas.includes('MARINA') ? empresas.filter(e => e !== 'VALE') : ['MARINA'])
-      : empresas;
-
+    setIsSaving(true);
     try {
       let savedBoat: Embarcacao;
       const boatPayload: any = {
@@ -382,7 +411,7 @@ export default function BoatModal({
         validadeTie: validadeTie || undefined,
         validadeSeguro: validadeSeguro || undefined,
         validadeExtintor: validadeExtintor || undefined,
-        empresas: finalEmpresas,
+        empresas: editingBoat?.empresas || ['VALE'],
         regrasOperacao,
         acessorios: {
           ...(editingBoat?.acessorios || {}),
@@ -417,56 +446,127 @@ export default function BoatModal({
         console.warn("Aviso ao sincronizar embarcação no servidor:", err);
       }
 
-      showToast(editingBoat ? 'Embarcação atualizada com sucesso!' : 'Embarcação cadastrada com sucesso!');
+      showToast(editingBoat ? 'Embarcação atualizada com sucesso.' : 'Embarcação cadastrada com sucesso.');
       onSave(savedBoat);
+      setIsEditing(false);
       onClose();
     } catch (err: any) {
       showToast(err.message || 'Erro ao salvar embarcação.', 'error');
+    } finally {
+      setIsSaving(false);
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div id="boat-modal" className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 z-50 animate-in fade-in duration-200">
+    <div id="boat-modal" className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/50 backdrop-blur-xs animate-in fade-in duration-150">
+      
+      {/* Toast Feedback */}
       {toast && (
-        <div className={`fixed top-[max(1.25rem,env(safe-area-inset-top))] right-5 z-[60] px-4 py-3 rounded-xl shadow-xl border text-xs font-bold animate-in fade-in slide-in-from-top-2 ${
-          toast.type === 'error' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-        }`}>
+        <div className="fixed top-5 right-5 z-[70] px-4 py-3 rounded-xl shadow-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold animate-in fade-in slide-in-from-top-2">
           {toast.message}
         </div>
       )}
 
-      <div className="bg-white rounded-2xl max-w-6xl w-full max-h-[95vh] lg:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 animate-in zoom-in-95 duration-200">
+      {/* Lightbox / Preview de Foto Ampliada */}
+      {selectedPhotoPreview && (
+        <div 
+          onClick={() => setSelectedPhotoPreview(null)}
+          className="fixed inset-0 z-[80] bg-slate-950/80 flex items-center justify-center p-4 backdrop-blur-xs cursor-pointer animate-in fade-in duration-150"
+        >
+          <div className="relative max-w-4xl max-h-[85vh] rounded-2xl overflow-hidden bg-white shadow-2xl">
+            <img src={selectedPhotoPreview} alt="Foto Ampliada" className="w-full h-full object-contain" />
+            <button
+              onClick={() => setSelectedPhotoPreview(null)}
+              className="absolute top-3 right-3 p-2 bg-slate-900/70 text-white rounded-full hover:bg-slate-900 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Container */}
+      <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-xl overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
         
-        {/* Header */}
-        <div className="px-6 py-3.5 border-b border-slate-100 flex justify-between items-center bg-slate-50/80 shrink-0">
-          <div className="flex items-center space-x-2.5">
-            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-              <Anchor className="w-5 h-5" />
+        {/* Header Superior Monocromático & Limpo */}
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
+          <div className="flex items-center space-x-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+              <Anchor className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-900 text-base leading-tight">
-                {editingBoat ? 'Editar Embarcação' : 'Nova Embarcação'}
-              </h3>
-              <p className="text-xs text-slate-500">Preencha as informações do veículo náutico (navegação fluida por TAB)</p>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-slate-900 text-base leading-tight">
+                  {editingBoat 
+                    ? (isEditing ? `Editar: ${nome || 'Embarcação'}` : nome || 'Detalhes da Embarcação') 
+                    : 'Nova Embarcação'}
+                </h3>
+                {numero && (
+                  <span className="text-[11px] font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
+                    M{numero.padStart(2, '0')}
+                  </span>
+                )}
+                <span className="text-[10px] font-medium uppercase tracking-wider bg-slate-100 text-slate-600 px-2 py-0.5 rounded border border-slate-200">
+                  {isEditing ? 'Edição' : 'Visualização'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isEditing
+                  ? 'Altere as informações desejadas e salve as alterações.'
+                  : 'Ficha técnica, cotistas, validades e regras de agendamento.'}
+              </p>
             </div>
           </div>
+
           <div className="flex items-center space-x-2">
+            {/* Botão de Edição no Topo */}
+            {editingBoat && !isEditing && (
+              <button
+                type="button"
+                id="btn-edit-boat-header"
+                onClick={() => setIsEditing(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-xs active:scale-95"
+                title="Editar informações desta embarcação"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                <span>Editar</span>
+              </button>
+            )}
+
+            {/* Botão de Retornar à Visualização quando estiver em edição */}
+            {editingBoat && isEditing && (
+              <button
+                type="button"
+                id="btn-view-boat-header"
+                onClick={() => {
+                  resetFormToBoat(editingBoat);
+                  setIsEditing(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 border border-slate-200"
+                title="Cancelar edição e voltar à visualização"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Visualizar</span>
+              </button>
+            )}
+
             {editingBoat && onDelete && (
               <button 
                 type="button"
                 onClick={() => onDelete(editingBoat.id, editingBoat.nome)}
-                className="p-1.5 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-lg text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
                 title="Excluir Embarcação"
               >
-                <Trash2 className="w-5 h-5" />
+                <Trash2 className="w-4 h-4" />
               </button>
             )}
+
             <button 
               type="button"
               onClick={onClose}
-              className="p-1.5 hover:bg-slate-200/70 rounded-lg text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+              className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
               title="Fechar"
             >
               <X className="w-5 h-5" />
@@ -474,731 +574,1103 @@ export default function BoatModal({
           </div>
         </div>
 
-        {/* Form Container */}
-        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 sm:p-6 flex flex-col justify-between space-y-6 subtle-scrollbar">
+        {/* Tab Navigation Monocromática */}
+        <div className="px-6 border-b border-slate-200 bg-slate-50/50 shrink-0">
+          <div className="flex items-center gap-1 overflow-x-auto subtle-scrollbar -mb-px">
+            <button
+              type="button"
+              onClick={() => setActiveTab('ficha')}
+              className={`py-3 px-3 text-xs font-semibold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'ficha'
+                  ? 'border-slate-900 text-slate-900 font-bold'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Ship className="w-3.5 h-3.5" />
+              <span>1. Ficha Náutica</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('cotistas')}
+              className={`py-3 px-3 text-xs font-semibold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'cotistas'
+                  ? 'border-slate-900 text-slate-900 font-bold'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>2. Cotistas & Operação</span>
+              {selectedDonos.length > 0 && (
+                <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">
+                  {selectedDonos.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('documentos')}
+              className={`py-3 px-3 text-xs font-semibold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'documentos'
+                  ? 'border-slate-900 text-slate-900 font-bold'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>3. Validades & Mídia</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('regras')}
+              className={`py-3 px-3 text-xs font-semibold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'regras'
+                  ? 'border-slate-900 text-slate-900 font-bold'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>4. Integrações & Regras</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Form Body com Espaçamentos Amplos e Coerentes */}
+        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 sm:p-7 space-y-6 subtle-scrollbar">
           
-          {/* 3-Column Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            
-            {/* Coluna 1: Dados de Identificação & Ficha Técnica (5 cols) */}
-            <div className="lg:col-span-5 space-y-4">
-              <div className="flex items-center space-x-2 pb-1 border-b border-slate-100">
-                <Ship className="w-4 h-4 text-indigo-600" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">1. Identificação Principal</h4>
-              </div>
-
-              {/* Nome da Embarcação */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1">Nome da Embarcação *</label>
-                <input
-                  id="input-boat-name"
-                  type="text"
-                  required
-                  tabIndex={1}
-                  placeholder="Ex: Poseidon"
-                  value={nome}
-                  onChange={(e) => setNome(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white font-medium"
-                  autoFocus
-                />
-              </div>
-
-              {/* Numeração e Tipo */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Código / N° *</label>
-                  <input
-                    id="input-boat-number"
-                    type="text"
-                    required
-                    tabIndex={2}
-                    placeholder="Ex: 03 ou 12"
-                    value={numero}
-                    onChange={(e) => setNumero(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white font-mono"
-                  />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">Google Cal: M{numero || '00'}</span>
+          {/* ============================================================== */}
+          {/* ABA 1: FICHA NÁUTICA                                           */}
+          {/* ============================================================== */}
+          {activeTab === 'ficha' && (
+            <div className="space-y-6 animate-in fade-in-50 duration-150">
+              
+              {/* Seção Identificação Principal */}
+              <div className="space-y-3">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Identificação Principal
+                  </h4>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de Veículo *</label>
-                  <select
-                    id="select-boat-type"
-                    tabIndex={3}
-                    value={tipo}
-                    onChange={(e) => setTipo(e.target.value as 'jet' | 'lancha')}
-                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white cursor-pointer"
-                  >
-                    <option value="lancha">Lancha</option>
-                    <option value="jet">Jet Ski</option>
-                  </select>
-                </div>
-              </div>
+                {isEditing ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                      <div className="sm:col-span-6">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Nome da Embarcação *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ex: EL MEXICANO 99"
+                          value={nome}
+                          onChange={(e) => setNome(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 font-medium text-slate-800"
+                          autoFocus
+                        />
+                      </div>
 
-              {/* Fabricante, Modelo, Ano */}
-              <div className="grid grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Fabricante</label>
-                  <input
-                    id="input-boat-builder"
-                    type="text"
-                    tabIndex={4}
-                    placeholder="Ex: Yamaha"
-                    value={fabricante}
-                    onChange={(e) => setFabricante(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Modelo</label>
-                  <input
-                    id="input-boat-model"
-                    type="text"
-                    tabIndex={5}
-                    placeholder="Ex: Focker 255"
-                    value={modelo}
-                    onChange={(e) => setModelo(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Ano</label>
-                  <input
-                    id="input-boat-year"
-                    type="number"
-                    tabIndex={6}
-                    placeholder="Ex: 2023"
-                    value={ano || ''}
-                    onChange={(e) => setAno(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
-                  />
-                </div>
-              </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Código / N° *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ex: 99"
+                          value={numero}
+                          onChange={(e) => setNumero(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono font-medium text-slate-800"
+                        />
+                        <span className="text-[10px] text-slate-400 mt-1 block">
+                          Prefixo: M{numero || '00'}
+                        </span>
+                      </div>
 
-              {/* Vaga no Pátio, Tamanho e Horímetro */}
-              <div className="grid grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Vaga Marina</label>
-                  <input
-                    id="input-boat-vaga"
-                    type="text"
-                    placeholder="Ex: Vaga 12 ou P-03"
-                    value={vaga}
-                    onChange={(e) => setVaga(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Comprimento / Porte (Pés)</label>
-                  <input
-                    id="input-boat-tamanho"
-                    type="text"
-                    placeholder="Ex: 24 ou 24 pés"
-                    value={tamanho}
-                    onChange={(e) => setTamanho(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Horímetro (Horas)</label>
-                  <input
-                    id="input-boat-horas"
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    placeholder="Ex: 150"
-                    value={horasMotor}
-                    onChange={(e) => setHorasMotor(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
-                  />
-                </div>
-              </div>
-
-              {/* Especificações Técnicas para Contrato */}
-              <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-2.5">
-                <span className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider">Especificações Técnicas (Contratos)</span>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">N° do Chassi</label>
-                    <input
-                      id="input-boat-chassi"
-                      type="text"
-                      tabIndex={7}
-                      placeholder="Ex: BR-MEX12345"
-                      value={chassi}
-                      onChange={(e) => setChassi(e.target.value)}
-                      className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">N° Inscrição Marinha</label>
-                    <input
-                      id="input-boat-inscricao"
-                      type="text"
-                      tabIndex={8}
-                      placeholder="Ex: 401-123456-7"
-                      value={inscricao}
-                      onChange={(e) => setInscricao(e.target.value)}
-                      className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Propulsão</label>
-                    <input
-                      id="input-boat-propulsao"
-                      type="text"
-                      tabIndex={9}
-                      placeholder="Ex: MOTOR"
-                      value={tipoPropulsao}
-                      onChange={(e) => setTipoPropulsao(e.target.value)}
-                      className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Potência (HP/CV)</label>
-                    <input
-                      id="input-boat-potencia"
-                      type="text"
-                      tabIndex={10}
-                      placeholder="Ex: 250 HP"
-                      value={potencia}
-                      onChange={(e) => setPotencia(e.target.value)}
-                      className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Capacidade (Passageiros)</label>
-                    <input
-                      id="input-boat-capacidade"
-                      type="number"
-                      tabIndex={11}
-                      placeholder="Ex: 8"
-                      value={capacidadePassageiros}
-                      onChange={(e) => setCapacidadePassageiros(e.target.value ? Number(e.target.value) : '')}
-                      className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Documentação & Validades */}
-              <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-                    Validades & Regularidade
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-medium">Controle de vencimentos</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {/* Validade do Seguro */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[10px] font-semibold text-slate-600">
-                        Validade Seguro
-                      </label>
-                      {getValidityBadge(validadeSeguro)}
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Tipo de Veículo *
+                        </label>
+                        <select
+                          value={tipo}
+                          onChange={(e) => setTipo(e.target.value as 'jet' | 'lancha')}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 font-medium text-slate-800 cursor-pointer"
+                        >
+                          <option value="lancha">Lancha</option>
+                          <option value="jet">Jet Ski</option>
+                        </select>
+                      </div>
                     </div>
-                    <div className="relative">
-                      <ShieldAlert className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Fabricante</label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Yamaha, Fibrafort"
+                          value={fabricante}
+                          onChange={(e) => setFabricante(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Modelo</label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Focker 290"
+                          value={modelo}
+                          onChange={(e) => setModelo(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Ano</label>
+                        <input
+                          type="number"
+                          placeholder="Ex: 2024"
+                          value={ano || ''}
+                          onChange={(e) => setAno(Number(e.target.value))}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-6 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Nome</span>
+                      <span className="text-sm font-bold text-slate-900 block">{nome || '-'}</span>
+                    </div>
+
+                    <div className="sm:col-span-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Código</span>
+                      <span className="text-sm font-mono font-bold text-slate-900 block">M{numero || '00'}</span>
+                    </div>
+
+                    <div className="sm:col-span-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Tipo</span>
+                      <span className="text-sm font-semibold text-slate-800 block">{tipo === 'jet' ? 'Jet Ski' : 'Lancha'}</span>
+                    </div>
+
+                    <div className="sm:col-span-4 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Fabricante</span>
+                      <span className="text-xs font-semibold text-slate-800">{fabricante || 'Não informado'}</span>
+                    </div>
+
+                    <div className="sm:col-span-4 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Modelo</span>
+                      <span className="text-xs font-semibold text-slate-800">{modelo || 'Não informado'}</span>
+                    </div>
+
+                    <div className="sm:col-span-4 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Ano</span>
+                      <span className="text-xs font-semibold text-slate-800">{ano || 'Não informado'}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Seção Porte, Vaga & Horímetro */}
+              <div className="space-y-3 pt-1">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Dimensões, Vaga & Horímetro
+                  </h4>
+                </div>
+
+                {isEditing ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Vaga na Marina</label>
                       <input
-                        id="input-boat-validade-seguro"
-                        type="date"
-                        tabIndex={12}
-                        value={validadeSeguro}
-                        onChange={(e) => setValidadeSeguro(e.target.value)}
-                        className="w-full pl-8 pr-2 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium text-slate-800"
+                        type="text"
+                        placeholder="Ex: Vaga 12 ou P-03"
+                        value={vaga}
+                        onChange={(e) => setVaga(e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
                       />
                     </div>
-                    <span className="text-[9px] text-slate-400 mt-0.5 block">Apólice náutica / DPEM</span>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Comprimento / Porte (Pés)</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: 29 pés"
+                        value={tamanho}
+                        onChange={(e) => setTamanho(e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Horímetro Atual (Horas)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        placeholder="Ex: 123.5"
+                        value={horasMotor}
+                        onChange={(e) => setHorasMotor(e.target.value === '' ? '' : Number(e.target.value))}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800 font-mono"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Vaga</span>
+                      <span className="text-xs font-semibold text-slate-800">{vaga || 'Não informada'}</span>
+                    </div>
+
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Porte</span>
+                      <span className="text-xs font-semibold text-slate-800">
+                        {tamanho ? `${tamanho} ${String(tamanho).includes('pé') ? '' : 'pés'}` : 'Não informado'}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Horímetro</span>
+                      <span className="text-xs font-mono font-bold text-slate-800">
+                        {horasMotor !== '' ? `${horasMotor} h` : '0 h'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Seção Especificações Técnicas (Contrato) */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Especificações Técnicas (Contratos)
+                </h4>
+
+                {isEditing ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">N° do Chassi (HIN)</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: BR-MEX12345"
+                        value={chassi}
+                        onChange={(e) => setChassi(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono text-slate-800"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">N° Inscrição Marinha</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: 401-123456-7"
+                        value={inscricao}
+                        onChange={(e) => setInscricao(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono text-slate-800"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Propulsão</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: MOTOR"
+                        value={tipoPropulsao}
+                        onChange={(e) => setTipoPropulsao(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Potência (HP / CV)</label>
+                      <input
+                        type="text"
+                        placeholder="Ex: 250 HP"
+                        value={potencia}
+                        onChange={(e) => setPotencia(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Capacidade (Passageiros)</label>
+                      <input
+                        type="number"
+                        placeholder="Ex: 10"
+                        value={capacidadePassageiros}
+                        onChange={(e) => setCapacidadePassageiros(e.target.value ? Number(e.target.value) : '')}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">N° Chassi</span>
+                      <span className="text-xs font-mono font-medium text-slate-800 truncate block">{chassi || 'N/I'}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Inscrição</span>
+                      <span className="text-xs font-mono font-medium text-slate-800 truncate block">{inscricao || 'N/I'}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Propulsão</span>
+                      <span className="text-xs font-medium text-slate-800 truncate block">{tipoPropulsao || 'MOTOR'}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Potência</span>
+                      <span className="text-xs font-medium text-slate-800 truncate block">{potencia || 'N/I'}</span>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Capacidade</span>
+                      <span className="text-xs font-medium text-slate-800 truncate block">{capacidadePassageiros ? `${capacidadePassageiros} pessoas` : 'N/I'}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* ABA 2: COTISTAS & OPERAÇÃO (SEM CAMPOS DE EMPRESA)             */}
+          {/* ============================================================== */}
+          {activeTab === 'cotistas' && (
+            <div className="space-y-6 animate-in fade-in-50 duration-150">
+              
+              {/* Coproprietários */}
+              <div className="space-y-3">
+                <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Coproprietários (Clientes Cotistas)
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Clientes associados às cotas desta embarcação
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded border border-slate-200">
+                    {selectedDonos.length} {selectedDonos.length === 1 ? 'cotista' : 'cotistas'}
+                  </span>
+                </div>
+
+                {isEditing ? (
+                  clients.length === 0 ? (
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">
+                      Nenhum cliente cadastrado no sistema.
+                    </div>
+                  ) : (
+                    <div>
+                      <Select
+                        isMulti
+                        options={clients.map(c => ({ value: c.id, label: `${c.nome} ${c.cpf ? `(${c.cpf})` : ''}` }))}
+                        value={clients.filter(c => selectedDonos.includes(c.id)).map(c => ({ value: c.id, label: `${c.nome} ${c.cpf ? `(${c.cpf})` : ''}` }))}
+                        onChange={(selected: any) => {
+                          setSelectedDonos(selected ? selected.map((s: any) => s.value) : []);
+                        }}
+                        placeholder="Pesquisar e selecionar cotistas..."
+                        className="react-select-container text-xs"
+                        classNamePrefix="react-select"
+                        noOptionsMessage={() => "Nenhum cliente encontrado"}
+                        styles={{
+                          control: (base, state) => ({
+                            ...base,
+                            backgroundColor: '#ffffff',
+                            borderColor: state.isFocused ? '#0f172a' : '#cbd5e1',
+                            borderRadius: '0.5rem',
+                            minHeight: '40px',
+                            boxShadow: 'none',
+                          }),
+                          multiValue: (base) => ({
+                            ...base,
+                            backgroundColor: '#f1f5f9',
+                            borderRadius: '0.375rem',
+                            padding: '1px 3px'
+                          }),
+                          multiValueLabel: (base) => ({
+                            ...base,
+                            color: '#0f172a',
+                            fontWeight: '500'
+                          })
+                        }}
+                      />
+                    </div>
+                  )
+                ) : (
+                  selectedDonos.length === 0 ? (
+                    <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl text-center">
+                      <p className="text-xs font-semibold text-slate-600">Nenhum cotista vinculado a esta embarcação.</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Clique em "Editar" para associar sócios cotistas.</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {selectedDonos.map(id => {
+                        const cliente = clients.find(c => c.id === id);
+                        return (
+                          <div key={id} className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
+                              {cliente?.nome ? cliente.nome.substring(0, 2).toUpperCase() : 'CO'}
+                            </div>
+                            <div className="overflow-hidden">
+                              <span className="text-xs font-semibold text-slate-900 block truncate">
+                                {cliente?.nome || `Cliente ID: ${id}`}
+                              </span>
+                              {cliente?.cpf && (
+                                <span className="text-[10px] text-slate-500 font-mono block">
+                                  CPF: {cliente.cpf}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+              </div>
+
+              {/* Status Operacionais & Checklists */}
+              <div className="space-y-3 pt-1">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Status Operacional & Vistoria
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Toggle Manutenção */}
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Wrench className="w-3.5 h-3.5 text-slate-600" />
+                        Em Manutenção
+                      </span>
+                      {isEditing ? (
+                        <label className="relative inline-flex items-center cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={emManutencao}
+                            onChange={(e) => setEmManutencao(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-slate-900"></div>
+                        </label>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {emManutencao ? 'Ativo' : 'Inativo'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {emManutencao 
+                        ? 'Embarcação bloqueada para agendamentos e passeios operacionais.'
+                        : 'Embarcação liberada para agendamentos normais.'}
+                    </p>
+                  </div>
+
+                  {/* Toggle Som */}
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Volume2 className="w-3.5 h-3.5 text-slate-600" />
+                        Sistema de Som Náutico
+                      </span>
+                      {isEditing ? (
+                        <label className="relative inline-flex items-center cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={temSom}
+                            onChange={(e) => setTemSom(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-slate-900"></div>
+                        </label>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {temSom ? 'Ativo' : 'Inativo'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {temSom
+                        ? 'Exige vistoria técnica e assinatura do termo de responsabilidade no check-in.'
+                        : 'Checklist padrão sem exigência de conferência de som.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* ABA 3: VALIDADES, DOCUMENTOS & MÍDIA                           */}
+          {/* ============================================================== */}
+          {activeTab === 'documentos' && (
+            <div className="space-y-6 animate-in fade-in-50 duration-150">
+              
+              {/* Prazos & Regularidade */}
+              <div className="space-y-3">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Validades & Regularidade Náutica
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  {/* Validade do Seguro */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700">Seguro Náutico</label>
+                      {getValidityBadge(validadeSeguro)}
+                    </div>
+                    {isEditing ? (
+                      <div className="relative">
+                        <Calendar className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="date"
+                          value={validadeSeguro}
+                          onChange={(e) => setValidadeSeguro(e.target.value)}
+                          className="w-full pl-8 pr-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                        />
+                      </div>
+                    ) : (
+                      <p className="text-xs font-mono font-medium text-slate-800">
+                        {validadeSeguro ? validadeSeguro.split('-').reverse().join('/') : 'Não informada'}
+                      </p>
+                    )}
+                    <span className="text-[10px] text-slate-400 block">Apólice náutica / DPEM</span>
                   </div>
 
                   {/* Validade do Extintor */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[10px] font-semibold text-slate-600">
-                        Validade Extintor
-                      </label>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700">Carga Extintor</label>
                       {getValidityBadge(validadeExtintor)}
                     </div>
-                    <div className="relative">
-                      <Flame className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-orange-500" />
-                      <input
-                        id="input-boat-validade-extintor"
-                        type="date"
-                        tabIndex={13}
-                        value={validadeExtintor}
-                        onChange={(e) => setValidadeExtintor(e.target.value)}
-                        className="w-full pl-8 pr-2 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium text-slate-800"
-                      />
-                    </div>
-                    <span className="text-[9px] text-slate-400 mt-0.5 block">Carga do extintor</span>
+                    {isEditing ? (
+                      <div className="relative">
+                        <Calendar className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="date"
+                          value={validadeExtintor}
+                          onChange={(e) => setValidadeExtintor(e.target.value)}
+                          className="w-full pl-8 pr-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                        />
+                      </div>
+                    ) : (
+                      <p className="text-xs font-mono font-medium text-slate-800">
+                        {validadeExtintor ? validadeExtintor.split('-').reverse().join('/') : 'Não informada'}
+                      </p>
+                    )}
+                    <span className="text-[10px] text-slate-400 block">Inspeção periódica</span>
                   </div>
 
                   {/* Validade do TIE */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[10px] font-semibold text-slate-600">
-                        Validade do TIE
-                      </label>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700">Documento TIE</label>
                       {getValidityBadge(validadeTie)}
                     </div>
-                    <div className="relative">
-                      <Calendar className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        id="input-boat-validade-tie"
-                        type="date"
-                        tabIndex={14}
-                        value={validadeTie}
-                        onChange={(e) => setValidadeTie(e.target.value)}
-                        className="w-full pl-8 pr-2 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium text-slate-800"
-                      />
-                    </div>
-                    <span className="text-[9px] text-slate-400 mt-0.5 block">Doc. Capitania dos Portos</span>
+                    {isEditing ? (
+                      <div className="relative">
+                        <Calendar className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="date"
+                          value={validadeTie}
+                          onChange={(e) => setValidadeTie(e.target.value)}
+                          className="w-full pl-8 pr-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
+                        />
+                      </div>
+                    ) : (
+                      <p className="text-xs font-mono font-medium text-slate-800">
+                        {validadeTie ? validadeTie.split('-').reverse().join('/') : 'Não informada'}
+                      </p>
+                    )}
+                    <span className="text-[10px] text-slate-400 block">Capitania dos Portos</span>
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* Coluna 2: Coproprietários, Integrações & Status (4 cols) */}
-            <div className="lg:col-span-4 space-y-4">
-              <div className="flex items-center space-x-2 pb-1 border-b border-slate-100">
-                <User className="w-4 h-4 text-indigo-600" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">2. Coproprietários & Sistema</h4>
+              {/* Anexos de Arquivos Oficiais */}
+              <div className="space-y-3 pt-1">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Arquivos Oficiais Anexados
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Arquivo TIE */}
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-800">Documento da Marinha (TIE)</span>
+                      {documentoUrl && (
+                        <span className="text-[10px] font-medium text-slate-600 bg-slate-200 px-2 py-0.5 rounded">
+                          Anexado
+                        </span>
+                      )}
+                    </div>
+
+                    {documentoUrl ? (
+                      <div className="flex items-center justify-between p-2.5 bg-white border border-slate-200 rounded-lg">
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <FileText className="w-4 h-4 text-slate-500 shrink-0" />
+                          <span className="text-xs text-slate-800 truncate block">TIE_Documento.pdf</span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                          <a
+                            href={documentoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-medium transition-colors"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Visualizar</span>
+                          </a>
+                          {isEditing && (
+                            <button
+                              type="button"
+                              onClick={() => setDocumentoUrl('')}
+                              className="p-1 hover:bg-slate-100 text-slate-400 hover:text-red-600 rounded transition-colors cursor-pointer"
+                              title="Remover documento"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : isEditing ? (
+                      <div className="relative border border-dashed border-slate-300 rounded-lg p-3 text-center bg-white hover:border-slate-400 transition-colors">
+                        <input
+                          type="file"
+                          accept="application/pdf, image/png, image/jpeg"
+                          onChange={(e) => handleDocumentUpload(e, 'documento')}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                        />
+                        {isUploadingDocumento ? (
+                          <div className="flex items-center justify-center gap-2 text-xs text-slate-600 py-1">
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Enviando documento...</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-center gap-1.5 text-xs text-slate-600">
+                            <Upload className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Clique para anexar o TIE</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400 italic">Nenhum documento anexado.</p>
+                    )}
+                  </div>
+
+                  {/* Arquivo Seguro */}
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-800">Apólice de Seguro</span>
+                      {seguroUrl && (
+                        <span className="text-[10px] font-medium text-slate-600 bg-slate-200 px-2 py-0.5 rounded">
+                          Anexado
+                        </span>
+                      )}
+                    </div>
+
+                    {seguroUrl ? (
+                      <div className="flex items-center justify-between p-2.5 bg-white border border-slate-200 rounded-lg">
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <FileText className="w-4 h-4 text-slate-500 shrink-0" />
+                          <span className="text-xs text-slate-800 truncate block">Apolice_Seguro.pdf</span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                          <a
+                            href={seguroUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-medium transition-colors"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Visualizar</span>
+                          </a>
+                          {isEditing && (
+                            <button
+                              type="button"
+                              onClick={() => setSeguroUrl('')}
+                              className="p-1 hover:bg-slate-100 text-slate-400 hover:text-red-600 rounded transition-colors cursor-pointer"
+                              title="Remover seguro"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : isEditing ? (
+                      <div className="relative border border-dashed border-slate-300 rounded-lg p-3 text-center bg-white hover:border-slate-400 transition-colors">
+                        <input
+                          type="file"
+                          accept="application/pdf, image/png, image/jpeg"
+                          onChange={(e) => handleDocumentUpload(e, 'seguro')}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                        />
+                        {isUploadingSeguro ? (
+                          <div className="flex items-center justify-center gap-2 text-xs text-slate-600 py-1">
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Enviando apólice...</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-center gap-1.5 text-xs text-slate-600">
+                            <Upload className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Clique para anexar a apólice</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400 italic">Nenhuma apólice anexada.</p>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              {/* Proprietários Multi-select */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Coproprietários (Clientes)</label>
-                {clients.length === 0 ? (
-                  <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded border border-amber-100">
-                    Nenhum cliente cadastrado no sistema.
-                  </p>
-                ) : (
-                  <Select
-                    tabIndex={11}
-                    isMulti
-                    options={clients.map(c => ({ value: c.id, label: c.nome }))}
-                    value={clients.filter(c => selectedDonos.includes(c.id)).map(c => ({ value: c.id, label: c.nome }))}
-                    onChange={(selected: any) => {
-                      setSelectedDonos(selected ? selected.map((s: any) => s.value) : []);
-                    }}
-                    placeholder="Buscar e adicionar cotistas..."
-                    className="react-select-container text-xs"
-                    classNamePrefix="react-select"
-                    noOptionsMessage={() => "Nenhum cliente encontrado"}
-                    styles={{
-                      control: (base, state) => ({
-                        ...base,
-                        backgroundColor: '#f8fafc',
-                        borderColor: state.isFocused ? '#6366f1' : '#e2e8f0',
-                        borderRadius: '0.75rem',
-                        minHeight: '38px',
-                      }),
-                      valueContainer: (base) => ({
-                        ...base,
-                        maxHeight: '80px',
-                        overflowY: 'auto'
-                      })
-                    }}
-                  />
-                )}
-              </div>
-
-              {/* Configurações Avançadas */}
-              <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50">
-                <button
-                  type="button"
-                  onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
-                  className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-slate-700 bg-slate-100/70 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-indigo-600" />
-                    Campos Avançados (Google & WhatsApp)
+              {/* Galeria de Fotos */}
+              <div className="space-y-3 pt-1">
+                <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Galeria de Fotos
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Clique sobre qualquer foto para ampliá-la
+                    </p>
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    {fotos.length} {fotos.length === 1 ? 'foto' : 'fotos'}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    {(googleCalendarId || whatsappGroupId) && (
-                      <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">Ativo</span>
-                    )}
-                    <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isAdvancedOpen ? 'rotate-180' : ''}`} />
-                  </div>
-                </button>
+                </div>
 
-                {isAdvancedOpen && (
-                  <div className="p-3 space-y-3 bg-white border-t border-slate-200 animate-in fade-in duration-150">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">ID Agenda Google Calendar (Opcional)</label>
-                      <input
-                        id="input-boat-calendar-id"
-                        type="text"
-                        tabIndex={12}
-                        placeholder="Ex: xxx@group.calendar.google.com"
-                        value={googleCalendarId}
-                        onChange={(e) => setGoogleCalendarId(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white font-mono"
-                      />
-                    </div>
-
-                    {showWhatsAppMapping && (
-                      <div className="space-y-1.5 pt-1">
-                        <div className="flex items-center justify-between">
-                          <label className="block text-[11px] font-semibold text-slate-700">Grupo do WhatsApp (Evolution API)</label>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setIsManualInput(!isManualInput)}
-                              className="text-[10px] text-slate-500 hover:text-slate-800 underline cursor-pointer"
-                            >
-                              {isManualInput ? 'Escolher da Lista' : 'Inserir ID Manual'}
-                            </button>
-                            <button 
-                              type="button" 
-                              onClick={() => handleFetchGroups(true)}
-                              disabled={isFetchingGroups}
-                              className="text-[10px] text-teal-600 font-semibold hover:text-teal-700 flex items-center cursor-pointer disabled:opacity-50"
-                            >
-                              <RefreshCw className={`w-3 h-3 mr-1 ${isFetchingGroups ? 'animate-spin' : ''}`} />
-                              {isFetchingGroups ? 'Carregando...' : 'Atualizar Grupos'}
-                            </button>
-                          </div>
-                        </div>
-
-                        {isManualInput ? (
-                          <input
-                            id="input-boat-whatsapp-id"
-                            type="text"
-                            tabIndex={13}
-                            placeholder="Ex: 120363123456789012@g.us"
-                            value={whatsappGroupId}
-                            onChange={(e) => setWhatsappGroupId(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:bg-white font-mono"
-                          />
-                        ) : (
-                          <select
-                            id="input-boat-whatsapp-id-select"
-                            tabIndex={13}
-                            value={whatsappGroupId}
-                            onChange={(e) => setWhatsappGroupId(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:bg-white font-medium text-slate-800 cursor-pointer"
-                          >
-                            <option value="">-- Sem Grupo Associado --</option>
-                            {/* Se houver um ID salvo que ainda não está na lista carregada, manter como opção para não perder */}
-                            {whatsappGroupId && !availableGroups.some(g => (g.id || g.jid) === whatsappGroupId) && (
-                              <option value={whatsappGroupId}>
-                                [Grupo Atual Vinculado: {whatsappGroupId}]
-                              </option>
-                            )}
-                            {availableGroups.map((g: any, idx: number) => {
-                              const gid = g.id || g.jid;
-                              return (
-                                <option key={gid ? `grp-${gid}-${idx}` : `grp-${idx}`} value={gid}>
-                                  {g.subject || g.name || gid}
-                                </option>
-                              );
-                            })}
-                          </select>
-                        )}
-
-                        {/* Card visual de confirmação do grupo vinculado */}
-                        {whatsappGroupId ? (
-                          <div className="flex items-center justify-between p-2 rounded-lg bg-teal-50/80 border border-teal-200 text-teal-900 text-xs">
-                            <div className="flex items-center gap-2 overflow-hidden">
-                              <div className="w-6 h-6 rounded-md bg-teal-600 text-white flex items-center justify-center shrink-0">
-                                <MessageSquare className="w-3.5 h-3.5" />
-                              </div>
-                              <div className="overflow-hidden">
-                                <span className="font-bold text-[11px] block truncate">
-                                  {findWhatsAppGroup(whatsappGroupId, availableGroups)?.subject || findWhatsAppGroup(whatsappGroupId, availableGroups)?.name || 'Grupo Vinculado'}
-                                </span>
-                                <span className="block text-[9px] text-teal-700 font-mono truncate">
-                                  ID: {whatsappGroupId}
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setWhatsappGroupId('')}
-                              className="text-[10px] font-bold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-1.5 py-0.5 rounded transition-colors cursor-pointer shrink-0 ml-2"
-                              title="Remover vínculo com o WhatsApp"
-                            >
-                              Desvincular
-                            </button>
-                          </div>
-                        ) : (
-                          <p className="text-[10px] text-slate-400">
-                            Nenhum grupo vinculado. Selecione o grupo acima para disparos automáticos e comunicados.
-                          </p>
-                        )}
+                {isEditing && (
+                  <div className="relative border border-dashed border-slate-300 rounded-xl p-4 text-center bg-slate-50 hover:bg-slate-100/50 transition-colors">
+                    <input 
+                      type="file" 
+                      multiple
+                      accept="image/png, image/jpeg, image/jpg, image/webp" 
+                      onChange={handleImageUpload}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                    />
+                    {isUploadingImage ? (
+                      <div className="flex items-center justify-center gap-2 py-2 text-xs text-slate-600">
+                        <RefreshCw className="w-4 h-4 animate-spin text-slate-700" />
+                        <span>Enviando fotos...</span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center py-1">
+                        <Upload className="w-4 h-4 text-slate-400 mb-1" />
+                        <span className="text-xs font-medium text-slate-700">Clique ou arraste fotos para adicionar à galeria</span>
+                        <span className="text-[10px] text-slate-400">PNG, JPG ou WebP (até 8MB)</span>
                       </div>
                     )}
                   </div>
                 )}
-              </div>
 
-              {/* Toggles */}
-              <div className="space-y-2 pt-1">
-                <div className="border border-rose-200/80 bg-rose-50/40 p-2.5 rounded-xl flex items-center space-x-2.5">
-                  <input
-                    id="boat-maintenance-checkbox"
-                    type="checkbox"
-                    tabIndex={14}
-                    checked={emManutencao}
-                    onChange={(e) => setEmManutencao(e.target.checked)}
-                    className="w-4 h-4 text-rose-600 bg-white border-rose-300 rounded focus:ring-rose-500 cursor-pointer"
-                  />
-                  <label htmlFor="boat-maintenance-checkbox" className="text-xs font-semibold text-rose-900 cursor-pointer select-none">
-                    Embarcação em Manutenção
-                  </label>
-                </div>
-
-                <div className="border border-indigo-200/80 bg-indigo-50/40 p-2.5 rounded-xl flex items-center space-x-2.5">
-                  <input
-                    id="boat-sound-checkbox"
-                    type="checkbox"
-                    tabIndex={15}
-                    checked={temSom}
-                    onChange={(e) => setTemSom(e.target.checked)}
-                    className="w-4 h-4 text-indigo-600 bg-white border-indigo-300 rounded focus:ring-indigo-500 cursor-pointer"
-                  />
-                  <label htmlFor="boat-sound-checkbox" className="text-xs font-semibold text-indigo-900 cursor-pointer select-none">
-                    Possui Sistema de Som Obrigatório
-                  </label>
-                </div>
-              </div>
-
-              {/* Regras de Operação & Reserva */}
-              <BoatOperationRulesEditor
-                value={regrasOperacao}
-                onChange={(next) => {
-                  setHasEditedRules(true);
-                  setRegrasOperacao(next);
-                }}
-                boatCode={numero ? getBoatCode({ nome, numero }) : nome || undefined}
-                compact={true}
-              />
-            </div>
-
-            {/* Coluna 3: Mídia & Vínculo de Empresa (3 cols) */}
-            <div className="lg:col-span-3 space-y-4">
-              <div className="flex items-center space-x-2 pb-1 border-b border-slate-100">
-                <ImageIcon className="w-4 h-4 text-indigo-600" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">3. Fotos & Vínculos</h4>
-              </div>
-
-              {/* Vínculo com Empresa(s) */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider">Empresas Vinculadas</label>
-                  {isMarinaGerente && (
-                    <span className="text-[9px] text-teal-800 font-bold bg-teal-100/70 border border-teal-200 px-1.5 py-0.5 rounded">
-                      Frota Marina
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-col gap-2">
-                  {[
-                    { id: 'VALE', label: 'Vale Administradora', color: 'text-indigo-700 bg-indigo-50 border-indigo-200', tabIdx: 16 },
-                    { id: 'MARINA', label: 'Marina Club', color: 'text-teal-700 bg-teal-50 border-teal-200', tabIdx: 17 },
-                  ].map(item => {
-                    const isDisabledForGerente = isMarinaGerente && item.id === 'VALE';
-                    const isLockedMarina = isMarinaGerente && item.id === 'MARINA';
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => {
-                          if (isDisabledForGerente) return;
-                          if (!empresas.includes(item.id)) {
-                            setEmpresas([...empresas, item.id]);
-                          } else {
-                            if (isLockedMarina) {
-                              showToast('A embarcação da Marina deve obrigatoriamente manter o vínculo com Marina Club.', 'error');
-                              return;
-                            }
-                            if (empresas.length > 1) {
-                              setEmpresas(empresas.filter(x => x !== item.id));
-                            } else {
-                              showToast('Selecione pelo menos uma empresa.', 'error');
-                            }
-                          }
-                        }}
-                        className={`inline-flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold transition-all select-none ${
-                          isDisabledForGerente
-                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60'
-                            : empresas.includes(item.id)
-                            ? item.color + ' cursor-pointer shadow-2xs font-extrabold'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 cursor-pointer'
-                        }`}
-                        title={isDisabledForGerente ? "O Gerente de Marina gerencia exclusivamente veículos da Marina Club" : undefined}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className={`w-4 h-4 rounded-md flex items-center justify-center transition-all border ${
-                              empresas.includes(item.id)
-                                ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
-                                : 'bg-white border-slate-300'
-                            }`}
-                          >
-                            {empresas.includes(item.id) && <Check className="w-3 h-3 stroke-[3]" />}
-                          </div>
-                          <span>{item.label}</span>
-                        </div>
-                        {isDisabledForGerente && (
-                          <span className="text-[10px] text-slate-400 font-normal">
-                            (Restrito à Vale)
-                          </span>
-                        )}
-                        {isLockedMarina && (
-                          <span className="text-[10px] text-teal-600 font-semibold">
-                            (Obrigatório)
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Fotos da Embarcação (Suporta Múltiplas) */}
-              <div className="space-y-2">
-                <div className="flex flex-col items-center justify-center p-3 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50 relative group hover:border-indigo-400 hover:bg-indigo-50/50 transition-colors">
-                  <input 
-                    type="file" 
-                    multiple
-                    accept="image/png, image/jpeg, image/jpg, image/webp" 
-                    onChange={handleImageUpload}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                    title="Clique para enviar uma ou várias fotos"
-                  />
-                  {isUploadingImage ? (
-                    <div className="flex flex-col items-center py-2">
-                      <RefreshCw className="w-6 h-6 text-indigo-500 animate-spin mb-1" />
-                      <span className="text-[10px] font-semibold text-slate-600">Enviando fotos...</span>
-                    </div>
-                  ) : fotos.length > 0 || imagemUrl ? (
-                    <div className="flex flex-col items-center space-y-1.5">
-                      <div className="w-24 h-16 rounded-lg overflow-hidden shadow-xs border border-slate-200">
-                        <img src={fotos[0] || imagemUrl} alt="Preview" className="w-full h-full object-cover" />
-                      </div>
-                      <span className="text-[10px] font-semibold text-indigo-600 flex items-center">
-                        <Upload className="w-3 h-3 mr-1" /> Adicionar mais fotos ({fotos.length || 1})
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center py-2 text-slate-500 group-hover:text-indigo-500 transition-colors">
-                      <ImageIcon className="w-5 h-5 mb-1 text-slate-400" />
-                      <span className="text-xs font-semibold">Galeria de Fotos</span>
-                      <span className="text-[9px] text-slate-400">Selecione 1 ou várias imagens</span>
-                    </div>
-                  )}
-                </div>
-
-                {fotos.length > 1 && (
-                  <div className="grid grid-cols-4 gap-1.5">
+                {fotos.length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5 pt-1">
                     {fotos.map((url, idx) => (
-                      <div key={`${url}-${idx}`} className="relative group rounded-lg overflow-hidden border border-slate-200 aspect-square bg-slate-100">
+                      <div 
+                        key={`${url}-${idx}`} 
+                        className="relative group rounded-lg overflow-hidden border border-slate-200 aspect-4/3 bg-slate-100 cursor-pointer"
+                        onClick={() => setSelectedPhotoPreview(url)}
+                      >
                         <img src={url} alt={`Foto ${idx + 1}`} className="w-full h-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = fotos.filter((_, i) => i !== idx);
-                            setFotos(next);
-                            setImagemUrl(next[0] || '');
-                          }}
-                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          title="Remover foto"
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
+                        
+                        {idx === 0 && (
+                          <span className="absolute top-1 left-1 text-[9px] font-semibold bg-slate-900/80 text-white px-1.5 py-0.2 rounded z-10">
+                            Capa
+                          </span>
+                        )}
+
+                        {isEditing && (
+                          <div 
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5"
+                          >
+                            {idx !== 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const reordered = [url, ...fotos.filter((_, i) => i !== idx)];
+                                  setFotos(reordered);
+                                  setImagemUrl(url);
+                                }}
+                                className="px-1.5 py-0.5 bg-white text-slate-800 rounded text-[10px] font-medium hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                Capa
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = fotos.filter((_, i) => i !== idx);
+                                setFotos(next);
+                                setImagemUrl(next[0] || '');
+                              }}
+                              className="p-1 bg-slate-900/80 hover:bg-red-600 text-white rounded transition-colors cursor-pointer"
+                              title="Remover foto"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
+                ) : (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-center text-xs text-slate-400">
+                    Nenhuma foto cadastrada na galeria deste veículo.
+                  </div>
                 )}
               </div>
 
-              {/* Anexos de Documento & Seguro */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="flex flex-col items-center justify-center p-2 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50 relative group hover:border-indigo-400 hover:bg-indigo-50/50 transition-colors">
-                  <input 
-                    type="file" 
-                    accept="application/pdf, image/png, image/jpeg" 
-                    onChange={(e) => handleDocumentUpload(e, 'documento')}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                    title="Anexar Documento"
-                  />
-                  {documentoUrl ? (
-                    <div className="flex flex-col items-center">
-                      <Check className="w-4 h-4 text-emerald-600 mb-0.5" />
-                      <span className="text-[9px] font-bold text-emerald-700">Doc Anexado</span>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center text-slate-500">
-                      <Upload className="w-4 h-4 mb-0.5" />
-                      <span className="text-[9px] font-bold uppercase">Documento</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-col items-center justify-center p-2 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50 relative group hover:border-indigo-400 hover:bg-indigo-50/50 transition-colors">
-                  <input 
-                    type="file" 
-                    accept="application/pdf, image/png, image/jpeg" 
-                    onChange={(e) => handleDocumentUpload(e, 'seguro')}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                    title="Anexar Seguro"
-                  />
-                  {seguroUrl ? (
-                    <div className="flex flex-col items-center">
-                      <Check className="w-4 h-4 text-emerald-600 mb-0.5" />
-                      <span className="text-[9px] font-bold text-emerald-700">Seguro Anexado</span>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center text-slate-500">
-                      <Upload className="w-4 h-4 mb-0.5" />
-                      <span className="text-[9px] font-bold uppercase">Apolice Seguro</span>
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
+          )}
 
-          </div>
+          {/* ============================================================== */}
+          {/* ABA 4: INTEGRAÇÕES & REGRAS DE OPERAÇÃO                         */}
+          {/* ============================================================== */}
+          {activeTab === 'regras' && (
+            <div className="space-y-6 animate-in fade-in-50 duration-150">
+              
+              {/* WhatsApp Evolution API */}
+              {showWhatsAppMapping && (
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                        <MessageSquare className="w-3.5 h-3.5 text-slate-700" />
+                        Grupo do WhatsApp (Evolution API)
+                      </h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Disparo automático de comunicados e confirmações da embarcação
+                      </p>
+                    </div>
 
-          {/* Action Buttons (Footer) */}
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 shrink-0">
+                    {isEditing && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsManualInput(!isManualInput)}
+                          className="text-xs text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                        >
+                          {isManualInput ? 'Escolher da Lista' : 'Inserir ID Manual'}
+                        </button>
+                        <button 
+                          type="button" 
+                          onClick={() => handleFetchGroups(true)}
+                          disabled={isFetchingGroups}
+                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1 bg-white border border-slate-200 hover:bg-slate-100 rounded-md text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isFetchingGroups ? 'animate-spin' : ''}`} />
+                          <span>Atualizar</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {isEditing ? (
+                    isManualInput ? (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">ID JID do Grupo WhatsApp</label>
+                        <input
+                          type="text"
+                          placeholder="Ex: 120363123456789012@g.us"
+                          value={whatsappGroupId}
+                          onChange={(e) => setWhatsappGroupId(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono text-slate-800"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Grupo Vinculado</label>
+                        <select
+                          value={whatsappGroupId}
+                          onChange={(e) => setWhatsappGroupId(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800 cursor-pointer"
+                        >
+                          <option value="">-- Sem Grupo Associado --</option>
+                          {whatsappGroupId && !availableGroups.some(g => (g.id || g.jid) === whatsappGroupId) && (
+                            <option value={whatsappGroupId}>
+                              [Grupo Atual: {whatsappGroupId}]
+                            </option>
+                          )}
+                          {availableGroups.map((g: any, idx: number) => {
+                            const gid = g.id || g.jid;
+                            return (
+                              <option key={gid ? `grp-${gid}-${idx}` : `grp-${idx}`} value={gid}>
+                                {g.subject || g.name || gid}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                    )
+                  ) : null}
+
+                  {whatsappGroupId ? (
+                    <div className="flex items-center justify-between p-2.5 rounded-lg bg-white border border-slate-200 text-slate-800">
+                      <div className="flex items-center gap-2 overflow-hidden">
+                        <MessageSquare className="w-4 h-4 text-slate-500 shrink-0" />
+                        <div className="overflow-hidden">
+                          <span className="font-semibold text-xs block truncate">
+                            {findWhatsAppGroup(whatsappGroupId, availableGroups)?.subject || findWhatsAppGroup(whatsappGroupId, availableGroups)?.name || 'Grupo Vinculado'}
+                          </span>
+                          <span className="block text-[10px] text-slate-400 font-mono truncate">
+                            ID: {whatsappGroupId}
+                          </span>
+                        </div>
+                      </div>
+                      {isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => setWhatsappGroupId('')}
+                          className="text-xs text-slate-600 hover:text-red-600 px-2 py-0.5 rounded border border-slate-200 hover:border-red-200 transition-colors cursor-pointer shrink-0 ml-2"
+                        >
+                          Desvincular
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      Nenhum grupo vinculado no momento.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Google Calendar */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                <div className="border-b border-slate-200 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-slate-700" />
+                    ID da Agenda no Google Calendar (Opcional)
+                  </h4>
+                </div>
+
+                {isEditing ? (
+                  <div>
+                    <input
+                      type="text"
+                      placeholder="Ex: c_xxxxxxxxxx@group.calendar.google.com"
+                      value={googleCalendarId}
+                      onChange={(e) => setGoogleCalendarId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono text-slate-800"
+                    />
+                    <span className="text-[10px] text-slate-400 mt-1 block">
+                      Deixe vazio para usar a agenda padrão da frota.
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs font-mono text-slate-800">
+                    {googleCalendarId || 'Agenda compartilhada padrão da frota'}
+                  </p>
+                )}
+              </div>
+
+              {/* Regras Operacionais */}
+              <div className="space-y-3 pt-1">
+                <div className="border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Regras de Operação e Reserva
+                  </h4>
+                </div>
+
+                <BoatOperationRulesEditor
+                  value={regrasOperacao}
+                  onChange={(next) => {
+                    if (isEditing) {
+                      setHasEditedRules(true);
+                      setRegrasOperacao(next);
+                    }
+                  }}
+                  boatCode={numero ? getBoatCode({ nome, numero }) : nome || undefined}
+                  compact={false}
+                  disabled={!isEditing}
+                />
+              </div>
+
+            </div>
+          )}
+
+          {/* Action Buttons (Sticky Footer Limpo) */}
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-200 shrink-0">
             <div>
               {editingBoat && onDelete && (
                 <button
-                  id="delete-boat-modal-btn"
                   type="button"
                   onClick={() => onDelete(editingBoat.id, editingBoat.nome)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition-all cursor-pointer shadow-xs active:scale-95"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50 border border-slate-200 rounded-xl transition-all cursor-pointer"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-3.5 h-3.5" />
                   <span>Excluir Embarcação</span>
                 </button>
               )}
             </div>
 
-            <div className="flex items-center space-x-3 w-full sm:w-auto justify-end">
-              <button
-                id="cancel-save-boat"
-                type="button"
-                tabIndex={19}
-                onClick={onClose}
-                className="flex-1 sm:flex-initial sm:w-36 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer text-center"
-              >
-                Cancelar
-              </button>
-              <button
-                id="submit-save-boat"
-                type="submit"
-                tabIndex={20}
-                className="flex-1 sm:flex-initial sm:w-48 inline-flex items-center justify-center px-5 py-2.5 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-md hover:shadow-lg transition-all cursor-pointer"
-              >
-                <Check className="w-4 h-4 mr-1.5" />
-                Salvar Embarcação
-              </button>
+            <div className="flex items-center space-x-2.5 w-full sm:w-auto justify-end">
+              {!isEditing ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex-1 sm:flex-initial sm:w-28 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer text-center"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="flex-1 sm:flex-initial sm:w-44 inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-xs transition-all cursor-pointer active:scale-95"
+                  >
+                    <Edit2 className="w-3.5 h-3.5 mr-1.5" />
+                    <span>Editar Informações</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingBoat) {
+                        resetFormToBoat(editingBoat);
+                        setIsEditing(false);
+                      } else {
+                        onClose();
+                      }
+                    }}
+                    className="flex-1 sm:flex-initial sm:w-32 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer text-center"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="flex-1 sm:flex-initial sm:w-44 inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-xs transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                  >
+                    {isSaving ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        <span>Salvando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-3.5 h-3.5 mr-1.5" />
+                        <span>Salvar Alterações</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

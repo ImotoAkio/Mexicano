@@ -7,8 +7,40 @@ import {
   invalidateDbCache,
   getDbPool
 } from "../server-db";
+import { resolveCompanyAsaasAccountId } from "../server-asaas";
 
 const router = Router();
+
+export function mapAsaasBillingTypeToDoc(billingType?: string | null): string {
+  const bt = String(billingType || "").trim().toUpperCase();
+  if (bt === "BOLETO") return "BL";
+  if (bt === "CREDIT_CARD") return "CT";
+  if (bt === "DEBIT_CARD") return "CD";
+  return "PX";
+}
+
+function parseMetaSafe(raw: any): Record<string, any> {
+  if (!raw) return {};
+  if (typeof raw === "object") return { ...raw };
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function makeSlug(val: string, maxLen = 12): string {
+  return String(val || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, maxLen);
+}
 
 export async function reconcileAsaasPaidPayment(payment: any, event: string = "PAYMENT_RECEIVED", io?: any) {
   const currentPool = getDbPool();
@@ -17,7 +49,9 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
   const paymentId = String(payment.id);
   const externalRef = payment.externalReference ? String(payment.externalReference) : "";
   const todayStr = new Date().toISOString().split("T")[0];
-  const fallbackContaId = (await getConfigValue("fin_asaas_conta_bancaria_id")) || "";
+  const rawPaidDate = payment.paymentDate || payment.confirmedDate || payment.creditDate || todayStr;
+  const paidDate = String(rawPaidDate).slice(0, 10) || todayStr;
+
   const registrarTaxaRaw = await getConfigValue("fin_asaas_registrar_taxa_gateway");
   const shouldRegisterFee =
     registrarTaxaRaw === null || registrarTaxaRaw === undefined ? true : registrarTaxaRaw === "1";
@@ -47,87 +81,348 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
 
   const unpaidTxs = allTxs.filter((t) => t.status !== "pago");
   const isBulk = allTxs.length > 1 || externalRef.startsWith("BULK");
+  const tipoDoc = mapAsaasBillingTypeToDoc(payment.billingType);
+  const billingLabel = payment.billingType || "PIX";
 
-  if (unpaidTxs.length > 0) {
-    if (!isBulk && allTxs.length === 1) {
-      const tx = allTxs[0];
-      const finalContaId = tx.contaBancariaId || fallbackContaId || null;
-      const paidValue = Number(payment.value || tx.valor);
+  const txSettlements: Array<{
+    tx: any;
+    empresa: string;
+    contaBancariaId: string | null;
+    itemPaidValue: number;
+    itemFee: number;
+  }> = [];
 
+  if (!isBulk && allTxs.length === 1) {
+    const tx = allTxs[0];
+    const meta = parseMetaSafe(tx.metadata);
+    const chargeCalc = meta.asaasChargeCalc || null;
+    const finalContaId = await resolveCompanyAsaasAccountId(tx.empresa, tx.contaBancariaId);
+
+    const originalVal =
+      tx.valorOriginal !== null && tx.valorOriginal !== undefined
+        ? Number(tx.valorOriginal)
+        : Number(chargeCalc?.originalValue ?? tx.valor ?? 0);
+    const paidValue = Number(payment.value || tx.valor || originalVal);
+
+    let itemMulta = 0;
+    let itemJuros = 0;
+    let itemDesconto = 0;
+
+    if (chargeCalc && Math.abs(paidValue - Number(chargeCalc.finalValue || 0)) <= 0.05) {
+      itemMulta = Number(chargeCalc.fineAmount || 0);
+      itemJuros = Number(chargeCalc.interestAmount || 0);
+    } else if (paidValue > originalVal) {
+      itemMulta = Number(chargeCalc?.fineAmount || 0);
+      itemJuros = Math.max(0, Number((paidValue - originalVal - itemMulta).toFixed(2)));
+    } else if (paidValue < originalVal) {
+      itemDesconto = Number((originalVal - paidValue).toFixed(2));
+    }
+
+    const itemFee = asaasFee;
+    const itemNet = Number(Math.max(0, paidValue - itemFee).toFixed(2));
+    const isGemp =
+      String(tx.id).startsWith("gemp_") ||
+      tx.origem_empresa === "MEXICANO" ||
+      tx.origem_empresa === "VALE_ADMINISTRADORA";
+    const nextConc = isGemp ? tx.gempConciliacaoStatus || "pendente_baixa_gemp" : tx.gempConciliacaoStatus || null;
+
+    const updatedMeta = {
+      ...meta,
+      manualOverride: true,
+      paidViaAsaas: true,
+      asaasPaidAt: paidDate,
+      asaasPaidValue: paidValue,
+      asaasNetValue: itemNet,
+      asaasFee: itemFee,
+      asaasBillingType: billingLabel,
+      asaasWebhookEvent: event,
+    };
+
+    if (unpaidTxs.length > 0) {
       await currentPool.query(
         `UPDATE TransacoesFinanceiras
          SET status = 'pago',
              dataPagamento = ?,
              valor = ?,
+             valorOriginal = ?,
+             valorJuros = ?,
+             valorMulta = ?,
+             valorDesconto = ?,
+             valorPago = ?,
+             valorSaldo = 0,
+             taxaGateway = ?,
+             valorLiquido = ?,
              contaBancariaId = ?,
              metodoPagamento = COALESCE(metodoPagamento, ?),
-             asaasPaymentId = ?
+             tipoDocumento = ?,
+             origemPagamento = 'ASAAS',
+             gempConciliacaoStatus = ?,
+             asaasPaymentId = ?,
+             metadata = ?
          WHERE id = ?`,
-        [todayStr, paidValue, finalContaId, payment.billingType || "PIX", paymentId, tx.id]
+        [
+          paidDate,
+          paidValue,
+          originalVal,
+          itemJuros,
+          itemMulta,
+          itemDesconto,
+          paidValue,
+          itemFee,
+          itemNet,
+          finalContaId,
+          billingLabel,
+          tipoDoc,
+          nextConc,
+          paymentId,
+          JSON.stringify(updatedMeta),
+          tx.id,
+        ]
       );
-      console.log(`[Asaas Webhook] Marked single transaction ${tx.id} as paid (R$ ${paidValue}).`);
-    } else {
-      // Bulk / Multiple transactions linked to the same Asaas charge
-      const sumOriginal = allTxs.reduce((acc, t) => acc + Number(t.valor || 0), 0);
-      const paidTotal = Number(payment.value || sumOriginal);
-      const extraFees = Math.max(0, Number((paidTotal - sumOriginal).toFixed(2)));
+      console.log(`[Asaas Webhook] Marked single transaction ${tx.id} as paid (R$ ${paidValue}, liq R$ ${itemNet}).`);
+    } else if (tx.origemPagamento !== "ASAAS" || !meta.paidViaAsaas || !meta.manualOverride) {
+      await currentPool.query(
+        `UPDATE TransacoesFinanceiras
+         SET origemPagamento = 'ASAAS',
+             gempConciliacaoStatus = COALESCE(gempConciliacaoStatus, ?),
+             contaBancariaId = COALESCE(contaBancariaId, ?),
+             metadata = ?
+         WHERE id = ?`,
+        [nextConc, finalContaId, JSON.stringify(updatedMeta), tx.id]
+      );
+    }
 
-      for (let i = 0; i < unpaidTxs.length; i++) {
-        const tx = unpaidTxs[i];
-        const finalContaId = tx.contaBancariaId || fallbackContaId || null;
-        const adjustedVal =
-          i === 0 && extraFees > 0 ? Number((Number(tx.valor || 0) + extraFees).toFixed(2)) : Number(tx.valor || 0);
+    txSettlements.push({
+      tx,
+      empresa: tx.empresa || "Mexicano",
+      contaBancariaId: finalContaId,
+      itemPaidValue: paidValue,
+      itemFee,
+    });
+  } else {
+    // Bulk / Multiple transactions linked to the same Asaas charge
+    const targetTxs = unpaidTxs.length > 0 ? unpaidTxs : allTxs;
+    const expectedValues = targetTxs.map((tx) => {
+      const meta = parseMetaSafe(tx.metadata);
+      const chargeCalc = meta.asaasChargeCalc || null;
+      return chargeCalc?.finalValue ? Number(chargeCalc.finalValue) : Number(tx.valor || 0);
+    });
+    const sumExpected = expectedValues.reduce((acc, v) => acc + v, 0);
+    const paidTotal = Number(payment.value || sumExpected || 0);
+    const diffFromExpected = Number((paidTotal - sumExpected).toFixed(2));
 
+    let allocatedPaid = 0;
+    let allocatedFee = 0;
+
+    for (let i = 0; i < targetTxs.length; i++) {
+      const tx = targetTxs[i];
+      const meta = parseMetaSafe(tx.metadata);
+      const chargeCalc = meta.asaasChargeCalc || null;
+      const finalContaId = await resolveCompanyAsaasAccountId(tx.empresa, tx.contaBancariaId);
+
+      const originalVal =
+        tx.valorOriginal !== null && tx.valorOriginal !== undefined
+          ? Number(tx.valorOriginal)
+          : Number(chargeCalc?.originalValue ?? tx.valor ?? 0);
+
+      const baseExpected = expectedValues[i];
+      const ratio = sumExpected > 0 ? baseExpected / sumExpected : 1 / targetTxs.length;
+
+      let itemPaidValue: number;
+      let itemFee: number;
+
+      if (i === targetTxs.length - 1) {
+        itemPaidValue = Number(Math.max(0, paidTotal - allocatedPaid).toFixed(2));
+        itemFee = Number(Math.max(0, asaasFee - allocatedFee).toFixed(2));
+      } else {
+        itemPaidValue =
+          Math.abs(diffFromExpected) <= 0.01
+            ? Number(baseExpected.toFixed(2))
+            : Number((paidTotal * ratio).toFixed(2));
+        itemFee = Number((asaasFee * ratio).toFixed(2));
+        allocatedPaid = Number((allocatedPaid + itemPaidValue).toFixed(2));
+        allocatedFee = Number((allocatedFee + itemFee).toFixed(2));
+      }
+
+      let itemMulta = Number(chargeCalc?.fineAmount || 0);
+      let itemJuros = Number(chargeCalc?.interestAmount || 0);
+      let itemDesconto = 0;
+
+      if (itemPaidValue > originalVal) {
+        if (itemMulta + itemJuros <= 0.01 || Math.abs(diffFromExpected) > 0.05) {
+          itemJuros = Math.max(0, Number((itemPaidValue - originalVal - itemMulta).toFixed(2)));
+        }
+      } else if (itemPaidValue < originalVal) {
+        itemMulta = 0;
+        itemJuros = 0;
+        itemDesconto = Number((originalVal - itemPaidValue).toFixed(2));
+      }
+
+      const itemNet = Number(Math.max(0, itemPaidValue - itemFee).toFixed(2));
+      const isGemp =
+        String(tx.id).startsWith("gemp_") ||
+        tx.origem_empresa === "MEXICANO" ||
+        tx.origem_empresa === "VALE_ADMINISTRADORA";
+      const nextConc = isGemp ? tx.gempConciliacaoStatus || "pendente_baixa_gemp" : tx.gempConciliacaoStatus || null;
+
+      const updatedMeta = {
+        ...meta,
+        manualOverride: true,
+        paidViaAsaas: true,
+        asaasPaidAt: paidDate,
+        asaasPaidValue: itemPaidValue,
+        asaasNetValue: itemNet,
+        asaasFee: itemFee,
+        asaasBillingType: billingLabel,
+        asaasWebhookEvent: event,
+      };
+
+      if (tx.status !== "pago") {
         await currentPool.query(
           `UPDATE TransacoesFinanceiras
            SET status = 'pago',
                dataPagamento = ?,
                valor = ?,
+               valorOriginal = ?,
+               valorJuros = ?,
+               valorMulta = ?,
+               valorDesconto = ?,
+               valorPago = ?,
+               valorSaldo = 0,
+               taxaGateway = ?,
+               valorLiquido = ?,
                contaBancariaId = ?,
                metodoPagamento = COALESCE(metodoPagamento, ?),
-               asaasPaymentId = ?
+               tipoDocumento = ?,
+               origemPagamento = 'ASAAS',
+               gempConciliacaoStatus = ?,
+               asaasPaymentId = ?,
+               metadata = ?
            WHERE id = ?`,
-          [todayStr, adjustedVal, finalContaId, payment.billingType || "PIX", paymentId, tx.id]
+          [
+            paidDate,
+            itemPaidValue,
+            originalVal,
+            itemJuros,
+            itemMulta,
+            itemDesconto,
+            itemPaidValue,
+            itemFee,
+            itemNet,
+            finalContaId,
+            billingLabel,
+            tipoDoc,
+            nextConc,
+            paymentId,
+            JSON.stringify(updatedMeta),
+            tx.id,
+          ]
+        );
+      } else if (tx.origemPagamento !== "ASAAS" || !meta.paidViaAsaas || !meta.manualOverride) {
+        await currentPool.query(
+          `UPDATE TransacoesFinanceiras
+           SET origemPagamento = 'ASAAS',
+               gempConciliacaoStatus = COALESCE(gempConciliacaoStatus, ?),
+               contaBancariaId = COALESCE(contaBancariaId, ?),
+               metadata = ?
+           WHERE id = ?`,
+          [nextConc, finalContaId, JSON.stringify(updatedMeta), tx.id]
         );
       }
+
+      txSettlements.push({
+        tx,
+        empresa: tx.empresa || "Mexicano",
+        contaBancariaId: finalContaId,
+        itemPaidValue,
+        itemFee,
+      });
+    }
+
+    if (unpaidTxs.length > 0) {
       console.log(`[Asaas Webhook] Marked ${unpaidTxs.length} bulk transactions for payment ${paymentId} as paid.`);
     }
   }
 
-  // Idempotent Gateway Fee Registration
-  if (shouldRegisterFee && asaasFee > 0) {
-    const feePaymentKey = `FEE_${paymentId}`;
-    const [existingFeeRows] = await currentPool.query(
-      `SELECT id FROM TransacoesFinanceiras
-       WHERE tipo = 'despesa'
-         AND (asaasPaymentId = ? OR descricao LIKE ?)
+  // Idempotent & classified Gateway Fee Registration (grouped by empresa)
+  if (shouldRegisterFee && asaasFee > 0 && txSettlements.length > 0) {
+    const configuredTaxaPlano = await getConfigValue("fin_asaas_taxa_plano_contas_id");
+    const [planoRows]: any = await currentPool.query(
+      `SELECT id FROM PlanosDeContas
+       WHERE id IN (?, 'gemp_pc_4_10_006', 'gemp_pc_4_10_001') OR codigoContabil IN ('4.10.006', '4.10.001')
+       ORDER BY CASE WHEN id = ? THEN 0 WHEN codigoContabil = '4.10.006' THEN 1 ELSE 2 END
        LIMIT 1`,
-      [feePaymentKey, `%${paymentId}%`]
+      [configuredTaxaPlano || "", configuredTaxaPlano || ""]
     );
+    const feePlanoId = planoRows?.[0]?.id || null;
+    const feeCentroId = (await getConfigValue("fin_asaas_taxa_centro_custo_id")) || null;
+    const [fornRows]: any = await currentPool.query("SELECT id FROM Fornecedores WHERE id = 'forn_asaas_gateway' LIMIT 1");
+    const feeFornId = fornRows?.[0]?.id || null;
 
-    if ((existingFeeRows as any[]).length === 0) {
-      const primaryTx = allTxs[0];
-      const feeContaId = primaryTx.contaBancariaId || fallbackContaId || null;
-      const feeDesc = isBulk
-        ? `Taxa Asaas - Fatura Consolidada [Ref: ${paymentId}]`
-        : `Taxa Asaas - Ref #${primaryTx.id} [Ref: ${paymentId}]`;
+    const feeByEmpresa = new Map<string, { totalFee: number; contaId: string | null; primaryTx: any }>();
+    for (const s of txSettlements) {
+      const emp = s.empresa || "Mexicano";
+      const prev = feeByEmpresa.get(emp);
+      if (!prev) {
+        feeByEmpresa.set(emp, { totalFee: s.itemFee, contaId: s.contaBancariaId, primaryTx: s.tx });
+      } else {
+        prev.totalFee = Number((prev.totalFee + s.itemFee).toFixed(2));
+        if (!prev.contaId && s.contaBancariaId) prev.contaId = s.contaBancariaId;
+      }
+    }
 
-      await upsertTransacao({
-        id: `tx_fee_${paymentId.replace(/[^a-zA-Z0-9]/g, "")}`,
-        tipo: "despesa",
-        categoria: "Taxas Asaas",
-        valor: asaasFee,
-        dataVencimento: todayStr,
-        dataPagamento: todayStr,
-        status: "pago",
-        descricao: feeDesc,
-        empresa: primaryTx.empresa || "Marina",
-        clienteId: primaryTx.clienteId || null,
-        contaBancariaId: feeContaId,
-        metodoPagamento: payment.billingType || null,
-        asaasPaymentId: feePaymentKey,
-        metadata: JSON.stringify({ webhookEvent: event, asaasPaymentId: paymentId })
-      });
+    const empEntries = Array.from(feeByEmpresa.entries());
+    const cleanPayId = paymentId.replace(/[^a-zA-Z0-9]/g, "");
+
+    for (let idx = 0; idx < empEntries.length; idx++) {
+      const [emp, info] = empEntries[idx];
+      if (info.totalFee <= 0) continue;
+
+      const empSuffix = empEntries.length > 1 ? `_${makeSlug(emp, 10)}` : "";
+      const feePaymentKey = `FEE_${paymentId}${empSuffix}`.slice(0, 100);
+      const feeTxId = `tx_fee_${cleanPayId}${empSuffix}`.slice(0, 50);
+
+      const [existingFeeRows] = await currentPool.query(
+        `SELECT id FROM TransacoesFinanceiras
+         WHERE tipo = 'despesa'
+           AND (id = ? OR asaasPaymentId = ? OR ( ? = '' AND asaasPaymentId = ? ))
+         LIMIT 1`,
+        [feeTxId, feePaymentKey, empSuffix, `FEE_${paymentId}`]
+      );
+
+      if ((existingFeeRows as any[]).length === 0) {
+        const feeContaId = info.contaId || (await resolveCompanyAsaasAccountId(emp, null));
+        const feeDesc = isBulk
+          ? `Taxa Asaas (${emp}) - Fatura Consolidada [Ref: ${paymentId}]`
+          : `Taxa Asaas - Ref #${info.primaryTx.id} [Ref: ${paymentId}]`;
+
+        await upsertTransacao({
+          id: feeTxId,
+          tipo: "despesa",
+          categoria: "Taxas de Cobranças Bancárias",
+          valor: info.totalFee,
+          valorOriginal: info.totalFee,
+          valorPago: info.totalFee,
+          valorSaldo: 0,
+          valorLiquido: info.totalFee,
+          dataEmissao: paidDate,
+          dataVencimento: paidDate,
+          dataPagamento: paidDate,
+          status: "pago",
+          descricao: feeDesc,
+          empresa: emp,
+          clienteId: info.primaryTx.clienteId || null,
+          fornecedorId: feeFornId,
+          planoContasId: feePlanoId,
+          centroCustoId: feeCentroId,
+          contaBancariaId: feeContaId,
+          tipoDocumento: "DD",
+          metodoPagamento: billingLabel,
+          origemPagamento: "ASAAS",
+          asaasPaymentId: feePaymentKey,
+          metadata: JSON.stringify({ webhookEvent: event, asaasPaymentId: paymentId, empresa: emp }),
+        });
+      }
     }
   }
 
@@ -147,7 +442,7 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
       externalReference: externalRef,
       transactionIds: allTxs.map((r) => r.id),
       clientIds,
-      status: "pago"
+      status: "pago",
     });
   }
 
@@ -162,7 +457,7 @@ router.post("/asaas", async (req, res) => {
     return res.status(401).json({ error: true, message: "Unauthorized token" });
   }
 
-  const { event, payment } = req.body || {};
+  const { id: webhookEventId, event, payment } = req.body || {};
   if (!event || !payment || !payment.id) {
     return res.status(400).json({ error: true, message: "Invalid payload" });
   }
@@ -175,6 +470,30 @@ router.post("/asaas", async (req, res) => {
   const currentPool = getDbPool();
   if (!currentPool) {
     return res.status(500).json({ error: true, message: "Database offline" });
+  }
+
+  // Idempotency check via AsaasWebhookEvents
+  if (webhookEventId) {
+    try {
+      const [insRes]: any = await currentPool.query(
+        `INSERT IGNORE INTO AsaasWebhookEvents (eventId, eventType, paymentId, externalReference, status, payload, processedAt)
+         VALUES (?, ?, ?, ?, 'processed', ?, ?)`,
+        [
+          String(webhookEventId).slice(0, 120),
+          String(event).slice(0, 60),
+          paymentId.slice(0, 100),
+          externalRef.slice(0, 120) || null,
+          JSON.stringify(req.body),
+          new Date().toISOString(),
+        ]
+      );
+      if (insRes && insRes.affectedRows === 0) {
+        console.log(`[Asaas Webhook] Duplicate event ignored: ${webhookEventId}`);
+        return res.status(200).json({ received: true, duplicate: true });
+      }
+    } catch (idempErr) {
+      console.warn("[Asaas Webhook] Idempotency log warning:", idempErr);
+    }
   }
 
   try {
@@ -199,10 +518,10 @@ router.post("/asaas", async (req, res) => {
       console.log(`[Asaas Webhook] Cleared deleted payment reference ${paymentId} from unpaid transactions.`);
     }
 
-    // 3. Handle PAYMENT_REFUNDED (revert paid status and remove gateway fee)
+    // 3. Handle PAYMENT_REFUNDED (revert paid status, restore original values, and remove gateway fee)
     else if (event === "PAYMENT_REFUNDED" || event === "PAYMENT_CHARGEBACK_REQUESTED") {
       const [affectedRows] = await currentPool.query(
-        "SELECT id, clienteId, dataVencimento FROM TransacoesFinanceiras WHERE asaasPaymentId = ? AND tipo = 'receita'",
+        "SELECT id, clienteId, dataVencimento, valor, valorOriginal, metadata FROM TransacoesFinanceiras WHERE asaasPaymentId = ? AND tipo = 'receita'",
         [paymentId]
       );
       const txs = affectedRows as any[];
@@ -210,16 +529,39 @@ router.post("/asaas", async (req, res) => {
 
       for (const tx of txs) {
         const newStatus = tx.dataVencimento && tx.dataVencimento < todayStr ? "vencido" : "lancado";
+        const restoredVal =
+          tx.valorOriginal !== null && tx.valorOriginal !== undefined ? Number(tx.valorOriginal) : Number(tx.valor || 0);
+        const meta = parseMetaSafe(tx.metadata);
+        delete meta.paidViaAsaas;
+        delete meta.manualOverride;
+        delete meta.asaasPaidAt;
+        delete meta.asaasPaidValue;
+        delete meta.asaasNetValue;
+        delete meta.asaasFee;
+
         await currentPool.query(
-          "UPDATE TransacoesFinanceiras SET status = ?, dataPagamento = NULL WHERE id = ?",
-          [newStatus, tx.id]
+          `UPDATE TransacoesFinanceiras
+           SET status = ?,
+               dataPagamento = NULL,
+               valor = ?,
+               valorPago = 0,
+               valorSaldo = ?,
+               valorJuros = 0,
+               valorMulta = 0,
+               taxaGateway = 0,
+               valorLiquido = NULL,
+               gempConciliacaoStatus = NULL,
+               origemPagamento = NULL,
+               metadata = ?
+           WHERE id = ?`,
+          [newStatus, restoredVal, restoredVal, JSON.stringify(meta), tx.id]
         );
       }
 
-      // Remove associated gateway fee if it was registered
+      // Remove associated gateway fee(s) if registered
       await currentPool.query(
-        "DELETE FROM TransacoesFinanceiras WHERE tipo = 'despesa' AND (asaasPaymentId = ? OR descricao LIKE ?)",
-        [`FEE_${paymentId}`, `%${paymentId}%`]
+        "DELETE FROM TransacoesFinanceiras WHERE tipo = 'despesa' AND (asaasPaymentId LIKE ? OR descricao LIKE ?)",
+        [`FEE_${paymentId}%`, `%${paymentId}%`]
       );
 
       const clientIds = Array.from(new Set(txs.map((r) => r.clienteId).filter(Boolean)));
@@ -242,4 +584,3 @@ router.post("/asaas", async (req, res) => {
 });
 
 export default router;
-

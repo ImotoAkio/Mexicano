@@ -4,6 +4,12 @@ import { getDbPool, getConfigValue, logNotificacao, hasNotificacaoLog } from "./
 import { sendEvolutionText } from "./server-routes/whatsapp.routes";
 import { sendPushToClient } from "./server-push";
 import { syncGempDailyIncremental } from "./server-gemp";
+import {
+  normalizeDueDateYMD,
+  isTransactionStrictlyOverdue,
+  getTransactionBaseAmount,
+  parseFinancialRate,
+} from "./src/utils/financeOverdue";
 
 /**
  * 10 Modelos Padrões de Mensagens de Confirmação Progressivas (Cliente Em Dia)
@@ -77,6 +83,17 @@ export const DEFAULT_10_DEBT_CONFIRMATION_TEMPLATES: string[] = [
   // 10º Envio (Com Débito + Última chamada)
   "Olá, *{cliente}*! Última verificação da marina: sua reserva {do_seu_barco} *{barco}* para *{quando}* permanece retida por pendência financeira (*R$ {valor_debito}*) e falta de check-in.\n\nPara quitar e liberar imediatamente ou cancelar a reserva de hoje, acesse:\n👉 {link}"
 ];
+
+/**
+ * Templates padrões para confirmação imediata quando o cliente cria uma reserva para o mesmo dia (hoje)
+ */
+export const DEFAULT_SAME_DAY_RESERVATION_TEMPLATE =
+  "Oi, *{cliente}*! ☀️ Vimos que você acabou de fazer uma reserva {do_seu_barco} *{barco}* para *hoje*! 🚤\n\nVocê já pode confirmar sua saída e preencher seu plano de navegação agora mesmo pelo link abaixo (sem precisar aguardar):\n\n👉 {link}\n\nAssim que confirmar, nossa marinharia já inicia a preparação {do_seu_barco}!";
+
+export const DEFAULT_SAME_DAY_RESERVATION_DEBT_TEMPLATE =
+  "Oi, *{cliente}*! ☀️ Vimos que você acabou de fazer uma reserva {do_seu_barco} *{barco}* para *hoje*! 🚤\n\nPara liberar a descida {do_seu_barco} e concluir seu check-in agora mesmo, basta regularizar o valor de *R$ {valor_debito}* via PIX e confirmar sua saída pelo link abaixo:\n\n👉 {link}\n\nAssim que o PIX for confirmado, sua saída é liberada na hora!";
+
+export const AUTO_NOTIFICATION_MIN_GAP_MS = 20 * 60 * 1000; // 20 minutos entre disparo imediato e próximo slot automático
 
 /**
  * Detecta se a embarcação é Jet Ski ou Lancha e retorna as variações linguísticas em português
@@ -238,6 +255,59 @@ export async function getDebtConfirmationTemplates(): Promise<string[]> {
 }
 
 /**
+ * Retorna o modelo configurado para reserva no mesmo dia ou o texto padrão
+ */
+export async function getSameDayReservationTemplate(): Promise<string> {
+  try {
+    const custom = await getConfigValue("notif_reserva_mesmo_dia_template");
+    if (custom && custom.trim().length > 0) {
+      return custom;
+    }
+  } catch (e) {}
+  return DEFAULT_SAME_DAY_RESERVATION_TEMPLATE;
+}
+
+/**
+ * Resolve o código de exibição amigável da embarcação (Jet vs Lancha)
+ */
+export function resolveBoatDisplayCode(boat?: {
+  tipo?: string;
+  nome?: string;
+  numero?: string | number;
+  modelo?: string;
+  fabricante?: string;
+} | null): string {
+  const terms = detectBoatTerms(boat);
+  if (terms.isJet) {
+    const rawName = String(boat?.nome || "").trim();
+    if (rawName.toUpperCase().includes("JET")) return rawName;
+    if (boat?.numero !== undefined && boat?.numero !== null && String(boat.numero).trim() !== "") {
+      return `JET ${String(boat.numero).trim()}`;
+    }
+    return rawName || "Jet Ski";
+  }
+  if (boat?.numero !== undefined && boat?.numero !== null && String(boat.numero).trim() !== "") {
+    return `M${String(boat.numero).trim()}`;
+  }
+  return String(boat?.nome || "").trim() || "Embarcação";
+}
+
+/**
+ * Verifica se a última tentativa automática foi recente demais para evitar mensagens seguidas em sequência
+ */
+export function isWithinAutoNotificationCooldown(
+  lastAttemptIso?: string | null,
+  nowMs: number = Date.now(),
+  minGapMs: number = AUTO_NOTIFICATION_MIN_GAP_MS
+): boolean {
+  if (!lastAttemptIso) return false;
+  const lastMs = new Date(lastAttemptIso).getTime();
+  if (Number.isNaN(lastMs)) return false;
+  const elapsed = nowMs - lastMs;
+  return elapsed >= 0 && elapsed < minGapMs;
+}
+
+/**
  * Retorna data (YYYY-MM-DD) e hora (HH:mm) no fuso oficial de Brasília
  */
 export function getBrasiliaDateTime(): { dateStr: string; timeStr: string; minutesOfDay: number } {
@@ -263,7 +333,7 @@ export function getBrasiliaDateTime(): { dateStr: string; timeStr: string; minut
 }
 
 /**
- * Calcula a situação de débito vencido de todos os clientes (com multa e juros atualizados)
+ * Calcula a situação de débito vencido de todos os clientes (com encargos atualizados conforme configuração)
  */
 export async function getClientsOverdueDebtMap(targetTodayStr?: string): Promise<Map<string, {
   hasDebt: boolean;
@@ -277,29 +347,32 @@ export async function getClientsOverdueDebtMap(targetTodayStr?: string): Promise
   const todayStr = targetTodayStr || getBrasiliaDateTime().dateStr;
 
   try {
-    const taxaJurosMensal = parseFloat((await getConfigValue("fin_taxa_juros_mensal")) || "2.2") || 2.2;
-    const taxaMultaAtraso = parseFloat((await getConfigValue("fin_taxa_multa_atraso")) || "2.0") || 2.0;
+    const taxaJurosMensal = parseFinancialRate(await getConfigValue("fin_taxa_juros_mensal"), 2.2);
+    const taxaMultaAtraso = parseFinancialRate(await getConfigValue("fin_taxa_multa_atraso"), 0);
 
     const [txRows] = await pool.query(
-      `SELECT id, clienteId, valor, dataVencimento, status
+      `SELECT id, clienteId, valor, valorPago, valorSaldo, dataVencimento, status
        FROM TransacoesFinanceiras
        WHERE tipo = 'receita'
-         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado')
+         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')
          AND clienteId IS NOT NULL
-         AND (status = 'vencido' OR (dataVencimento IS NOT NULL AND dataVencimento != '' AND dataVencimento < ?))`,
-      [todayStr]
+         AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?)
+              OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?)))`,
+      [todayStr, todayStr]
     );
 
     const todayRef = new Date(todayStr + "T12:00:00");
 
     for (const tx of txRows as any[]) {
+      if (!isTransactionStrictlyOverdue(tx, todayStr)) continue;
       const cid = String(tx.clienteId);
-      const baseVal = Number(tx.valor || 0);
+      const baseVal = getTransactionBaseAmount(tx);
       if (baseVal <= 0) continue;
 
       let finalVal = baseVal;
-      if (tx.dataVencimento && tx.dataVencimento < todayStr) {
-        const due = new Date(tx.dataVencimento + "T12:00:00");
+      const dueYmd = normalizeDueDateYMD(tx.dataVencimento);
+      if (dueYmd && dueYmd < todayStr) {
+        const due = new Date(dueYmd + "T12:00:00");
         const diffDays = Math.max(0, Math.floor((todayRef.getTime() - due.getTime()) / (1000 * 60 * 60 * 24)));
         if (diffDays > 0) {
           const fine = baseVal * (Math.max(0, taxaMultaAtraso) / 100);
@@ -657,6 +730,12 @@ export async function processReservasConfirmationCycle(options?: {
         continue;
       }
 
+      // Evita disparo duplicado se houve notificação recente (ex: notificação imediata de reserva no mesmo dia)
+      if (!options?.isManual && isWithinAutoNotificationCooldown(res.ultimaTentativaConfirmacao)) {
+        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "aguardando_intervalo_minimo" });
+        continue;
+      }
+
       const boatCode = res.embarcacaoNumero ? `M${res.embarcacaoNumero}` : (res.embarcacaoNome || "Embarcação");
       const clientFirstName = formatFirstName(clienteNome);
       const quando = "hoje";
@@ -698,79 +777,30 @@ export async function processReservasConfirmationCycle(options?: {
 
       const logTipo = (isInadimplente && usarMensagemDebito) ? "reserva_confirmacao_debito" : "reserva_confirmacao";
 
-      try {
-        // Se o modo Sandbox estiver ativo, NÃO envia push real para o cliente
-        let pushEntregues = 0;
-        if (res.clienteId && !sandboxAtiva) {
-          let pushUrl = "/portal";
-          try {
-            const parsedLink = new URL(magicLink);
-            pushUrl = `${parsedLink.pathname}${parsedLink.search}`;
-          } catch {}
-          pushEntregues = await sendPushToClient(res.clienteId, {
-            title: isInadimplente
-              ? `Pendência Financeira · Reserva ${boatCode} ⚠️`
-              : (tentativaAtual <= 1 ? "Seu passeio é hoje ⚓" : "Confirme sua saída de hoje"),
-            body: isInadimplente
-              ? `${clientFirstName}, regularize via PIX e libere a saída de ${boatCode} em 1 toque.`
-              : `${clientFirstName}, confirme a saída de ${boatCode} em um toque.`,
-            url: pushUrl,
-            tag: `checkin_${res.id}`,
-            requireInteraction: true
-          });
-        }
+      const delivery = await deliverConfirmationNotification({
+        pool,
+        reservaId: res.id,
+        clienteId: res.clienteId,
+        clienteNome,
+        telefone,
+        boatCode,
+        magicLink,
+        messageText,
+        logTipo,
+        horarioSlot: currentSlot,
+        pushTitle: isInadimplente
+          ? `Pendência Financeira · Reserva ${boatCode} ⚠️`
+          : (tentativaAtual <= 1 ? "Seu passeio é hoje ⚓" : "Confirme sua saída de hoje"),
+        pushBody: isInadimplente
+          ? `${clientFirstName}, regularize via PIX e libere a saída de ${boatCode} em 1 toque.`
+          : `${clientFirstName}, confirme a saída de ${boatCode} em um toque.`,
+        sandboxAtiva,
+        sandboxTelefone,
+        sandboxHeaderTitle: "🧪 *[TESTE ROBÔ - MODO SANDBOX]*",
+        sandboxSituationLabel: isInadimplente ? `COM DÉBITO (R$ ${valorDebito.toFixed(2)})` : "EM DIA"
+      });
 
-        const pushSubstituiWhatsapp = (await getConfigValue("notif_push_substitui_whatsapp")) === "1";
-        const canalUsado = pushEntregues > 0 && pushSubstituiWhatsapp ? "push" : (pushEntregues > 0 ? "push+whatsapp" : "whatsapp");
-
-        // Definição do número de destino e prefixo Sandbox se ativado
-        let telefoneDestino = telefone;
-        let textoFinal = messageText;
-
-        if (sandboxAtiva) {
-          if (!sandboxTelefone) {
-            console.log(`[Robô Notificações - SANDBOX] Simulação pura (sem envio externo): para ${clienteNome} (${telefone})`);
-          } else {
-            telefoneDestino = sandboxTelefone;
-            const debitoTag = isInadimplente ? `COM DÉBITO (R$ ${valorDebito.toFixed(2)})` : `EM DIA`;
-            textoFinal = `🧪 *[TESTE ROBÔ - MODO SANDBOX]*\n👤 *Cotista:* ${clienteNome} (${telefone})\n⚓ *Barco:* ${boatCode}\n📊 *Situação:* ${debitoTag}\n━━━━━━━━━━━━━━━━━━━━\n\n${messageText}`;
-          }
-        }
-
-        if (canalUsado !== "push") {
-          if (sandboxAtiva && !sandboxTelefone) {
-            // Simulação sem envio de WhatsApp (dry-run total)
-          } else {
-            const sendResult = await sendEvolutionText(telefoneDestino, textoFinal);
-            if (!sendResult.success) {
-              throw new Error(sendResult.message || "Falha no envio da mensagem de confirmação");
-            }
-          }
-        }
-
-        // Registra log com sucesso (marca se foi Sandbox)
-        await logNotificacao({
-          tipo: logTipo,
-          referenciaId: res.id,
-          clienteId: res.clienteId,
-          clienteNome: sandboxAtiva ? `[TESTE] ${clienteNome}` : clienteNome,
-          telefone: sandboxAtiva && sandboxTelefone ? `${sandboxTelefone} (orig: ${telefone})` : telefone,
-          horarioSlot: currentSlot,
-          mensagem: sandboxAtiva ? `[SANDBOX] ${textoFinal}` : (canalUsado === "whatsapp" ? messageText : `[${canalUsado}] ${messageText}`),
-          status: "sucesso"
-        });
-
-        // Atualiza a reserva no banco com o incremento da tentativa
-        const nowIso = new Date().toISOString();
-        await pool.query(
-          `UPDATE Reservas 
-           SET confirmacaoEnviada = 1, 
-               tentativasConfirmacao = COALESCE(tentativasConfirmacao, 0) + 1,
-               ultimaTentativaConfirmacao = ?
-           WHERE id = ?`,
-          [nowIso, res.id]
-        );
-
+      if (delivery.success) {
         disparos++;
         detalhes.push({
           reservaId: res.id,
@@ -780,7 +810,7 @@ export async function processReservasConfirmationCycle(options?: {
           modeloUsado: templateIndex + 1,
           comDebito: isInadimplente,
           valorDebito,
-          canal: canalUsado,
+          canal: delivery.canalUsado,
           status: "sucesso"
         });
 
@@ -788,20 +818,9 @@ export async function processReservasConfirmationCycle(options?: {
 
         // Intervalo entre clientes diferentes para proteção do número
         await sleep(3500);
-      } catch (err: any) {
-        console.error(`[Robô Notificações] Erro ao enviar para reserva ${res.id}:`, err.message);
-        await logNotificacao({
-          tipo: logTipo,
-          referenciaId: res.id,
-          clienteId: res.clienteId,
-          clienteNome: clienteNome,
-          telefone: telefone,
-          horarioSlot: currentSlot,
-          mensagem: messageText,
-          status: "erro",
-          erro: err.message
-        });
-        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "erro", erro: err.message });
+      } else {
+        console.error(`[Robô Notificações] Erro ao enviar para reserva ${res.id}:`, delivery.errorMessage);
+        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "erro", erro: delivery.errorMessage });
       }
     }
 
@@ -817,6 +836,304 @@ export async function processReservasConfirmationCycle(options?: {
     return { success: false, disparos: 0, pendentes: 0, detalhes: [{ erro: error.message }] };
   } finally {
     isProcessingReservas = false;
+  }
+}
+
+/**
+ * Helper compartilhado para entregar notificação de confirmação (Push + WhatsApp/Sandbox),
+ * gravar log em NotificacoesLogs e atualizar contadores da reserva.
+ */
+async function deliverConfirmationNotification(params: {
+  pool: any;
+  reservaId: string;
+  clienteId?: string;
+  clienteNome: string;
+  telefone: string;
+  boatCode: string;
+  magicLink: string;
+  messageText: string;
+  logTipo: "reserva_confirmacao" | "reserva_confirmacao_debito";
+  horarioSlot: string;
+  pushTitle: string;
+  pushBody: string;
+  sandboxAtiva: boolean;
+  sandboxTelefone: string;
+  sandboxHeaderTitle: string;
+  sandboxSituationLabel: string;
+}): Promise<{ success: boolean; canalUsado?: string; errorMessage?: string }> {
+  const {
+    pool,
+    reservaId,
+    clienteId,
+    clienteNome,
+    telefone,
+    boatCode,
+    magicLink,
+    messageText,
+    logTipo,
+    horarioSlot,
+    pushTitle,
+    pushBody,
+    sandboxAtiva,
+    sandboxTelefone,
+    sandboxHeaderTitle,
+    sandboxSituationLabel
+  } = params;
+
+  try {
+    let pushEntregues = 0;
+    if (clienteId && !sandboxAtiva) {
+      let pushUrl = "/portal";
+      try {
+        const parsedLink = new URL(magicLink);
+        pushUrl = `${parsedLink.pathname}${parsedLink.search}`;
+      } catch {}
+      pushEntregues = await sendPushToClient(clienteId, {
+        title: pushTitle,
+        body: pushBody,
+        url: pushUrl,
+        tag: `checkin_${reservaId}`,
+        requireInteraction: true
+      });
+    }
+
+    const pushSubstituiWhatsapp = (await getConfigValue("notif_push_substitui_whatsapp")) === "1";
+    const canalUsado = pushEntregues > 0 && pushSubstituiWhatsapp ? "push" : (pushEntregues > 0 ? "push+whatsapp" : "whatsapp");
+
+    let telefoneDestino = telefone;
+    let textoFinal = messageText;
+
+    if (sandboxAtiva) {
+      if (!sandboxTelefone) {
+        console.log(`[Robô Notificações - SANDBOX] Simulação pura (sem envio externo): para ${clienteNome} (${telefone})`);
+      } else {
+        telefoneDestino = sandboxTelefone;
+        textoFinal = `${sandboxHeaderTitle}\n👤 *Cotista:* ${clienteNome} (${telefone})\n⚓ *Barco:* ${boatCode}\n📊 *Situação:* ${sandboxSituationLabel}\n━━━━━━━━━━━━━━━━━━━━\n\n${messageText}`;
+      }
+    }
+
+    if (canalUsado !== "push") {
+      if (!(sandboxAtiva && !sandboxTelefone)) {
+        const sendResult = await sendEvolutionText(telefoneDestino, textoFinal);
+        if (!sendResult.success) {
+          throw new Error(sendResult.message || "Falha no envio da mensagem de confirmação");
+        }
+      }
+    }
+
+    await logNotificacao({
+      tipo: logTipo,
+      referenciaId: reservaId,
+      clienteId: clienteId || "",
+      clienteNome: sandboxAtiva ? `[TESTE] ${clienteNome}` : clienteNome,
+      telefone: sandboxAtiva && sandboxTelefone ? `${sandboxTelefone} (orig: ${telefone})` : telefone,
+      horarioSlot,
+      mensagem: sandboxAtiva ? `[SANDBOX] ${textoFinal}` : (canalUsado === "whatsapp" ? messageText : `[${canalUsado}] ${messageText}`),
+      status: "sucesso"
+    });
+
+    const nowIso = new Date().toISOString();
+    await pool.query(
+      `UPDATE Reservas 
+       SET confirmacaoEnviada = 1, 
+           tentativasConfirmacao = COALESCE(tentativasConfirmacao, 0) + 1,
+           ultimaTentativaConfirmacao = ?
+       WHERE id = ?`,
+      [nowIso, reservaId]
+    );
+
+    return { success: true, canalUsado };
+  } catch (err: any) {
+    const errorMessage = err?.message || "Erro desconhecido ao enviar notificação";
+    await logNotificacao({
+      tipo: logTipo,
+      referenciaId: reservaId,
+      clienteId: clienteId || "",
+      clienteNome,
+      telefone,
+      horarioSlot,
+      mensagem: messageText,
+      status: "erro",
+      erro: errorMessage
+    }).catch(() => {});
+    return { success: false, errorMessage };
+  }
+}
+
+/**
+ * Gatilho imediato quando o cotista realiza uma reserva no aplicativo para o mesmo dia (hoje).
+ * Envia o convite de confirmação (WhatsApp + Push com Magic Link) na hora, sem aguardar o próximo horário agendado do robô.
+ */
+export async function triggerSameDayReservationNotification(params: {
+  reserva: {
+    id: string;
+    data: string;
+    clienteId: string;
+    embarcacaoId?: string;
+    status?: string;
+  };
+  client?: {
+    id?: string;
+    nome?: string;
+    telefone?: string;
+  } | null;
+  boat?: {
+    id?: string;
+    nome?: string;
+    numero?: string | number;
+    tipo?: string;
+    modelo?: string;
+    fabricante?: string;
+  } | null;
+  financialTransaction?: {
+    id?: string;
+    valor?: number | string;
+    status?: string;
+    dataVencimento?: string;
+  } | null;
+  origin?: string;
+}): Promise<{ sent: boolean; reason?: string; canal?: string; magicLink?: string }> {
+  try {
+    if (!params?.reserva?.id || !params?.reserva?.data) {
+      return { sent: false, reason: "invalid_params" };
+    }
+
+    const { dateStr: todayStr } = getBrasiliaDateTime();
+    if (String(params.reserva.data).slice(0, 10) !== todayStr) {
+      return { sent: false, reason: "not_same_day" };
+    }
+
+    if (params.reserva.status === "cancelado" || params.reserva.status === "confirmado") {
+      return { sent: false, reason: "status_ineligible" };
+    }
+
+    const pool = getDbPool();
+    if (!pool) {
+      return { sent: false, reason: "db_offline" };
+    }
+
+    // Toggle independente da trava de lote manual, mantendo respeito ao modo Sandbox
+    const ativaRaw = await getConfigValue("notif_reserva_mesmo_dia_ativa");
+    const isAtiva = ativaRaw === null || ativaRaw === undefined || ativaRaw === "1" || ativaRaw === "true";
+    if (!isAtiva) {
+      return { sent: false, reason: "disabled" };
+    }
+
+    const jaEnviado = await hasNotificacaoLog("reserva_confirmacao", params.reserva.id, "imediato", todayStr);
+    if (jaEnviado) {
+      return { sent: false, reason: "already_sent" };
+    }
+
+    // Resolve dados do cliente (usa o objeto recebido ou consulta o banco como fallback)
+    let resolvedClient = params.client || null;
+    if ((!resolvedClient?.nome || !resolvedClient?.telefone) && params.reserva.clienteId) {
+      const [cRows] = await pool.query(
+        "SELECT id, nome, telefone FROM Clientes WHERE id = ? LIMIT 1",
+        [params.reserva.clienteId]
+      );
+      if ((cRows as any[]).length > 0) {
+        resolvedClient = (cRows as any[])[0];
+      }
+    }
+
+    const clienteNome = resolvedClient?.nome || "Cliente";
+    const telefone = String(resolvedClient?.telefone || "").trim();
+    if (!telefone) {
+      return { sent: false, reason: "no_phone" };
+    }
+
+    // Resolve dados da embarcação
+    let resolvedBoat = params.boat || null;
+    if (!resolvedBoat && params.reserva.embarcacaoId) {
+      const [bRows] = await pool.query(
+        "SELECT id, nome, numero, tipo, modelo, fabricante FROM Embarcacoes WHERE id = ? LIMIT 1",
+        [params.reserva.embarcacaoId]
+      );
+      if ((bRows as any[]).length > 0) {
+        resolvedBoat = (bRows as any[])[0];
+      }
+    }
+
+    // Avalia débitos vencidos + possível taxa de descida avulsa do mesmo dia (seg/ter fora do plano)
+    const usarMensagemDebito = (await getConfigValue("notif_usar_mensagem_debito")) !== "0";
+    const debtMap = await getClientsOverdueDebtMap(todayStr);
+    const clientDebtInfo = params.reserva.clienteId ? debtMap.get(String(params.reserva.clienteId)) : undefined;
+    const tx = params.financialTransaction;
+    const txValor = Number(tx?.valor || 0);
+    const txStatus = String(tx?.status || "").toLowerCase();
+    const isTxUnpaidNonOverdue = Boolean(
+      tx &&
+      txValor > 0 &&
+      !["pago", "cancelado", "realizado", "estornado"].includes(txStatus) &&
+      !isTransactionStrictlyOverdue(tx, todayStr)
+    );
+    const extraFeeVal = isTxUnpaidNonOverdue ? txValor : 0;
+    const overdueVal = clientDebtInfo?.totalAberto || 0;
+    const totalPending = Number((overdueVal + extraFeeVal).toFixed(2));
+    const qtdFaturas = (clientDebtInfo?.qtdFaturasVencidas || 0) + (extraFeeVal > 0 ? 1 : 0);
+    const useDebtTemplate = Boolean(totalPending > 0 && usarMensagemDebito);
+
+    const magicLink = await generateClientMagicLink(
+      params.reserva.clienteId,
+      clienteNome,
+      params.reserva.id,
+      params.origin
+    );
+
+    const boatCode = resolveBoatDisplayCode(resolvedBoat);
+    const clientFirstName = formatFirstName(clienteNome);
+    const templateText = useDebtTemplate
+      ? DEFAULT_SAME_DAY_RESERVATION_DEBT_TEMPLATE
+      : await getSameDayReservationTemplate();
+
+    const messageText = formatConfirmationMessage(templateText, {
+      clienteNome,
+      boatCode,
+      quando: "hoje",
+      dataIso: todayStr,
+      magicLink,
+      valorDebito: totalPending,
+      qtdFaturas,
+      boatInfo: resolvedBoat
+    });
+
+    const sandboxAtiva = (await getConfigValue("notif_sandbox_ativa")) === "1";
+    const sandboxTelefone = (await getConfigValue("notif_sandbox_telefone")) || "";
+    const logTipo = useDebtTemplate ? "reserva_confirmacao_debito" : "reserva_confirmacao";
+
+    const delivery = await deliverConfirmationNotification({
+      pool,
+      reservaId: params.reserva.id,
+      clienteId: params.reserva.clienteId,
+      clienteNome,
+      telefone,
+      boatCode,
+      magicLink,
+      messageText,
+      logTipo,
+      horarioSlot: "imediato",
+      pushTitle: useDebtTemplate
+        ? `Reserva para hoje · Libere seu Check-in ⚠️`
+        : `Reserva para hoje · Confirme sua saída ⚓`,
+      pushBody: useDebtTemplate
+        ? `${clientFirstName}, vimos sua reserva de ${boatCode} para hoje! Quite via PIX e confirme em 1 toque.`
+        : `${clientFirstName}, vimos sua reserva de ${boatCode} para hoje! Toque para fazer o check-in agora.`,
+      sandboxAtiva,
+      sandboxTelefone,
+      sandboxHeaderTitle: "🧪 *[TESTE ROBÔ - RESERVA MESMO DIA (SANDBOX)]*",
+      sandboxSituationLabel: useDebtTemplate ? `PENDÊNCIA P/ LIBERAÇÃO (R$ ${totalPending.toFixed(2)})` : "EM DIA"
+    });
+
+    if (!delivery.success) {
+      console.error(`[Robô Notificações - Mesmo Dia] Falha ao notificar reserva ${params.reserva.id}:`, delivery.errorMessage);
+      return { sent: false, reason: delivery.errorMessage };
+    }
+
+    console.log(`[Robô Notificações - Mesmo Dia] Notificação imediata enviada (${delivery.canalUsado}) para ${clienteNome} (${telefone}) - Reserva ${params.reserva.id}.`);
+    return { sent: true, canal: delivery.canalUsado, magicLink };
+  } catch (err: any) {
+    console.error("[Robô Notificações - Mesmo Dia] Erro inesperado:", err?.message || err);
+    return { sent: false, reason: err?.message || "unexpected_error" };
   }
 }
 

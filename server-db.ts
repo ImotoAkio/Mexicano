@@ -49,6 +49,12 @@ export function getDbPool(): mysql.Pool | null {
 
 import { getFuelPrice } from "./src/utils/constants";
 import { getBoatOperationRules } from "./src/utils/boatRules";
+import { doesOSBlockBoat } from "./src/utils/boatUtils";
+import { isTransactionClosed, isTransactionStrictlyOverdue } from "./src/utils/financeOverdue";
+
+function getTodayBrasiliaStr(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+}
 
 // Check database status
 export async function getDbStatus() {
@@ -302,6 +308,12 @@ export async function initializeDatabase() {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN emManutencao TINYINT(1) DEFAULT 0;`);
     } catch (e) {}
     try {
+      await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN dataAlteracaoStatus VARCHAR(50) NULL;`);
+    } catch (e) {}
+    try {
+      await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN previsaoLiberacao VARCHAR(20) NULL;`);
+    } catch (e) {}
+    try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN whatsappGroupId VARCHAR(255);`);
     } catch (e) {}
     try {
@@ -387,6 +399,12 @@ export async function initializeDatabase() {
     } catch (e) {}
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN regrasOperacao TEXT;`);
+    } catch (e) {}
+    try {
+      await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoHoras INT NULL;`);
+    } catch (e) {}
+    try {
+      await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoMeses INT NULL;`);
     } catch (e) {}
 
     // 3. Reservas Table
@@ -616,7 +634,7 @@ export async function initializeDatabase() {
     // 8. TransacoesFinanceiras Table (Financial Module)
     await connection.query(`
       CREATE TABLE IF NOT EXISTS TransacoesFinanceiras (
-        id VARCHAR(50) PRIMARY KEY,
+        id VARCHAR(120) PRIMARY KEY,
         tipo VARCHAR(20) NOT NULL,
         categoria VARCHAR(100) NOT NULL,
         valor DECIMAL(10, 2) NOT NULL,
@@ -705,6 +723,29 @@ export async function initializeDatabase() {
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN origem_empresa VARCHAR(50) NULL;`);
     } catch (e) {}
+    const tfExtraCols = [
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorOriginal DECIMAL(12, 2) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorDesconto DECIMAL(12, 2) DEFAULT 0`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorJuros DECIMAL(12, 2) DEFAULT 0`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorMulta DECIMAL(12, 2) DEFAULT 0`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorPago DECIMAL(12, 2) DEFAULT 0`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorSaldo DECIMAL(12, 2) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN taxaGateway DECIMAL(12, 2) DEFAULT 0`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorLiquido DECIMAL(12, 2) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN dataEmissao VARCHAR(20) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN tipoDocumento VARCHAR(10) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN gempConciliacaoStatus VARCHAR(30) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN origemPagamento VARCHAR(30) NULL`
+    ];
+    for (const alterSql of tfExtraCols) {
+      try {
+        await connection.query(alterSql);
+      } catch (e) {}
+    }
+
+    try {
+      await connection.query(`ALTER TABLE TransacoesFinanceiras MODIFY COLUMN id VARCHAR(120) NOT NULL;`);
+    } catch (e) {}
 
     // Performance indexes on TransacoesFinanceiras (critical for GEMP high-volume queries)
     const tfIndexes = [
@@ -715,7 +756,12 @@ export async function initializeDatabase() {
       `CREATE INDEX idx_tf_origem_empresa ON TransacoesFinanceiras (origem_empresa)`,
       `CREATE INDEX idx_tf_grupo_parcelamento ON TransacoesFinanceiras (grupoParcelamentoId)`,
       `CREATE INDEX idx_tf_asaas_payment ON TransacoesFinanceiras (asaasPaymentId)`,
-      `CREATE INDEX idx_tf_categoria ON TransacoesFinanceiras (categoria)`
+      `CREATE INDEX idx_tf_categoria ON TransacoesFinanceiras (categoria)`,
+      `CREATE INDEX idx_tf_gemp_conciliacao ON TransacoesFinanceiras (gempConciliacaoStatus)`,
+      `CREATE INDEX idx_tf_plano_contas ON TransacoesFinanceiras (planoContasId)`,
+      `CREATE INDEX idx_tf_conta_bancaria ON TransacoesFinanceiras (contaBancariaId)`,
+      `CREATE INDEX idx_tf_centro_custo ON TransacoesFinanceiras (centroCustoId)`,
+      `CREATE INDEX idx_tf_fornecedor ON TransacoesFinanceiras (fornecedorId)`
     ];
     for (const idxSql of tfIndexes) {
       try {
@@ -735,6 +781,11 @@ export async function initializeDatabase() {
         saldoInicial DECIMAL(10, 2) DEFAULT 0,
         status VARCHAR(20) DEFAULT 'ativo',
         parentId VARCHAR(50),
+        tipoConta VARCHAR(30) DEFAULT 'banco',
+        codBancoFebraban VARCHAR(10),
+        titular VARCHAR(120),
+        cnpjTitular VARCHAR(20),
+        gempBancoId INT,
         asaasWalletId VARCHAR(255),
         asaasSplitAtivo TINYINT(1) DEFAULT 0,
         asaasSplitTipo VARCHAR(20) DEFAULT 'PERCENTAGE',
@@ -745,21 +796,23 @@ export async function initializeDatabase() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    try {
-      await connection.query(`ALTER TABLE ContasBancarias ADD COLUMN asaasWalletId VARCHAR(255);`);
-    } catch (e) {}
-    try {
-      await connection.query(`ALTER TABLE ContasBancarias ADD COLUMN asaasSplitAtivo TINYINT(1) DEFAULT 0;`);
-    } catch (e) {}
-    try {
-      await connection.query(`ALTER TABLE ContasBancarias ADD COLUMN asaasSplitTipo VARCHAR(20) DEFAULT 'PERCENTAGE';`);
-    } catch (e) {}
-    try {
-      await connection.query(`ALTER TABLE ContasBancarias ADD COLUMN asaasSplitValor DECIMAL(10, 2) DEFAULT 100.00;`);
-    } catch (e) {}
-    try {
-      await connection.query(`ALTER TABLE ContasBancarias ADD COLUMN isContaPrincipalAsaas TINYINT(1) DEFAULT 0;`);
-    } catch (e) {}
+    const cbExtraCols = [
+      `ALTER TABLE ContasBancarias ADD COLUMN asaasWalletId VARCHAR(255)`,
+      `ALTER TABLE ContasBancarias ADD COLUMN asaasSplitAtivo TINYINT(1) DEFAULT 0`,
+      `ALTER TABLE ContasBancarias ADD COLUMN asaasSplitTipo VARCHAR(20) DEFAULT 'PERCENTAGE'`,
+      `ALTER TABLE ContasBancarias ADD COLUMN asaasSplitValor DECIMAL(10, 2) DEFAULT 100.00`,
+      `ALTER TABLE ContasBancarias ADD COLUMN isContaPrincipalAsaas TINYINT(1) DEFAULT 0`,
+      `ALTER TABLE ContasBancarias ADD COLUMN tipoConta VARCHAR(30) DEFAULT 'banco'`,
+      `ALTER TABLE ContasBancarias ADD COLUMN codBancoFebraban VARCHAR(10) NULL`,
+      `ALTER TABLE ContasBancarias ADD COLUMN titular VARCHAR(120) NULL`,
+      `ALTER TABLE ContasBancarias ADD COLUMN cnpjTitular VARCHAR(20) NULL`,
+      `ALTER TABLE ContasBancarias ADD COLUMN gempBancoId INT NULL`
+    ];
+    for (const alterSql of cbExtraCols) {
+      try {
+        await connection.query(alterSql);
+      } catch (e) {}
+    }
 
     
     // 8.5 CentrosDeCusto Table
@@ -769,10 +822,14 @@ export async function initializeDatabase() {
         nome VARCHAR(255) NOT NULL,
         empresa VARCHAR(50) NOT NULL,
         status VARCHAR(20) DEFAULT 'ativo',
+        gempCcCodigo INT,
+        origemSistema VARCHAR(30),
         createdAt VARCHAR(50) NOT NULL,
         updatedAt VARCHAR(50) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+    try { await connection.query(`ALTER TABLE CentrosDeCusto ADD COLUMN gempCcCodigo INT NULL;`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE CentrosDeCusto ADD COLUMN origemSistema VARCHAR(30) NULL;`); } catch (e) {}
 
     // 8b. PlanosDeContas Table
     await connection.query(`
@@ -784,14 +841,27 @@ export async function initializeDatabase() {
         empresa VARCHAR(50) DEFAULT 'Todos',
         status VARCHAR(20) DEFAULT 'ativo',
         parentId VARCHAR(50),
+        grau INT DEFAULT 3,
+        nivel VARCHAR(1) DEFAULT 'A',
+        gempCodReduzido INT,
+        origemSistema VARCHAR(30),
         createdAt VARCHAR(50) NOT NULL,
         updatedAt VARCHAR(50) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    try {
-      await connection.query(`ALTER TABLE PlanosDeContas ADD COLUMN parentId VARCHAR(50);`);
-    } catch (e) {}
+    const pcExtraCols = [
+      `ALTER TABLE PlanosDeContas ADD COLUMN parentId VARCHAR(50)`,
+      `ALTER TABLE PlanosDeContas ADD COLUMN grau INT DEFAULT 3`,
+      `ALTER TABLE PlanosDeContas ADD COLUMN nivel VARCHAR(1) DEFAULT 'A'`,
+      `ALTER TABLE PlanosDeContas ADD COLUMN gempCodReduzido INT NULL`,
+      `ALTER TABLE PlanosDeContas ADD COLUMN origemSistema VARCHAR(30) NULL`
+    ];
+    for (const alterSql of pcExtraCols) {
+      try {
+        await connection.query(alterSql);
+      } catch (e) {}
+    }
 
     // 8c. Fornecedores Table
     await connection.query(`
@@ -802,9 +872,45 @@ export async function initializeDatabase() {
         cnpjCpf VARCHAR(50),
         empresaId VARCHAR(50),
         dadosBancarios TEXT,
+        telefone VARCHAR(40),
+        email VARCHAR(120),
+        gempFornecedorId INT,
         status VARCHAR(20) DEFAULT 'ativo',
         createdAt VARCHAR(50) NOT NULL,
         updatedAt VARCHAR(50) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN telefone VARCHAR(40) NULL;`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN email VARCHAR(120) NULL;`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN gempFornecedorId INT NULL;`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN categoria VARCHAR(50) NULL DEFAULT 'geral';`); } catch (e) {}
+
+    // 8d. GempCadastrosMap Table (De-Para por empresa evitando colisoes Mex vs Vale)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS GempCadastrosMap (
+        entidade VARCHAR(30) NOT NULL,
+        origemEmpresa VARCHAR(30) NOT NULL,
+        gempCodigo INT NOT NULL,
+        localId VARCHAR(50) NOT NULL,
+        gempCodigoStr VARCHAR(50) NULL,
+        gempNomeOriginal VARCHAR(255) NULL,
+        updatedAt VARCHAR(50) NOT NULL,
+        PRIMARY KEY (entidade, origemEmpresa, gempCodigo),
+        INDEX idx_gcm_local (entidade, localId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 8e. AsaasWebhookEvents Table (Idempotencia e auditoria de webhooks Asaas)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS AsaasWebhookEvents (
+        eventId VARCHAR(120) PRIMARY KEY,
+        eventType VARCHAR(60) NOT NULL,
+        paymentId VARCHAR(100) NULL,
+        externalReference VARCHAR(120) NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'processed',
+        payload JSON NULL,
+        processedAt VARCHAR(50) NOT NULL,
+        INDEX idx_awe_payment (paymentId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
@@ -891,7 +997,33 @@ export async function initializeDatabase() {
       "ALTER TABLE Manutencoes ADD COLUMN margemLucro DECIMAL(10, 2);",
       "ALTER TABLE Manutencoes ADD COLUMN dataEnvioOrcamento VARCHAR(50);",
       "ALTER TABLE Manutencoes ADD COLUMN orcamentoStatus VARCHAR(50);",
-      "ALTER TABLE Manutencoes ADD COLUMN cotistasSelecionados TEXT;"
+      "ALTER TABLE Manutencoes ADD COLUMN cotistasSelecionados TEXT;",
+      "ALTER TABLE Manutencoes ADD COLUMN oficinaCnpj VARCHAR(50);",
+      "ALTER TABLE Manutencoes ADD COLUMN dataAprovacao VARCHAR(50);",
+      "ALTER TABLE Manutencoes ADD COLUMN aprovadoPor VARCHAR(255);",
+      "ALTER TABLE Manutencoes ADD COLUMN dataInicioServico VARCHAR(50);",
+      "ALTER TABLE Manutencoes ADD COLUMN dataConclusao VARCHAR(50);",
+      "ALTER TABLE Manutencoes ADD COLUMN concluidoPor VARCHAR(255);",
+      "ALTER TABLE Manutencoes ADD COLUMN transacoesGeradas TEXT;",
+      "ALTER TABLE Manutencoes ADD COLUMN origemServico VARCHAR(30) DEFAULT 'chamado';",
+      "ALTER TABLE Manutencoes ADD COLUMN osOrigemId VARCHAR(50) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN modoBloqueio VARCHAR(30) DEFAULT 'imediato';",
+      "ALTER TABLE Manutencoes ADD COLUMN modalidadeCobranca VARCHAR(30) DEFAULT 'rateio_cotistas';",
+      "ALTER TABLE Manutencoes ADD COLUMN clienteResponsavelDanoId VARCHAR(50) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN reservaOrigemId VARCHAR(50) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN incluirCotaAdministradora TINYINT(1) DEFAULT 0;",
+      "ALTER TABLE Manutencoes ADD COLUMN requerAprovacao TINYINT(1) DEFAULT 1;",
+      "ALTER TABLE Manutencoes ADD COLUMN quorumMinimoAprovacao INT DEFAULT 3;",
+      "ALTER TABLE Manutencoes ADD COLUMN aprovacoesCotistas LONGTEXT NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN responsavelInterno VARCHAR(120) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN timeline LONGTEXT NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN fotos LONGTEXT NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN whatsappLogs LONGTEXT NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN dataInicioBloqueio VARCHAR(50) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN dataFimBloqueio VARCHAR(50) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN ultimoRetornoClienteEm VARCHAR(50) NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN ultimoRetornoResumo TEXT NULL;",
+      "ALTER TABLE Manutencoes ADD COLUMN proximoRetornoClienteEm VARCHAR(20) NULL;"
     ];
     for (const sql of manutCols) {
       try { await connection.query(sql); } catch (e) {}
@@ -1386,6 +1518,19 @@ export async function initializeDatabase() {
         createdAt VARCHAR(50) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+    const chamadoCols = [
+      "ALTER TABLE Chamados ADD COLUMN osIds TEXT;",
+      "ALTER TABLE Chamados ADD COLUMN bloqueouEmbarcacao TINYINT(1) DEFAULT 0;",
+      "ALTER TABLE Chamados ADD COLUMN dataBloqueio VARCHAR(50);",
+      "ALTER TABLE Chamados ADD COLUMN dataResolucao VARCHAR(50);",
+      "ALTER TABLE Chamados ADD COLUMN fotos LONGTEXT NULL;",
+      "ALTER TABLE Chamados ADD COLUMN possivelDanoCliente TINYINT(1) DEFAULT 0;",
+      "ALTER TABLE Chamados ADD COLUMN clienteCausadorId VARCHAR(50) NULL;",
+      "ALTER TABLE Chamados ADD COLUMN reservaRelacionadaId VARCHAR(50) NULL;"
+    ];
+    for (const sql of chamadoCols) {
+      try { await connection.query(sql); } catch (e) {}
+    }
     console.log("✅ Chamados table ready.");
 
     try {
@@ -2023,6 +2168,8 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
     potencia: b.potencia || '',
     donos: donosList,
     emManutencao: b.emManutencao === 1 || b.emManutencao === true,
+    dataAlteracaoStatus: b.dataAlteracaoStatus || undefined,
+    previsaoLiberacao: b.previsaoLiberacao || undefined,
     whatsappGroupId: b.whatsappGroupId || undefined,
     temSom: b.temSom === 1 || b.temSom === true,
     imagemUrl: effectiveImagemUrl,
@@ -2038,6 +2185,8 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
     ultimaAtualizacaoHoras: b.ultimaAtualizacaoHoras || undefined,
     horasUltimaManutencao: b.horasUltimaManutencao ? Number(b.horasUltimaManutencao) : 0,
     historicoHoras: b.historicoHoras ? (typeof b.historicoHoras === 'string' ? JSON.parse(b.historicoHoras) : b.historicoHoras) : undefined,
+    intervaloRevisaoHoras: b.intervaloRevisaoHoras !== null && b.intervaloRevisaoHoras !== undefined && Number(b.intervaloRevisaoHoras) > 0 ? Number(b.intervaloRevisaoHoras) : undefined,
+    intervaloRevisaoMeses: b.intervaloRevisaoMeses !== null && b.intervaloRevisaoMeses !== undefined && Number(b.intervaloRevisaoMeses) > 0 ? Number(b.intervaloRevisaoMeses) : undefined,
   };
 }
 
@@ -2059,6 +2208,7 @@ function parseReservationRow(r: any) {
 
   return {
     ...r,
+    ...(r.clienteNome ? { clienteNome: r.clienteNome } : {}),
     observações: r.observacoes || "",
     somRetirado: r.somRetirado === 1 || r.somRetirado === true,
     somTesteSaida: r.somTesteSaida || "",
@@ -2077,13 +2227,87 @@ function parseReservationRow(r: any) {
   };
 }
 
-function parseManutencaoRow(m: any) {
+function safeJsonParse(val: any) {
+  if (val === null || val === undefined || val === '') return undefined;
+  if (typeof val !== 'string') return val;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return undefined;
+  }
+}
+
+function toOptionalNumber(val: any): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  const num = Number(val);
+  return Number.isNaN(num) ? undefined : num;
+}
+
+export function parseManutencaoRow(m: any) {
+  const acessoriosParsed = safeJsonParse(m.acessorios);
+  const pecasParsed = safeJsonParse(m.pecas);
+  const cotistasParsed = safeJsonParse(m.cotistasSelecionados);
+  const transacoesParsed = safeJsonParse(m.transacoesGeradas);
+  const aprovacoesParsed = safeJsonParse(m.aprovacoesCotistas);
+  const timelineParsed = safeJsonParse(m.timeline);
+  const fotosParsed = safeJsonParse(m.fotos);
+  const whatsappLogsParsed = safeJsonParse(m.whatsappLogs);
+
   return {
     ...m,
+    custoTotal: toOptionalNumber(m.custoTotal),
+    orcamento: toOptionalNumber(m.orcamento),
+    custo: toOptionalNumber(m.custo),
+    valorRepassado: toOptionalNumber(m.valorRepassado),
+    custoReal: toOptionalNumber(m.custoReal),
+    margemLucro: toOptionalNumber(m.margemLucro),
+    horasMotorAtual: toOptionalNumber(m.horasMotorAtual),
+    proximaRevisaoHoras: toOptionalNumber(m.proximaRevisaoHoras),
     orcamentoAprovado: m.orcamentoAprovado === 1 || m.orcamentoAprovado === true,
-    acessorios: m.acessorios ? (typeof m.acessorios === 'string' ? JSON.parse(m.acessorios) : m.acessorios) : undefined,
-    pecas: m.pecas ? (typeof m.pecas === 'string' ? JSON.parse(m.pecas) : m.pecas) : undefined,
-    cotistasSelecionados: m.cotistasSelecionados ? (typeof m.cotistasSelecionados === 'string' ? JSON.parse(m.cotistasSelecionados) : m.cotistasSelecionados) : undefined
+    gerarFinanceiro: m.gerarFinanceiro === 1 || m.gerarFinanceiro === true,
+    acessorios: acessoriosParsed && typeof acessoriosParsed === 'object' ? acessoriosParsed : undefined,
+    pecas: Array.isArray(pecasParsed) ? pecasParsed : undefined,
+    cotistasSelecionados: Array.isArray(cotistasParsed) ? cotistasParsed : undefined,
+    transacoesGeradas: Array.isArray(transacoesParsed) ? transacoesParsed : undefined,
+    dataConclusao: m.dataConclusao || m.concluidoEm || undefined,
+    origemServico: m.origemServico || (m.chamadoId ? 'chamado' : (m.categoria === 'revisao_periodica' ? 'revisao_periodica' : 'avulso')),
+    osOrigemId: m.osOrigemId || undefined,
+    modoBloqueio: m.modoBloqueio || 'imediato',
+    modalidadeCobranca: m.modalidadeCobranca || 'rateio_cotistas',
+    clienteResponsavelDanoId: m.clienteResponsavelDanoId || undefined,
+    reservaOrigemId: m.reservaOrigemId || undefined,
+    incluirCotaAdministradora: m.incluirCotaAdministradora === 1 || m.incluirCotaAdministradora === true,
+    requerAprovacao: m.requerAprovacao === 0 || m.requerAprovacao === false ? false : true,
+    quorumMinimoAprovacao: toOptionalNumber(m.quorumMinimoAprovacao) ?? 3,
+    aprovacoesCotistas: Array.isArray(aprovacoesParsed) ? aprovacoesParsed : undefined,
+    responsavelInterno: m.responsavelInterno || undefined,
+    timeline: Array.isArray(timelineParsed) ? timelineParsed : undefined,
+    fotos: Array.isArray(fotosParsed) ? fotosParsed : undefined,
+    whatsappLogs: Array.isArray(whatsappLogsParsed) ? whatsappLogsParsed : undefined,
+    dataInicioBloqueio: m.dataInicioBloqueio || undefined,
+    dataFimBloqueio: m.dataFimBloqueio || undefined,
+    ultimoRetornoClienteEm: m.ultimoRetornoClienteEm || undefined,
+    ultimoRetornoResumo: m.ultimoRetornoResumo || undefined,
+    proximoRetornoClienteEm: m.proximoRetornoClienteEm || undefined,
+  };
+}
+
+function parseChamadoRow(c: any) {
+  const parsedOsIds = safeJsonParse(c.osIds);
+  const osIdsList: string[] = Array.isArray(parsedOsIds) ? parsedOsIds.filter(Boolean) : [];
+  if (c.osId && !osIdsList.includes(c.osId)) {
+    osIdsList.push(c.osId);
+  }
+  const fotosParsed = safeJsonParse(c.fotos);
+
+  return {
+    ...c,
+    osIds: osIdsList.length > 0 ? osIdsList : undefined,
+    bloqueouEmbarcacao: c.bloqueouEmbarcacao === 1 || c.bloqueouEmbarcacao === true,
+    fotos: Array.isArray(fotosParsed) ? fotosParsed : undefined,
+    possivelDanoCliente: c.possivelDanoCliente === 1 || c.possivelDanoCliente === true,
+    clienteCausadorId: c.clienteCausadorId || undefined,
+    reservaRelacionadaId: c.reservaRelacionadaId || undefined,
   };
 }
 
@@ -2120,16 +2344,15 @@ export async function getClientPortalData(userId: string) {
     return { client: null, boats: [], reservations: [], transacoes: [], chamados: [], manutencoes: [] };
   }
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTodayBrasiliaStr();
   const parsedTransacoes = (rawTransacoes as any[]).map(parseTransacaoRow);
 
   let openCnt = 0;
   let overdueCnt = 0;
   for (const t of parsedTransacoes) {
-    const st = String(t.status || '').toLowerCase();
-    if (!['pago', 'cancelado'].includes(st)) {
+    if (!isTransactionClosed(t)) {
       openCnt++;
-      if (['vencido', 'atrasado'].includes(st) || (t.dataVencimento && t.dataVencimento < todayStr)) {
+      if (isTransactionStrictlyOverdue(t, todayStr)) {
         overdueCnt++;
       }
     }
@@ -2212,7 +2435,10 @@ export async function getClientPortalData(userId: string) {
   ] = await Promise.all([
     currentPool.query("SELECT * FROM Embarcacoes WHERE id IN (?)", [clientBoatsList]),
     currentPool.query("SELECT * FROM EmbarcacaoEmpresas WHERE embarcacaoId IN (?)", [clientBoatsList]),
-    currentPool.query("SELECT * FROM Reservas WHERE embarcacaoId IN (?)", [clientBoatsList]),
+    currentPool.query(
+      "SELECT r.*, COALESCE(c.nome, r.nomeAvulso) as clienteNome FROM Reservas r LEFT JOIN Clientes c ON r.clienteId = c.id WHERE r.embarcacaoId IN (?)",
+      [clientBoatsList]
+    ),
     currentPool.query("SELECT * FROM Manutencoes WHERE embarcacaoId IN (?) ORDER BY createdAt DESC", [clientBoatsList])
   ]);
 
@@ -2227,7 +2453,7 @@ export async function getClientPortalData(userId: string) {
     boats: (boatRows as any[]).map(b => parseBoatRow(b, embarcacaoEmpresasMap)),
     reservations: (resRows as any[]).map(parseReservationRow),
     transacoes: parsedTransacoes,
-    chamados: chamados as any[],
+    chamados: (chamados as any[]).map(parseChamadoRow),
     manutencoes: (manutRows as any[]).map(parseManutencaoRow)
   };
 }
@@ -2250,7 +2476,7 @@ export async function pullDatabase(forceFresh = false) {
   }
 
   const runPull = async () => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayBrasiliaStr();
 
     // Auto-update overdue transactions periodically (at most once every 10 minutes instead of on every pull)
     const nowMs = Date.now();
@@ -2285,12 +2511,12 @@ export async function pullDatabase(forceFresh = false) {
       currentPool.query(`
         SELECT clienteId, 
                COUNT(*) as totalCnt,
-               SUM(CASE WHEN status NOT IN ('pago', 'cancelado') THEN 1 ELSE 0 END) as openCnt,
-               SUM(CASE WHEN status IN ('vencido', 'atrasado') OR (status NOT IN ('pago', 'cancelado') AND dataVencimento < ?) THEN 1 ELSE 0 END) as overdueCnt
+               SUM(CASE WHEN LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado') THEN 1 ELSE 0 END) as openCnt,
+               SUM(CASE WHEN LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado') AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?) OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?))) THEN 1 ELSE 0 END) as overdueCnt
         FROM TransacoesFinanceiras 
         WHERE tipo = 'receita'
         GROUP BY clienteId
-      `, [todayStr]),
+      `, [todayStr, todayStr]),
       currentPool.query("SELECT * FROM Manutencoes ORDER BY createdAt DESC"),
       currentPool.query("SELECT * FROM Chamados ORDER BY createdAt DESC")
     ]);
@@ -2484,7 +2710,7 @@ export async function pullDatabase(forceFresh = false) {
         historicoTrocas: e.historicoTrocas ? (typeof e.historicoTrocas === 'string' ? JSON.parse(e.historicoTrocas) : e.historicoTrocas) : []
       })),
       historicoEpis: historicoEPIMensal as any[],
-      chamados: chamados as any[],
+      chamados: (chamados as any[]).map(parseChamadoRow),
       planosContas: planosContas as any[],
       centrosCusto: centrosCusto as any[],
       fornecedores: fornecedores as any[],
@@ -2956,6 +3182,18 @@ export async function upsertBoat(boat: any) {
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN regrasOperacao TEXT;`);
     } catch (e) {}
+    try {
+      await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoHoras INT NULL;`);
+    } catch (e) {}
+    try {
+      await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoMeses INT NULL;`);
+    } catch (e) {}
+    try {
+      await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN dataAlteracaoStatus VARCHAR(50) NULL;`);
+    } catch (e) {}
+    try {
+      await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN previsaoLiberacao VARCHAR(20) NULL;`);
+    } catch (e) {}
     boatMediaColumnsEnsured = true;
   }
 
@@ -3031,8 +3269,8 @@ export async function upsertBoat(boat: any) {
 
   const query = `
     INSERT INTO Embarcacoes (
-      id, tipo, nome, numero, modelo, fabricante, ano, chassi, inscricao, tipo_propulsao, potencia, marcaMotor, donos, googleCalendarId, whatsappGroupId, emManutencao, imagemUrl, fotos, descricaoComercial, temSom, documentoUrl, seguroUrl, acessorios, horasMotor, ultimaAtualizacaoHoras, horasUltimaManutencao, historicoHoras, capacidadePassageiros, totalCotas, vaga, tamanho, valorCota, taxaAdmMensal, regrasOperacao
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, tipo, nome, numero, modelo, fabricante, ano, chassi, inscricao, tipo_propulsao, potencia, marcaMotor, donos, googleCalendarId, whatsappGroupId, emManutencao, imagemUrl, fotos, descricaoComercial, temSom, documentoUrl, seguroUrl, acessorios, horasMotor, ultimaAtualizacaoHoras, horasUltimaManutencao, historicoHoras, capacidadePassageiros, totalCotas, vaga, tamanho, valorCota, taxaAdmMensal, regrasOperacao, intervaloRevisaoHoras, intervaloRevisaoMeses
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       tipo = VALUES(tipo),
       nome = VALUES(nome),
@@ -3066,7 +3304,9 @@ export async function upsertBoat(boat: any) {
       tamanho = VALUES(tamanho),
       valorCota = VALUES(valorCota),
       taxaAdmMensal = VALUES(taxaAdmMensal),
-      regrasOperacao = COALESCE(VALUES(regrasOperacao), regrasOperacao)
+      regrasOperacao = COALESCE(VALUES(regrasOperacao), regrasOperacao),
+      intervaloRevisaoHoras = VALUES(intervaloRevisaoHoras),
+      intervaloRevisaoMeses = VALUES(intervaloRevisaoMeses)
   `;
 
   const valorCotaNum = boat.valorCota !== undefined && !isNaN(Number(boat.valorCota)) ? Number(boat.valorCota) : 0;
@@ -3106,7 +3346,9 @@ export async function upsertBoat(boat: any) {
     rawComprimento,
     valorCotaNum,
     taxaAdmMensalNum,
-    regrasOperacaoJson
+    regrasOperacaoJson,
+    boat.intervaloRevisaoHoras !== undefined && boat.intervaloRevisaoHoras !== null && Number(boat.intervaloRevisaoHoras) > 0 ? Number(boat.intervaloRevisaoHoras) : null,
+    boat.intervaloRevisaoMeses !== undefined && boat.intervaloRevisaoMeses !== null && Number(boat.intervaloRevisaoMeses) > 0 ? Number(boat.intervaloRevisaoMeses) : null
   ]);
 
   try {
@@ -3127,6 +3369,24 @@ export async function upsertBoat(boat: any) {
       ]
     );
   } catch (e) {}
+
+  if (boat.dataAlteracaoStatus !== undefined) {
+    try {
+      await currentPool.query(
+        "UPDATE Embarcacoes SET dataAlteracaoStatus = ? WHERE id = ?",
+        [boat.dataAlteracaoStatus || null, boat.id]
+      );
+    } catch (e) {}
+  }
+
+  if (boat.previsaoLiberacao !== undefined) {
+    try {
+      await currentPool.query(
+        "UPDATE Embarcacoes SET previsaoLiberacao = ? WHERE id = ?",
+        [boat.previsaoLiberacao || null, boat.id]
+      );
+    } catch (e) {}
+  }
 
   if (boat.id && boat.empresas && Array.isArray(boat.empresas)) {
     await currentPool.query("DELETE FROM EmbarcacaoEmpresas WHERE embarcacaoId = ?", [boat.id]);
@@ -3647,7 +3907,7 @@ export async function getClientByCpf(cpf: string) {
   const cleanCpf = cpf.replace(/\D/g, "");
 
   const [rows] = await currentPool.query(
-    "SELECT * FROM Clientes WHERE REPLACE(REPLACE(REPLACE(cpf, '.', ''), '-', ''), '/', '') = ? OR cpf = ?",
+    "SELECT * FROM Clientes WHERE REPLACE(REPLACE(REPLACE(cpf, '.', ''), '-', ''), '/', '') = ? OR cpf = ? ORDER BY CASE WHEN status = 'ativo' THEN 0 ELSE 1 END, id ASC",
     [cleanCpf, cpf]
   );
 
@@ -3824,7 +4084,7 @@ export async function getAllTransacoes(empresa?: string) {
       if (nowTime - lastOverdueUpdate > 10 * 60 * 1000) {
         lastOverdueUpdate = nowTime;
         try {
-          const todayStr = new Date().toISOString().split('T')[0];
+          const todayStr = getTodayBrasiliaStr();
           void currentPool.query(`
             UPDATE TransacoesFinanceiras
             SET status = 'vencido'
@@ -3838,7 +4098,7 @@ export async function getAllTransacoes(empresa?: string) {
         }
       }
 
-      const tfCols = "id, tipo, categoria, valor, dataVencimento, dataPagamento, status, descricao, clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl, asaasBatchId, reservaId, metodoPagamento, operador, empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas, notificacaoEnviada, origem_empresa, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteNome')) as gempClienteNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempFornecedorNome')) as gempFornecedorNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.origemSistema')) as origemSistema, JSON_EXTRACT(metadata, '$.manualOverride') as manualOverride";
+      const tfCols = "id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta, valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao, dataVencimento, dataPagamento, status, descricao, clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl, asaasBatchId, reservaId, tipoDocumento, metodoPagamento, operador, empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas, notificacaoEnviada, origem_empresa, gempConciliacaoStatus, origemPagamento, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteNome')) as gempClienteNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempFornecedorNome')) as gempFornecedorNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.origemSistema')) as origemSistema, JSON_EXTRACT(metadata, '$.manualOverride') as manualOverride";
       let selectQuery = `SELECT ${tfCols} FROM TransacoesFinanceiras ORDER BY dataVencimento DESC`;
       let selectParams: any[] = [];
       if (empresa) {
@@ -3893,59 +4153,115 @@ export async function upsertTransacao(t: any, connection?: any) {
 
   // Protect manually edited GEMP transactions from future automatic/incremental GEMP overwrites
   let metaToSave = t.metadata;
-  if (idToUse.startsWith('gemp_') || (metaToSave && typeof metaToSave === 'object' && metaToSave.origemSistema === 'GEMP_FIREBIRD')) {
-    let baseMeta: Record<string, any> = {};
-    if (metaToSave && typeof metaToSave === 'object') {
-      baseMeta = { ...metaToSave };
-    } else if (typeof metaToSave === 'string') {
-      try { baseMeta = JSON.parse(metaToSave); } catch {}
-    } else if (currentPool) {
+  let resolvedOrigemPagamento = t.origemPagamento ?? null;
+  let resolvedGempConciliacao = t.gempConciliacaoStatus ?? null;
+  const isGempRow = idToUse.startsWith('gemp_') || (metaToSave && typeof metaToSave === 'object' && metaToSave.origemSistema === 'GEMP_FIREBIRD');
+
+  if (isGempRow) {
+    let existingRow: any = null;
+    if (currentPool || connection) {
       try {
-        const [existingRows]: any = await dbConfig.query("SELECT metadata FROM TransacoesFinanceiras WHERE id = ? LIMIT 1", [idToUse]);
-        if (existingRows?.[0]?.metadata) {
-          baseMeta = typeof existingRows[0].metadata === 'string' ? JSON.parse(existingRows[0].metadata) : existingRows[0].metadata;
-        }
+        const [existingRows]: any = await dbConfig.query(
+          "SELECT status, gempConciliacaoStatus, origemPagamento, metadata FROM TransacoesFinanceiras WHERE id = ? LIMIT 1",
+          [idToUse]
+        );
+        existingRow = existingRows?.[0] || null;
       } catch {}
     }
+
+    let baseMeta: Record<string, any> = {};
+    if (existingRow?.metadata) {
+      try {
+        baseMeta = typeof existingRow.metadata === 'string' ? JSON.parse(existingRow.metadata) : existingRow.metadata;
+      } catch {}
+    }
+    if (metaToSave && typeof metaToSave === 'object') {
+      baseMeta = { ...baseMeta, ...metaToSave };
+    } else if (typeof metaToSave === 'string') {
+      try { baseMeta = { ...baseMeta, ...JSON.parse(metaToSave) }; } catch {}
+    }
+
     metaToSave = {
       ...baseMeta,
       manualOverride: true,
       manualUpdatedAt: new Date().toISOString(),
     };
+
+    if (t.status === 'pago') {
+      resolvedOrigemPagamento = t.origemPagamento || existingRow?.origemPagamento || 'MANUAL';
+      if (!resolvedGempConciliacao) {
+        if (existingRow?.gempConciliacaoStatus) {
+          resolvedGempConciliacao = existingRow.gempConciliacaoStatus;
+        } else if (baseMeta?.gempSituacao !== 'QUITADO' && baseMeta?.gempSituacao !== 'Q') {
+          resolvedGempConciliacao = 'pendente_baixa_gemp';
+        }
+      }
+    }
   }
+
+  const valorNum = Number(t.valor || 0);
+  const valorOrigNum = t.valorOriginal !== undefined && t.valorOriginal !== null ? Number(t.valorOriginal) : valorNum;
+  const valorDescNum = Number(t.valorDesconto || 0);
+  const valorJurosNum = Number(t.valorJuros || 0);
+  const valorMultaNum = Number(t.valorMulta || 0);
+  const valorPagoNum = t.valorPago !== undefined && t.valorPago !== null
+    ? Number(t.valorPago)
+    : (t.status === 'pago' ? valorNum : 0);
+  const valorSaldoNum = t.valorSaldo !== undefined && t.valorSaldo !== null
+    ? Number(t.valorSaldo)
+    : (['pago', 'cancelado', 'negociado'].includes(String(t.status || '').toLowerCase()) ? 0 : Math.max(0, valorNum - valorPagoNum));
+  const taxaGwNum = Number(t.taxaGateway || 0);
+  const valorLiqNum = t.valorLiquido !== undefined && t.valorLiquido !== null
+    ? Number(t.valorLiquido)
+    : (t.status === 'pago' ? Number((valorPagoNum - taxaGwNum).toFixed(2)) : null);
 
   await dbConfig.query(
     `INSERT INTO TransacoesFinanceiras (
-      id, tipo, categoria, valor, dataVencimento, dataPagamento, status, descricao,
+      id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta,
+      valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao,
+      dataVencimento, dataPagamento, status, descricao,
       clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl,
-      reservaId, metodoPagamento, operador, metadata, empresa, contaBancariaId,
-      planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas
+      reservaId, tipoDocumento, metodoPagamento, operador, metadata, empresa, contaBancariaId,
+      planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas,
+      gempConciliacaoStatus, origemPagamento
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        tipo=VALUES(tipo), categoria=VALUES(categoria), valor=VALUES(valor),
+       valorOriginal=COALESCE(TransacoesFinanceiras.valorOriginal, VALUES(valorOriginal)),
+       valorDesconto=VALUES(valorDesconto), valorJuros=VALUES(valorJuros), valorMulta=VALUES(valorMulta),
+       valorPago=VALUES(valorPago), valorSaldo=VALUES(valorSaldo),
+       taxaGateway=VALUES(taxaGateway), valorLiquido=VALUES(valorLiquido),
+       dataEmissao=COALESCE(VALUES(dataEmissao), TransacoesFinanceiras.dataEmissao),
        dataVencimento=VALUES(dataVencimento), dataPagamento=VALUES(dataPagamento),
        status=VALUES(status), descricao=VALUES(descricao),
        clienteId=VALUES(clienteId), embarcacaoId=VALUES(embarcacaoId),
        comprovante=VALUES(comprovante),
        asaasPaymentId=VALUES(asaasPaymentId), asaasPaymentUrl=VALUES(asaasPaymentUrl),
-       reservaId=VALUES(reservaId), metodoPagamento=VALUES(metodoPagamento),
+       reservaId=VALUES(reservaId),
+       tipoDocumento=COALESCE(VALUES(tipoDocumento), TransacoesFinanceiras.tipoDocumento),
+       metodoPagamento=VALUES(metodoPagamento),
        operador=VALUES(operador), metadata=VALUES(metadata),
        empresa=VALUES(empresa), contaBancariaId=VALUES(contaBancariaId),
        planoContasId=VALUES(planoContasId), centroCustoId=VALUES(centroCustoId), fornecedorId=VALUES(fornecedorId),
        grupoParcelamentoId=VALUES(grupoParcelamentoId), numeroParcela=VALUES(numeroParcela),
-       totalParcelas=VALUES(totalParcelas)`,
+       totalParcelas=VALUES(totalParcelas),
+       gempConciliacaoStatus=COALESCE(VALUES(gempConciliacaoStatus), TransacoesFinanceiras.gempConciliacaoStatus),
+       origemPagamento=COALESCE(VALUES(origemPagamento), TransacoesFinanceiras.origemPagamento)`,
     [
-      idToUse, t.tipo, t.categoria, t.valor, t.dataVencimento, t.dataPagamento || null,
+      idToUse, t.tipo, t.categoria, valorNum, valorOrigNum, valorDescNum, valorJurosNum, valorMultaNum,
+      valorPagoNum, valorSaldoNum, taxaGwNum, valorLiqNum, t.dataEmissao || null,
+      t.dataVencimento, t.dataPagamento || null,
       t.status, cleanedDesc, t.clienteId || null, t.embarcacaoId || null, t.comprovante || t.comprovanteUrl || null, createdAtToUse,
-      t.asaasPaymentId || null, t.asaasPaymentUrl || null, t.reservaId || null, t.metodoPagamento || null,
+      t.asaasPaymentId || null, t.asaasPaymentUrl || null, t.reservaId || null, t.tipoDocumento || null, t.metodoPagamento || null,
       t.operador || null, metaToSave ? (typeof metaToSave === 'string' ? metaToSave : JSON.stringify(metaToSave)) : null,
       t.empresa || 'Marina', t.contaBancariaId || null, t.planoContasId || null, t.centroCustoId || null, t.fornecedorId || null,
-      t.grupoParcelamentoId || null, t.numeroParcela || null, t.totalParcelas || null
+      t.grupoParcelamentoId || null, t.numeroParcela || null, t.totalParcelas || null,
+      resolvedGempConciliacao, resolvedOrigemPagamento
     ]
   );
 
-  if (t.clienteId) {
+  if (t.clienteId && !connection) {
     await syncClientFinancialStatus(t.clienteId);
   }
   invalidateTransacoesCache();
@@ -4032,13 +4348,17 @@ export async function syncMultipleClientsFinancialStatus(clientIds: string[]) {
   if (uniqueIds.length === 0) return;
   const currentPool = getDbPool();
   if (!currentPool) return;
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTodayBrasiliaStr();
   const chunkSize = 500;
   for (let i = 0; i < uniqueIds.length; i += chunkSize) {
     const chunk = uniqueIds.slice(i, i + chunkSize);
     const [rows]: any = await currentPool.query(
-      `SELECT clienteId FROM TransacoesFinanceiras WHERE clienteId IN (?) AND tipo = 'receita' AND status NOT IN ('pago', 'cancelado') AND (status IN ('vencido', 'atrasado') OR dataVencimento < ?) GROUP BY clienteId`,
-      [chunk, todayStr]
+      `SELECT clienteId FROM TransacoesFinanceiras
+       WHERE clienteId IN (?) AND tipo = 'receita'
+         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')
+         AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?) OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?)))
+       GROUP BY clienteId`,
+      [chunk, todayStr, todayStr]
     );
     const overdueSet = new Set<string>((rows || []).map((r: any) => String(r.clienteId)));
     const inadimplentes = chunk.filter(id => overdueSet.has(String(id)));
@@ -4056,14 +4376,14 @@ export async function syncClientFinancialStatus(clienteId: string) {
   const currentPool = getDbPool();
   if (!currentPool) return;
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTodayBrasiliaStr();
 
   const [rows] = await currentPool.query(
     `SELECT COUNT(*) as cnt FROM TransacoesFinanceiras 
      WHERE clienteId = ? AND tipo = 'receita' 
-       AND status NOT IN ('pago', 'cancelado') 
-       AND (status IN ('vencido', 'atrasado') OR dataVencimento < ?)`,
-    [clienteId, todayStr]
+       AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado') 
+       AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?) OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?)))`,
+    [clienteId, todayStr, todayStr]
   );
   
   const hasOverdue = ((rows as any[])[0]?.cnt || 0) > 0;
@@ -4151,26 +4471,105 @@ export async function deleteFeedback(id: string) {
 // ---------------- Manutencoes de Embarcacoes ----------------
 
 export async function updateBoatMaintenanceStatus(pool: any, boatId: string) {
-  const [rows] = await pool.query(
-    `SELECT COUNT(*) as activeCount
+  const [rows]: any = await pool.query(
+    `SELECT dataInicioBloqueio, dataInicioServico, dataSaida, createdAt, prazoEntrega, previsaoTermino
      FROM Manutencoes
      WHERE embarcacaoId = ?
        AND status NOT IN ('concluido', 'cancelado', 'reprovado')
-       `,
+       AND (
+         COALESCE(modoBloqueio, 'imediato') = 'imediato'
+         OR (modoBloqueio = 'na_execucao' AND status = 'em_execucao')
+       )`,
     [boatId]
   );
-  const activeCount = (rows as any[])[0]?.activeCount || 0;
-  const emManutencao = activeCount > 0 ? 1 : 0;
-  await pool.query("UPDATE Embarcacoes SET emManutencao = ? WHERE id = ?", [emManutencao, boatId]);
+  const activeRows = Array.isArray(rows) ? rows : [];
+  if (activeRows.length > 0) {
+    let earliestStart: string | null = null;
+    let latestPrevisao: string | null = null;
+
+    for (const r of activeRows) {
+      const startCandidate = String(r.dataInicioBloqueio || r.dataInicioServico || r.dataSaida || r.createdAt || '').trim();
+      if (startCandidate) {
+        if (!earliestStart || startCandidate < earliestStart) {
+          earliestStart = startCandidate;
+        }
+      }
+      const prevRaw = String(r.prazoEntrega || r.previsaoTermino || '').trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(prevRaw)) {
+        if (!latestPrevisao || prevRaw > latestPrevisao) {
+          latestPrevisao = prevRaw;
+        }
+      }
+    }
+
+    await pool.query(
+      "UPDATE Embarcacoes SET emManutencao = 1, dataAlteracaoStatus = COALESCE(?, dataAlteracaoStatus), previsaoLiberacao = ? WHERE id = ?",
+      [earliestStart, latestPrevisao, boatId]
+    );
+  } else {
+    await pool.query(
+      "UPDATE Embarcacoes SET emManutencao = 0, previsaoLiberacao = NULL WHERE id = ?",
+      [boatId]
+    );
+  }
 }
 
 export async function upsertManutencao(m: any) {
+  invalidateDbCache();
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   if (!m || !m.id) throw new Error("ID da manutenção é obrigatório.");
 
   const dataSaida = m.dataSaida || m.dataChamado || new Date().toISOString().split('T')[0];
   const createdAt = m.createdAt || new Date().toISOString();
+  const dataTermino = m.dataTermino || (m.dataConclusao ? String(m.dataConclusao).split('T')[0] : null);
+  const concluidoEm = m.concluidoEm || m.dataConclusao || null;
+  const dataConclusao = m.dataConclusao || m.concluidoEm || null;
+  const orcamentoAprovadoFlag =
+    m.orcamentoStatus === 'aprovado' ? 1 :
+    m.orcamentoStatus === 'reprovado' ? 0 :
+    (m.orcamentoAprovado ? 1 : 0);
+
+  const [prevRows]: any = await currentPool.query(
+    `SELECT dataInicioBloqueio, dataFimBloqueio, ultimoRetornoClienteEm, ultimoRetornoResumo, proximoRetornoClienteEm
+     FROM Manutencoes
+     WHERE id = ?
+     LIMIT 1`,
+    [m.id]
+  );
+  const prev = Array.isArray(prevRows) && prevRows.length > 0 ? prevRows[0] : null;
+
+  const effectiveStatus = m.status || 'aguardando_orcamento';
+  const effectiveModo = m.modoBloqueio || 'imediato';
+  const isBlockingNow = doesOSBlockBoat({ status: effectiveStatus, modoBloqueio: effectiveModo });
+  const nowIso = new Date().toISOString();
+
+  let effectiveInicioBloqueio: string | null = m.dataInicioBloqueio || prev?.dataInicioBloqueio || null;
+  let effectiveFimBloqueio: string | null = m.dataFimBloqueio || prev?.dataFimBloqueio || null;
+
+  if (isBlockingNow) {
+    if (!effectiveInicioBloqueio) {
+      effectiveInicioBloqueio = nowIso;
+    }
+    effectiveFimBloqueio = null;
+  } else {
+    if (effectiveInicioBloqueio && !effectiveFimBloqueio) {
+      effectiveFimBloqueio = dataConclusao || nowIso;
+    }
+  }
+
+  const effectiveUltimoRetornoEm =
+    m.ultimoRetornoClienteEm !== undefined
+      ? (m.ultimoRetornoClienteEm || null)
+      : (prev?.ultimoRetornoClienteEm || null);
+  const effectiveUltimoRetornoResumo =
+    m.ultimoRetornoResumo !== undefined
+      ? (m.ultimoRetornoResumo || null)
+      : (prev?.ultimoRetornoResumo || null);
+  const effectiveProximoRetornoEm =
+    m.proximoRetornoClienteEm !== undefined
+      ? (m.proximoRetornoClienteEm || null)
+      : (prev?.proximoRetornoClienteEm || null);
 
   await currentPool.query(
     `INSERT INTO Manutencoes (
@@ -4180,9 +4579,24 @@ export async function upsertManutencao(m: any) {
       previsaoTermino, dataTermino, concluidoEm, urgencia, custoTotal, orcamento,
       custo, valorRepassado, orcamentoAprovado, status, localizacao,
       descricaoServico, gerarFinanceiro, horasMotorAtual, proximaRevisaoHoras,
-      acessorios, pecas, whatsappStatus, fornecedorId, oficinaNome, custoReal, margemLucro, dataEnvioOrcamento, orcamentoStatus, createdAt
+      acessorios, pecas, whatsappStatus, fornecedorId, oficinaNome, oficinaCnpj,
+      custoReal, margemLucro, dataEnvioOrcamento, orcamentoStatus, cotistasSelecionados,
+      dataAprovacao, aprovadoPor, dataInicioServico, dataConclusao, concluidoPor,
+      transacoesGeradas, origemServico, osOrigemId, modoBloqueio, modalidadeCobranca,
+      clienteResponsavelDanoId, reservaOrigemId, incluirCotaAdministradora, requerAprovacao,
+      quorumMinimoAprovacao, aprovacoesCotistas, responsavelInterno, timeline, fotos,
+      whatsappLogs, dataInicioBloqueio, dataFimBloqueio, ultimoRetornoClienteEm,
+      ultimoRetornoResumo, proximoRetornoClienteEm, createdAt
     )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?
+     )
      ON DUPLICATE KEY UPDATE
        codigoOS=VALUES(codigoOS),
        chamadoId=VALUES(chamadoId),
@@ -4220,11 +4634,37 @@ export async function upsertManutencao(m: any) {
        whatsappStatus=VALUES(whatsappStatus),
        fornecedorId=VALUES(fornecedorId),
        oficinaNome=VALUES(oficinaNome),
+       oficinaCnpj=VALUES(oficinaCnpj),
        custoReal=VALUES(custoReal),
        margemLucro=VALUES(margemLucro),
        dataEnvioOrcamento=VALUES(dataEnvioOrcamento),
        orcamentoStatus=VALUES(orcamentoStatus),
-       cotistasSelecionados=VALUES(cotistasSelecionados)`,
+       cotistasSelecionados=VALUES(cotistasSelecionados),
+       dataAprovacao=VALUES(dataAprovacao),
+       aprovadoPor=VALUES(aprovadoPor),
+       dataInicioServico=VALUES(dataInicioServico),
+       dataConclusao=VALUES(dataConclusao),
+       concluidoPor=VALUES(concluidoPor),
+       transacoesGeradas=VALUES(transacoesGeradas),
+       origemServico=VALUES(origemServico),
+       osOrigemId=VALUES(osOrigemId),
+       modoBloqueio=VALUES(modoBloqueio),
+       modalidadeCobranca=VALUES(modalidadeCobranca),
+       clienteResponsavelDanoId=VALUES(clienteResponsavelDanoId),
+       reservaOrigemId=VALUES(reservaOrigemId),
+       incluirCotaAdministradora=VALUES(incluirCotaAdministradora),
+       requerAprovacao=VALUES(requerAprovacao),
+       quorumMinimoAprovacao=VALUES(quorumMinimoAprovacao),
+       aprovacoesCotistas=VALUES(aprovacoesCotistas),
+       responsavelInterno=VALUES(responsavelInterno),
+       timeline=VALUES(timeline),
+       fotos=VALUES(fotos),
+       whatsappLogs=VALUES(whatsappLogs),
+       dataInicioBloqueio=VALUES(dataInicioBloqueio),
+       dataFimBloqueio=VALUES(dataFimBloqueio),
+       ultimoRetornoClienteEm=VALUES(ultimoRetornoClienteEm),
+       ultimoRetornoResumo=VALUES(ultimoRetornoResumo),
+       proximoRetornoClienteEm=VALUES(proximoRetornoClienteEm)`,
     [
       m.id,
       m.codigoOS || null,
@@ -4244,18 +4684,18 @@ export async function upsertManutencao(m: any) {
       m.dataEntradaOficina || null,
       m.prazoEntrega || null,
       m.previsaoTermino || null,
-      m.dataTermino || null,
-      m.concluidoEm || null,
+      dataTermino,
+      concluidoEm,
       m.urgencia || null,
-      m.custoTotal !== undefined ? m.custoTotal : (m.orcamento || null),
+      m.custoTotal !== undefined && m.custoTotal !== null ? m.custoTotal : (m.orcamento ?? null),
       m.orcamento !== undefined ? m.orcamento : null,
       m.custo !== undefined ? m.custo : null,
       m.valorRepassado !== undefined ? m.valorRepassado : null,
-      m.orcamentoAprovado ? 1 : 0,
-      m.status || 'chamado_aberto',
+      orcamentoAprovadoFlag,
+      effectiveStatus,
       m.localizacao || 'marina',
       m.descricaoServico || null,
-      m.gerarFinanceiro !== undefined ? (m.gerarFinanceiro ? 1 : 0) : 1,
+      m.gerarFinanceiro !== undefined ? (m.gerarFinanceiro ? 1 : 0) : 0,
       m.horasMotorAtual !== undefined ? m.horasMotorAtual : null,
       m.proximaRevisaoHoras !== undefined ? m.proximaRevisaoHoras : null,
       m.acessorios ? (typeof m.acessorios === 'string' ? m.acessorios : JSON.stringify(m.acessorios)) : null,
@@ -4263,14 +4703,53 @@ export async function upsertManutencao(m: any) {
       m.whatsappStatus || 'nao_enviado',
       m.fornecedorId || null,
       m.oficinaNome || null,
+      m.oficinaCnpj || null,
       m.custoReal !== undefined ? m.custoReal : null,
       m.margemLucro !== undefined ? m.margemLucro : null,
       m.dataEnvioOrcamento || null,
       m.orcamentoStatus || null,
       m.cotistasSelecionados ? (typeof m.cotistasSelecionados === 'string' ? m.cotistasSelecionados : JSON.stringify(m.cotistasSelecionados)) : null,
+      m.dataAprovacao || null,
+      m.aprovadoPor || null,
+      m.dataInicioServico || null,
+      dataConclusao,
+      m.concluidoPor || null,
+      m.transacoesGeradas ? (typeof m.transacoesGeradas === 'string' ? m.transacoesGeradas : JSON.stringify(m.transacoesGeradas)) : null,
+      m.origemServico || (m.chamadoId ? 'chamado' : (m.categoria === 'revisao_periodica' ? 'revisao_periodica' : 'avulso')),
+      m.osOrigemId || null,
+      effectiveModo,
+      m.modalidadeCobranca || 'rateio_cotistas',
+      m.clienteResponsavelDanoId || null,
+      m.reservaOrigemId || null,
+      m.incluirCotaAdministradora ? 1 : 0,
+      m.requerAprovacao === false ? 0 : 1,
+      m.quorumMinimoAprovacao !== undefined && m.quorumMinimoAprovacao !== null ? Number(m.quorumMinimoAprovacao) : 3,
+      m.aprovacoesCotistas ? (typeof m.aprovacoesCotistas === 'string' ? m.aprovacoesCotistas : JSON.stringify(m.aprovacoesCotistas)) : null,
+      m.responsavelInterno || null,
+      m.timeline ? (typeof m.timeline === 'string' ? m.timeline : JSON.stringify(m.timeline)) : null,
+      m.fotos ? (typeof m.fotos === 'string' ? m.fotos : JSON.stringify(m.fotos)) : null,
+      m.whatsappLogs ? (typeof m.whatsappLogs === 'string' ? m.whatsappLogs : JSON.stringify(m.whatsappLogs)) : null,
+      effectiveInicioBloqueio,
+      effectiveFimBloqueio,
+      effectiveUltimoRetornoEm,
+      effectiveUltimoRetornoResumo,
+      effectiveProximoRetornoEm,
       createdAt
     ]
   );
+
+  if (
+    m.status === 'concluido' &&
+    (m.categoria === 'revisao_periodica' || m.origemServico === 'revisao_periodica' || m.categoria === 'preventiva') &&
+    m.horasMotorAtual !== undefined &&
+    m.horasMotorAtual !== null &&
+    !Number.isNaN(Number(m.horasMotorAtual))
+  ) {
+    await currentPool.query(
+      "UPDATE Embarcacoes SET horasUltimaManutencao = GREATEST(COALESCE(horasUltimaManutencao, 0), ?) WHERE id = ?",
+      [Number(m.horasMotorAtual), m.embarcacaoId]
+    );
+  }
 
   await updateBoatMaintenanceStatus(currentPool, m.embarcacaoId);
 }
@@ -4330,6 +4809,7 @@ export async function deleteTipoManutencao(id: string) {
 }
 
 export async function deleteManutencao(id: string) {
+  invalidateDbCache();
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
@@ -4718,7 +5198,7 @@ export async function getAllChamados(): Promise<any[]> {
   const currentPool = getDbPool();
   if (!currentPool) return [];
   const [rows] = await currentPool.query("SELECT * FROM Chamados ORDER BY createdAt DESC");
-  return rows as any[];
+  return (rows as any[]).map(parseChamadoRow);
 }
 
 export async function upsertChamado(c: any): Promise<void> {
@@ -4726,20 +5206,53 @@ export async function upsertChamado(c: any): Promise<void> {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
+  const osIdsSet = new Set<string>(Array.isArray(c.osIds) ? c.osIds.filter(Boolean) : []);
+  if (c.osId) osIdsSet.add(c.osId);
+  const osIdsList = Array.from(osIdsSet);
+  const primaryOsId = c.osId || (osIdsList.length > 0 ? osIdsList[osIdsList.length - 1] : null);
+  const createdAt = c.createdAt || new Date().toISOString();
+
   await currentPool.query(
-    `INSERT INTO Chamados (id, codigoChamado, embarcacaoId, solicitanteTipo, solicitanteNome, clienteId, titulo, descricaoAvaria, urgencia, status, osId, dataAbertura, observacoesAnalise, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO Chamados (
+      id, codigoChamado, embarcacaoId, solicitanteTipo, solicitanteNome,
+      clienteId, titulo, descricaoAvaria, urgencia, status, osId, osIds,
+      dataAbertura, observacoesAnalise, bloqueouEmbarcacao, dataBloqueio,
+      dataResolucao, fotos, possivelDanoCliente, clienteCausadorId, reservaRelacionadaId, createdAt
+    )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        codigoChamado=VALUES(codigoChamado), embarcacaoId=VALUES(embarcacaoId),
        solicitanteTipo=VALUES(solicitanteTipo), solicitanteNome=VALUES(solicitanteNome),
        clienteId=VALUES(clienteId), titulo=VALUES(titulo), descricaoAvaria=VALUES(descricaoAvaria),
-       urgencia=VALUES(urgencia), status=VALUES(status), osId=VALUES(osId),
-       dataAbertura=VALUES(dataAbertura), observacoesAnalise=VALUES(observacoesAnalise)`,
+       urgencia=VALUES(urgencia), status=VALUES(status), osId=VALUES(osId), osIds=VALUES(osIds),
+       dataAbertura=VALUES(dataAbertura), observacoesAnalise=VALUES(observacoesAnalise),
+       bloqueouEmbarcacao=VALUES(bloqueouEmbarcacao), dataBloqueio=VALUES(dataBloqueio),
+       dataResolucao=VALUES(dataResolucao), fotos=VALUES(fotos),
+       possivelDanoCliente=VALUES(possivelDanoCliente), clienteCausadorId=VALUES(clienteCausadorId),
+       reservaRelacionadaId=VALUES(reservaRelacionadaId)`,
     [
-      c.id, c.codigoChamado, c.embarcacaoId, c.solicitanteTipo, c.solicitanteNome,
-      c.clienteId || null, c.titulo, c.descricaoAvaria, c.urgencia || 'media',
-      c.status || 'pendente', c.osId || null, c.dataAbertura, c.observacoesAnalise || null,
-      c.createdAt
+      c.id,
+      c.codigoChamado,
+      c.embarcacaoId,
+      c.solicitanteTipo,
+      c.solicitanteNome,
+      c.clienteId || null,
+      c.titulo,
+      c.descricaoAvaria,
+      c.urgencia || 'media',
+      c.status || 'pendente',
+      primaryOsId,
+      osIdsList.length > 0 ? JSON.stringify(osIdsList) : null,
+      c.dataAbertura,
+      c.observacoesAnalise || null,
+      c.bloqueouEmbarcacao ? 1 : 0,
+      c.dataBloqueio || null,
+      c.dataResolucao || null,
+      c.fotos ? (typeof c.fotos === 'string' ? c.fotos : JSON.stringify(c.fotos)) : null,
+      c.possivelDanoCliente ? 1 : 0,
+      c.clienteCausadorId || null,
+      c.reservaRelacionadaId || null,
+      createdAt
     ]
   );
 }
@@ -5121,20 +5634,29 @@ export async function upsertContaBancaria(c: any): Promise<void> {
   await currentPool.query(
     `INSERT INTO ContasBancarias (
        id, nome, empresa, banco, agencia, conta, saldoInicial, status,
+       tipoConta, codBancoFebraban, titular, cnpjTitular, gempBancoId,
        asaasWalletId, asaasSplitAtivo, asaasSplitTipo, asaasSplitValor, isContaPrincipalAsaas,
        createdAt, updatedAt
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        nome=VALUES(nome), empresa=VALUES(empresa), banco=VALUES(banco),
        agencia=VALUES(agencia), conta=VALUES(conta), saldoInicial=VALUES(saldoInicial),
-       status=VALUES(status), asaasWalletId=VALUES(asaasWalletId),
+       status=VALUES(status),
+       tipoConta=COALESCE(VALUES(tipoConta), ContasBancarias.tipoConta),
+       codBancoFebraban=COALESCE(VALUES(codBancoFebraban), ContasBancarias.codBancoFebraban),
+       titular=COALESCE(VALUES(titular), ContasBancarias.titular),
+       cnpjTitular=COALESCE(VALUES(cnpjTitular), ContasBancarias.cnpjTitular),
+       gempBancoId=COALESCE(VALUES(gempBancoId), ContasBancarias.gempBancoId),
+       asaasWalletId=VALUES(asaasWalletId),
        asaasSplitAtivo=VALUES(asaasSplitAtivo), asaasSplitTipo=VALUES(asaasSplitTipo),
        asaasSplitValor=VALUES(asaasSplitValor), isContaPrincipalAsaas=VALUES(isContaPrincipalAsaas),
        updatedAt=VALUES(updatedAt)`,
     [
       idToUse, c.nome, c.empresa || null, c.banco || null, c.agencia || null, c.conta || null,
       c.saldoInicial || 0, c.status || 'ativo',
+      c.tipoConta || 'banco', c.codBancoFebraban || null, c.titular || null, c.cnpjTitular || null,
+      c.gempBancoId !== undefined && c.gempBancoId !== null ? Number(c.gempBancoId) : null,
       c.asaasWalletId ? String(c.asaasWalletId).trim() : null,
       splitAtivo, splitTipo, splitValor, isPrincipal,
       c.createdAt || new Date().toISOString(),
@@ -5154,11 +5676,12 @@ export async function deleteContaBancaria(id: string): Promise<void> {
 export async function getAllPlanosDeContas(empresa?: string): Promise<any[]> {
   const currentPool = getDbPool();
   if (!currentPool) return [];
+  const orderSql = "ORDER BY COALESCE(NULLIF(codigoContabil, ''), 'zzzz') ASC, descricao ASC";
   if (empresa) {
-    const [rows] = await currentPool.query("SELECT * FROM PlanosDeContas WHERE empresa = ? ORDER BY descricao ASC", [empresa]);
+    const [rows] = await currentPool.query(`SELECT * FROM PlanosDeContas WHERE empresa = ? ${orderSql}`, [empresa]);
     return rows as any[];
   }
-  const [rows] = await currentPool.query("SELECT * FROM PlanosDeContas ORDER BY descricao ASC");
+  const [rows] = await currentPool.query(`SELECT * FROM PlanosDeContas ${orderSql}`);
   return rows as any[];
 }
 
@@ -5167,13 +5690,29 @@ export async function upsertPlanoDeConta(p: any): Promise<void> {
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
   await currentPool.query(
-    `INSERT INTO PlanosDeContas (id, codigoContabil, descricao, tipo, empresa, status, parentId, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO PlanosDeContas (id, codigoContabil, descricao, tipo, empresa, status, parentId, grau, nivel, gempCodReduzido, origemSistema, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        codigoContabil=VALUES(codigoContabil), descricao=VALUES(descricao), tipo=VALUES(tipo),
-       empresa=VALUES(empresa), status=VALUES(status), parentId=VALUES(parentId), updatedAt=VALUES(updatedAt)`,
+       empresa=VALUES(empresa), status=VALUES(status), parentId=VALUES(parentId),
+       grau=VALUES(grau), nivel=VALUES(nivel),
+       gempCodReduzido=COALESCE(VALUES(gempCodReduzido), PlanosDeContas.gempCodReduzido),
+       origemSistema=COALESCE(VALUES(origemSistema), PlanosDeContas.origemSistema),
+       updatedAt=VALUES(updatedAt)`,
     [
-      p.id || `plano_${Date.now()}_${Math.random().toString(36).substring(2,7)}`, p.codigoContabil || null, p.descricao, p.tipo, p.empresa, p.status || 'ativo', p.parentId || null, p.createdAt || new Date().toISOString(), p.updatedAt || new Date().toISOString()
+      p.id || `plano_${Date.now()}_${Math.random().toString(36).substring(2,7)}`,
+      p.codigoContabil || null,
+      p.descricao,
+      p.tipo,
+      p.empresa,
+      p.status || 'ativo',
+      p.parentId || null,
+      p.grau !== undefined && p.grau !== null ? Number(p.grau) : 3,
+      p.nivel || 'A',
+      p.gempCodReduzido !== undefined && p.gempCodReduzido !== null ? Number(p.gempCodReduzido) : null,
+      p.origemSistema || null,
+      p.createdAt || new Date().toISOString(),
+      p.updatedAt || new Date().toISOString()
     ]
   );
 }
@@ -5199,11 +5738,23 @@ export async function upsertCentroDeCusto(p: any): Promise<void> {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   await currentPool.query(
-    `INSERT INTO CentrosDeCusto (id, nome, empresa, status, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO CentrosDeCusto (id, nome, empresa, status, gempCcCodigo, origemSistema, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
-       nome=VALUES(nome), empresa=VALUES(empresa), status=VALUES(status), updatedAt=VALUES(updatedAt)`,
-    [p.id || `centro_${Date.now()}_${Math.random().toString(36).substring(2,7)}`, p.nome, p.empresa, p.status || 'ativo', p.createdAt || new Date().toISOString(), p.updatedAt || new Date().toISOString()]
+       nome=VALUES(nome), empresa=VALUES(empresa), status=VALUES(status),
+       gempCcCodigo=COALESCE(VALUES(gempCcCodigo), CentrosDeCusto.gempCcCodigo),
+       origemSistema=COALESCE(VALUES(origemSistema), CentrosDeCusto.origemSistema),
+       updatedAt=VALUES(updatedAt)`,
+    [
+      p.id || `centro_${Date.now()}_${Math.random().toString(36).substring(2,7)}`,
+      p.nome,
+      p.empresa,
+      p.status || 'ativo',
+      p.gempCcCodigo !== undefined && p.gempCcCodigo !== null ? Number(p.gempCcCodigo) : null,
+      p.origemSistema || null,
+      p.createdAt || new Date().toISOString(),
+      p.updatedAt || new Date().toISOString()
+    ]
   );
 }
 
@@ -5238,11 +5789,16 @@ export async function upsertFornecedor(f: any): Promise<void> {
     : (f.dadosBancarios ? JSON.stringify(f.dadosBancarios) : null);
 
   await currentPool.query(
-    `INSERT INTO Fornecedores (id, nomeFantasia, razaoSocial, cnpjCpf, empresaId, dadosBancarios, status, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO Fornecedores (id, nomeFantasia, razaoSocial, cnpjCpf, empresaId, dadosBancarios, telefone, email, gempFornecedorId, status, categoria, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        nomeFantasia=VALUES(nomeFantasia), razaoSocial=VALUES(razaoSocial), cnpjCpf=VALUES(cnpjCpf),
-       empresaId=VALUES(empresaId), dadosBancarios=VALUES(dadosBancarios), status=VALUES(status),
+       empresaId=VALUES(empresaId), dadosBancarios=VALUES(dadosBancarios),
+       telefone=COALESCE(VALUES(telefone), Fornecedores.telefone),
+       email=COALESCE(VALUES(email), Fornecedores.email),
+       gempFornecedorId=COALESCE(VALUES(gempFornecedorId), Fornecedores.gempFornecedorId),
+       status=VALUES(status),
+       categoria=COALESCE(VALUES(categoria), Fornecedores.categoria),
        updatedAt=VALUES(updatedAt)`,
     [
       id,
@@ -5251,7 +5807,11 @@ export async function upsertFornecedor(f: any): Promise<void> {
       f.cnpjCpf || null,
       f.empresaId || f.empresa || null,
       dadosBancariosStr,
+      f.telefone || null,
+      f.email || null,
+      f.gempFornecedorId !== undefined && f.gempFornecedorId !== null ? Number(f.gempFornecedorId) : null,
       f.status || 'ativo',
+      f.categoria || 'geral',
       f.createdAt || new Date().toISOString(),
       f.updatedAt || new Date().toISOString()
     ]
@@ -7128,7 +7688,12 @@ export async function verificarDisponibilidadeVisita(embarcacaoId: string, data:
     const [manutencoes]: any = await currentPool.query(`
       SELECT m.id, m.status, m.descricaoServico, m.mecanico, m.codigoOS, m.dataSaida
       FROM Manutencoes m
-      WHERE m.embarcacaoId = ? AND m.status NOT IN ('concluido', 'concluida', 'cancelado', 'cancelada')
+      WHERE m.embarcacaoId = ?
+        AND m.status NOT IN ('concluido', 'concluida', 'cancelado', 'cancelada', 'reprovado')
+        AND (
+          COALESCE(m.modoBloqueio, 'imediato') = 'imediato'
+          OR (m.modoBloqueio = 'na_execucao' AND m.status = 'em_execucao')
+        )
     `, [embarcacaoId]);
 
     if (Array.isArray(manutencoes)) {
@@ -7850,7 +8415,12 @@ export async function getFrotaConsolidadaComCotas(): Promise<any> {
     SELECT * FROM Reservas WHERE data = ? AND status != 'cancelado'
   `, [todayStr]);
   const [manutencoesAbertas]: any = await currentPool.query(`
-    SELECT * FROM Manutencoes WHERE status NOT IN ('concluido', 'cancelado')
+    SELECT * FROM Manutencoes
+    WHERE status NOT IN ('concluido', 'cancelado', 'reprovado')
+      AND (
+        COALESCE(modoBloqueio, 'imediato') = 'imediato'
+        OR (modoBloqueio = 'na_execucao' AND status = 'em_execucao')
+      )
   `);
 
   const empMap = new Map<string, string[]>();
@@ -8285,7 +8855,7 @@ export async function createCheckinVisita(data: any): Promise<any> {
 // Notificações Logs (Robô Inteligente de WhatsApp)
 // ----------------------------------------------------
 export async function logNotificacao(data: {
-  tipo: 'reserva_confirmacao' | 'reserva_confirmacao_debito' | 'financeiro_lancamento';
+  tipo: 'reserva_confirmacao' | 'reserva_confirmacao_debito' | 'financeiro_lancamento' | 'manutencao_aprovacao' | 'manutencao_status';
   referenciaId: string;
   clienteId: string;
   clienteNome?: string;

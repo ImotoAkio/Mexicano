@@ -20,7 +20,7 @@ Servidor MCP em **TypeScript** desenvolvido com `@modelcontextprotocol/sdk` para
 
 ---
 
-## 🧰 Catálogo de Tools Disponíveis (22 Tools)
+## 🧰 Catálogo de Tools Disponíveis (26 Tools)
 
 ### 🌟 1. Super-Tools Relacionais (Visão 360°)
 | Tool | Descrição |
@@ -78,7 +78,11 @@ Servidor MCP em **TypeScript** desenvolvido com `@modelcontextprotocol/sdk` para
 | Tool | Descrição |
 | :--- | :--- |
 | `verificar_status_whatsapp` | Verifica o estado da conexão da instância do WhatsApp na Evolution API e informa se o Modo Sandbox (`notif_sandbox_ativa`) está ativo. |
-| `enviar_mensagem_whatsapp` | Envia mensagem via WhatsApp buscando o telefone pelo `clienteId` ou número direto, respeitando obrigatoriamente a trava física de Sandbox. |
+| `listar_instancias_whatsapp` | Lista todas as instâncias WhatsApp configuradas na Evolution API com status, telefone mascarado e contagem de mensagens/chats/contatos. |
+| `listar_conversas_whatsapp` | Lista conversas recentes (individuais e grupos) ordenadas por atividade, unificando threads `@lid`/`@s.whatsapp.net` e vinculando a `Clientes` e `Embarcacoes`. |
+| `consultar_mensagens_whatsapp` | Lê o histórico de mensagens de uma conversa ou grupo por `chatRef`, `clienteId`, `nomeCliente`, `embarcacaoId`, `nomeEmbarcacao` ou `telefone` em ordem cronológica. |
+| `buscar_mensagens_whatsapp` | Busca global nas mensagens recentes da Evolution API por palavra-chave, período, direção (`somenteRecebidas`) ou tipo de chat, retornando `chatRef` para leitura ou resposta. |
+| `enviar_mensagem_whatsapp` | Envia mensagem via WhatsApp por `clienteId`, `embarcacaoId` (grupo do barco), `chatRef` ou `telefone`, respeitando obrigatoriamente a trava física de Sandbox. |
 
 ---
 

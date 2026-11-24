@@ -2,9 +2,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { maintenanceDB, boatDB, clientDB, getAdminToken } from '../../db';
 import { Embarcacao, Cliente, Manutencao } from '../../types';
 import { getHorimetroSettings, calcularStatusRevisao } from '../../utils/horimetroUtils';
+import { getBoatCode, isAdministradoraClient } from '../../utils/boatUtils';
+import { getEligibleVotersForOS } from '../../utils/maintenanceApproval';
 import { 
   User, Users, ShieldAlert, Smartphone, UserCheck, QrCode, LogOut, CheckCircle, MessageSquare, Clock, Check, AlertTriangle, 
-  RefreshCw, Search, Send, Wrench, Paperclip, Trash2, X, Sparkles
+  RefreshCw, Search, Send, Wrench, Paperclip, Trash2, X, Sparkles, Lock, Unlock
 } from 'lucide-react';
 
 const formatFirstName = (fullName: string): string => {
@@ -28,20 +30,20 @@ export default function PecasWhatsAppPage() {
   // --- TAB 1: MANUTENÇÕES & ORDENS DE SERVIÇO ---
   const [maintenances, setMaintenances] = useState<Manutencao[]>([]);
   const [maintSearch, setMaintSearch] = useState('');
-  const [maintStatusFilter, setMaintStatusFilter] = useState<'todos' | 'pendente' | 'aguardando_peca' | 'em_andamento' | 'concluido'>('todos');
+  const [maintStatusFilter, setMaintStatusFilter] = useState<'todos' | 'aguardando_orcamento' | 'aguardando_aprovacao' | 'aguardando_peca' | 'em_execucao' | 'concluido'>('todos');
   const [maintSelectedIds, setMaintSelectedIds] = useState<string[]>([]);
-  const [maintTemplateType, setMaintTemplateType] = useState<'inicio' | 'aprovacao' | 'conclusao'>('conclusao');
+  const [maintTemplateType, setMaintTemplateType] = useState<'inicio' | 'aprovacao' | 'conclusao'>('aprovacao');
 
   const [maintTemplateInicio, setMaintTemplateInicio] = useState(() => {
-    return localStorage.getItem('whatsapp_maint_template_inicio') || "Olá, *{cliente}*! 🛠️\nInformamos que os serviços de manutenção (*{servico}*) na sua embarcação *{barco}* foram iniciados pela nossa equipe de Peças & Serviços.";
+    return localStorage.getItem('whatsapp_maint_template_inicio') || "Olá, *{cliente}*! 🛠️\nInformamos que os serviços de manutenção (*{servico}*) na sua embarcação *{barco}* foram iniciados pela nossa equipe de Peças & Serviços.\n\n👉 Acompanhe pelo Portal:\n{link_acompanhamento}";
   });
 
   const [maintTemplateAprovacao, setMaintTemplateAprovacao] = useState(() => {
-    return localStorage.getItem('whatsapp_maint_template_aprovacao') || "Olá, *{cliente}*! ⏳\nA manutenção (*{servico}*) na embarcação *{barco}* necessita da sua aprovação do orçamento para prosseguimento. Por favor, entre em contato para autorização.";
+    return localStorage.getItem('whatsapp_maint_template_aprovacao') || "Olá, *{cliente}*! 📋\n\nA embarcação *{barco}* tem um orçamento da O.S. *{codigo_os}* aguardando sua aprovação:\n• Serviço: *{servico}*\n• Valor total: *R$ {valor_total}*\n• Sua cota estimada: *R$ {valor_cota}*\n• Quórum mínimo: *{quorum}*\n\n👉 Aprovar ou recusar com 1 toque pelo Portal:\n{link_aprovacao}";
   });
 
   const [maintTemplateConclusao, setMaintTemplateConclusao] = useState(() => {
-    return localStorage.getItem('whatsapp_maint_template_conclusao') || "Olá, *{cliente}*! ✅\nInformamos que os serviços de manutenção (*{servico}*) na sua embarcação *{barco}* foram concluídos com sucesso! Ela já está pronta para uso.";
+    return localStorage.getItem('whatsapp_maint_template_conclusao') || "Olá, *{cliente}*! ✅\nInformamos que os serviços de manutenção (*{servico}*) na sua embarcação *{barco}* foram concluídos com sucesso! Ela já está pronta para uso.\n\n👉 Veja os detalhes no Portal:\n{link_acompanhamento}";
   });
 
   const [showMaintTemplateEditor, setShowMaintTemplateEditor] = useState(false);
@@ -118,40 +120,49 @@ export default function PecasWhatsAppPage() {
     }
   };
 
+  const resolvePrivateCotistasForMaint = (m: Manutencao): { allClients: Cliente[]; withPhone: Cliente[] } => {
+    const boat = boatDB.getById(m.embarcacaoId);
+    let ids = getEligibleVotersForOS(m, boat?.donos || []);
+    if (ids.length === 0) {
+      const fb = (Array.isArray(m.cotistasSelecionados) && m.cotistasSelecionados.length > 0
+        ? m.cotistasSelecionados
+        : (boat?.donos || []));
+      ids = Array.from(new Set(fb.filter(id => id && !isAdministradoraClient(id))));
+      if (ids.length === 0 && boat?.cotistas) {
+        ids = Array.from(new Set(boat.cotistas.map(c => c.clienteId).filter(id => id && !isAdministradoraClient(id))));
+      }
+      if (ids.length === 0 && m.clienteId && !isAdministradoraClient(m.clienteId)) {
+        ids = [m.clienteId];
+      }
+    }
+    const allClients = ids.map(id => clientDB.getById(id)).filter(Boolean) as Cliente[];
+    const withPhone = allClients.filter(c => Boolean(c.telefone && c.telefone.trim()));
+    return { allClients, withPhone };
+  };
+
   const filteredMaintenances = maintenances.filter(m => {
     const boat = boatDB.getById(m.embarcacaoId);
     const client = m.clienteId ? clientDB.getById(m.clienteId) : null;
     const search = maintSearch.toLowerCase();
 
-    const matchesSearch = !search || 
+    const matchesSearch = !search ||
       (m.titulo && m.titulo.toLowerCase().includes(search)) ||
+      (m.tituloChamado && m.tituloChamado.toLowerCase().includes(search)) ||
+      (m.codigoOS && m.codigoOS.toLowerCase().includes(search)) ||
       (boat && boat.nome.toLowerCase().includes(search)) ||
       (boat && String(boat.numero).includes(search)) ||
       (client && client.nome.toLowerCase().includes(search));
 
     if (!matchesSearch) return false;
 
-    if (maintStatusFilter !== 'todos') {
-      if (maintStatusFilter === 'pendente' && (m.status as string) !== 'pendente' && m.status !== 'fila_espera' && m.status !== 'orcamento_pendente') return false;
-      if (maintStatusFilter === 'aguardando_peca' && (m.status as string) !== 'aguardando_peca' && m.status !== 'aguardando_pecas') return false;
-      if (maintStatusFilter === 'em_andamento' && m.status !== 'em_andamento') return false;
-      if (maintStatusFilter === 'concluido' && m.status !== 'concluido') return false;
-    }
+    if (maintStatusFilter !== 'todos' && m.status !== maintStatusFilter) return false;
 
     return true;
   });
 
-  const visibleMaintWithTarget = filteredMaintenances.filter(m => {
-    const boat = boatDB.getById(m.embarcacaoId);
-    const client = m.clienteId ? clientDB.getById(m.clienteId) : null;
-    const hasClientPhone = !!client?.telefone;
-    const hasGroup = !!boat?.whatsappGroupId;
-    const hasCotistaPhone = boat?.cotistas?.some(c => {
-      const cl = clientDB.getById(c.clienteId);
-      return !!cl?.telefone;
-    });
-    return hasClientPhone || hasGroup || hasCotistaPhone;
-  }).map(m => m.id);
+  const visibleMaintWithTarget = filteredMaintenances
+    .filter(m => resolvePrivateCotistasForMaint(m).withPhone.length > 0)
+    .map(m => m.id);
 
   const allMaintVisibleSelected = visibleMaintWithTarget.length > 0 && visibleMaintWithTarget.every(id => maintSelectedIds.includes(id));
 
@@ -174,7 +185,7 @@ export default function PecasWhatsAppPage() {
       return;
     }
     setMaintSendingStatus('sending');
-    const token = localStorage.getItem('admin_token');
+    const token = getAdminToken() || localStorage.getItem('admin_token');
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -185,54 +196,35 @@ export default function PecasWhatsAppPage() {
     for (const id of maintSelectedIds) {
       const maint = maintenances.find(m => m.id === id);
       if (!maint) continue;
-      const boat = boatDB.getById(maint.embarcacaoId);
-      const client = maint.clienteId ? clientDB.getById(maint.clienteId) : null;
-      
-      let targetNumber = client?.telefone;
-      let recipientName = client?.nome ? formatFirstName(client.nome) : '';
-
-      if (!targetNumber && boat?.whatsappGroupId) {
-        targetNumber = boat.whatsappGroupId;
-        recipientName = boat.nome;
-      }
-
-      if (!targetNumber && boat?.cotistas) {
-        for (const c of boat.cotistas) {
-          const cl = clientDB.getById(c.clienteId);
-          if (cl?.telefone) {
-            targetNumber = cl.telefone;
-            recipientName = formatFirstName(cl.nome);
-            break;
-          }
-        }
-      }
-
-      if (!targetNumber) continue;
-
-      const boatCode = boat ? (boat.numero ? `M${boat.numero}` : boat.nome) : 'M00';
-      const text = currentTemplate
-        .replace(/{cliente}/g, recipientName || 'Cotistas')
-        .replace(/{barco}/g, boatCode)
-        .replace(/{servico}/g, maint.titulo || 'Manutenção');
 
       setMaintSendResults(prev => ({ ...prev, [id]: 'sending' }));
 
       try {
-        const response = await fetch('/api/whatsapp/send-text?instance=pecas_servicos', {
+        const endpoint = maintTemplateType === 'aprovacao'
+          ? `/api/manutencoes/${encodeURIComponent(id)}/enviar-aprovacao`
+          : `/api/manutencoes/${encodeURIComponent(id)}/notificar-privado`;
+        const payload = maintTemplateType === 'aprovacao'
+          ? { template: currentTemplate, instance: 'pecas_servicos' }
+          : { tipo: maintTemplateType, template: currentTemplate, instance: 'pecas_servicos' };
+
+        const response = await fetch(endpoint, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ number: targetNumber, text })
+          body: JSON.stringify(payload)
         });
-        if (!response.ok) throw new Error('Falha no envio');
+        const json = await response.json().catch(() => null);
+        if (!response.ok || !json?.success || (Number(json.sentCount) === 0 && Number(json.failedCount) > 0)) {
+          throw new Error(json?.message || 'Falha no envio');
+        }
 
         setMaintSendResults(prev => ({ ...prev, [id]: 'success' }));
       } catch (err) {
         setMaintSendResults(prev => ({ ...prev, [id]: 'error' }));
       }
-      await sleep(3000);
+      await sleep(1000);
     }
     setMaintSendingStatus('completed');
-    showToast('Disparo de notificações concluído!', 'success');
+    showToast('Disparo privado concluído (sem exposição em grupo)!', 'success');
   };
 
   // --- TAB 2: ALERTAS DE HORÍMETRO & REVISÕES ---
@@ -860,6 +852,36 @@ export default function PecasWhatsAppPage() {
     }
   };
 
+  const [groupActionBusyId, setGroupActionBusyId] = useState<string | null>(null);
+
+  const handleToggleGroupAnnouncement = async (boatId: string, groupId: string, onlyAdmins: boolean) => {
+    if (!groupId || !groupId.includes('@g.us')) {
+      showToast('Associe e salve um grupo válido antes de silenciar/reabrir.', 'error');
+      return;
+    }
+    setGroupActionBusyId(boatId);
+    try {
+      const token = getAdminToken() || localStorage.getItem('admin_token');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const res = await fetch('/api/whatsapp/group-announcement', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ groupId, onlyAdmins, instance: 'pecas_servicos' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || 'Não foi possível alterar a configuração do grupo.');
+      }
+      showToast(json.message || (onlyAdmins ? 'Grupo silenciado (somente admins).' : 'Grupo reaberto para participantes!'));
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao atualizar modo do grupo.', 'error');
+    } finally {
+      setGroupActionBusyId(null);
+    }
+  };
+
   const fetchWhatsAppContactsList = async () => {
     setIsFetchingContacts(true);
     try {
@@ -929,41 +951,32 @@ export default function PecasWhatsAppPage() {
       )}
 
       {/* HEADER BANNER */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100">
-            <Wrench className="w-8 h-8" />
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
+            <Wrench className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl font-black text-slate-900 flex items-center gap-2">
+            <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
               WhatsApp - Peças & Serviços
-              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase tracking-wider">Instância pecas_servicos</span>
+              <span className="text-[10px] font-mono font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded border border-slate-200">pecas_servicos</span>
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Notifique clientes e cotistas sobre status de Manutenções, Ordens de Serviço, Revisões Preventivas de Horímetro e Comunicados Técnicos.
+              Notifique clientes e cotistas sobre manutenções, ordens de serviço, revisões e comunicados.
             </p>
           </div>
         </div>
 
         {/* STATUS BADGE */}
-        <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200 shrink-0">
-          <span className="relative flex h-2.5 w-2.5 ml-1">
-            {waStatus === 'open' ? (
-              <>
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-              </>
-            ) : (
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-            )}
-          </span>
-          <span className="text-xs font-bold text-slate-700">
-            {waStatus === 'open' ? 'WhatsApp Conectado' : isFetchingWaStatus ? 'Buscando conexão...' : 'WhatsApp Desconectado'}
+        <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200 shrink-0">
+          <span className={`w-2 h-2 rounded-full ${waStatus === 'open' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+          <span className="text-xs font-medium text-slate-700">
+            {waStatus === 'open' ? 'Conectado' : isFetchingWaStatus ? 'Verificando...' : 'Desconectado'}
           </span>
           {waStatus !== 'open' && (
             <button
               onClick={() => setActiveMainTab('config')}
-              className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 underline ml-1 cursor-pointer"
+              className="text-xs font-semibold text-slate-900 hover:underline ml-1 cursor-pointer"
             >
               Conectar
             </button>
@@ -972,53 +985,53 @@ export default function PecasWhatsAppPage() {
       </div>
 
       {/* TABS NAVIGATION */}
-      <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto subtle-scrollbar">
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto subtle-scrollbar">
         <button
           onClick={() => setActiveMainTab('maintenances')}
-          className={`px-4 py-3 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === 'maintenances'
-              ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50 rounded-t-xl'
+              ? 'border-slate-900 text-slate-900'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Wrench className="w-4 h-4" />
+          <Wrench className="w-3.5 h-3.5" />
           Manutenções & O.S.
         </button>
 
         <button
           onClick={() => setActiveMainTab('engine_hours')}
-          className={`px-4 py-3 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === 'engine_hours'
-              ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50 rounded-t-xl'
+              ? 'border-slate-900 text-slate-900'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Clock className="w-4 h-4" />
-          Alertas de Horímetro
+          <Clock className="w-3.5 h-3.5" />
+          Alertas de horímetro
         </button>
 
         <button
           onClick={() => setActiveMainTab('custom')}
-          className={`px-4 py-3 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === 'custom'
-              ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50 rounded-t-xl'
+              ? 'border-slate-900 text-slate-900'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Send className="w-4 h-4" />
-          Comunicados de Oficina
+          <Send className="w-3.5 h-3.5" />
+          Comunicados de oficina
         </button>
 
         <button
           onClick={() => setActiveMainTab('config')}
-          className={`px-4 py-3 text-xs font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === 'config'
-              ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50 rounded-t-xl'
+              ? 'border-slate-900 text-slate-900'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Smartphone className="w-4 h-4" />
-          Configurações & Conexão
+          <Smartphone className="w-3.5 h-3.5" />
+          Configurações & conexão
         </button>
       </div>
 
@@ -1081,8 +1094,12 @@ export default function PecasWhatsAppPage() {
               <div className="md:col-span-3 text-[10px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 pt-2">
                 <span className="font-bold text-slate-700">Variáveis dinâmicas:</span>
                 <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{cliente}'}</code> (Primeiro nome)</span>
-                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Código da embarcação)</span>
-                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{servico}'}</code> (Título da O.S. / Manutenção)</span>
+                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Código Mxx)</span>
+                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{codigo_os}'}</code> (Código O.S.)</span>
+                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{servico}'}</code> (Título O.S.)</span>
+                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{valor_total}'}</code> / <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{valor_cota}'}</code></span>
+                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{quorum}'}</code></span>
+                <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{link_aprovacao}'}</code> / <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{link_acompanhamento}'}</code></span>
               </div>
             </div>
           )}
@@ -1090,54 +1107,55 @@ export default function PecasWhatsAppPage() {
           {/* FILTERS & TEMPLATE TYPE SELECTION */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-slate-700">Tipo de Notificação:</span>
+              <span className="text-xs font-semibold text-slate-700">Tipo de notificação:</span>
               <button
                 onClick={() => setMaintTemplateType('inicio')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  maintTemplateType === 'inicio' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                  maintTemplateType === 'inicio' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                 }`}
               >
-                🛠️ Início de Serviço
+                Início de serviço
               </button>
               <button
                 onClick={() => setMaintTemplateType('aprovacao')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  maintTemplateType === 'aprovacao' ? 'bg-amber-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                  maintTemplateType === 'aprovacao' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                 }`}
               >
-                ⏳ Aguardando Aprovação
+                Aprovação de orçamento (privado)
               </button>
               <button
                 onClick={() => setMaintTemplateType('conclusao')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  maintTemplateType === 'conclusao' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                  maintTemplateType === 'conclusao' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                 }`}
               >
-                ✅ Serviço Concluído
+                Serviço concluído
               </button>
             </div>
 
             <div className="flex items-center gap-2">
               <div className="relative flex-1 md:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   placeholder="Pesquisar por barco, cliente ou título..."
                   value={maintSearch}
                   onChange={e => setMaintSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 outline-none"
                 />
               </div>
 
               <select
                 value={maintStatusFilter}
                 onChange={e => setMaintStatusFilter(e.target.value as any)}
-                className="text-xs py-1.5 px-2 bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+                className="text-xs py-1.5 px-2 bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 font-medium text-slate-700"
               >
-                <option value="todos">Todos os Status</option>
-                <option value="pendente">Pendente</option>
-                <option value="aguardando_peca">Aguardando Peça</option>
-                <option value="em_andamento">Em Andamento</option>
+                <option value="todos">Todos os status</option>
+                <option value="aguardando_orcamento">Aguardando orçamento</option>
+                <option value="aguardando_aprovacao">Aguardando aprovação</option>
+                <option value="aguardando_peca">Aguardando peça</option>
+                <option value="em_execucao">Em execução</option>
                 <option value="concluido">Concluído</option>
               </select>
             </div>
@@ -1146,105 +1164,90 @@ export default function PecasWhatsAppPage() {
           <div className="flex justify-between items-center px-1">
             <button
               onClick={handleMaintToggleSelectAll}
-              className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
             >
-              <Check className="w-4 h-4" />
-              {allMaintVisibleSelected ? 'Desmarcar Todos' : 'Selecionar Todos Filtrados'}
+              <Check className="w-3.5 h-3.5" />
+              {allMaintVisibleSelected ? 'Desmarcar todos' : 'Selecionar todos'}
             </button>
-            <span className="text-xs text-slate-500 font-semibold">
-              {maintSelectedIds.length} manutenções selecionadas
+            <span className="text-xs text-slate-500 font-medium">
+              {maintSelectedIds.length} selecionadas
             </span>
           </div>
 
           {/* LIST OF MAINTENANCES */}
           <div className="space-y-2 max-h-[500px] overflow-y-auto subtle-scrollbar border border-slate-200 rounded-xl divide-y divide-slate-100 p-1">
             {filteredMaintenances.length === 0 ? (
-              <div className="text-center py-12 text-slate-400 text-sm">
+              <div className="text-center py-12 text-slate-400 text-xs">
                 Nenhuma manutenção encontrada com os filtros selecionados.
               </div>
             ) : (
               filteredMaintenances.map(maint => {
                 const boat = boatDB.getById(maint.embarcacaoId);
-                const client = maint.clienteId ? clientDB.getById(maint.clienteId) : null;
-                const boatGroup = boat?.whatsappGroupId;
-                const cotistaWithPhone = boat?.cotistas?.map(c => clientDB.getById(c.clienteId)).find(cl => !!cl?.telefone);
-                
-                const hasDestination = !!client?.telefone || !!boatGroup || !!cotistaWithPhone;
+                const { allClients, withPhone } = resolvePrivateCotistasForMaint(maint);
+                const hasDestination = withPhone.length > 0;
                 const isSelected = maintSelectedIds.includes(maint.id);
                 const statusResult = maintSendResults[maint.id] || 'pending';
-                const boatCode = boat ? (boat.numero ? `M${boat.numero}` : boat.nome) : 'M00';
+                const boatCode = getBoatCode(boat);
 
                 return (
                   <div
                     key={maint.id}
                     onClick={() => hasDestination && maintSendingStatus !== 'sending' && handleMaintToggleSelect(maint.id)}
-                    className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
-                      isSelected ? 'bg-emerald-50/50 border-emerald-300' : 'bg-slate-50/50 border-slate-200 hover:border-slate-300'
-                    } ${!hasDestination ? 'opacity-60 bg-slate-100 grayscale' : 'cursor-pointer'}`}
+                    className={`p-3.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                      isSelected ? 'bg-slate-50 border-slate-400' : 'bg-white border-slate-200 hover:border-slate-300'
+                    } ${!hasDestination ? 'opacity-60 bg-slate-50 grayscale' : 'cursor-pointer'}`}
                   >
                     <div className="flex items-center gap-3">
                       <button
                         disabled={!hasDestination || maintSendingStatus === 'sending'}
-                        className={`flex items-center justify-center w-5 h-5 rounded border transition-colors ${
-                          isSelected ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-transparent'
+                        className={`flex items-center justify-center w-4 h-4 rounded border transition-colors ${
+                          isSelected ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300 text-transparent'
                         }`}
                       >
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        <Check className="w-3 h-3 stroke-[3]" />
                       </button>
 
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-xs bg-slate-200 text-slate-800 px-2 py-0.5 rounded-md font-mono">{boatCode}</span>
-                          <span className="font-bold text-sm text-slate-900">{maint.titulo}</span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                            maint.status === 'concluido' ? 'bg-emerald-100 text-emerald-800' :
-                            maint.status === 'em_andamento' ? 'bg-blue-100 text-blue-800' :
-                            (maint.status as string) === 'aguardando_pecas' || (maint.status as string) === 'aguardando_peca' ? 'bg-amber-100 text-amber-800' :
-                            'bg-slate-200 text-slate-700'
-                          }`}>
+                          <span className="font-semibold text-xs bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded font-mono">{boatCode}</span>
+                          {maint.codigoOS && (
+                            <span className="text-[10px] font-mono text-slate-500">{maint.codigoOS}</span>
+                          )}
+                          <span className="font-semibold text-xs text-slate-900">{maint.tituloChamado || maint.titulo}</span>
+                          <span className="text-[10px] font-mono font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 capitalize">
                             {maint.status ? String(maint.status).replace('_', ' ') : 'Pendente'}
                           </span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                          {client?.telefone ? (
-                            <span className="font-semibold text-slate-800 flex items-center gap-1">
-                              <User className="w-3.5 h-3.5 text-blue-600" />
-                              Cliente: <span className="text-slate-900">{client.nome}</span> ({client.telefone})
-                            </span>
-                          ) : boatGroup ? (
-                            <span className="font-bold text-emerald-900 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-lg flex items-center gap-1.5">
-                              <Users className="w-3.5 h-3.5 text-emerald-700" />
-                              Grupo da Embarcação ({boat?.nome})
-                            </span>
-                          ) : cotistaWithPhone ? (
-                            <span className="font-semibold text-slate-800 flex items-center gap-1">
-                              <User className="w-3.5 h-3.5 text-blue-600" />
-                              Cotista: <span className="text-slate-900">{cotistaWithPhone.nome}</span> ({cotistaWithPhone.telefone})
+                          {withPhone.length > 0 ? (
+                            <span className="font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded flex items-center gap-1.5">
+                              <User className="w-3 h-3 text-emerald-600" />
+                              Privado: {withPhone.length}/{allClients.length} cotista(s) com WhatsApp
                             </span>
                           ) : (
-                            <span className="text-rose-600 font-bold flex items-center gap-1">
+                            <span className="text-red-600 font-medium flex items-center gap-1 text-[11px]">
                               <AlertTriangle className="w-3 h-3" />
-                              Sem WhatsApp (Cadastre o cliente ou vincule um Grupo à embarcação)
+                              Nenhum cotista com WhatsApp cadastrado
                             </span>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-xs font-bold self-end sm:self-center">
+                    <div className="text-xs font-semibold self-end sm:self-center">
                       {statusResult === 'sending' && (
-                        <span className="text-blue-600 flex items-center gap-1">
+                        <span className="text-slate-700 flex items-center gap-1">
                           <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Enviando...
                         </span>
                       )}
                       {statusResult === 'success' && (
-                        <span className="text-emerald-600 bg-emerald-100 px-2.5 py-1 rounded-lg">
+                        <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-[11px]">
                           ✓ Enviado
                         </span>
                       )}
                       {statusResult === 'error' && (
-                        <span className="text-rose-600 bg-rose-100 px-2.5 py-1 rounded-lg">
+                        <span className="text-red-700 bg-red-50 px-2 py-0.5 rounded text-[11px]">
                           ✕ Erro
                         </span>
                       )}
@@ -1259,17 +1262,17 @@ export default function PecasWhatsAppPage() {
             <button
               onClick={handleSendMaintNotifications}
               disabled={maintSendingStatus === 'sending' || maintSelectedIds.length === 0}
-              className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer"
+              className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white px-5 py-2 rounded-lg font-semibold text-xs shadow-xs transition-all flex items-center gap-2 cursor-pointer"
             >
               {maintSendingStatus === 'sending' ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   Disparando para {maintSelectedIds.length} clientes...
                 </>
               ) : (
                 <>
-                  <Send className="w-4 h-4" />
-                  Disparar para {maintSelectedIds.length} Manutenções
+                  <Send className="w-3.5 h-3.5" />
+                  Disparar para {maintSelectedIds.length} manutenções
                 </>
               )}
             </button>
@@ -1279,15 +1282,15 @@ export default function PecasWhatsAppPage() {
 
       {/* TAB CONTENT 2: ALERTAS DE HORÍMETRO */}
       {activeMainTab === 'engine_hours' && (
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-xs p-6 space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Clock className="w-5 h-5 text-emerald-600" />
-                Alertas de Horímetro & Revisões Preventivas
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-slate-600" />
+                Alertas de horímetro e revisões preventivas
               </h3>
-              <p className="text-xs text-slate-500">
-                Envie avisos preventivos para proprietários e cotistas sobre a necessidade de troca de óleo e encaminhamento da embarcação para manutenção.
+              <p className="text-xs text-slate-500 mt-0.5">
+                Envie avisos preventivos para proprietários e cotistas sobre horímetro e revisões periódicas.
               </p>
             </div>
           </div>
@@ -1295,39 +1298,39 @@ export default function PecasWhatsAppPage() {
           {/* TEMPLATE EDITOR FOR HOURS */}
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
             <div className="flex justify-between items-center">
-              <label className="block text-xs font-bold text-slate-700">Modelo da Mensagem de Alerta de Horímetro</label>
+              <label className="block text-xs font-semibold text-slate-700">Modelo da mensagem de alerta</label>
               <button
                 onClick={handleResetHoursTemplate}
-                className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 underline cursor-pointer"
+                className="text-xs font-medium text-slate-500 hover:text-slate-900 underline cursor-pointer"
               >
-                Restaurar Mensagem Padrão
+                Restaurar padrão
               </button>
             </div>
             <textarea
               value={hoursMessageTemplate}
               onChange={e => handleSaveHoursTemplate(e.target.value)}
               rows={3}
-              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none font-sans"
+              className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 outline-none resize-none font-sans"
             />
-            <div className="text-[10px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
-              <span className="font-bold text-slate-700">Variáveis dinâmicas:</span>
-              <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{cliente}'}</code> (Primeiro nome)</span>
-              <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Código da embarcação)</span>
-              <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{horimetro}'}</code> (Horas de motor acumuladas)</span>
+            <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
+              <span className="font-semibold text-slate-700">Variáveis dinâmicas:</span>
+              <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-medium">{'{cliente}'}</code> (Primeiro nome)</span>
+              <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-medium">{'{barco}'}</code> (Código da embarcação)</span>
+              <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-medium">{'{horimetro}'}</code> (Horas acumuladas)</span>
             </div>
           </div>
 
           {/* FILTERS */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Embarcação:</span>
+                <span className="text-xs font-semibold text-slate-700 whitespace-nowrap">Embarcação:</span>
                 <select
                   value={hoursBoatFilterId}
                   onChange={e => setHoursBoatFilterId(e.target.value)}
-                  className="text-xs py-1.5 px-2 bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
+                  className="text-xs py-1.5 px-2 bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 font-medium text-slate-700"
                 >
-                  <option value="todas">Todas as Embarcações ({boats.length})</option>
+                  <option value="todas">Todas as embarcações ({boats.length})</option>
                   {boats.map(b => (
                     <option key={b.id} value={b.id}>
                       {b.numero ? `M${b.numero} - ` : ''}{b.nome}
@@ -1337,10 +1340,10 @@ export default function PecasWhatsAppPage() {
               </div>
 
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Status:</span>
+                <span className="text-xs font-semibold text-slate-700 whitespace-nowrap">Status:</span>
                 <button
                   onClick={() => setHoursStatusFilter('todos')}
-                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                     hoursStatusFilter === 'todos' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                   }`}
                 >
@@ -1348,39 +1351,39 @@ export default function PecasWhatsAppPage() {
                 </button>
                 <button
                   onClick={() => setHoursStatusFilter('vencido')}
-                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    hoursStatusFilter === 'vencido' ? 'bg-rose-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                    hoursStatusFilter === 'vencido' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                   }`}
                 >
-                  ⚠️ Vencidas
+                  Vencidas
                 </button>
                 <button
                   onClick={() => setHoursStatusFilter('proximo')}
-                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    hoursStatusFilter === 'proximo' ? 'bg-amber-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                    hoursStatusFilter === 'proximo' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                   }`}
                 >
-                  ⏳ Próximas
+                  Próximas
                 </button>
                 <button
                   onClick={() => setHoursStatusFilter('ok')}
-                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    hoursStatusFilter === 'ok' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                    hoursStatusFilter === 'ok' ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'
                   }`}
                 >
-                  ✅ Ok
+                  Em dia
                 </button>
               </div>
             </div>
 
             <div className="relative flex-1 lg:max-w-xs">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Buscar por barco ou cotista..."
                 value={hoursSearch}
                 onChange={e => setHoursSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none"
+                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 outline-none"
               />
             </div>
           </div>
@@ -1388,20 +1391,20 @@ export default function PecasWhatsAppPage() {
           <div className="flex justify-between items-center px-1">
             <button
               onClick={handleHoursToggleSelectAll}
-              className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
             >
-              <Check className="w-4 h-4" />
-              {allHoursVisibleSelected ? 'Desmarcar Todos' : 'Selecionar Todos Filtrados'}
+              <Check className="w-3.5 h-3.5" />
+              {allHoursVisibleSelected ? 'Desmarcar todos' : 'Selecionar todos'}
             </button>
-            <span className="text-xs text-slate-500 font-semibold">
-              {hoursSelectedIds.length} clientes selecionados
+            <span className="text-xs text-slate-500 font-medium">
+              {hoursSelectedIds.length} selecionados
             </span>
           </div>
 
           {/* LIST OF BOATS & HOURS */}
           <div className="space-y-2 max-h-[500px] overflow-y-auto subtle-scrollbar border border-slate-200 rounded-xl divide-y divide-slate-100 p-1">
             {filteredBoatHours.length === 0 ? (
-              <div className="text-center py-12 text-slate-400 text-sm">
+              <div className="text-center py-12 text-slate-400 text-xs">
                 Nenhuma embarcação ou cotista encontrado neste filtro.
               </div>
             ) : (
@@ -1416,43 +1419,43 @@ export default function PecasWhatsAppPage() {
                   <div
                     key={item.key}
                     onClick={() => hasPhone && hoursSendingStatus !== 'sending' && handleHoursToggleSelect(item.key)}
-                    className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
-                      isSelected ? 'bg-emerald-50/50 border-emerald-300' : 'bg-slate-50/50 border-slate-200 hover:border-slate-300'
-                    } ${!hasPhone ? 'opacity-60 bg-slate-100 grayscale' : 'cursor-pointer'}`}
+                    className={`p-3.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                      isSelected ? 'bg-slate-50 border-slate-400' : 'bg-white border-slate-200 hover:border-slate-300'
+                    } ${!hasPhone ? 'opacity-60 bg-slate-50 grayscale' : 'cursor-pointer'}`}
                   >
                     <div className="flex items-center gap-3">
                       <button
                         disabled={!hasPhone || hoursSendingStatus === 'sending'}
-                        className={`flex items-center justify-center w-5 h-5 rounded border transition-colors ${
-                          isSelected ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-transparent'
+                        className={`flex items-center justify-center w-4 h-4 rounded border transition-colors ${
+                          isSelected ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300 text-transparent'
                         }`}
                       >
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        <Check className="w-3 h-3 stroke-[3]" />
                       </button>
 
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-xs bg-slate-200 text-slate-800 px-2 py-0.5 rounded-md font-mono">{boatCode}</span>
-                          <span className="font-bold text-sm text-slate-900">{item.boat.nome}</span>
-                          <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">
-                            {item.boat.horimetroActual || 0} hrs
+                          <span className="font-semibold text-xs bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded font-mono">{boatCode}</span>
+                          <span className="font-semibold text-xs text-slate-900">{item.boat.nome}</span>
+                          <span className="font-mono text-xs font-semibold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded">
+                            {item.boat.horasMotor || 0} h
                           </span>
 
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                            statusRev.status === 'vencido' ? 'bg-rose-100 text-rose-800' :
-                            statusRev.status === 'proximo' ? 'bg-amber-100 text-amber-800' :
-                            'bg-emerald-100 text-emerald-800'
+                          <span className={`text-[10px] font-mono font-medium px-1.5 py-0.2 rounded ${
+                            statusRev.status === 'vencido' ? 'bg-red-50 text-red-700 border border-red-200' :
+                            statusRev.status === 'proximo' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                            'bg-slate-100 text-slate-700'
                           }`}>
                             {statusRev.status === 'vencido' ? 'Vencida' : statusRev.status === 'proximo' ? 'Próxima' : 'Em dia'}
                           </span>
                         </div>
 
                         <div className="flex items-center gap-3 text-xs text-slate-500">
-                          <span className="font-medium text-slate-700">Cotista/Cliente: {item.client?.nome || 'Sem cadastro'}</span>
+                          <span className="font-medium text-slate-700">Cotista: {item.client?.nome || 'Sem cadastro'}</span>
                           {hasPhone ? (
-                            <span className="text-emerald-700 font-semibold">{item.client?.telefone}</span>
+                            <span className="text-slate-900 font-mono text-[11px]">{item.client?.telefone}</span>
                           ) : (
-                            <span className="text-rose-600 font-bold flex items-center gap-1">
+                            <span className="text-red-600 font-medium flex items-center gap-1 text-[11px]">
                               <AlertTriangle className="w-3 h-3" /> Sem WhatsApp
                             </span>
                           )}
@@ -1460,19 +1463,19 @@ export default function PecasWhatsAppPage() {
                       </div>
                     </div>
 
-                    <div className="text-xs font-bold self-end sm:self-center">
+                    <div className="text-xs font-semibold self-end sm:self-center">
                       {statusResult === 'sending' && (
-                        <span className="text-blue-600 flex items-center gap-1">
+                        <span className="text-slate-700 flex items-center gap-1">
                           <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Enviando...
                         </span>
                       )}
                       {statusResult === 'success' && (
-                        <span className="text-emerald-600 bg-emerald-100 px-2.5 py-1 rounded-lg">
+                        <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-[11px]">
                           ✓ Enviado
                         </span>
                       )}
                       {statusResult === 'error' && (
-                        <span className="text-rose-600 bg-rose-100 px-2.5 py-1 rounded-lg">
+                        <span className="text-red-700 bg-red-50 px-2 py-0.5 rounded text-[11px]">
                           ✕ Erro
                         </span>
                       )}
@@ -1487,17 +1490,17 @@ export default function PecasWhatsAppPage() {
             <button
               onClick={handleSendHoursNotifications}
               disabled={hoursSendingStatus === 'sending' || hoursSelectedIds.length === 0}
-              className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer"
+              className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white px-5 py-2 rounded-lg font-semibold text-xs shadow-xs transition-all flex items-center gap-2 cursor-pointer"
             >
               {hoursSendingStatus === 'sending' ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   Disparando alertas...
                 </>
               ) : (
                 <>
-                  <Send className="w-4 h-4" />
-                  Disparar Alerta para {hoursSelectedIds.length} Clientes
+                  <Send className="w-3.5 h-3.5" />
+                  Disparar alerta para {hoursSelectedIds.length} clientes
                 </>
               )}
             </button>
@@ -1507,49 +1510,48 @@ export default function PecasWhatsAppPage() {
 
       {/* TAB CONTENT 3: COMUNICADOS DE OFICINA & ENVIO AVULSO */}
       {activeMainTab === 'custom' && (
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-xs p-6 space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Send className="w-5 h-5 text-emerald-600" />
-                Comunicados de Oficina & Envio Avulso
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Send className="w-4 h-4 text-slate-600" />
+                Comunicados de oficina e envio avulso
               </h3>
-              <p className="text-xs text-slate-500">
-                Dispare comunicados personalizados para grupos de cotistas das embarcações ou mensagens avulsas com anexo de relatórios/PDFs.
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dispare comunicados para grupos de cotistas ou mensagens avulsas com anexo de relatórios e PDFs.
               </p>
             </div>
 
             <button
               onClick={() => setShowSaveTemplateModal(true)}
-              className="px-3 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer self-start lg:self-auto"
+              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer self-start lg:self-auto"
             >
-              <Sparkles className="w-4 h-4" />
-              Salvar como Modelo
+              Salvar como modelo
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* LEFT COLUMN: MESSAGE COMPOSER & ATTACHMENTS */}
-            <div className="lg:col-span-7 space-y-4">
+            <div className="lg:col-span-7 space-y-3.5">
               {/* SAVED TEMPLATES */}
               {customTemplates.length > 0 && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Modelos Salvos de Peças & Serviços</label>
-                  <div className="flex flex-wrap gap-2">
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Modelos salvos</label>
+                  <div className="flex flex-wrap gap-1.5">
                     {customTemplates.map(t => (
-                      <div key={t.id} className="group relative flex items-center bg-slate-100 hover:bg-slate-200/80 rounded-xl px-3 py-1.5 transition-colors">
+                      <div key={t.id} className="group relative flex items-center bg-slate-100 hover:bg-slate-200/80 rounded-lg px-2.5 py-1 transition-colors">
                         <button
                           onClick={() => setCustomText(t.text)}
-                          className="text-xs font-semibold text-slate-800 text-left pr-4 cursor-pointer"
+                          className="text-xs font-medium text-slate-800 text-left pr-3 cursor-pointer"
                         >
                           {t.title}
                         </button>
                         <button
                           onClick={() => handleDeleteCustomTemplate(t.id)}
-                          className="text-slate-400 hover:text-rose-600 transition-colors p-0.5 rounded cursor-pointer"
+                          className="text-slate-400 hover:text-red-600 transition-colors p-0.5 rounded cursor-pointer"
                           title="Remover modelo"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
                     ))}
@@ -1560,19 +1562,19 @@ export default function PecasWhatsAppPage() {
               {/* MESSAGE TEXTAREA */}
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
-                  <label className="block text-xs font-bold text-slate-700">Texto da Mensagem</label>
-                  <div className="flex gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">Texto da mensagem</label>
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={() => setCustomText(prev => prev + '{cliente}')}
-                      className="text-[10px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded font-mono font-bold text-slate-700 cursor-pointer"
+                      className="text-[10px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded font-mono font-medium text-slate-700 cursor-pointer"
                     >
                       +{'{cliente}'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setCustomText(prev => prev + '{barco}')}
-                      className="text-[10px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded font-mono font-bold text-slate-700 cursor-pointer"
+                      className="text-[10px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded font-mono font-medium text-slate-700 cursor-pointer"
                     >
                       +{'{barco}'}
                     </button>
@@ -1584,27 +1586,27 @@ export default function PecasWhatsAppPage() {
                   onChange={e => setCustomText(e.target.value)}
                   rows={6}
                   placeholder="Escreva aqui sua mensagem de peças ou serviços..."
-                  className="w-full text-xs p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none font-sans"
+                  className="w-full text-xs p-3 bg-white border border-slate-200 rounded-lg focus:ring-1 focus:ring-slate-900 outline-none resize-none font-sans"
                 />
               </div>
 
               {/* ATTACHMENT */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">Anexo (Fotos de Peças, Orçamentos em PDF)</label>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Anexo (Fotos de peças, relatórios em PDF)</label>
                 {customMedia ? (
-                  <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
                     <div className="flex items-center gap-2">
-                      <Paperclip className="w-4 h-4 text-emerald-700" />
-                      <span className="text-xs font-bold text-emerald-900">{customMedia.fileName}</span>
+                      <Paperclip className="w-4 h-4 text-slate-600" />
+                      <span className="text-xs font-medium text-slate-800">{customMedia.fileName}</span>
                     </div>
-                    <button onClick={handleClearCustomMedia} className="text-xs text-rose-600 font-bold hover:underline cursor-pointer">
+                    <button onClick={handleClearCustomMedia} className="text-xs text-red-600 font-medium hover:underline cursor-pointer">
                       Remover
                     </button>
                   </div>
                 ) : (
-                  <label className="flex items-center justify-center gap-2 p-4 border-2 border-dashed border-slate-200 hover:border-emerald-400 bg-slate-50 hover:bg-emerald-50/40 rounded-xl cursor-pointer transition-colors">
-                    <Paperclip className="w-4 h-4 text-slate-400" />
-                    <span className="text-xs font-semibold text-slate-600">Clique para anexar um arquivo (máx. 10MB)</span>
+                  <label className="flex items-center justify-center gap-2 p-3 border border-dashed border-slate-200 hover:border-slate-400 bg-slate-50 rounded-lg cursor-pointer transition-colors">
+                    <Paperclip className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-xs text-slate-500">Clique para anexar arquivo (máx. 10MB)</span>
                     <input type="file" onChange={handleCustomMediaUpload} className="hidden" />
                   </label>
                 )}
@@ -1612,88 +1614,88 @@ export default function PecasWhatsAppPage() {
             </div>
 
             {/* RIGHT COLUMN: RECIPIENT SELECTION */}
-            <div className="lg:col-span-5 flex flex-col space-y-4">
-              <label className="block text-xs font-bold text-slate-700">Destinatários</label>
+            <div className="lg:col-span-5 flex flex-col space-y-3">
+              <label className="block text-xs font-semibold text-slate-700">Destinatários</label>
               
-              <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
+              <div className="flex gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
                 <button
                   onClick={() => setCustomTargetType('clients')}
-                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    customTargetType === 'clients' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                  className={`flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer ${
+                    customTargetType === 'clients' ? 'bg-slate-900 text-white font-semibold shadow-xs' : 'text-slate-600'
                   }`}
                 >
                   Clientes
                 </button>
                 <button
                   onClick={() => setCustomTargetType('groups')}
-                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    customTargetType === 'groups' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                  className={`flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer ${
+                    customTargetType === 'groups' ? 'bg-slate-900 text-white font-semibold shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  Grupos de Cotistas
+                  Grupos de cotistas
                 </button>
                 <button
                   onClick={() => setCustomTargetType('custom_number')}
-                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    customTargetType === 'custom_number' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                  className={`flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer ${
+                    customTargetType === 'custom_number' ? 'bg-slate-900 text-white font-semibold shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  Número Avulso
+                  Número avulso
                 </button>
               </div>
 
               {/* CLIENTS RECIPIENTS */}
               {customTargetType === 'clients' && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         placeholder="Buscar cliente..."
                         value={customSearch}
                         onChange={e => setCustomSearch(e.target.value)}
-                        className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900"
                       />
                     </div>
                     <select
                       value={customClientFilterBoatId}
                       onChange={e => setCustomClientFilterBoatId(e.target.value)}
-                      className="text-xs py-1.5 px-2 bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500 max-w-[140px]"
+                      className="text-xs py-1.5 px-2 bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 max-w-[140px] text-slate-700"
                     >
-                      <option value="all">Todas as Embarcações</option>
+                      <option value="all">Todas as embarcações</option>
                       {boats.map(b => (
                         <option key={b.id} value={b.id}>{b.numero ? `M${b.numero} - ` : ''}{b.nome}</option>
                       ))}
                     </select>
                   </div>
 
-                  <div className="flex justify-between items-center">
-                    <button onClick={handleToggleSelectAllClients} className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer">
+                  <div className="flex justify-between items-center text-xs">
+                    <button onClick={handleToggleSelectAllClients} className="font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 cursor-pointer">
                       <Check className="w-3.5 h-3.5" />
-                      {filteredCustomClients.length > 0 && filteredCustomClients.every(c => customSelectedClientIds.includes(c.id)) ? 'Desmarcar Todos' : 'Selecionar Todos'}
+                      {filteredCustomClients.length > 0 && filteredCustomClients.every(c => customSelectedClientIds.includes(c.id)) ? 'Desmarcar todos' : 'Selecionar todos'}
                     </button>
-                    <span className="text-xs font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
+                    <span className="font-mono text-xs font-medium bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
                       {customSelectedClientIds.length} selecionados
                     </span>
                   </div>
 
                   {/* REMOVABLE CHIPS LIST OF SELECTED CLIENTS */}
                   {customSelectedClientIds.length > 0 && (
-                    <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900">
-                        <span>Clientes Selecionados ({customSelectedClientIds.length}):</span>
-                        <button onClick={() => setCustomSelectedClientIds([])} className="text-rose-600 hover:underline cursor-pointer">Limpar tudo</button>
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-slate-700">
+                        <span>Clientes selecionados ({customSelectedClientIds.length}):</span>
+                        <button onClick={() => setCustomSelectedClientIds([])} className="text-slate-500 hover:text-red-600 underline cursor-pointer text-[11px]">Limpar</button>
                       </div>
                       <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto subtle-scrollbar">
                         {customSelectedClientIds.map(id => {
                           const c = clients.find(cl => cl.id === id);
                           if (!c) return null;
                           return (
-                            <span key={id} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-emerald-300 text-emerald-950 font-bold text-xs rounded-lg shadow-2xs">
+                            <span key={id} className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-white border border-slate-200 text-slate-900 font-medium text-xs rounded shadow-xs">
                               {c.nome}
-                              <button onClick={(e) => { e.stopPropagation(); handleToggleSelectClient(id); }} className="text-slate-400 hover:text-rose-600 cursor-pointer">
-                                <X className="w-3.5 h-3.5" />
+                              <button onClick={(e) => { e.stopPropagation(); handleToggleSelectClient(id); }} className="text-slate-400 hover:text-red-600 cursor-pointer">
+                                <X className="w-3 h-3" />
                               </button>
                             </span>
                           );
@@ -1702,7 +1704,7 @@ export default function PecasWhatsAppPage() {
                     </div>
                   )}
 
-                  <div className="max-h-64 overflow-y-auto subtle-scrollbar border border-slate-200 rounded-xl divide-y divide-slate-100 p-1 space-y-1">
+                  <div className="max-h-64 overflow-y-auto subtle-scrollbar border border-slate-200 rounded-lg divide-y divide-slate-100 p-1 space-y-0.5">
                     {filteredCustomClients.length === 0 ? (
                       <div className="p-6 text-center text-slate-400 text-xs">Nenhum cliente encontrado.</div>
                     ) : (
@@ -1712,21 +1714,21 @@ export default function PecasWhatsAppPage() {
                           <div
                             key={c.id}
                             onClick={() => handleToggleSelectClient(c.id)}
-                            className={`p-2.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all border ${
+                            className={`p-2 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all border ${
                               isSel 
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-bold shadow-2xs' 
-                                : 'bg-white hover:bg-slate-50 border-slate-100 text-slate-700'
+                                ? 'bg-slate-50 border-slate-300 text-slate-900 font-semibold' 
+                                : 'bg-white hover:bg-slate-50 border-transparent text-slate-700'
                             }`}
                           >
                             <div className="flex items-center gap-2.5">
-                              <div className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                                isSel ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300'
+                              <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                                isSel ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300'
                               }`}>
-                                {isSel && <Check className="w-3 h-3 stroke-[3]" />}
+                                {isSel && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                               </div>
-                              <span className="font-semibold">{c.nome}</span>
+                              <span className="font-medium">{c.nome}</span>
                             </div>
-                            <span className={`text-[11px] ${isSel ? 'text-emerald-800 font-bold' : 'text-slate-500'}`}>{c.telefone}</span>
+                            <span className="text-[11px] font-mono text-slate-500">{c.telefone}</span>
                           </div>
                         );
                       })
@@ -1737,43 +1739,43 @@ export default function PecasWhatsAppPage() {
 
               {/* GROUPS RECIPIENTS */}
               {customTargetType === 'groups' && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       placeholder="Buscar grupo..."
                       value={customSearch}
                       onChange={e => setCustomSearch(e.target.value)}
-                      className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900"
                     />
                   </div>
 
-                  <div className="flex justify-between items-center">
-                    <button onClick={handleToggleSelectAllGroups} className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer">
+                  <div className="flex justify-between items-center text-xs">
+                    <button onClick={handleToggleSelectAllGroups} className="font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 cursor-pointer">
                       <Check className="w-3.5 h-3.5" />
-                      {filteredCustomGroups.length > 0 && filteredCustomGroups.every(g => customSelectedGroupIds.includes(g.id)) ? 'Desmarcar Todos' : 'Selecionar Todos'}
+                      {filteredCustomGroups.length > 0 && filteredCustomGroups.every(g => customSelectedGroupIds.includes(g.id)) ? 'Desmarcar todos' : 'Selecionar todos'}
                     </button>
-                    <span className="text-xs font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
+                    <span className="font-mono text-xs font-medium bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
                       {customSelectedGroupIds.length} selecionados
                     </span>
                   </div>
 
                   {/* REMOVABLE CHIPS LIST OF SELECTED GROUPS */}
                   {customSelectedGroupIds.length > 0 && (
-                    <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900">
-                        <span>Grupos Selecionados ({customSelectedGroupIds.length}):</span>
-                        <button onClick={() => setCustomSelectedGroupIds([])} className="text-rose-600 hover:underline cursor-pointer">Limpar tudo</button>
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-slate-700">
+                        <span>Grupos selecionados ({customSelectedGroupIds.length}):</span>
+                        <button onClick={() => setCustomSelectedGroupIds([])} className="text-slate-500 hover:text-red-600 underline cursor-pointer text-[11px]">Limpar</button>
                       </div>
                       <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto subtle-scrollbar">
                         {customSelectedGroupIds.map(id => {
                           const g = allAvailableGroupsList().find(gr => gr.id === id);
                           return (
-                            <span key={id} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-emerald-300 text-emerald-950 font-bold text-xs rounded-lg shadow-2xs">
+                            <span key={id} className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-white border border-slate-200 text-slate-900 font-medium text-xs rounded shadow-xs">
                               {g ? g.name : id}
-                              <button onClick={(e) => { e.stopPropagation(); handleToggleSelectGroup(id); }} className="text-slate-400 hover:text-rose-600 cursor-pointer">
-                                <X className="w-3.5 h-3.5" />
+                              <button onClick={(e) => { e.stopPropagation(); handleToggleSelectGroup(id); }} className="text-slate-400 hover:text-red-600 cursor-pointer">
+                                <X className="w-3 h-3" />
                               </button>
                             </span>
                           );
@@ -1782,7 +1784,7 @@ export default function PecasWhatsAppPage() {
                     </div>
                   )}
 
-                  <div className="max-h-64 overflow-y-auto subtle-scrollbar border border-slate-200 rounded-xl divide-y divide-slate-100 p-1 space-y-1">
+                  <div className="max-h-64 overflow-y-auto subtle-scrollbar border border-slate-200 rounded-lg divide-y divide-slate-100 p-1 space-y-0.5">
                     {filteredCustomGroups.length === 0 ? (
                       <div className="p-6 text-center text-slate-400 text-xs">Nenhum grupo encontrado.</div>
                     ) : (
@@ -1792,19 +1794,19 @@ export default function PecasWhatsAppPage() {
                           <div
                             key={g.id}
                             onClick={() => handleToggleSelectGroup(g.id)}
-                            className={`p-2.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all border ${
+                            className={`p-2 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all border ${
                               isSel 
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-bold shadow-2xs' 
-                                : 'bg-white hover:bg-slate-50 border-slate-100 text-slate-700'
+                                ? 'bg-slate-50 border-slate-300 text-slate-900 font-semibold' 
+                                : 'bg-white hover:bg-slate-50 border-transparent text-slate-700'
                             }`}
                           >
                             <div className="flex items-center gap-2.5">
-                              <div className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                                isSel ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300'
+                              <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                                isSel ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300'
                               }`}>
-                                {isSel && <Check className="w-3 h-3 stroke-[3]" />}
+                                {isSel && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                               </div>
-                              <span className="font-semibold">{g.name}</span>
+                              <span className="font-medium">{g.name}</span>
                             </div>
                           </div>
                         );
@@ -1822,7 +1824,7 @@ export default function PecasWhatsAppPage() {
                     onChange={e => setCustomManualNumbers(e.target.value)}
                     rows={5}
                     placeholder="Digite os números separados por vírgula ou linha (ex: 61999998888)..."
-                    className="w-full text-xs p-3 bg-white border border-slate-300 rounded-xl outline-none"
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 font-mono"
                   />
                 </div>
               )}
@@ -1830,10 +1832,10 @@ export default function PecasWhatsAppPage() {
               <button
                 onClick={handlePrepareCustomSend}
                 disabled={customSendingStatus === 'sending'}
-                className="mt-auto bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="mt-auto bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white px-5 py-2.5 rounded-lg font-semibold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Send className="w-4 h-4" />
-                Disparar Comunicado
+                <Send className="w-3.5 h-3.5" />
+                Disparar comunicado
               </button>
             </div>
           </div>
@@ -1842,25 +1844,25 @@ export default function PecasWhatsAppPage() {
 
       {/* TAB CONTENT 4: CONFIGURAÇÕES & CONEXÃO */}
       {activeMainTab === 'config' && (
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-xs flex flex-col h-full overflow-hidden">
-          <div className="flex items-center border-b border-slate-100 bg-slate-50/50 px-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs flex flex-col h-full overflow-hidden">
+          <div className="flex items-center border-b border-slate-200 bg-slate-50/50 px-4">
             <button
               onClick={() => setActiveTab('conta')}
-              className={`px-5 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer ${activeTab === 'conta' ? 'border-emerald-500 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${activeTab === 'conta' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
             >
-              Status da Conta
+              Status da conta
             </button>
             <button
               onClick={() => setActiveTab('grupos')}
-              className={`px-5 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer ${activeTab === 'grupos' ? 'border-emerald-500 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${activeTab === 'grupos' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
             >
-              Sincronizar Grupos
+              Sincronizar grupos
             </button>
             <button
               onClick={() => setActiveTab('contatos')}
-              className={`px-5 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer ${activeTab === 'contatos' ? 'border-emerald-500 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${activeTab === 'contatos' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
             >
-              Sincronizar Contatos
+              Sincronizar contatos
             </button>
           </div>
 
@@ -1868,64 +1870,70 @@ export default function PecasWhatsAppPage() {
           {activeTab === 'conta' && (
             <div className="p-8 max-w-2xl mx-auto flex flex-col items-center justify-center">
               {isFetchingWaStatus ? (
-                <div className="text-center space-y-4 py-8">
-                  <RefreshCw className="w-10 h-10 text-emerald-500 animate-spin mx-auto" />
-                  <p className="text-xs font-semibold text-slate-500">Conectando ao WhatsApp...</p>
+                <div className="text-center space-y-3 py-8">
+                  <RefreshCw className="w-8 h-8 text-slate-400 animate-spin mx-auto" />
+                  <p className="text-xs font-medium text-slate-500">Conectando ao WhatsApp...</p>
                 </div>
               ) : waStatus === 'open' ? (
                 <div className="text-center space-y-4">
-                  <div className="w-20 h-20 rounded-full bg-emerald-50 border-4 border-emerald-100 flex items-center justify-center mx-auto">
-                    <CheckCircle className="w-10 h-10 text-emerald-500" />
+                  <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto text-emerald-700">
+                    <CheckCircle className="w-6 h-6" />
                   </div>
                   <div>
-                    <h4 className="text-lg font-bold text-slate-900">WhatsApp Conectado</h4>
-                    <p className="text-sm text-slate-500">A API Evolution está pronta para enviar e receber mensagens (Instância: pecas_servicos).</p>
+                    <h4 className="text-sm font-semibold text-slate-900">WhatsApp conectado</h4>
+                    <p className="text-xs text-slate-500 mt-0.5">A API Evolution está pronta para enviar e receber mensagens (Instância: pecas_servicos).</p>
                   </div>
-                  <div className="flex justify-center gap-3 pt-2">
-                    <button onClick={fetchWaStatus} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer">
-                      <RefreshCw className="w-4 h-4" /> Verificar Status
+                  <div className="flex justify-center gap-2 pt-2">
+                    <button onClick={fetchWaStatus} className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shadow-xs">
+                      <RefreshCw className="w-3.5 h-3.5" /> Verificar status
                     </button>
-                    <button onClick={handleWaLogout} className="bg-rose-50 text-rose-600 hover:bg-rose-100 px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer">
-                      <LogOut className="w-4 h-4" /> Desconectar
+                    <button onClick={handleWaLogout} className="bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer">
+                      <LogOut className="w-3.5 h-3.5" /> Desconectar
                     </button>
                   </div>
                 </div>
               ) : waQrCode ? (
-                <div className="text-center space-y-6">
+                <div className="text-center space-y-5">
                   <div>
-                    <h4 className="text-lg font-bold text-slate-900">Conectar WhatsApp</h4>
-                    <p className="text-sm text-slate-500">Abra o WhatsApp no celular, vá em <strong>Aparelhos Conectados</strong> e escaneie o código abaixo:</p>
+                    <h4 className="text-sm font-semibold text-slate-900">Conectar WhatsApp</h4>
+                    <p className="text-xs text-slate-500 mt-0.5">Abra o WhatsApp no celular, vá em <strong>Aparelhos conectados</strong> e escaneie o código abaixo:</p>
                   </div>
-                  <div className="bg-white p-4 rounded-3xl shadow-md border border-slate-200 inline-block">
+                  <div className="bg-white p-3 rounded-xl shadow-xs border border-slate-200 inline-block">
                     <img
                       src={waQrCode.startsWith('data:') ? waQrCode : `data:image/png;base64,${waQrCode}`}
                       alt="QR Code WhatsApp"
-                      className="w-64 h-64 object-contain"
+                      className="w-56 h-56 object-contain"
                     />
                   </div>
-                  <div className="flex justify-center items-center gap-4">
-                    <button onClick={fetchWaStatus} disabled={isFetchingWaStatus} className="text-xs text-emerald-600 font-bold hover:underline flex items-center gap-1 cursor-pointer">
-                      <RefreshCw className={`w-3.5 h-3.5 ${isFetchingWaStatus ? 'animate-spin' : ''}`} /> Atualizar Status
+                  <div className="flex justify-center items-center gap-3">
+                    <button onClick={fetchWaStatus} disabled={isFetchingWaStatus} className="text-xs text-slate-700 hover:text-slate-900 font-semibold flex items-center gap-1.5 cursor-pointer">
+                      <RefreshCw className={`w-3.5 h-3.5 ${isFetchingWaStatus ? 'animate-spin' : ''}`} /> Atualizar status
                     </button>
                     <span className="text-slate-300">•</span>
                     <button onClick={fetchWaQrCode} disabled={isFetchingWaStatus} className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer">
-                      Gerar Novo QR Code
+                      Gerar novo QR code
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="text-center space-y-4">
-                  <ShieldAlert className="w-12 h-12 text-amber-500 mx-auto" />
-                  <p className="text-sm font-semibold text-slate-800">WhatsApp Desconectado</p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">Clique no botão abaixo para criar a sessão e obter o QR Code de autenticação.</p>
-                  <button
-                    onClick={fetchWaQrCode}
-                    disabled={isFetchingWaStatus}
-                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 mx-auto cursor-pointer transition-all shadow-sm"
-                  >
-                    {isFetchingWaStatus ? <RefreshCw className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
-                    {isFetchingWaStatus ? 'Gerando QR Code...' : 'Gerar Novo QR Code'}
-                  </button>
+                <div className="text-center space-y-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto text-amber-700">
+                    <ShieldAlert className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">WhatsApp desconectado</p>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto mt-0.5">Clique no botão abaixo para criar a sessão e obter o QR code de autenticação.</p>
+                  </div>
+                  <div className="pt-2">
+                    <button
+                      onClick={fetchWaQrCode}
+                      disabled={isFetchingWaStatus}
+                      className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 mx-auto cursor-pointer transition-colors shadow-xs"
+                    >
+                      {isFetchingWaStatus ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                      {isFetchingWaStatus ? 'Gerando QR code...' : 'Gerar novo QR code'}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1933,45 +1941,116 @@ export default function PecasWhatsAppPage() {
 
           {/* GRUPOS */}
           {activeTab === 'grupos' && (
-            <div className="p-6 space-y-6">
-              <div className="flex items-center justify-between">
+            <div className="p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100">
                 <p className="text-xs text-slate-500">Associe as embarcações aos grupos do WhatsApp encontrados na Evolution API para disparo de comunicados.</p>
-                <button onClick={handleFetchGroups} disabled={isFetchingGroups} className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer">
-                  <RefreshCw className={`w-3.5 h-3.5 ${isFetchingGroups ? 'animate-spin' : ''}`} /> Puxar Grupos do WhatsApp
+                <button onClick={handleFetchGroups} disabled={isFetchingGroups} className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs shrink-0">
+                  <RefreshCw className={`w-3.5 h-3.5 ${isFetchingGroups ? 'animate-spin' : ''}`} /> Puxar grupos do WhatsApp
                 </button>
               </div>
 
               {availableGroups.length > 0 ? (
-                <div className="space-y-3">
-                  {boats.map(boat => (
-                    <div key={boat.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-slate-50 border border-slate-100 rounded-xl">
-                      <div className="mb-2 sm:mb-0">
-                        <p className="text-sm font-semibold text-slate-800">{boat.nome}</p>
-                        <p className="text-xs text-slate-500">Lancha/Jet: {boat.numero}</p>
+                <div className="space-y-2.5">
+                  {boats.map(boat => {
+                    const activeGroupId = (mappingState[boat.id] || boat.whatsappGroupId || '').trim();
+                    const isBusy = groupActionBusyId === boat.id;
+                    return (
+                      <div key={boat.id} className="flex flex-col lg:flex-row lg:items-center justify-between p-3.5 bg-slate-50/70 border border-slate-200 rounded-lg gap-3">
+                        <div>
+                          <p className="text-xs font-semibold text-slate-900">{getBoatCode(boat)} — {boat.nome}</p>
+                          <p className="text-[11px] text-slate-500 font-mono">Lancha/Jet: {boat.numero}</p>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 lg:w-2/3">
+                          <select
+                            value={mappingState[boat.id] || ''}
+                            onChange={(e) => handleMappingChange(boat.id, e.target.value)}
+                            className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 font-mono text-slate-800"
+                          >
+                            <option value="">-- Sem grupo associado --</option>
+                            {availableGroups.map((g, idx) => (
+                              <option key={g.id ? `grp-${g.id}-${idx}` : `grp-${idx}`} value={g.id}>{g.subject || g.name || g.id}</option>
+                            ))}
+                          </select>
+                          {activeGroupId && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleGroupAnnouncement(boat.id, activeGroupId, true)}
+                                title="Impedir mensagens de cotistas neste grupo (apenas administradores)"
+                                className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Lock className="w-3 h-3" />
+                                Silenciar (Só Admins)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleGroupAnnouncement(boat.id, activeGroupId, false)}
+                                title="Permitir que participantes voltem a conversar neste grupo"
+                                className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Unlock className="w-3 h-3" />
+                                Reabrir Diálogo
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="w-full sm:w-1/2">
-                        <select
-                          value={mappingState[boat.id] || ''}
-                          onChange={(e) => handleMappingChange(boat.id, e.target.value)}
-                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
-                        >
-                          <option value="">-- Sem Grupo Associado --</option>
-                          {availableGroups.map((g, idx) => (
-                            <option key={g.id ? `grp-${g.id}-${idx}` : `grp-${idx}`} value={g.id}>{g.subject || g.name || g.id}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  ))}
-                  <div className="pt-4 flex justify-end">
-                    <button onClick={handleSaveGroupMapping} className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 rounded-xl text-xs font-bold shadow-sm cursor-pointer">
-                      Salvar Associações de Grupos
+                    );
+                  })}
+                  <div className="pt-3 flex justify-end">
+                    <button onClick={handleSaveGroupMapping} className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow-xs cursor-pointer transition-colors">
+                      Salvar associações de grupos
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="text-center py-12 text-slate-400 text-sm">
-                  Nenhum grupo carregado. Clique em "Puxar Grupos do WhatsApp".
+                <div className="space-y-4">
+                  <div className="text-center py-6 text-slate-400 text-xs">
+                    Nenhum grupo carregado. Clique em &ldquo;Puxar grupos do WhatsApp&rdquo; para mapear ou alterar grupos.
+                  </div>
+                  {boats.some(b => Boolean(b.whatsappGroupId)) && (
+                    <div className="space-y-2 border-t border-slate-100 pt-4">
+                      <p className="text-xs font-semibold text-slate-800">
+                        Controle rápido de silenciamento (grupos já vinculados)
+                      </p>
+                      <div className="space-y-2">
+                        {boats.filter(b => Boolean(b.whatsappGroupId)).map(boat => {
+                          const gid = boat.whatsappGroupId!;
+                          const isBusy = groupActionBusyId === boat.id;
+                          return (
+                            <div key={boat.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-3 bg-slate-50/70 border border-slate-200 rounded-lg gap-2">
+                              <div>
+                                <p className="text-xs font-semibold text-slate-900">{getBoatCode(boat)} — {boat.nome}</p>
+                                <p className="text-[10px] text-slate-400 font-mono truncate max-w-xs">{gid}</p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleToggleGroupAnnouncement(boat.id, gid, true)}
+                                  className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  Silenciar (Só Admins)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleToggleGroupAnnouncement(boat.id, gid, false)}
+                                  className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Unlock className="w-3 h-3" />
+                                  Reabrir Diálogo
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1979,32 +2058,32 @@ export default function PecasWhatsAppPage() {
 
           {/* CONTATOS */}
           {activeTab === 'contatos' && (
-            <div className="p-6 space-y-6">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl w-fit">
-                  <button onClick={() => setActiveContactsTab('sem_telefone')} className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${activeContactsTab === 'sem_telefone' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-500'}`}>Sem WhatsApp</button>
-                  <button onClick={() => setActiveContactsTab('vinculados')} className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${activeContactsTab === 'vinculados' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-500'}`}>Mapeados</button>
-                  <button onClick={() => setActiveContactsTab('todos')} className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${activeContactsTab === 'todos' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-500'}`}>Todos</button>
+            <div className="p-6 space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center space-x-1 bg-slate-100 p-0.5 rounded-lg w-fit">
+                  <button onClick={() => setActiveContactsTab('sem_telefone')} className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${activeContactsTab === 'sem_telefone' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>Sem WhatsApp</button>
+                  <button onClick={() => setActiveContactsTab('vinculados')} className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${activeContactsTab === 'vinculados' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>Mapeados</button>
+                  <button onClick={() => setActiveContactsTab('todos')} className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${activeContactsTab === 'todos' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>Todos</button>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       placeholder="Pesquisar..."
                       value={clientSearch}
                       onChange={(e) => setClientSearch(e.target.value)}
-                      className="pl-8 pr-4 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-400"
+                      className="pl-7 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 placeholder:text-slate-400"
                     />
                   </div>
-                  <button onClick={fetchWhatsAppContactsList} disabled={isFetchingContacts} className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer">
+                  <button onClick={fetchWhatsAppContactsList} disabled={isFetchingContacts} className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs">
                     <RefreshCw className={`w-3.5 h-3.5 ${isFetchingContacts ? 'animate-spin' : ''}`} /> Puxar
                   </button>
                 </div>
               </div>
 
-              <div className="border border-slate-100 rounded-xl divide-y divide-slate-100">
+              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 overflow-hidden">
                 {(() => {
                   const filteredClients = clients.filter(c => {
                     if (clientSearch && !c.nome.toLowerCase().includes(clientSearch.toLowerCase())) return false;
@@ -2017,18 +2096,18 @@ export default function PecasWhatsAppPage() {
 
                   return filteredClients.map((client) => {
                     return (
-                      <div key={client.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors">
-                        <div className="space-y-1 max-w-md">
+                      <div key={client.id} className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
+                        <div className="space-y-0.5 max-w-md">
                           <span className="font-semibold text-slate-900 text-xs">{client.nome}</span>
                         </div>
 
                         <div className="flex flex-col sm:flex-row sm:items-center gap-3 lg:justify-end flex-1">
                           {client.telefone ? (
                             <div className="flex items-center justify-between sm:justify-end gap-3 w-full">
-                              <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-800 text-[11px] font-medium flex items-center gap-1.5">
-                                <UserCheck className="w-3.5 h-3.5" /> {formatPhoneNumber(client.telefone)}
+                              <div className="px-2.5 py-1 rounded bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-mono flex items-center gap-1.5">
+                                <UserCheck className="w-3.5 h-3.5 text-emerald-600" /> {formatPhoneNumber(client.telefone)}
                               </div>
-                              <button onClick={() => handleUnlinkPhone(client.id)} className="text-[11px] text-rose-600 font-medium cursor-pointer">Remover</button>
+                              <button onClick={() => handleUnlinkPhone(client.id)} className="text-xs text-slate-400 hover:text-rose-600 font-medium cursor-pointer transition-colors">Remover</button>
                             </div>
                           ) : (
                             <div className="flex items-center gap-2 w-full justify-between sm:justify-end">
@@ -2039,28 +2118,28 @@ export default function PecasWhatsAppPage() {
                                     placeholder="Buscar contato..."
                                     value={contactQuery}
                                     onChange={(e) => setContactQuery(e.target.value)}
-                                    className="w-full px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none"
+                                    className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900"
                                     autoFocus
                                   />
-                                  <button onClick={() => { setActiveManualSyncClientId(null); setContactQuery(''); }} className="text-[10px] text-slate-400 px-1 py-1 cursor-pointer">Cancelar</button>
+                                  <button onClick={() => { setActiveManualSyncClientId(null); setContactQuery(''); }} className="text-xs text-slate-400 hover:text-slate-600 px-1 py-1 cursor-pointer">Cancelar</button>
                                   {contactQuery.trim().length > 0 && (
                                     <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-40 overflow-y-auto z-40 divide-y divide-slate-100 subtle-scrollbar">
                                       {whatsAppContacts.filter(c => (c.pushName && c.pushName.toLowerCase().includes(contactQuery.toLowerCase())) || c.remoteJid.includes(contactQuery)).slice(0, 10).map(contact => (
                                         <button
                                           key={contact.id}
                                           onClick={() => { handleLinkPhone(client.id, contact.remoteJid.split('@')[0]); setActiveManualSyncClientId(null); setContactQuery(''); }}
-                                          className="w-full text-left p-2 hover:bg-slate-50 text-[11px] transition-colors flex flex-col cursor-pointer"
+                                          className="w-full text-left p-2 hover:bg-slate-50 text-xs transition-colors flex flex-col cursor-pointer"
                                         >
-                                          <span className="font-semibold text-slate-950">{contact.pushName || 'Sem Nome'}</span>
-                                          <span className="text-[9px] text-slate-400 font-mono">{formatPhoneNumber(contact.remoteJid)}</span>
+                                          <span className="font-semibold text-slate-900">{contact.pushName || 'Sem nome'}</span>
+                                          <span className="text-[11px] text-slate-500 font-mono">{formatPhoneNumber(contact.remoteJid)}</span>
                                         </button>
                                       ))}
                                     </div>
                                   )}
                                 </div>
                               ) : (
-                                <button onClick={() => { setActiveManualSyncClientId(client.id); setContactQuery(''); }} className="text-[11px] text-slate-600 border border-slate-200 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer">
-                                  <Smartphone className="w-3.5 h-3.5" /> Vincular Manualmente
+                                <button onClick={() => { setActiveManualSyncClientId(client.id); setContactQuery(''); }} className="text-xs text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer font-medium shadow-xs transition-colors">
+                                  <Smartphone className="w-3.5 h-3.5 text-slate-500" /> Vincular manualmente
                                 </button>
                               )}
                             </div>
@@ -2078,31 +2157,34 @@ export default function PecasWhatsAppPage() {
 
       {/* SAVE TEMPLATE MODAL */}
       {showSaveTemplateModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
-            <h4 className="text-sm font-bold text-slate-900">Salvar como Modelo de Oficina</h4>
+        <div className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-md w-full p-5 space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Título do Modelo</label>
+              <h4 className="text-sm font-semibold text-slate-900">Salvar como modelo de oficina</h4>
+              <p className="text-xs text-slate-500 mt-0.5">Defina um título descritivo para reutilizar esta mensagem futuramente.</p>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Título do modelo</label>
               <input
                 type="text"
-                placeholder="Ex: Comunicado de Manutenção Preventiva"
+                placeholder="Ex: Comunicado de manutenção preventiva"
                 value={newTemplateTitle}
                 onChange={e => setNewTemplateTitle(e.target.value)}
-                className="w-full text-xs p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 focus:border-slate-900"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setShowSaveTemplateModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer transition-colors"
               >
                 Cancelar
               </button>
               <button
                 onClick={handleSaveCustomTemplate}
-                className="px-4 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg shadow-xs cursor-pointer transition-colors"
               >
-                Salvar Modelo
+                Salvar modelo
               </button>
             </div>
           </div>

@@ -1015,8 +1015,14 @@ export async function generateOrcamentoPDF(os: Manutencao, boat?: Embarcacao, do
   doc.text(`Modelo / Tipo: ${boat?.modelo || '—'} (${boat?.tipo === 'jet' ? 'Jet Ski' : 'Lancha'}) • Horímetro: ${os.horasMotorAtual || boat?.horasMotor || 0} h`, leftMargin + 5, boxY);
 
   boxY += 5;
+  const modalidade = os.modalidadeCobranca || 'rateio_cotistas';
   const nomesDonos = donos && donos.length > 0 ? donos.map(d => d.nome).join(', ') : 'Proprietário(s) cadastrado(s)';
-  doc.text(`Cotistas: ${nomesDonos.substring(0, 85)}${nomesDonos.length > 85 ? '...' : ''}`, leftMargin + 5, boxY);
+  const labelBox = modalidade === 'dano_individual'
+    ? `Responsável (Ressarcimento Individual): ${nomesDonos}`
+    : modalidade === 'garantia_sem_custo'
+    ? 'Modalidade: Garantia / Sem custo aos cotistas'
+    : `Cotistas${os.incluirCotaAdministradora ? ' (inclui cota da administradora)' : ''}: ${nomesDonos}`;
+  doc.text(`${labelBox.substring(0, 92)}${labelBox.length > 92 ? '...' : ''}`, leftMargin + 5, boxY);
 
   currentY += 32;
 
@@ -1105,15 +1111,19 @@ export async function generateOrcamentoPDF(os: Manutencao, boat?: Embarcacao, do
   currentY += 6;
 
   // Total Geral e Rateio
-  const valorTotalFinal = os.valorRepassado && os.valorRepassado > 0 ? os.valorRepassado : somaItens;
-  const numCotistas = donos && donos.length > 0 ? donos.length : (boat?.donos?.length || 1);
+  const modalidadePdf = os.modalidadeCobranca || 'rateio_cotistas';
+  const isSemCusto = modalidadePdf === 'garantia_sem_custo';
+  const isDanoIndiv = modalidadePdf === 'dano_individual';
+  const valorTotalFinal = isSemCusto ? 0 : (os.valorRepassado && os.valorRepassado > 0 ? os.valorRepassado : somaItens);
+  const numCotistas = isDanoIndiv ? 1 : (donos && donos.length > 0 ? donos.length : (boat?.donos?.length || 1));
   const valorPorCotista = valorTotalFinal / Math.max(numCotistas, 1);
 
   // Box de Totais
+  const hasSecondLine = isDanoIndiv || (!isSemCusto && numCotistas > 1);
   doc.setFillColor(241, 245, 249);
-  doc.roundedRect(leftMargin + 90, currentY, 90, numCotistas > 1 ? 24 : 14, 2, 2, 'F');
+  doc.roundedRect(leftMargin + 90, currentY, 90, hasSecondLine ? 24 : 14, 2, 2, 'F');
   doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(leftMargin + 90, currentY, 90, numCotistas > 1 ? 24 : 14, 2, 2, 'D');
+  doc.roundedRect(leftMargin + 90, currentY, 90, hasSecondLine ? 24 : 14, 2, 2, 'D');
 
   let totalY = currentY + 6;
   doc.setFont('helvetica', 'bold');
@@ -1122,20 +1132,34 @@ export async function generateOrcamentoPDF(os: Manutencao, boat?: Embarcacao, do
   doc.text('CUSTO TOTAL DO CLIENTE:', leftMargin + 94, totalY);
   doc.setFontSize(11);
   doc.setTextColor(24, 107, 119);
-  doc.text(valorTotalFinal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), leftMargin + 177, totalY, { align: 'right' });
+  doc.text(
+    isSemCusto ? 'R$ 0,00 (Sem repasse)' : valorTotalFinal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }),
+    leftMargin + 177,
+    totalY,
+    { align: 'right' }
+  );
 
-  if (numCotistas > 1) {
+  if (isDanoIndiv) {
     totalY += 8;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(71, 85, 105);
-    doc.text(`VALOR POR COTISTA (${numCotistas} sócios):`, leftMargin + 94, totalY);
+    doc.text('VALOR INTEGRAL (100%):', leftMargin + 94, totalY);
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(valorTotalFinal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), leftMargin + 177, totalY, { align: 'right' });
+  } else if (!isSemCusto && numCotistas > 1) {
+    totalY += 8;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`VALOR POR COTISTA (${numCotistas} cotas):`, leftMargin + 94, totalY);
     doc.setFontSize(10.5);
     doc.setTextColor(15, 23, 42);
     doc.text(valorPorCotista.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), leftMargin + 177, totalY, { align: 'right' });
   }
 
-  currentY += (numCotistas > 1 ? 34 : 24);
+  currentY += (hasSecondLine ? 34 : 24);
 
   // Termos e Linha de Assinatura
   doc.setFont('helvetica', 'bold');

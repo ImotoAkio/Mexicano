@@ -5,8 +5,10 @@ import {
   processReservasConfirmationCycle,
   getConfirmationTemplates,
   getDebtConfirmationTemplates,
+  getSameDayReservationTemplate,
   DEFAULT_10_CONFIRMATION_TEMPLATES,
   DEFAULT_10_DEBT_CONFIRMATION_TEMPLATES,
+  DEFAULT_SAME_DAY_RESERVATION_TEMPLATE,
   generateClientMagicLink,
   formatConfirmationMessage,
   ensureValidMagicLinkToken,
@@ -40,6 +42,9 @@ router.get("/notifications/config", requireAdminAuth, async (req, res) => {
     const notif_financeiro_template = await getConfigValue("notif_financeiro_template") ||
       "Olá, *{cliente}*! 😊\n\nConsta uma cobrança/débito em aberto no valor de *R$ {valor}* em seu cadastro.\n\nPara consultar os detalhes e efetuar o pagamento com segurança dentro do portal, acesse seu link exclusivo:\n\n👉 {link_pagamento}\n\nFicamos à disposição para qualquer dúvida! 👍";
 
+    const notif_reserva_mesmo_dia_ativa = (await getConfigValue("notif_reserva_mesmo_dia_ativa")) !== "0";
+    const notif_reserva_mesmo_dia_template = await getSameDayReservationTemplate();
+
     const whatsapp_conf_templates_10 = await getConfirmationTemplates();
     const whatsapp_conf_debt_templates_10 = await getDebtConfirmationTemplates();
     const runtime = getSchedulerRuntimeStatus();
@@ -55,6 +60,8 @@ router.get("/notifications/config", requireAdminAuth, async (req, res) => {
         notif_sandbox_telefone,
         notif_financeiro_ativa,
         notif_financeiro_template,
+        notif_reserva_mesmo_dia_ativa,
+        notif_reserva_mesmo_dia_template,
         whatsapp_conf_templates_10,
         whatsapp_conf_debt_templates_10
       },
@@ -79,6 +86,8 @@ router.post("/notifications/config", requireAdminAuth, sensitiveLimiter, async (
       notif_sandbox_telefone,
       notif_financeiro_ativa,
       notif_financeiro_template,
+      notif_reserva_mesmo_dia_ativa,
+      notif_reserva_mesmo_dia_template,
       whatsapp_conf_templates_10,
       whatsapp_conf_debt_templates_10
     } = req.body;
@@ -122,6 +131,15 @@ router.post("/notifications/config", requireAdminAuth, sensitiveLimiter, async (
 
     if (notif_financeiro_template !== undefined) {
       await setConfigValue("notif_financeiro_template", String(notif_financeiro_template));
+    }
+
+    if (notif_reserva_mesmo_dia_ativa !== undefined) {
+      await setConfigValue("notif_reserva_mesmo_dia_ativa", notif_reserva_mesmo_dia_ativa ? "1" : "0");
+    }
+
+    if (notif_reserva_mesmo_dia_template !== undefined) {
+      const cleanedTemplate = String(notif_reserva_mesmo_dia_template).trim();
+      await setConfigValue("notif_reserva_mesmo_dia_template", cleanedTemplate || DEFAULT_SAME_DAY_RESERVATION_TEMPLATE);
     }
 
     if (whatsapp_conf_templates_10 !== undefined && Array.isArray(whatsapp_conf_templates_10)) {

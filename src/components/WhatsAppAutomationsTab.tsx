@@ -60,6 +60,9 @@ export const DEFAULT_10_DEBT_CONFIRMATION_TEMPLATES_FRONT = [
   "Olá, *{cliente}*! Última chamada operacional: a reserva {do_seu_barco} *{barco}* para *{quando}* continua bloqueada por pendência financeira (*R$ {valor_debito}*).\n\nRealize a quitação imediata e confirme sua saída ou cancele o agendamento pelo link:\n👉 {link}\n\nAgradecemos sua atenção e parceria!"
 ];
 
+export const DEFAULT_SAME_DAY_RESERVATION_TEMPLATE_FRONT =
+  "Oi, *{cliente}*! ☀️ Vimos que você acabou de fazer uma reserva {do_seu_barco} *{barco}* para *hoje*! 🚤\n\nVocê já pode confirmar sua saída e preencher seu plano de navegação agora mesmo pelo link abaixo (sem precisar aguardar):\n\n👉 {link}\n\nAssim que confirmar, nossa marinharia já inicia a preparação {do_seu_barco}!";
+
 interface NotifConfig {
   notif_modo_operacao: 'automatico' | 'manual';
   notif_reservas_ativa: boolean;
@@ -69,6 +72,8 @@ interface NotifConfig {
   notif_reservas_horarios: string[];
   notif_financeiro_ativa: boolean;
   notif_financeiro_template: string;
+  notif_reserva_mesmo_dia_ativa: boolean;
+  notif_reserva_mesmo_dia_template: string;
   whatsapp_conf_templates_10: string[];
   whatsapp_conf_debt_templates_10: string[];
 }
@@ -133,6 +138,8 @@ export default function WhatsAppAutomationsTab({ showToast }: Props) {
     notif_reservas_horarios: ['08:00', '09:00'],
     notif_financeiro_ativa: true,
     notif_financeiro_template: "Olá, *{cliente}*! 😊\n\nConsta uma cobrança/débito em aberto no valor de *R$ {valor}* em seu cadastro.\n\nPara consultar os detalhes e efetuar o pagamento com segurança dentro do portal, acesse seu link exclusivo:\n\n👉 {link_pagamento}\n\nFicamos à disposição para qualquer dúvida! 👍",
+    notif_reserva_mesmo_dia_ativa: true,
+    notif_reserva_mesmo_dia_template: DEFAULT_SAME_DAY_RESERVATION_TEMPLATE_FRONT,
     whatsapp_conf_templates_10: [...DEFAULT_10_CONFIRMATION_TEMPLATES_FRONT],
     whatsapp_conf_debt_templates_10: [...DEFAULT_10_DEBT_CONFIRMATION_TEMPLATES_FRONT]
   });
@@ -187,6 +194,8 @@ export default function WhatsAppAutomationsTab({ showToast }: Props) {
             notif_usar_mensagem_debito: data.config.notif_usar_mensagem_debito !== false,
             notif_sandbox_ativa: data.config.notif_sandbox_ativa === true,
             notif_sandbox_telefone: data.config.notif_sandbox_telefone || '',
+            notif_reserva_mesmo_dia_ativa: data.config.notif_reserva_mesmo_dia_ativa !== false,
+            notif_reserva_mesmo_dia_template: data.config.notif_reserva_mesmo_dia_template || DEFAULT_SAME_DAY_RESERVATION_TEMPLATE_FRONT,
             whatsapp_conf_templates_10: data.config.whatsapp_conf_templates_10 && data.config.whatsapp_conf_templates_10.length === 10
               ? data.config.whatsapp_conf_templates_10
               : DEFAULT_10_CONFIRMATION_TEMPLATES_FRONT,
@@ -650,15 +659,20 @@ export default function WhatsAppAutomationsTab({ showToast }: Props) {
           <div
             onClick={() => setActiveSection('horarios')}
             className="bg-slate-50/80 hover:bg-slate-100/70 cursor-pointer transition-colors rounded-xl p-3 border border-slate-100"
-            title="Clique para configurar os horários de disparo"
+            title="Clique para configurar os horários e gatilhos de disparo"
           >
             <span className="text-[11px] text-slate-500 block">Horários Ativos</span>
-            <div className="flex items-center justify-between gap-1 mt-0.5">
+            <div className="flex items-center justify-between gap-1.5 mt-0.5 flex-wrap">
               <span className={`text-xs font-bold truncate ${config.notif_reservas_ativa && config.notif_reservas_horarios.length > 0 ? 'text-slate-800' : 'text-rose-600'}`}>
                 {config.notif_reservas_ativa && config.notif_reservas_horarios.length > 0
                   ? config.notif_reservas_horarios.join(', ')
                   : 'Desativado (Clique p/ ativar)'}
               </span>
+              {config.notif_reserva_mesmo_dia_ativa && (
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-teal-800 bg-teal-100/90 px-1.5 py-0.5 rounded shrink-0">
+                  <Zap className="w-2.5 h-2.5" /> + Imediato Hoje
+                </span>
+              )}
             </div>
           </div>
 
@@ -1596,6 +1610,99 @@ export default function WhatsAppAutomationsTab({ showToast }: Props) {
               </div>
             </div>
           </div>
+
+          {/* CARD CONFIRMAÇÃO IMEDIATA (RESERVA NO MESMO DIA) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-5 lg:col-span-2">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4 gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                  <Zap className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-bold text-slate-900">Confirmação Imediata (Reserva no Mesmo Dia)</h3>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      config.notif_reserva_mesmo_dia_ativa
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-100 text-slate-500'
+                    }`}>
+                      {config.notif_reserva_mesmo_dia_ativa ? 'Ativo' : 'Desativado'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Quando o cliente reserva pelo aplicativo para o dia de hoje, o sistema reconhece na hora e envia o convite de check-in imediatamente (sem esperar o próximo horário do robô).
+                  </p>
+                </div>
+              </div>
+
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={config.notif_reserva_mesmo_dia_ativa}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setConfig(prev => ({ ...prev, notif_reserva_mesmo_dia_ativa: checked }));
+                    handleSaveConfig({ notif_reserva_mesmo_dia_ativa: checked });
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
+              </label>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">Modelo da Mensagem Imediata (Cliente em dia):</span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span className="text-slate-400 font-medium">Variáveis:</span>
+                  {['{cliente}', '{barco}', '{do_seu_barco}', '{seu_barco}', '{link}'].map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-700"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <textarea
+                rows={5}
+                value={config.notif_reserva_mesmo_dia_template}
+                onChange={(e) => setConfig(prev => ({ ...prev, notif_reserva_mesmo_dia_template: e.target.value }))}
+                className="w-full text-xs font-mono p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 leading-relaxed"
+              />
+
+              <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/80 text-[11px] text-amber-950 leading-relaxed">
+                <strong>Comportamento inteligente:</strong> Respeita o Modo Sandbox quando ativado e aplica automaticamente o intervalo mínimo de 20 minutos caso exista um disparo programado logo em seguida. Se houver taxa de descida avulsa ou pendência em aberto, o link já direciona para regularização via PIX + check-in.
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const resetVal = DEFAULT_SAME_DAY_RESERVATION_TEMPLATE_FRONT;
+                    setConfig(prev => ({ ...prev, notif_reserva_mesmo_dia_template: resetVal }));
+                    handleSaveConfig({ notif_reserva_mesmo_dia_template: resetVal });
+                  }}
+                  disabled={isSaving}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Restaurar Padrão
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveConfig()}
+                  disabled={isSaving}
+                  className="flex items-center gap-2 px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs disabled:opacity-50"
+                >
+                  {isSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  Salvar Mensagem Imediata
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1733,7 +1840,15 @@ export default function WhatsAppAutomationsTab({ showToast }: Props) {
                           </td>
                           <td className="py-2.5 px-3 font-semibold text-slate-900">{log.clienteNome || 'Cliente'}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-600">{log.telefone}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600">{log.horarioSlot || '-'}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-600">
+                            {log.horarioSlot === 'imediato' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                <Zap className="w-3 h-3" /> Imediato (Hoje)
+                              </span>
+                            ) : (
+                              log.horarioSlot || '-'
+                            )}
+                          </td>
                           <td className="py-2.5 px-3">
                             {isSuccess ? (
                               <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">

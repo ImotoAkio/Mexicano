@@ -83,12 +83,12 @@ authRoutes.post("/admin", authLimiter, async (req, res) => {
   }
 });
 
-// Route: Check client registration (CPF)
+// Route: Check client registration (CPF ou CNPJ)
 authRoutes.post("/client/check", authLimiter, async (req, res) => {
   const { identifier } = req.body;
   const cleanId = String(identifier || '').replace(/\D/g, '');
-  if (!cleanId || cleanId.length !== 11) {
-    return res.status(400).json({ error: true, message: "Informe um CPF válido com 11 dígitos." });
+  if (!cleanId || (cleanId.length !== 11 && cleanId.length !== 14)) {
+    return res.status(400).json({ error: true, message: "Informe um CPF ou CNPJ válido." });
   }
 
   try {
@@ -326,8 +326,8 @@ authRoutes.post("/client/forgot-password/request", authLimiter, async (req, res)
   const { identifier } = req.body;
   const cleanId = String(identifier || '').replace(/\D/g, '');
 
-  if (!cleanId || cleanId.length !== 11) {
-    return res.status(400).json({ error: true, message: "Informe um CPF válido com 11 dígitos." });
+  if (!cleanId || (cleanId.length !== 11 && cleanId.length !== 14)) {
+    return res.status(400).json({ error: true, message: "Informe um CPF ou CNPJ válido." });
   }
 
   try {

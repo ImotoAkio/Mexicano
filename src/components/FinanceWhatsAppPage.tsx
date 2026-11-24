@@ -14,6 +14,13 @@ import logoUrl from '../assets/images/logo_mexicano_trim.png';
 import { clientDB, boatDB } from '../db';
 import type { Cliente, Embarcacao, TransacaoFinanceira } from '../types';
 import PageHeader from './tailadmin/PageHeader';
+import {
+  getTodayBrasiliaStr,
+  normalizeDueDateYMD,
+  isTransactionClosed,
+  isTransactionStrictlyOverdue,
+  getTransactionBaseAmount
+} from '../utils/financeOverdue';
 
 interface CustomTemplate {
   id: string;
@@ -132,45 +139,31 @@ const formatFirstName = (fullName: string): string => {
   return firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase();
 };
 
-const getTodayDateStr = (): string => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
 const isTransactionOverdue = (t: TransacaoFinanceira): boolean => {
-  if (t.status === 'pago' || t.status === 'cancelado') return false;
-  if (t.status === 'vencido') return true;
-  if (!t.dataVencimento) return false;
-  return t.dataVencimento < getTodayDateStr();
+  return isTransactionStrictlyOverdue(t, getTodayBrasiliaStr());
 };
 
 const calculateTransactionInterest = (t: TransacaoFinanceira) => {
-  const originalVal = Number(t.valor) || 0;
-  if (t.status === 'pago' || t.status === 'cancelado' || !t.dataVencimento) {
+  const originalVal = getTransactionBaseAmount(t);
+  const todayStr = getTodayBrasiliaStr();
+  if (!isTransactionStrictlyOverdue(t, todayStr)) {
     return { daysOverdue: 0, interest: 0, total: originalVal, isOverdue: false };
   }
-  const [y, m, d] = t.dataVencimento.split('-').map(Number);
-  const dueDate = new Date(y, m - 1, d);
-  dueDate.setHours(0, 0, 0, 0);
+  const dueYmd = normalizeDueDateYMD(t.dataVencimento);
+  if (!dueYmd || dueYmd >= todayStr) {
+    return { daysOverdue: 0, interest: 0, total: originalVal, isOverdue: true };
+  }
+  const dueDate = new Date(`${dueYmd}T12:00:00`);
+  const todayRef = new Date(`${todayStr}T12:00:00`);
+  const diffDays = Math.max(0, Math.floor((todayRef.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24)));
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const diffTime = today.getTime() - dueDate.getTime();
-  const daysOverdue = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-
-  // Apenas considera juros e atraso se a data de vencimento já tiver passado
-  if (daysOverdue <= 0 && t.status !== 'vencido') {
-    return { daysOverdue: 0, interest: 0, total: originalVal, isOverdue: false };
+  if (diffDays <= 0) {
+    return { daysOverdue: 0, interest: 0, total: originalVal, isOverdue: true };
   }
 
-  const effectiveDays = Math.max(daysOverdue, 0);
-  const ratePerDay = 0.0007333; // 0.07333% ao dia (~2.2% ao mes)
-  const interest = originalVal * ratePerDay * effectiveDays;
-  return { daysOverdue: effectiveDays, interest, total: originalVal + interest, isOverdue: true };
+  const interest = Number((originalVal * (2.2 / 100) * (diffDays / 30)).toFixed(2));
+  const total = Number((originalVal + interest).toFixed(2));
+  return { daysOverdue: diffDays, interest, total, isOverdue: true };
 };
 
 const base64ToFile = (base64Data: string, fileName: string): File => {
@@ -516,7 +509,7 @@ export default function FinanceWhatsAppPage() {
   };
 
   const getClientFutureDebts = (clientId: string) => {
-    return transacoes.filter(t => t.clienteId === clientId && !isTransactionOverdue(t) && t.status !== 'pago' && t.status !== 'cancelado');
+    return transacoes.filter(t => t.clienteId === clientId && !isTransactionOverdue(t) && !isTransactionClosed(t));
   };
 
   const getClientTotalOverdueDebt = (clientId: string) => {
@@ -533,7 +526,7 @@ export default function FinanceWhatsAppPage() {
     if (hasOverdue) return true;
 
     // 2. Se tem lançamentos pendentes mas nenhum está vencido, está EM DIA (dentro do prazo de validade)
-    const hasAnyOpen = transacoes.some(t => t.clienteId === client.id && t.status !== 'pago' && t.status !== 'cancelado');
+    const hasAnyOpen = transacoes.some(t => t.clienteId === client.id && !isTransactionClosed(t));
     if (hasAnyOpen) return false;
 
     // 3. Fallback cadastral apenas se não houver registros de lançamentos
@@ -555,7 +548,7 @@ export default function FinanceWhatsAppPage() {
       const venc = t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '-';
       text += `🔸 *${i + 1}. ${catName}*${desc}\n`;
       text += `Vencimento: ${venc} (VENCIDO)\n`;
-      text += `Valor Orig.: R$ ${Number(t.valor).toFixed(2).replace('.', ',')}`;
+      text += `Valor Orig.: R$ ${getTransactionBaseAmount(t).toFixed(2).replace('.', ',')}`;
       if (interest > 0) {
         text += ` | Juros/Atraso: R$ ${interest.toFixed(2).replace('.', ',')}`;
       }
@@ -764,7 +757,7 @@ export default function FinanceWhatsAppPage() {
 
   const renderInvoiceCard = (captureId: string, client: Cliente) => {
     const overdueUnpaid = transacoes.filter(t => t.clienteId === client.id && isTransactionOverdue(t));
-    const futureUnpaid = transacoes.filter(t => t.clienteId === client.id && !isTransactionOverdue(t) && t.status !== 'pago' && t.status !== 'cancelado');
+    const futureUnpaid = transacoes.filter(t => t.clienteId === client.id && !isTransactionOverdue(t) && !isTransactionClosed(t));
 
     const totalVencido = overdueUnpaid.reduce((acc, t) => {
       const { total } = calculateTransactionInterest(t);
@@ -830,7 +823,7 @@ export default function FinanceWhatsAppPage() {
                         {t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '-'}
                       </td>
                       <td className="py-3.5 px-4 text-stone-700 text-right font-mono">
-                        R$ {Number(t.valor).toFixed(2)}
+                        R$ {getTransactionBaseAmount(t).toFixed(2)}
                       </td>
                       <td className="py-3.5 px-4 text-rose-600 font-bold text-right font-mono">
                         {interest > 0 ? `+ R$ ${interest.toFixed(2)}` : '-'}

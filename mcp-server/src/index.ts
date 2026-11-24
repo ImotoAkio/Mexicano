@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { config } from "./config.js";
-import { checkDbConnection } from "./db.js";
+import { checkDbConnection, getConfigValue } from "./db.js";
 
 // Import schemas e handlers
 import {
@@ -74,8 +74,16 @@ import {
 
 import {
   VerificarStatusWhatsappSchema,
+  ListarInstanciasWhatsappSchema,
+  ListarConversasWhatsappSchema,
+  ConsultarMensagensWhatsappSchema,
+  BuscarMensagensWhatsappSchema,
   EnviarMensagemWhatsappSchema,
   handlerVerificarStatusWhatsapp,
+  handlerListarInstanciasWhatsapp,
+  handlerListarConversasWhatsapp,
+  handlerConsultarMensagensWhatsapp,
+  handlerBuscarMensagensWhatsapp,
   handlerEnviarMensagemWhatsapp,
 } from "./tools/whatsapp.tools.js";
 
@@ -85,7 +93,7 @@ import {
 function createMcpServerInstance() {
   const server = new McpServer({
     name: "mexicano-gestao-nautica",
-    version: "1.1.0",
+    version: "1.2.0",
   });
 
   const formatResult = (data: any) => ({
@@ -254,8 +262,36 @@ function createMcpServerInstance() {
   );
 
   server.tool(
+    "listar_instancias_whatsapp",
+    "Lista todas as instâncias do WhatsApp disponíveis na Evolution API com status, telefone mascarado e contagem de mensagens/chats.",
+    ListarInstanciasWhatsappSchema.shape,
+    async () => formatResult(await handlerListarInstanciasWhatsapp())
+  );
+
+  server.tool(
+    "listar_conversas_whatsapp",
+    "Lista conversas recentes do WhatsApp (individuais e grupos) unificando threads @lid/@s.whatsapp.net e cruzando com Clientes e Embarcacoes cadastrados.",
+    ListarConversasWhatsappSchema.shape,
+    async (args) => formatResult(await handlerListarConversasWhatsapp(args))
+  );
+
+  server.tool(
+    "consultar_mensagens_whatsapp",
+    "Lê o histórico de mensagens de uma conversa ou grupo do WhatsApp em ordem cronológica por chatRef, clienteId, nomeCliente, embarcacaoId, nomeEmbarcacao ou telefone.",
+    ConsultarMensagensWhatsappSchema.shape,
+    async (args) => formatResult(await handlerConsultarMensagensWhatsapp(args))
+  );
+
+  server.tool(
+    "buscar_mensagens_whatsapp",
+    "Busca global nas mensagens recentes do WhatsApp por palavra-chave, período, direção (somenteRecebidas) ou tipo de chat, retornando chatRef para leitura ou resposta.",
+    BuscarMensagensWhatsappSchema.shape,
+    async (args) => formatResult(await handlerBuscarMensagensWhatsapp(args))
+  );
+
+  server.tool(
     "enviar_mensagem_whatsapp",
-    "Envia uma mensagem de texto pelo WhatsApp para um cliente (via clienteId ou telefone), respeitando a trava física de Sandbox do sistema.",
+    "Envia uma mensagem de texto pelo WhatsApp para um cliente, grupo de embarcação ou conversa (via clienteId, embarcacaoId, chatRef ou telefone), respeitando a trava física de Sandbox do sistema.",
     EnviarMensagemWhatsappSchema.shape,
     async (args) => formatResult(await handlerEnviarMensagemWhatsapp(args))
   );
@@ -275,10 +311,47 @@ async function main() {
     const server = createMcpServerInstance();
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    console.error("🚀 Servidor MCP Gestão Náutica v1.1.0 iniciado via Stdio (Consultas + Reservas + WhatsApp).");
+    console.error("🚀 Servidor MCP Gestão Náutica v1.2.0 iniciado via Stdio (Consultas + Reservas + WhatsApp).");
   } else {
     const app = express();
-    app.use(cors());
+    const TRUSTED_ORIGINS = [
+      "google.com",
+      "googleusercontent.com",
+      "googleapis.com",
+      "google.dev",
+      "claude.ai",
+      "anthropic.com",
+      "chatgpt.com",
+      "openai.com",
+      "echo.dev.br",
+    ];
+    let appHost: string | null = null;
+    try {
+      if (process.env.APP_URL) appHost = new URL(process.env.APP_URL).hostname.toLowerCase();
+    } catch {}
+
+    app.use(
+      cors({
+        origin: (origin, callback) => {
+          if (!origin) return callback(null, true);
+          try {
+            const u = new URL(origin);
+            if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) {
+              return callback(null, true);
+            }
+            if (u.protocol === "https:") {
+              const host = u.hostname.toLowerCase();
+              const allowed = [...TRUSTED_ORIGINS, ...(appHost ? [appHost] : [])].some(
+                (d) => host === d || host.endsWith(`.${d}`)
+              );
+              if (allowed) return callback(null, true);
+            }
+          } catch {}
+          return callback(null, false);
+        },
+        allowedHeaders: ["Content-Type", "Authorization", "X-MCP-API-Key", "Accept", "MCP-Protocol-Version"],
+      })
+    );
     app.use(express.json());
 
     // Healthcheck
@@ -287,14 +360,16 @@ async function main() {
       res.json({
         status: dbStatus.connected ? "healthy" : "degraded",
         service: "mexicano-mcp-server",
-        version: "1.1.0",
+        version: "1.2.0",
         db: dbStatus,
         uptime: process.uptime(),
       });
     });
 
+    const authFailureTracker = new Map<string, { count: number; resetAt: number }>();
+
     // Middleware de Autenticação Fail-Closed para endpoints MCP HTTP/SSE
-    app.use((req, res, next) => {
+    app.use(async (req, res, next) => {
       if (!config.mcp.apiKey || config.mcp.apiKey === "defina_uma_chave_secreta_aqui_para_autenticacao_mcp") {
         return res.status(503).json({
           error: "Service Unavailable",
@@ -302,40 +377,67 @@ async function main() {
         });
       }
 
+      const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
+      const now = Date.now();
+      const tracker = authFailureTracker.get(clientIp);
+      if (tracker && tracker.resetAt > now && tracker.count >= 30) {
+        return res.status(429).json({
+          error: "Too Many Requests",
+          message: "Muitas tentativas inválidas de autenticação. Aguarde 15 minutos.",
+        });
+      }
+
+      const mcpAtivoRaw = await getConfigValue("mcp_ativo");
+      if (mcpAtivoRaw === "0") {
+        return res.status(403).json({
+          error: "Forbidden",
+          message: "O Servidor MCP externo está temporariamente desativado pelo Administrador.",
+        });
+      }
+
+      // Apenas cabeçalhos Authorization ou X-MCP-API-Key (nunca ?apiKey= na URL)
       const authHeader = req.headers.authorization;
+      const headerKey = (req.headers["x-mcp-api-key"] as string) || "";
       const bearerToken = authHeader?.startsWith("Bearer ")
         ? authHeader.slice(7).trim()
-        : (req.query.apiKey as string)?.trim();
+        : headerKey.trim();
 
       if (!bearerToken) {
         return res.status(401).json({
           error: "Unauthorized",
-          message: "Cabeçalho Authorization: Bearer <MCP_API_KEY> ausente.",
+          message: "Cabeçalho Authorization: Bearer <MCP_API_KEY> ou X-MCP-API-Key ausente.",
         });
       }
 
       const expectedBuf = Buffer.from(config.mcp.apiKey, "utf-8");
       const receivedBuf = Buffer.from(bearerToken, "utf-8");
       if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
+        const entry = tracker && tracker.resetAt > now
+          ? { count: tracker.count + 1, resetAt: tracker.resetAt }
+          : { count: 1, resetAt: now + 15 * 60 * 1000 };
+        authFailureTracker.set(clientIp, entry);
         return res.status(401).json({
           error: "Unauthorized",
           message: "MCP_API_KEY inválida.",
         });
       }
 
+      authFailureTracker.delete(clientIp);
+      (req as any).mcpFingerprint = crypto.createHash("sha256").update(bearerToken).digest("hex").slice(0, 16);
       next();
     });
 
-    // Gerenciador de sessões SSE
-    const transports = new Map<string, SSEServerTransport>();
+    // Gerenciador de sessões SSE vinculadas ao token autenticador
+    const transports = new Map<string, { transport: SSEServerTransport; fingerprint: string }>();
 
     app.get("/sse", async (req, res) => {
       console.log(`[MCP-SSE] Nova conexão SSE solicitada por ${req.ip}`);
       const server = createMcpServerInstance();
       const transport = new SSEServerTransport("/messages", res);
       const sessionId = transport.sessionId;
+      const fingerprint = String((req as any).mcpFingerprint || "");
 
-      transports.set(sessionId, transport);
+      transports.set(sessionId, { transport, fingerprint });
 
       req.on("close", () => {
         console.log(`[MCP-SSE] Conexão SSE encerrada (sessionId: ${sessionId})`);
@@ -347,25 +449,32 @@ async function main() {
 
     app.post("/messages", async (req, res) => {
       const sessionId = req.query.sessionId as string;
-      const transport = transports.get(sessionId);
+      const entry = transports.get(sessionId);
 
-      if (!transport) {
+      if (!entry) {
         return res.status(400).json({
           error: "Sessão SSE não encontrada ou expirada.",
           sessionId,
         });
       }
 
-      await transport.handlePostMessage(req, res);
+      if (entry.fingerprint !== String((req as any).mcpFingerprint || "")) {
+        return res.status(403).json({
+          error: "Forbidden",
+          message: "Sessão SSE pertence a outro token.",
+        });
+      }
+
+      await entry.transport.handlePostMessage(req, res);
     });
 
     const port = config.mcp.port;
     const host = config.mcp.host;
     app.listen(port, host, () => {
       console.log(`=======================================================`);
-      console.log(`⚓ SERVIDOR MCP GESTÃO NÁUTICA v1.1.0 ONLINE`);
+      console.log(`⚓ SERVIDOR MCP GESTÃO NÁUTICA v1.2.0 ONLINE`);
       console.log(`📡 Endereço: ${host}:${port}`);
-      console.log(`🧰 Tools: 17 Consultas + 3 Reservas + 2 WhatsApp (22 total)`);
+      console.log(`🧰 Tools: 21 Consultas + 3 Reservas + 2 WhatsApp Escrita/Status (26 total)`);
       console.log(`🔑 Autenticação MCP_API_KEY: ${config.mcp.apiKey ? "Obrigatória (Fail-Closed Ativo)" : "BLOQUEADO (Defina MCP_API_KEY no .env)"}`);
       console.log(`🔗 Endpoint SSE: http://${host}:${port}/sse`);
       console.log(`❤️  Healthcheck:  http://${host}:${port}/health`);

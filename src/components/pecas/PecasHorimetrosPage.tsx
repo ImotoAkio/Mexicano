@@ -3,7 +3,11 @@ import EngineHoursControl from './EngineHoursControl';
 import { Embarcacao, Manutencao } from '../../types';
 import { boatDB, maintenanceDB } from '../../db';
 
-export default function PecasHorimetrosPage() {
+interface PecasHorimetrosPageProps {
+  onNavigateToOS?: (osId?: string) => void;
+}
+
+export default function PecasHorimetrosPage({ onNavigateToOS }: PecasHorimetrosPageProps) {
   const [embarcacoes, setEmbarcacoes] = useState<Embarcacao[]>([]);
   const [manutencoes, setManutencoes] = useState<Manutencao[]>([]);
 
@@ -23,7 +27,8 @@ export default function PecasHorimetrosPage() {
       <EngineHoursControl 
         embarcacoes={embarcacoes} 
         manutencoes={manutencoes}
-        onRefresh={loadData} 
+        onRefresh={loadData}
+        onNavigateToOS={onNavigateToOS}
       />
     </div>
   );
