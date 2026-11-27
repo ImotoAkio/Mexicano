@@ -437,9 +437,11 @@ export default function FinanceGempMigrationPage() {
       if (q) {
         const hay = `${item.gempFavorecidoNome} ${item.gempFavorecidoDoc} ${item.clienteNomeLocal || ''} ${
           item.fornecedorNomeLocal || ''
-        } ${item.descricao} ${item.documento} ${item.embarcacaoNomeLocal || ''} ${item.gempServicosItens || ''} ${
-          item.planoContasCodigoLocal || ''
-        } ${item.planoContasNomeLocal || ''}`.toLowerCase();
+        } ${item.descricao} ${item.gempDescricaoOriginal || ''} ${item.documento} ${item.gempId ?? ''} ${
+          item.id || ''
+        } ${item.embarcacaoNomeLocal || ''} ${item.gempEmbarcacaoVaga || ''} ${item.gempServicosItens || ''} ${
+          item.categoria || ''
+        } ${item.planoContasCodigoLocal || ''} ${item.planoContasNomeLocal || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -537,11 +539,23 @@ export default function FinanceGempMigrationPage() {
         throw new Error(data.message || 'Falha ao sincronizar com o ERP GEMP.');
       }
 
+      const syncErrors = Array.isArray(data.errors) ? data.errors : [];
+      if (syncErrors.length > 0) {
+        const formattedErrors = syncErrors
+          .map((e: any) =>
+            typeof e === 'string'
+              ? e
+              : `${e.empresa || 'GEMP'}${e.tipo ? ` (${e.tipo})` : ''}: ${e.message || String(e)}`
+          )
+          .join(' | ');
+        setErrorMsg(`Erros durante a sincronização com o GEMP: ${formattedErrors}`);
+      }
+
       if (data.insertedOrUpdated > 0) {
         setSuccessMsg(
           `Sincronização concluída: ${data.novos} novos títulos adicionados e ${data.atualizados} títulos atualizados/baixados com sucesso!`
         );
-      } else {
+      } else if (syncErrors.length === 0) {
         setSuccessMsg('Tudo atualizado! Nenhum novo lançamento ou alteração pendente no ERP GEMP.');
       }
 
@@ -957,6 +971,38 @@ export default function FinanceGempMigrationPage() {
         </div>
       )}
 
+      {previewData?.errors?.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5 animate-fade-in">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="font-semibold">
+              Algumas consultas no Firebird retornaram erro parcial na pré-visualização:
+            </div>
+            {previewData.errors.map((e: any, idx: number) => (
+              <div key={idx}>
+                <strong>{e.empresa}{e.tipo ? ` (${e.tipo})` : ''}:</strong> {e.message || String(e)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {structureData?.errors?.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5 animate-fade-in">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="font-semibold">
+              Falha ao consultar cadastros estruturais no Firebird:
+            </div>
+            {structureData.errors.map((errItem: any, idx: number) => (
+              <div key={idx}>
+                {typeof errItem === 'string' ? errItem : errItem?.message || JSON.stringify(errItem)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* ABA 1: ESTRUTURA & CADASTROS GEMP */}
       {activeTab === 'estrutura' && (
         <div className="space-y-5">
@@ -1273,7 +1319,7 @@ export default function FinanceGempMigrationPage() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar cliente, documento, barco..."
+                placeholder="Buscar cliente, CODREC/DOC, serviço, barco..."
                 className="w-full h-9 pl-9 pr-3 rounded-xl bg-white border border-stone-200 text-xs text-stone-800 focus:outline-none focus:border-stone-400"
               />
             </div>

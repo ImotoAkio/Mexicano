@@ -88,7 +88,7 @@ export function queryFirebirdReadOnly<T = any>(
       user: config.user,
       password: config.password,
       lowercase_keys: false,
-      encoding: "latin1", // Equivalente ao WIN1252 para acentuação PT-BR correta no driver node-firebird
+      encoding: "WIN1252", // Charset nativo das bases Firebird GEMP (suporta 0x80-0x9F sem erro de transliteração)
       timeout: 20000,
     };
 
