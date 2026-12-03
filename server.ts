@@ -43,6 +43,7 @@ import utvRoutes from "./server-routes/utv.routes";
 import marinaAgendamentosRoutes from "./server-routes/marina-agendamentos.routes";
 import notificationsRoutes from "./server-routes/notifications.routes";
 import atividadesOperacionaisRoutes from "./server-routes/atividades-operacionais.routes";
+import passeiosValeRoutes from "./server-routes/passeios-vale.routes";
 import mcpRoutes, {
   buildOAuthProtectedResourceMetadata,
   buildOAuthAuthorizationServerMetadata,
@@ -312,6 +313,7 @@ app.use("/api/upload", uploadRoutes);
 app.use("/api/utv", utvRoutes);
 app.use("/api", notificationsRoutes);
 app.use("/api/atividades-operacionais", atividadesOperacionaisRoutes);
+app.use("/api/passeios-vale", passeiosValeRoutes);
 app.use("/api", mcpRoutes);
 
 // --- MCP OAuth 2.1 Discovery & Authorization Endpoints at Root (RFC 9728 / RFC 8414 / RFC 7591) ---
@@ -555,9 +557,28 @@ async function setupViteAndListen() {
     });
 
     app.use(express.static(distPath));
-    
+
+    const indexPath = path.join(distPath, "index.html");
+    let cachedIndexHtml: string | null = null;
+    let cachedAdminHtml: string | null = null;
+    try {
+      cachedIndexHtml = fs.readFileSync(indexPath, "utf-8");
+      cachedAdminHtml = cachedIndexHtml
+        .replace('href="/manifest.webmanifest"', 'href="/manifest-admin.webmanifest"')
+        .replace(
+          '<meta name="apple-mobile-web-app-title" content="Vila Náutica" />',
+          '<meta name="apple-mobile-web-app-title" content="Marina Op." />'
+        );
+    } catch {}
+
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      if (req.path.startsWith("/admin") && cachedAdminHtml) {
+        return res.type("text/html; charset=utf-8").send(cachedAdminHtml);
+      }
+      if (cachedIndexHtml) {
+        return res.type("text/html; charset=utf-8").send(cachedIndexHtml);
+      }
+      res.sendFile(indexPath);
     });
     
     console.log("Serving production build from dist.");

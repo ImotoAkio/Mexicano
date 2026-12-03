@@ -1,0 +1,690 @@
+import React, { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpToLine,
+  CheckCircle2,
+  Clock,
+  Compass,
+  Droplets,
+  GripVertical,
+  MapPin,
+  Package,
+  Ship,
+  Sparkles,
+  Users
+} from 'lucide-react';
+import { JetSkiIcon } from './icons/JetSkiIcon';
+import { getBoatCode } from '../utils/boatUtils';
+import { analyzeReservaAcessorios } from '../utils/acessoriosUtils';
+import {
+  DayForecastSummary,
+  ForecastBadgeTone,
+  ReservationTimingInfo,
+  shiftHHMM
+} from '../utils/pierForecastUtils';
+
+interface MarinaFilaSequenciaViewProps {
+  agendados: any[];
+  noPier: any[];
+  navegando: any[];
+  retornaram: any[];
+  forecastPlan: DayForecastSummary;
+  canReorder: boolean;
+  reorderBlockedReason?: string;
+  isReordering: boolean;
+  getEmbarcacao: (id: string) => any;
+  getCliente: (id: string) => any;
+  formatDisplayName: (name: string) => string;
+  hasFuelPrepRequest: (r: any) => boolean;
+  isReservationConfirmed: (r: any) => boolean;
+  onSyncOrderByForecast: () => void;
+  onMoveItem: (reservaId: string, direction: 'up' | 'down' | 'top') => void;
+  onDropReorder: (draggedId: string, targetId: string) => void;
+  onOpenQuickPrevisao: (reserva: any) => void;
+  onShiftPrevisao: (reserva: any, deltaMinutes: number) => Promise<void>;
+  onOpenDetails: (reserva: any) => void;
+  onOpenPlano: (reserva: any) => void;
+  onOpenConfirmModal: (reserva: any) => void;
+  onBaixarBarco: (reserva: any) => void;
+  onMarcarSaida: (reserva: any) => void;
+  onOpenChegadaFuel: (reserva: any) => void;
+  onSubirBarco: (reserva: any) => void;
+}
+
+function getToneClasses(tone: ForecastBadgeTone): string {
+  switch (tone) {
+    case 'rose':
+      return 'bg-rose-50 text-rose-800 border-rose-200';
+    case 'amber':
+      return 'bg-amber-50 text-amber-900 border-amber-200';
+    case 'orange':
+      return 'bg-orange-50 text-orange-900 border-orange-200';
+    case 'sky':
+      return 'bg-sky-50 text-sky-800 border-sky-200';
+    case 'emerald':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    default:
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+  }
+}
+
+export default function MarinaFilaSequenciaView({
+  agendados,
+  noPier,
+  navegando,
+  retornaram,
+  forecastPlan,
+  canReorder,
+  reorderBlockedReason,
+  isReordering,
+  getEmbarcacao,
+  getCliente,
+  formatDisplayName,
+  hasFuelPrepRequest,
+  isReservationConfirmed,
+  onSyncOrderByForecast,
+  onMoveItem,
+  onDropReorder,
+  onOpenQuickPrevisao,
+  onShiftPrevisao,
+  onOpenDetails,
+  onOpenPlano,
+  onOpenConfirmModal,
+  onBaixarBarco,
+  onMarcarSaida,
+  onOpenChegadaFuel,
+  onSubirBarco
+}: MarinaFilaSequenciaViewProps) {
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [shiftingId, setShiftingId] = useState<string | null>(null);
+  const [waterStage, setWaterStage] = useState<'nopier' | 'navegando' | 'retornaram'>(() => {
+    if (noPier.length > 0) return 'nopier';
+    if (navegando.length > 0) return 'navegando';
+    return 'retornaram';
+  });
+
+  const waterItems =
+    waterStage === 'nopier' ? noPier : waterStage === 'navegando' ? navegando : retornaram;
+  const totalOnWater = noPier.length + navegando.length + retornaram.length;
+
+  const handleQuickShift = async (e: React.MouseEvent, reserva: any, delta: number) => {
+    e.stopPropagation();
+    if (shiftingId === reserva.id) return;
+    setShiftingId(reserva.id);
+    try {
+      await onShiftPrevisao(reserva, delta);
+    } finally {
+      setShiftingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 1. CABEÇALHO DA SEQUÊNCIA DE DESCIDAS */}
+      <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Sequência de Descidas do Trator
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                {agendados.length}{' '}
+                {agendados.length === 1 ? 'embarcação aguardando' : 'embarcações aguardando'}
+                {forecastPlan.queueClearTimeLabel && (
+                  <>
+                    {' '}
+                    · Fila termina est.{' '}
+                    <span className="font-mono font-medium text-slate-700">
+                      ~{forecastPlan.queueClearTimeLabel}
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+
+            {forecastPlan.peakWindows.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {forecastPlan.peakWindows.map((win) => (
+                  <span
+                    key={win.hour}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums ${
+                      win.isCongested
+                        ? 'bg-orange-50 border-orange-200 text-orange-900 font-medium'
+                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                    title={`Previsões na faixa de ${win.label}: ${win.count} barcos (~${win.totalMinutes} min de rampa)`}
+                  >
+                    <span>{win.label}:</span>
+                    <span>{win.count}</span>
+                    {win.isCongested && <span className="font-sans text-[10px]">· gargalo</span>}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {!canReorder && reorderBlockedReason && (
+              <span className="text-[11px] text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
+                {reorderBlockedReason}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onSyncOrderByForecast}
+              disabled={isReordering || agendados.length < 2}
+              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                forecastPlan.inversionCount > 0
+                  ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                  : 'bg-white border border-slate-200 hover:bg-slate-50 text-slate-700'
+              }`}
+              title="Reordena a fila do trator cronologicamente pela previsão de saída"
+            >
+              <Sparkles
+                className={`w-3.5 h-3.5 ${
+                  forecastPlan.inversionCount > 0 ? 'text-[#B69D74]' : 'text-slate-400'
+                }`}
+              />
+              <span>
+                {forecastPlan.inversionCount > 0
+                  ? `Sincronizar fila por previsão (${forecastPlan.inversionCount})`
+                  : 'Alinhada por previsão'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Lista / Tabela Operacional de Descidas */}
+        {agendados.length === 0 ? (
+          <div className="py-12 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+            <p className="text-xs font-medium text-slate-500">
+              Nenhuma embarcação aguardando descida para os filtros atuais.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto border border-slate-200/80 rounded-xl">
+            <table className="w-full text-left border-collapse min-w-[820px]">
+              <thead>
+                <tr className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-medium text-slate-500">
+                  <th className="py-2.5 px-3 w-[124px]">Fila</th>
+                  <th className="py-2.5 px-3 w-[160px]">Previsão / Est.</th>
+                  <th className="py-2.5 px-3 w-[170px]">Situação</th>
+                  <th className="py-2.5 px-3">Embarcação e Cliente</th>
+                  <th className="py-2.5 px-3 w-[180px]">Preparo</th>
+                  <th className="py-2.5 px-3 text-right w-[200px]">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {agendados.map((reserva, idx) => {
+                  const barco = getEmbarcacao(reserva.embarcacaoId);
+                  const cliente = getCliente(reserva.clienteId);
+                  const boatTitle = barco
+                    ? getBoatCode(barco)
+                    : reserva.modeloAvulso || reserva.barcoNome || reserva.embarcacaoNome || 'Embarcação';
+                  const clientTitle = formatDisplayName(
+                    cliente?.nome || reserva.nomeAvulso || reserva.clienteNome || 'Cliente'
+                  );
+                  const vaga = barco?.vaga || reserva.embarcacaoVaga;
+                  const rawTipo = (barco?.tipo || reserva.tipoAvulso || reserva.embarcacaoTipo || '').toLowerCase();
+                  const isJet = rawTipo === 'jet' || boatTitle.toLowerCase().includes('jet');
+                  const confirmed = isReservationConfirmed(reserva);
+                  const needsFuelPrep = hasFuelPrepRequest(reserva);
+                  const acInfo = analyzeReservaAcessorios(reserva, cliente, barco);
+                  const posFila = Number(reserva.posicaoFila) || 0;
+                  const timing: ReservationTimingInfo | undefined = forecastPlan.timingById.get(
+                    reserva.id
+                  );
+
+                  const isDraggedOver = dragOverId === reserva.id && draggingId !== reserva.id;
+                  const rowTint =
+                    timing?.urgency === 'atrasado'
+                      ? 'bg-rose-50/45 hover:bg-rose-50/70'
+                      : timing?.urgency === 'descer_agora'
+                      ? 'bg-amber-50/40 hover:bg-amber-50/65'
+                      : 'bg-white hover:bg-slate-50/80';
+
+                  return (
+                    <tr
+                      key={reserva.id}
+                      draggable={canReorder && !isReordering}
+                      onDragStart={(e) => {
+                        if (!canReorder || isReordering) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggingId(reserva.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', reserva.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!canReorder || !draggingId) return;
+                        e.preventDefault();
+                        if (dragOverId !== reserva.id) setDragOverId(reserva.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverId === reserva.id) setDragOverId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+                        setDraggingId(null);
+                        setDragOverId(null);
+                        if (canReorder && sourceId && sourceId !== reserva.id) {
+                          onDropReorder(sourceId, reserva.id);
+                        }
+                      }}
+                      onDragEnd={() => {
+                        setDraggingId(null);
+                        setDragOverId(null);
+                      }}
+                      onClick={() => onOpenDetails(reserva)}
+                      className={`transition-colors cursor-pointer ${rowTint} ${
+                        isDraggedOver ? 'ring-2 ring-inset ring-slate-900/30 bg-slate-100/80' : ''
+                      }`}
+                    >
+                      {/* Col 1: Posição + Controles de Ordem */}
+                      <td className="py-2.5 px-3 align-middle" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1">
+                          <span
+                            className={`text-slate-300 ${
+                              canReorder ? 'cursor-grab active:cursor-grabbing hover:text-slate-500' : 'opacity-40'
+                            }`}
+                            title={
+                              canReorder
+                                ? 'Arraste para reordenar'
+                                : reorderBlockedReason || 'Reordenação bloqueada'
+                            }
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="font-mono tabular-nums font-semibold text-slate-700 min-w-[26px]">
+                            {posFila > 0 ? `#${posFila}` : `${idx + 1}º`}
+                          </span>
+                          <div className="inline-flex items-center gap-0.5 ml-0.5">
+                            <button
+                              type="button"
+                              onClick={() => onMoveItem(reserva.id, 'up')}
+                              disabled={!canReorder || isReordering || idx === 0}
+                              title={
+                                !canReorder
+                                  ? reorderBlockedReason
+                                  : 'Subir 1 posição'
+                              }
+                              aria-label="Subir 1 posição"
+                              className="p-1 rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onMoveItem(reserva.id, 'down')}
+                              disabled={!canReorder || isReordering || idx === agendados.length - 1}
+                              title={
+                                !canReorder
+                                  ? reorderBlockedReason
+                                  : 'Descer 1 posição'
+                              }
+                              aria-label="Descer 1 posição"
+                              className="p-1 rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onMoveItem(reserva.id, 'top')}
+                                disabled={!canReorder || isReordering}
+                                title={
+                                  !canReorder
+                                    ? reorderBlockedReason
+                                    : 'Mover para 1º da fila'
+                                }
+                                aria-label="Mover para 1º da fila"
+                                className="p-1 rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <ArrowUpToLine className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Col 2: Previsão + Estimativa do Trator */}
+                      <td className="py-2.5 px-3 align-middle" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenQuickPrevisao(reserva)}
+                            className={`h-7 px-2 rounded-md border font-mono tabular-nums text-xs inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                              timing?.previsaoSaida
+                                ? 'bg-white border-slate-200 text-slate-900 hover:border-slate-400 font-semibold'
+                                : 'bg-slate-50 border-dashed border-slate-300 text-slate-500 hover:text-slate-800 hover:border-slate-400'
+                            }`}
+                            title="Clique para editar previsão de saída e retorno"
+                          >
+                            <Clock className="w-3 h-3 text-slate-400" />
+                            <span>{timing?.previsaoSaida || 'Definir'}</span>
+                          </button>
+
+                          {timing?.previsaoSaida && (
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                handleQuickShift(
+                                  e,
+                                  reserva,
+                                  15
+                                )
+                              }
+                              disabled={shiftingId === reserva.id}
+                              title={`Adiar previsão em 15 min (para ${shiftHHMM(timing.previsaoSaida, 15)})`}
+                              className="h-7 px-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 font-mono tabular-nums text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              +15m
+                            </button>
+                          )}
+                        </div>
+                        {timing?.estimatedLaunchLabel && !timing.isPasseiosVale && (
+                          <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-1">
+                            Est. ~{timing.estimatedLaunchLabel}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Col 3: Status da Previsão */}
+                      <td className="py-2.5 px-3 align-middle">
+                        <div className="flex flex-col items-start gap-1">
+                          {timing?.statusBadge && (
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium tabular-nums ${getToneClasses(
+                                timing.statusBadge.tone
+                              )}`}
+                            >
+                              {timing.statusBadge.label}
+                            </span>
+                          )}
+                          {timing?.isOutOfOrder && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
+                              Fora de ordem
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Col 4: Embarcação e Cliente */}
+                      <td className="py-2.5 px-3 align-middle">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {isJet ? (
+                            <JetSkiIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          ) : (
+                            <Ship className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
+                          <span className="font-semibold text-slate-900">{boatTitle}</span>
+                          {vaga && (
+                            <span className="text-[11px] text-slate-400">· Vaga {vaga}</span>
+                          )}
+                          {reserva.origem === 'passeios_vale' && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold">
+                              Passeios do Vale · Na água
+                            </span>
+                          )}
+                          {reserva.origem === 'avulso' && (
+                            <span className="text-[11px] text-amber-700 font-medium">· Avulso</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 mt-0.5">
+                          <span className="font-medium text-slate-700">{clientTitle}</span>
+                          {reserva.destino && (
+                            <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
+                              <span aria-hidden="true">·</span>
+                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="truncate">{reserva.destino}</span>
+                            </span>
+                          )}
+                          {reserva.pessoasABordo && (
+                            <span className="inline-flex items-center gap-0.5 tabular-nums">
+                              <span aria-hidden="true">·</span>
+                              <Users className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{reserva.pessoasABordo}</span>
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Col 5: Preparo */}
+                      <td className="py-2.5 px-3 align-middle">
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                              confirmed ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                confirmed ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                            />
+                            <span>{confirmed ? 'Confirmado' : 'Aguardando'}</span>
+                          </span>
+                          {needsFuelPrep && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/80 text-[10px] font-medium">
+                              <Droplets className="w-3 h-3 text-amber-600 shrink-0" />
+                              <span>
+                                {reserva.combustivelInicial === 'tanque_cheio'
+                                  ? 'Tanque cheio'
+                                  : `${reserva.litrosAbastecerPrevio}L`}
+                              </span>
+                            </span>
+                          )}
+                          {acInfo.status === 'com_acessorios' && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-200/80 text-[10px] font-medium max-w-[165px]">
+                              <Package className="w-3 h-3 text-amber-700 shrink-0" />
+                              <span className="truncate">
+                                {acInfo.items.map((it) => it.shortLabel).join(' · ')}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Col 6: Ações */}
+                      <td
+                        className="py-2.5 px-3 align-middle text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenPlano(reserva)}
+                            title="Ver Plano de Navegação"
+                            className="h-7 px-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
+                            <span>Plano</span>
+                          </button>
+                          {!confirmed && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenConfirmModal(reserva)}
+                              className="h-7 px-2.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-700 transition-colors cursor-pointer"
+                            >
+                              Confirmar
+                            </button>
+                          )}
+                          {reserva.origem === 'passeios_vale' ? (
+                            <button
+                              type="button"
+                              onClick={() => onMarcarSaida(reserva)}
+                              className="h-7 px-3 rounded-lg text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white transition-colors cursor-pointer"
+                            >
+                              Saída
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onBaixarBarco(reserva)}
+                              className="h-7 px-3 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
+                            >
+                              Baixar
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 2. FAIXA COMPACTA DE OPERAÇÕES NO PÍER E NA ÁGUA */}
+      {totalOnWater > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-800">
+              Acompanhamento no Píer e na Água
+            </span>
+
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg">
+              {[
+                { id: 'nopier' as const, label: 'No píer', count: noPier.length },
+                { id: 'navegando' as const, label: 'Navegando', count: navegando.length },
+                { id: 'retornaram' as const, label: 'Retornaram', count: retornaram.length }
+              ].map((tab) => {
+                const active = waterStage === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setWaterStage(tab.id)}
+                    className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {waterItems.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-400">
+              Nenhuma embarcação nesta etapa no momento.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {waterItems.map((res) => {
+                const barco = getEmbarcacao(res.embarcacaoId);
+                const cliente = getCliente(res.clienteId);
+                const boatTitle = barco
+                  ? getBoatCode(barco)
+                  : res.modeloAvulso || res.barcoNome || res.embarcacaoNome || 'Embarcação';
+                const clientTitle = formatDisplayName(
+                  cliente?.nome || res.nomeAvulso || res.clienteNome || 'Cliente'
+                );
+                const timing = forecastPlan.timingById.get(res.id);
+
+                return (
+                  <div
+                    key={res.id}
+                    onClick={() => onOpenDetails(res)}
+                    className="p-3 rounded-xl border border-slate-200/85 hover:border-slate-300 bg-slate-50/40 flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-semibold text-slate-900 truncate">
+                          {boatTitle}
+                        </span>
+                        {timing?.statusBadge && (
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded border font-medium tabular-nums ${getToneClasses(
+                              timing.statusBadge.tone
+                            )}`}
+                          >
+                            {timing.statusBadge.label}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-600 truncate">{clientTitle}</p>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-2 flex-wrap">
+                        {waterStage === 'nopier' && (
+                          <>
+                            <span>Píer {res.horaDescida || '--:--'}</span>
+                            {timing?.previsaoSaida && <span>· Prev. {timing.previsaoSaida}</span>}
+                          </>
+                        )}
+                        {waterStage === 'navegando' && (
+                          <>
+                            <span>Saída {res.horaSaida || '--:--'}</span>
+                            {timing?.previsaoChegada && <span>· Ret. {timing.previsaoChegada}</span>}
+                          </>
+                        )}
+                        {waterStage === 'retornaram' && (
+                          <>
+                            <span>Chegou {res.horaChegada || '--:--'}</span>
+                            {timing?.previsaoChegada && <span>· Prev. {timing.previsaoChegada}</span>}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {waterStage === 'nopier' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onMarcarSaida(res)}
+                            className="h-7 px-2.5 rounded-lg text-xs font-medium bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                          >
+                            Saída
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenChegadaFuel(res)}
+                            className="h-7 px-2.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+                          >
+                            Chegada
+                          </button>
+                        </>
+                      )}
+                      {waterStage === 'navegando' && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenChegadaFuel(res)}
+                          className="h-7 px-2.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+                        >
+                          Chegada
+                        </button>
+                      )}
+                      {waterStage === 'retornaram' && (
+                        <button
+                          type="button"
+                          onClick={() => onSubirBarco(res)}
+                          className="h-7 px-2.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{res.origem === 'passeios_vale' ? 'Finalizar' : 'Subir'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

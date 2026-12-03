@@ -2,10 +2,11 @@ import React, { useState, useMemo } from 'react';
 import { boatDB, clientDB, isDbLoaded, getAdminToken } from '../db';
 import { Embarcacao, Cliente } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
+import { getBoatCotaDiagnostics, getClientCotasForBoat, BoatCotaDiagnostic } from '../utils/cotaUtils';
 import { 
   Ship, Plus, Search, Trash2, Edit2, Check, X, 
   Anchor, Wrench, RefreshCw, MessageSquare, LayoutGrid, 
-  List, AlertCircle, Clock, Filter
+  List, AlertCircle, AlertTriangle, Clock, Filter
 } from 'lucide-react';
 import BoatModal from './BoatModal';
 import { fetchWhatsAppGroups, getCachedWhatsAppGroups, findWhatsAppGroup, WhatsAppGroup } from '../utils/whatsappGroups';
@@ -81,7 +82,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [modalMode, setModalMode] = useState<'view' | 'edit'>('view');
-  const [viewingOwners, setViewingOwners] = useState<{ boatName: string; owners: Cliente[] } | null>(null);
+  const [viewingOwners, setViewingOwners] = useState<{ boatName: string; boat?: Embarcacao; owners: Cliente[] } | null>(null);
 
   // Custom Confirm & Mapping States
   const [deleteConfirmation, setDeleteConfirmation] = useState<{ id: string; name: string } | null>(null);
@@ -231,6 +232,30 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
     setMappingState(prev => ({ ...prev, [boatId]: groupId }));
   };
 
+  const boatDiagnosticsMap = useMemo(() => {
+    const map = new Map<string, BoatCotaDiagnostic>();
+    boats.forEach(b => {
+      map.set(b.id, getBoatCotaDiagnostics(b.id, clients, b));
+    });
+    return map;
+  }, [boats, clients]);
+
+  const alertBoatsCount = useMemo(() => {
+    let count = 0;
+    boatDiagnosticsMap.forEach(diag => {
+      if (diag.hasDisconnection) count++;
+    });
+    return count;
+  }, [boatDiagnosticsMap]);
+
+  const overCapacityBoatsCount = useMemo(() => {
+    let count = 0;
+    boatDiagnosticsMap.forEach(diag => {
+      if (diag.isOverCapacity) count++;
+    });
+    return count;
+  }, [boatDiagnosticsMap]);
+
   const filteredBoats = boats.filter(b => {
     let matchesTipo = true;
     if (filterTipo !== 'all') {
@@ -243,6 +268,8 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
         matchesStatus = !b.emManutencao;
       } else if (filterStatus === 'manutencao') {
         matchesStatus = !!b.emManutencao;
+      } else if (filterStatus === 'alerta_cotas') {
+        matchesStatus = Boolean(boatDiagnosticsMap.get(b.id)?.hasDisconnection);
       }
     }
 
@@ -463,6 +490,9 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                 <option value="all">Todos os Status ({counts.total})</option>
                 <option value="pronta">Operacionais / Liberadas ({counts.operacionais})</option>
                 <option value="manutencao">Em Manutenção ({counts.manutencao})</option>
+                {alertBoatsCount > 0 && (
+                  <option value="alerta_cotas">Com Alerta / Excesso de Cotas ({alertBoatsCount})</option>
+                )}
               </select>
             </div>
 
@@ -490,6 +520,43 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
 
         </div>
       </header>
+
+      {/* Banner Sério de Alerta de Desconexão / Excesso de Cotistas */}
+      {alertBoatsCount > 0 && (
+        <div
+          className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            overCapacityBoatsCount > 0
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                overCapacityBoatsCount > 0 ? 'text-rose-600' : 'text-amber-600'
+              }`}
+            />
+            <div>
+              <span className="font-bold block">
+                {alertBoatsCount} {alertBoatsCount === 1 ? 'embarcação com alerta de cotas' : 'embarcações com alerta de cotas'}
+                {overCapacityBoatsCount > 0
+                  ? ` (${overCapacityBoatsCount} acima do limite de cotistas)`
+                  : ''}
+              </span>
+              <span className="text-[11px] opacity-90">
+                Abra a embarcação para corrigir o limite, remover excedentes ou reorganizar as cotas C1–CN.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterStatus(filterStatus === 'alerta_cotas' ? 'all' : 'alerta_cotas')}
+            className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-[11px] font-semibold hover:bg-slate-50 cursor-pointer shrink-0"
+          >
+            {filterStatus === 'alerta_cotas' ? 'Mostrar todas' : `Filtrar alertas (${alertBoatsCount})`}
+          </button>
+        </div>
+      )}
 
       {/* Área Principal de Conteúdo */}
       <main className="flex-1 w-full relative">
@@ -534,7 +601,8 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs font-medium bg-white">
                   {filteredBoats.map((boat) => {
-                    const ownerNames = boat.donos
+                    const diag = boatDiagnosticsMap.get(boat.id);
+                    const ownerNames = (diag ? diag.uniqueRealClientIds : boat.donos)
                       .map(id => clientDB.getById(id))
                       .filter((c): c is Cliente => !!c);
 
@@ -584,19 +652,34 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
 
                         {/* 4. Cotistas */}
                         <td className="py-3 px-4">
-                          {ownerNames.length === 0 ? (
-                            <span className="text-[11px] text-slate-400 italic">Sem cotistas</span>
-                          ) : (
-                            <div 
-                              className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-900 cursor-pointer"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setViewingOwners({ boatName: getBoatCode(boat), owners: ownerNames });
-                              }}
-                            >
-                              <span className="font-medium">{ownerNames.length} {ownerNames.length === 1 ? 'cotista' : 'cotistas'}</span>
-                            </div>
-                          )}
+                          <div className="flex flex-col gap-1">
+                            {ownerNames.length === 0 ? (
+                              <span className="text-[11px] text-slate-400 italic">Sem cotistas reais</span>
+                            ) : (
+                              <div 
+                                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-900 cursor-pointer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setViewingOwners({ boatName: getBoatCode(boat), boat, owners: ownerNames });
+                                }}
+                              >
+                                <span className="font-medium">
+                                  {diag ? `${diag.realOccupiedCount}/${diag.configuredTotalCotas} cotas` : `${ownerNames.length} cotistas`}
+                                </span>
+                              </div>
+                            )}
+                            {diag?.isOverCapacity ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 w-fit">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                Excedente ({diag.realOccupiedCount}/{diag.configuredTotalCotas})
+                              </span>
+                            ) : diag?.hasDisconnection ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 w-fit">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                Desalinhada
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
 
                         {/* 5. Status */}
@@ -652,7 +735,8 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
           /* VISÃO CARDS (TOTALMENTE REDESENHADA - LIMPA & ELEGANTE) */
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredBoats.map(boat => {
-              const ownerNames = boat.donos
+              const diag = boatDiagnosticsMap.get(boat.id);
+              const ownerNames = (diag ? diag.uniqueRealClientIds : boat.donos)
                 .map(id => clientDB.getById(id))
                 .filter((c): c is Cliente => !!c);
 
@@ -748,6 +832,18 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                           WhatsApp
                         </span>
                       )}
+
+                      {diag?.isOverCapacity ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                          <AlertTriangle className="w-2.5 h-2.5 text-rose-600" />
+                          Excedente {diag.realOccupiedCount}/{diag.configuredTotalCotas}
+                        </span>
+                      ) : diag?.hasDisconnection ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                          <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
+                          Cotas desalinhadas
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 
@@ -757,16 +853,16 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                     onClick={(e) => {
                       if (ownerNames.length > 0) {
                         e.stopPropagation();
-                        setViewingOwners({ boatName: getBoatCode(boat), owners: ownerNames });
+                        setViewingOwners({ boatName: getBoatCode(boat), boat, owners: ownerNames });
                       }
                     }}
                   >
                     <span className="text-slate-400 font-medium">Cotistas:</span>
                     {ownerNames.length === 0 ? (
-                      <span className="text-slate-400 italic">Sem cotistas</span>
+                      <span className="text-slate-400 italic">Sem cotistas reais</span>
                     ) : (
-                      <span className="font-semibold text-slate-700 group-hover:text-slate-900 transition-colors">
-                        {ownerNames.length} {ownerNames.length === 1 ? 'cotista' : 'cotistas'}
+                      <span className={`font-semibold transition-colors ${diag?.isOverCapacity ? 'text-rose-700' : 'text-slate-700 group-hover:text-slate-900'}`}>
+                        {diag ? `${diag.realOccupiedCount}/${diag.configuredTotalCotas} cotas` : `${ownerNames.length} cotistas`}
                       </span>
                     )}
                   </div>
@@ -809,17 +905,29 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 subtle-scrollbar space-y-2">
-              {viewingOwners.owners.map(owner => (
-                <div key={owner.id} className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
-                    {owner.nome.substring(0, 2).toUpperCase()}
+              {viewingOwners.owners.map(owner => {
+                const cotas = viewingOwners.boat
+                  ? getClientCotasForBoat(owner, viewingOwners.boat.id, clients, viewingOwners.boat)
+                  : [];
+                return (
+                  <div key={owner.id} className="flex items-center justify-between gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
+                        {owner.nome.substring(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate">{owner.nome}</p>
+                        <p className="text-[10px] text-slate-400 font-mono">{owner.telefone || 'Sem telefone'}</p>
+                      </div>
+                    </div>
+                    {cotas.length > 0 && (
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shrink-0">
+                        {cotas.join(', ')}
+                      </span>
+                    )}
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">{owner.nome}</p>
-                    <p className="text-[10px] text-slate-400 font-mono">{owner.telefone || 'Sem telefone'}</p>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="p-3 border-t border-slate-100">

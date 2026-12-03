@@ -50,17 +50,25 @@ export function normalizeCotaCode(raw?: string | number | null, fallbackSlot = 1
 }
 
 /**
- * Retorna o total de cotas configurado para a embarcação (padrão 8),
- * garantindo que nunca seja menor que a quantidade de cotas já ocupadas.
+ * Retorna o total de cotas configurado para a embarcação (padrão 8 para M55, 4 para demais),
+ * sem inflar silenciosamente pelo número de ocupantes.
+ */
+export function getConfiguredTotalCotas(boat?: Partial<Embarcacao> | null): number {
+  const isM55 = (boat as any)?.nome === 'M55' || (boat as any)?.id === 'boat_M55';
+  const defaultTotal = isM55 ? 8 : DEFAULT_TOTAL_COTAS;
+  const configured = Number((boat as any)?.totalCotas);
+  return !isNaN(configured) && configured > 0 ? Math.floor(configured) : defaultTotal;
+}
+
+/**
+ * Retorna o total de cotas configurado para a embarcação (padrão 8 para M55, 4 para demais),
+ * garantindo que nunca seja menor que a quantidade informada em realOccupiedCount.
  */
 export function getBoatTotalCotas(
   boat?: Partial<Embarcacao> | null,
   realOccupiedCount = 0
 ): number {
-  const isM55 = (boat as any)?.nome === 'M55' || (boat as any)?.id === 'boat_M55';
-  const defaultTotal = isM55 ? 8 : DEFAULT_TOTAL_COTAS;
-  const configured = Number((boat as any)?.totalCotas);
-  const base = !isNaN(configured) && configured > 0 ? Math.floor(configured) : defaultTotal;
+  const base = getConfiguredTotalCotas(boat);
   return Math.max(base, realOccupiedCount);
 }
 
@@ -94,6 +102,261 @@ export interface CotaOccupantInfo {
   clienteId: string;
   clienteNome: string;
   cliente: Cliente;
+}
+
+/**
+ * Verifica se um slot (ex: "C1") está ocupado por um cliente REAL ativo (ignorando estoque El Mexicano).
+ */
+export function isSlotOccupiedByRealClient(
+  occupiedMap: Map<string, CotaOccupantInfo>,
+  cotaCode: string,
+  excludeClientId?: string | null
+): boolean {
+  const norm = parseExplicitCotaCode(cotaCode) || String(cotaCode || '').trim().toUpperCase();
+  if (!norm) return false;
+  const occ = occupiedMap.get(norm);
+  if (!occ) return false;
+  if (occ.isMexicano || isInternalMexicano(occ.clienteId) || isInternalMexicano(occ.clienteNome)) {
+    return false;
+  }
+  if (excludeClientId && occ.clienteId === excludeClientId) {
+    return false;
+  }
+  return true;
+}
+
+export interface BoatCotaEntryDiagnostic {
+  clienteId: string;
+  clienteNome: string;
+  rawCota: string;
+  cota: string | null;
+  slotNum: number;
+  isOutOfRange: boolean;
+  isDuplicate: boolean;
+}
+
+export interface BoatCotaDuplicateGroup {
+  cota: string;
+  clientes: Array<{ clienteId: string; clienteNome: string }>;
+}
+
+export interface BoatCotaDiagnostic {
+  boatId: string;
+  configuredTotalCotas: number;
+  isVale: boolean;
+  realEntries: BoatCotaEntryDiagnostic[];
+  realOccupiedCount: number;
+  uniqueRealClientIds: string[];
+  mexicanoAllowance: number;
+  duplicateCotas: BoatCotaDuplicateGroup[];
+  outOfRangeEntries: BoatCotaEntryDiagnostic[];
+  isOverCapacity: boolean;
+  excessCount: number;
+  missingFromDonos: string[];
+  staleInDonos: string[];
+  mexicanoInDonos: boolean;
+  mexicanoMismatch: boolean;
+  hasDisconnection: boolean;
+  canAutoReorganize: boolean;
+  issues: string[];
+}
+
+/**
+ * Analisa a consistência de cotas e proprietários de uma embarcação.
+ * Detecta excesso de cotistas, cotas duplicadas, cotas fora da faixa (1..totalCotas)
+ * e desconexões entre `Embarcacoes.donos` e `Clientes.embarcacoes`.
+ */
+export function getBoatCotaDiagnostics(
+  boatId: string,
+  clients: Cliente[],
+  boat?: Partial<Embarcacao> | null
+): BoatCotaDiagnostic {
+  const configuredTotalCotas = getConfiguredTotalCotas(boat);
+  const isVale = isBoatVale(boat);
+
+  if (!boatId) {
+    return {
+      boatId: '',
+      configuredTotalCotas,
+      isVale,
+      realEntries: [],
+      realOccupiedCount: 0,
+      uniqueRealClientIds: [],
+      mexicanoAllowance: isVale ? configuredTotalCotas : 0,
+      duplicateCotas: [],
+      outOfRangeEntries: [],
+      isOverCapacity: false,
+      excessCount: 0,
+      missingFromDonos: [],
+      staleInDonos: [],
+      mexicanoInDonos: false,
+      mexicanoMismatch: false,
+      hasDisconnection: false,
+      canAutoReorganize: false,
+      issues: [],
+    };
+  }
+
+  const activeRealClients = clients.filter(
+    c => c.status !== 'inativo' && !isInternalMexicano(c.id) && !isInternalMexicano(c.nome)
+  );
+
+  const rawEntries: Array<{ clienteId: string; clienteNome: string; rawCota: string; cota: string | null; slotNum: number }> = [];
+  const linkedClientIdSet = new Set<string>();
+
+  activeRealClients.forEach(c => {
+    const entriesForBoat = Array.isArray(c.embarcacoes)
+      ? c.embarcacoes.filter(eb => eb && eb.embarcacaoId === boatId)
+      : [];
+
+    if (entriesForBoat.length > 0) {
+      linkedClientIdSet.add(c.id);
+      entriesForBoat.forEach(eb => {
+        const parsed = parseExplicitCotaCode(eb.cota);
+        const slotNum = parsed ? parseInt(parsed.replace(/\D/g, ''), 10) || 0 : 0;
+        rawEntries.push({
+          clienteId: c.id,
+          clienteNome: c.nome,
+          rawCota: String(eb.cota || ''),
+          cota: parsed,
+          slotNum,
+        });
+      });
+    } else if (c.embarcacaoId === boatId) {
+      linkedClientIdSet.add(c.id);
+      const parsed = parseExplicitCotaCode(c.cota);
+      const slotNum = parsed ? parseInt(parsed.replace(/\D/g, ''), 10) || 0 : 0;
+      rawEntries.push({
+        clienteId: c.id,
+        clienteNome: c.nome,
+        rawCota: String(c.cota || ''),
+        cota: parsed,
+        slotNum,
+      });
+    } else if (Array.isArray(boat?.donos) && boat!.donos!.includes(c.id)) {
+      linkedClientIdSet.add(c.id);
+      rawEntries.push({
+        clienteId: c.id,
+        clienteNome: c.nome,
+        rawCota: '',
+        cota: null,
+        slotNum: 0,
+      });
+    }
+  });
+
+  const codeGroups = new Map<string, Array<{ clienteId: string; clienteNome: string }>>();
+  rawEntries.forEach(e => {
+    if (e.cota) {
+      if (!codeGroups.has(e.cota)) codeGroups.set(e.cota, []);
+      codeGroups.get(e.cota)!.push({ clienteId: e.clienteId, clienteNome: e.clienteNome });
+    }
+  });
+
+  const duplicateCodesSet = new Set<string>();
+  const duplicateCotas: BoatCotaDuplicateGroup[] = [];
+  codeGroups.forEach((clientesList, code) => {
+    if (clientesList.length > 1) {
+      duplicateCodesSet.add(code);
+      duplicateCotas.push({ cota: code, clientes: clientesList });
+    }
+  });
+
+  const realEntries: BoatCotaEntryDiagnostic[] = rawEntries.map(e => {
+    const isOutOfRange = !e.cota || e.slotNum <= 0 || e.slotNum > configuredTotalCotas;
+    const isDuplicate = Boolean(e.cota && duplicateCodesSet.has(e.cota));
+    return {
+      ...e,
+      isOutOfRange,
+      isDuplicate,
+    };
+  });
+
+  const outOfRangeEntries = realEntries.filter(e => e.isOutOfRange);
+  const realOccupiedCount = realEntries.length;
+  const uniqueRealClientIds = Array.from(linkedClientIdSet);
+  const mexicanoAllowance = isVale ? Math.max(0, configuredTotalCotas - realOccupiedCount) : 0;
+  const isOverCapacity = realOccupiedCount > configuredTotalCotas;
+  const excessCount = Math.max(0, realOccupiedCount - configuredTotalCotas);
+
+  const boatDonos = Array.isArray(boat?.donos) ? boat!.donos! : [];
+  const missingFromDonos = uniqueRealClientIds.filter(id => !boatDonos.includes(id));
+  const staleInDonos = boatDonos.filter(
+    id => !isInternalMexicano(id) && !linkedClientIdSet.has(id)
+  );
+  const mexicanoInDonos = boatDonos.some(id => isInternalMexicano(id));
+  const mexicanoMismatch =
+    (isVale && mexicanoAllowance > 0 && !mexicanoInDonos) ||
+    ((!isVale || mexicanoAllowance === 0) && mexicanoInDonos);
+
+  const issues: string[] = [];
+  if (isOverCapacity) {
+    issues.push(
+      `Excesso de cotistas: ${realOccupiedCount} cotas ocupadas para um limite de ${configuredTotalCotas} (${excessCount} excedente${excessCount > 1 ? 's' : ''})`
+    );
+  }
+  if (duplicateCotas.length > 0) {
+    const dupDesc = duplicateCotas
+      .map(d => `${d.cota} (${d.clientes.length} titulares)`)
+      .join(', ');
+    issues.push(`Cota duplicada: ${dupDesc}`);
+  }
+  if (outOfRangeEntries.length > 0) {
+    const oorDesc = outOfRangeEntries
+      .map(e => e.cota || e.rawCota || 'Sem código')
+      .join(', ');
+    issues.push(`Cotas fora da faixa (1–${configuredTotalCotas}): ${oorDesc}`);
+  }
+  if (missingFromDonos.length > 0) {
+    issues.push(`${missingFromDonos.length} cotista(s) ativo(s) ausente(s) na lista de proprietários do barco`);
+  }
+  if (staleInDonos.length > 0) {
+    issues.push(`${staleInDonos.length} registro(s) inativo(s) ou sem cota ainda listado(s) nos proprietários do barco`);
+  }
+  if (mexicanoMismatch) {
+    if (isVale && mexicanoAllowance > 0) {
+      issues.push(`Estoque El Mexicano (${mexicanoAllowance} cota(s)) não vinculado aos proprietários do barco`);
+    } else {
+      issues.push('El Mexicano listado como proprietário sem possuir cotas livres válidas nesta embarcação');
+    }
+  }
+
+  const hasDisconnection =
+    isOverCapacity ||
+    duplicateCotas.length > 0 ||
+    outOfRangeEntries.length > 0 ||
+    missingFromDonos.length > 0 ||
+    staleInDonos.length > 0 ||
+    mexicanoMismatch;
+
+  const canAutoReorganize =
+    !isOverCapacity &&
+    (duplicateCotas.length > 0 ||
+      outOfRangeEntries.length > 0 ||
+      missingFromDonos.length > 0 ||
+      staleInDonos.length > 0 ||
+      mexicanoMismatch);
+
+  return {
+    boatId,
+    configuredTotalCotas,
+    isVale,
+    realEntries,
+    realOccupiedCount,
+    uniqueRealClientIds,
+    mexicanoAllowance,
+    duplicateCotas,
+    outOfRangeEntries,
+    isOverCapacity,
+    excessCount,
+    missingFromDonos,
+    staleInDonos,
+    mexicanoInDonos,
+    mexicanoMismatch,
+    hasDisconnection,
+    canAutoReorganize,
+    issues,
+  };
 }
 
 /**
@@ -222,6 +485,8 @@ export interface CotaStatusInfo {
   isMexicano: boolean;
   isEmRepasse?: boolean;
   isReservada?: boolean;
+  isOutOfRange?: boolean;
+  isRetida?: boolean;
   valorRepasse?: number;
   reservaInfo?: CotaReservada;
   cliente?: Cliente;
@@ -230,7 +495,7 @@ export interface CotaStatusInfo {
 /**
  * Retorna o status detalhado de todas as cotas (C1..CN) de uma embarcação.
  * Respeita a Tríade de Status:
- * 1. Disponível (Verde): Titular El Mexicano (estoque próprio).
+ * 1. Disponível (Verde): Titular El Mexicano (estoque próprio, limitado ao saldo real de cotas livres).
  * 2. Reservada (Amarelo): Bloqueio temporário ativo solicitado por vendedor.
  * 3. Em Repasse (Azul): Titular é cliente real com flag emRepasse = true.
  * 4. Vendida (Vermelho/Cinza): Titular é cliente real ativo.
@@ -243,13 +508,13 @@ export function getBoatCotasStatusList(
 ): CotaStatusInfo[] {
   if (!boatId) return [];
   const occupiedMap = getBoatCotaOccupancyMap(boatId, clients, boat);
+  const diagnostics = getBoatCotaDiagnostics(boatId, clients, boat);
+  const configuredTotal = diagnostics.configuredTotalCotas;
+  const isVale = diagnostics.isVale;
 
-  // Considerar apenas ocupantes REAIS para travar o limite mínimo de cotas (ignora estoque do Mexicano)
   let maxRealCotaSlot = 0;
-  let realOccupiedCount = 0;
   occupiedMap.forEach((occ, cotaCode) => {
     if (!occ.isMexicano) {
-      realOccupiedCount++;
       const slotNum = parseInt(cotaCode.replace(/\D/g, ''), 10) || 0;
       if (slotNum > maxRealCotaSlot) {
         maxRealCotaSlot = slotNum;
@@ -257,16 +522,25 @@ export function getBoatCotasStatusList(
     }
   });
 
-  const total = getBoatTotalCotas(boat, Math.max(realOccupiedCount, maxRealCotaSlot));
-  const cotasList = getBoatCotasList(total);
+  const maxLoop = Math.max(configuredTotal, maxRealCotaSlot);
+  const mexicanoAllowance = isVale ? diagnostics.mexicanoAllowance : 0;
+  let mexicanoAssigned = 0;
 
   const nowIso = new Date().toISOString();
+  const result: CotaStatusInfo[] = [];
 
-  return cotasList.map(code => {
+  for (let slotNum = 1; slotNum <= maxLoop; slotNum++) {
+    const code = `C${slotNum}`;
     const occupant = occupiedMap.get(code);
     const isMex = occupant
       ? isInternalMexicano(occupant.clienteId) || isInternalMexicano(occupant.clienteNome)
       : false;
+    const isRealOccupant = Boolean(occupant && !isMex);
+
+    // Slots além do total configurado só aparecem se houver cotista real preso neles
+    if (slotNum > configuredTotal && !isRealOccupant) {
+      continue;
+    }
 
     // Verificar se há reserva ativa temporária (ex: 48h)
     const matchingReserva = activeReservas?.find(
@@ -278,7 +552,7 @@ export function getBoatCotasStatusList(
     );
 
     if (matchingReserva) {
-      return {
+      result.push({
         cota: code,
         status: 'reservada',
         clienteId: occupant?.clienteId || (isMex ? MEXICANO_INTERNAL_CLIENT_ID : 'reservada'),
@@ -288,28 +562,44 @@ export function getBoatCotasStatusList(
         isDisponivelParaVenda: false,
         isMexicano: isMex,
         isReservada: true,
+        isOutOfRange: slotNum > configuredTotal,
         reservaInfo: matchingReserva,
         cliente: occupant?.cliente
-      };
+      });
+      continue;
     }
 
-    // Se não há ocupante ou o ocupante é a entidade El Mexicano -> Estoque Disponível para Venda
+    // Se não há ocupante ou o ocupante é a entidade El Mexicano
     if (!occupant || isMex) {
-      const isVale = isBoatVale(boat);
       if (isVale) {
-        return {
-          cota: code,
-          status: 'disponivel_mexicano',
-          clienteId: occupant?.clienteId || MEXICANO_INTERNAL_CLIENT_ID,
-          clienteNome: MEXICANO_INTERNAL_DISPLAY_NAME,
-          isDisponivelParaVenda: true,
-          isMexicano: true,
-          cliente: occupant?.cliente
-        };
+        if (mexicanoAssigned < mexicanoAllowance) {
+          mexicanoAssigned++;
+          result.push({
+            cota: code,
+            status: 'disponivel_mexicano',
+            clienteId: occupant?.clienteId || MEXICANO_INTERNAL_CLIENT_ID,
+            clienteNome: MEXICANO_INTERNAL_DISPLAY_NAME,
+            isDisponivelParaVenda: true,
+            isMexicano: true,
+            cliente: occupant?.cliente
+          });
+        } else {
+          // Embarcação já possui realOccupiedCount >= configuredTotal (ex: clientes em C5/C6 ou duplicados)
+          result.push({
+            cota: code,
+            status: 'disponivel',
+            clienteId: '',
+            clienteNome: 'Vaga retida (reorganizar cotas)',
+            isDisponivelParaVenda: false,
+            isMexicano: false,
+            isRetida: true,
+            cliente: undefined
+          });
+        }
       } else {
         // Embarcação exclusiva da Marina (não gerida pela Vale):
         // Cota livre desocupada, NÃO vinculada à El Mexicano
-        return {
+        result.push({
           cota: code,
           status: 'disponivel',
           clienteId: '',
@@ -317,8 +607,9 @@ export function getBoatCotasStatusList(
           isDisponivelParaVenda: false,
           isMexicano: false,
           cliente: undefined
-        };
+        });
       }
+      continue;
     }
 
     // Verificar se o cotista colocou a fração em repasse (revenda)
@@ -331,7 +622,7 @@ export function getBoatCotasStatusList(
     const isEmRepasse = Boolean(clientEmb?.emRepasse || (occupant.cliente as any)?.emRepasse);
 
     if (isEmRepasse) {
-      return {
+      result.push({
         cota: code,
         status: 'em_repasse',
         clienteId: occupant.clienteId,
@@ -339,21 +630,26 @@ export function getBoatCotasStatusList(
         isDisponivelParaVenda: true,
         isMexicano: false,
         isEmRepasse: true,
+        isOutOfRange: slotNum > configuredTotal,
         valorRepasse: clientEmb?.valorRepasse || (occupant.cliente as any)?.valorRepasse,
         cliente: occupant.cliente
-      };
+      });
+      continue;
     }
 
-    return {
+    result.push({
       cota: code,
       status: 'vendida',
       clienteId: occupant.clienteId,
       clienteNome: occupant.clienteNome,
       isDisponivelParaVenda: false,
       isMexicano: false,
+      isOutOfRange: slotNum > configuredTotal,
       cliente: occupant.cliente
-    };
-  });
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -366,7 +662,7 @@ export function getBoatEstoqueResumo(
   activeReservas?: CotaReservada[]
 ) {
   const statusList = getBoatCotasStatusList(boatId, clients, boat, activeReservas);
-  const totalCotas = statusList.length;
+  const totalCotas = getConfiguredTotalCotas(boat);
   const vendidas = statusList.filter(s => s.status === 'vendida');
   const disponiveisMexicano = statusList.filter(s => s.status === 'disponivel_mexicano');
   const repasse = statusList.filter(s => s.status === 'em_repasse');
@@ -390,8 +686,32 @@ export function getBoatEstoqueResumo(
 }
 
 /**
+ * Retorna a primeira cota livre/disponível ("C1", "C2", ...) respeitando rigorosamente o totalCotas configurado.
+ * Retorna null caso a embarcação já tenha atingido ou ultrapassado o limite de cotas.
+ */
+export function getFirstAvailableCotaStrict(
+  boatId: string,
+  clients: Cliente[],
+  boat?: Partial<Embarcacao> | null
+): string | null {
+  if (!boatId) return 'C1';
+  const diagnostics = getBoatCotaDiagnostics(boatId, clients, boat);
+  if (diagnostics.realOccupiedCount >= diagnostics.configuredTotalCotas) {
+    return null;
+  }
+  const occupiedMap = getBoatCotaOccupancyMap(boatId, clients, boat);
+  for (let i = 1; i <= diagnostics.configuredTotalCotas; i++) {
+    const code = `C${i}`;
+    if (!isSlotOccupiedByRealClient(occupiedMap, code)) {
+      return code;
+    }
+  }
+  return null;
+}
+
+/**
  * Retorna a primeira cota livre/disponível ("C1", "C2", ...) para a embarcação informada.
- * Prioriza cotas em estoque próprio da El Mexicano ou não vinculadas a clientes reais.
+ * Nunca inventa C5+ quando a embarcação já está lotada (retorna '' nesse caso).
  */
 export function getFirstAvailableCota(
   boatId: string,
@@ -399,10 +719,7 @@ export function getFirstAvailableCota(
   boat?: Partial<Embarcacao> | null
 ): string {
   if (!boatId) return 'C1';
-  const statusList = getBoatCotasStatusList(boatId, clients, boat);
-  const firstAvailable = statusList.find(s => s.isDisponivelParaVenda || s.status === 'disponivel');
-  if (firstAvailable) return firstAvailable.cota;
-  return `C${statusList.length + 1}`;
+  return getFirstAvailableCotaStrict(boatId, clients, boat) || '';
 }
 
 /**

@@ -26,6 +26,10 @@ export interface ExtractedWhatsAppMessage {
   tipo: string;
   texto: string;
   respondendoA?: string;
+  arquivoNome?: string;
+  mimetype?: string;
+  tamanhoBytes?: number;
+  duracaoSegundos?: number;
 }
 
 export interface MergedChat {
@@ -58,7 +62,7 @@ interface ChatCacheEntry {
   byPhoneKey: Map<string, MergedChat>;
 }
 
-const CHAT_CACHE_TTL_MS = 20_000;
+const CHAT_CACHE_TTL_MS = 90_000;
 const chatCache = new Map<string, ChatCacheEntry>();
 const evolutionHttpsAgent = new https.Agent({ rejectUnauthorized: false });
 
@@ -315,6 +319,10 @@ export function extractWhatsAppMessageContent(record: any): ExtractedWhatsAppMes
 
   let tipo = "texto";
   let texto = "";
+  let arquivoNome: string | undefined;
+  let mimetype: string | undefined;
+  let tamanhoBytes: number | undefined;
+  let duracaoSegundos: number | undefined;
 
   if (typeof msg.conversation === "string") {
     tipo = "texto";
@@ -324,23 +332,34 @@ export function extractWhatsAppMessageContent(record: any): ExtractedWhatsAppMes
     texto = msg.extendedTextMessage.text || "";
   } else if (msg.imageMessage) {
     tipo = "imagem";
+    mimetype = msg.imageMessage.mimetype || undefined;
+    tamanhoBytes = Number(msg.imageMessage.fileLength) || undefined;
     const cap = msg.imageMessage.caption ? ` Legenda: ${msg.imageMessage.caption}` : "";
     texto = `[Imagem recebida/enviada]${cap}`;
   } else if (msg.videoMessage) {
     tipo = "video";
     const sec = Number(msg.videoMessage.seconds) || 0;
+    if (sec > 0) duracaoSegundos = sec;
+    mimetype = msg.videoMessage.mimetype || undefined;
+    tamanhoBytes = Number(msg.videoMessage.fileLength) || undefined;
     const dur = sec > 0 ? ` (${sec}s)` : "";
     const cap = msg.videoMessage.caption ? ` Legenda: ${msg.videoMessage.caption}` : "";
     texto = `[Vídeo${dur}]${cap}`;
   } else if (msg.audioMessage) {
     tipo = "audio";
     const sec = Number(msg.audioMessage.seconds) || 0;
+    if (sec > 0) duracaoSegundos = sec;
+    mimetype = msg.audioMessage.mimetype || undefined;
+    tamanhoBytes = Number(msg.audioMessage.fileLength) || undefined;
     const label = msg.audioMessage.ptt ? "Áudio de voz" : "Áudio";
     texto = sec > 0 ? `[${label} — ${sec}s]` : `[${label}]`;
   } else if (msg.documentMessage) {
     tipo = "documento";
     const fname = msg.documentMessage.fileName || msg.documentMessage.title || "arquivo";
-    const mime = msg.documentMessage.mimetype ? ` (${msg.documentMessage.mimetype})` : "";
+    arquivoNome = fname;
+    mimetype = msg.documentMessage.mimetype || undefined;
+    tamanhoBytes = Number(msg.documentMessage.fileLength) || undefined;
+    const mime = mimetype ? ` (${mimetype})` : "";
     const cap = msg.documentMessage.caption ? ` Legenda: ${msg.documentMessage.caption}` : "";
     texto = `[Documento: ${fname}${mime}]${cap}`;
   } else if (msg.stickerMessage) {
@@ -411,6 +430,10 @@ export function extractWhatsAppMessageContent(record: any): ExtractedWhatsAppMes
     tipo,
     texto: trimmed,
     ...(quotedText ? { respondendoA: quotedText } : {}),
+    ...(arquivoNome ? { arquivoNome } : {}),
+    ...(mimetype ? { mimetype } : {}),
+    ...(tamanhoBytes ? { tamanhoBytes } : {}),
+    ...(duracaoSegundos ? { duracaoSegundos } : {}),
   };
 }
 
@@ -494,7 +517,7 @@ export async function getMergedChats(
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: apiKey },
       body: JSON.stringify({}),
-      timeoutMs: 20000,
+      timeoutMs: 35000,
     }),
     loadClientAndBoatMaps(queryReadOnly),
   ]);
@@ -747,24 +770,34 @@ export interface WhatsappToolDeps {
 export function getAllowedInstancesList(
   deps: Pick<WhatsappToolDeps, "allowedInstances" | "defaultInstance">
 ): string[] {
-  const cleaned = Array.isArray(deps.allowedInstances)
-    ? Array.from(
-        new Set(
-          deps.allowedInstances
-            .map((v) => String(v || "").trim())
-            .filter((v) => /^[a-zA-Z0-9_\-]+$/.test(v))
-        )
-      )
-    : [];
+  if (!Array.isArray(deps.allowedInstances) || deps.allowedInstances.length === 0) {
+    return ["*"];
+  }
+  if (deps.allowedInstances.some((v) => String(v || "").trim() === "*")) {
+    return ["*"];
+  }
+  const cleaned = Array.from(
+    new Set(
+      deps.allowedInstances
+        .map((v) => String(v || "").trim())
+        .filter((v) => /^[a-zA-Z0-9_\-]+$/.test(v))
+    )
+  );
   if (cleaned.length > 0) return cleaned;
-  return [resolveEvolutionInstance(undefined, deps.defaultInstance)];
+  return ["*"];
 }
 
 export function isInstanceAllowedForMcp(
   instance: string,
   deps: Pick<WhatsappToolDeps, "allowedInstances" | "defaultInstance">
 ): boolean {
-  return getAllowedInstancesList(deps).includes(instance);
+  const cleanInst = String(instance || "").trim();
+  if (!/^[a-zA-Z0-9_\-]+$/.test(cleanInst)) return false;
+  const allowed = getAllowedInstancesList(deps);
+  if (allowed.includes("*")) {
+    return !cleanInst.startsWith("test_inst_");
+  }
+  return allowed.includes(cleanInst);
 }
 
 // ─── Tool 1: listar_instancias_whatsapp ─────────────────────────────────────
@@ -776,6 +809,7 @@ export async function handlerListarInstanciasWhatsapp(
   const { apiUrl, apiKey, defaultInstance } = deps;
   const resolvedDefault = resolveEvolutionInstance(undefined, defaultInstance);
   const allowedList = getAllowedInstancesList(deps);
+  const isUnrestricted = allowedList.includes("*");
   const includeAllForAdminUi = Boolean(args?.includeUnrestrictedForAdminUi);
 
   if (!apiUrl || !apiKey) {
@@ -808,12 +842,15 @@ export async function handlerListarInstanciasWhatsapp(
       const status = item?.connectionStatus || item?.instance?.status || "unknown";
       const ownerJid = item?.ownerJid || item?.instance?.owner || "";
       const counts = item?._count || {};
+      const permitidaNoMcp = isUnrestricted
+        ? !String(nome).startsWith("test_inst_")
+        : allowedList.includes(nome);
       return {
         instancia: nome,
         status,
         conectada: status === "open",
         instanciaPadrao: nome === resolvedDefault,
-        permitidaNoMcp: allowedList.includes(nome),
+        permitidaNoMcp,
         nomePerfil: item?.profileName || undefined,
         integracao: item?.integration || "WHATSAPP-BAILEYS",
         telefoneMascarado: ownerJid ? maskPhone(ownerJid) : null,
@@ -824,11 +861,12 @@ export async function handlerListarInstanciasWhatsapp(
         },
       };
     })
-    .filter((item) => includeAllForAdminUi || allowedList.includes(item.instancia));
+    .filter((item) => includeAllForAdminUi || item.permitidaNoMcp);
 
   return {
     sucesso: true,
     instanciaPadrao: resolvedDefault,
+    todasInstanciasLiberadas: isUnrestricted,
     instanciasPermitidas: allowedList,
     totalInstancias: instancias.length,
     instancias,
@@ -1093,9 +1131,14 @@ export async function handlerConsultarMensagensWhatsapp(args: any, deps: Whatsap
     dataHora: string | null;
     timestamp: number;
     remetente: string;
+    pushName?: string;
     tipo: string;
     texto: string;
     respondendoA?: string;
+    arquivoNome?: string;
+    mimetype?: string;
+    tamanhoBytes?: number;
+    duracaoSegundos?: number;
   }> = [];
 
   for (const rec of allRecords) {
@@ -1109,7 +1152,8 @@ export async function handlerConsultarMensagensWhatsapp(args: any, deps: Whatsap
     const extracted = extractWhatsAppMessageContent(rec);
     if (extracted.skip) continue;
 
-    let remetente = fromMe ? "Marina" : String(rec?.pushName || "").trim();
+    const pushNameRaw = !fromMe && rec?.pushName ? String(rec.pushName).trim() : "";
+    let remetente = fromMe ? "Marina" : pushNameRaw;
     if (!fromMe && isGroup && maps) {
       const part = rec?.key?.participantAlt || rec?.key?.participant || rec?.participant;
       const partClient = resolveClientFromJid(maps.clientByPhoneKey, part);
@@ -1128,9 +1172,14 @@ export async function handlerConsultarMensagensWhatsapp(args: any, deps: Whatsap
       dataHora: formatBrasiliaDateTime(ts),
       timestamp: ts,
       remetente,
+      ...(pushNameRaw && pushNameRaw !== remetente ? { pushName: pushNameRaw } : {}),
       tipo: extracted.tipo,
       texto: extracted.texto,
       ...(extracted.respondendoA ? { respondendoA: extracted.respondendoA } : {}),
+      ...(extracted.arquivoNome ? { arquivoNome: extracted.arquivoNome } : {}),
+      ...(extracted.mimetype ? { mimetype: extracted.mimetype } : {}),
+      ...(extracted.tamanhoBytes ? { tamanhoBytes: extracted.tamanhoBytes } : {}),
+      ...(extracted.duracaoSegundos ? { duracaoSegundos: extracted.duracaoSegundos } : {}),
     });
 
     if (filteredMessages.length >= limit) break;
@@ -1196,7 +1245,7 @@ export async function handlerBuscarMensagensWhatsapp(args: any, deps: WhatsappTo
 
   const maps = await loadClientAndBoatMaps(queryReadOnly);
 
-  const maxPages = 3;
+  const maxPages = Math.min(5, Math.max(1, Number(args?.maxPaginas) || 3));
   const pageSize = 200;
   let paginasVerificadas = 0;
   const seenIds = new Set<string>();
@@ -1207,10 +1256,15 @@ export async function handlerBuscarMensagensWhatsapp(args: any, deps: WhatsappTo
     direcao: "enviada" | "recebida";
     dataHora: string | null;
     remetente: string;
+    pushName?: string;
     telefoneMascarado: string;
     tipoMensagem: string;
     texto: string;
     respondendoA?: string;
+    arquivoNome?: string;
+    mimetype?: string;
+    tamanhoBytes?: number;
+    duracaoSegundos?: number;
     cliente?: Omit<EvolutionClientInfo, "telefoneNormalizado">;
     embarcacao?: EvolutionBoatInfo;
   }> = [];
@@ -1272,13 +1326,14 @@ export async function handlerBuscarMensagensWhatsapp(args: any, deps: WhatsappTo
             ? maskPhone(remoteJidAlt)
             : maskJid(remoteJid));
 
+      const pushNameRaw = !fromMe && rec?.pushName ? String(rec.pushName).trim() : "";
       const remetente = fromMe
         ? "Marina"
-        : cliente?.nome || (rec?.pushName ? String(rec.pushName).trim() : "") || maskedPhone;
+        : cliente?.nome || pushNameRaw || maskedPhone;
 
       if (termo) {
         const searchTarget = normalizeSearchText(
-          `${extracted.texto} ${extracted.respondendoA || ""} ${remetente} ${cliente?.nome || ""} ${embarcacao?.nome || ""}`
+          `${extracted.texto} ${extracted.respondendoA || ""} ${remetente} ${pushNameRaw} ${cliente?.nome || ""} ${embarcacao?.nome || ""}`
         );
         if (!searchTarget.includes(termo)) continue;
       }
@@ -1301,10 +1356,15 @@ export async function handlerBuscarMensagensWhatsapp(args: any, deps: WhatsappTo
         direcao: fromMe ? "enviada" : "recebida",
         dataHora: formatBrasiliaDateTime(ts),
         remetente,
+        ...(pushNameRaw && pushNameRaw !== remetente ? { pushName: pushNameRaw } : {}),
         telefoneMascarado: maskedPhone,
         tipoMensagem: extracted.tipo,
         texto: extracted.texto,
         ...(extracted.respondendoA ? { respondendoA: extracted.respondendoA } : {}),
+        ...(extracted.arquivoNome ? { arquivoNome: extracted.arquivoNome } : {}),
+        ...(extracted.mimetype ? { mimetype: extracted.mimetype } : {}),
+        ...(extracted.tamanhoBytes ? { tamanhoBytes: extracted.tamanhoBytes } : {}),
+        ...(extracted.duracaoSegundos ? { duracaoSegundos: extracted.duracaoSegundos } : {}),
         ...(clientePublico ? { cliente: clientePublico } : {}),
         ...(embarcacao ? { embarcacao } : {}),
       });

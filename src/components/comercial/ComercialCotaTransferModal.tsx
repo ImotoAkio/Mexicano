@@ -15,7 +15,7 @@ import {
 import { Embarcacao, Cliente, HistoricoCota, LeadComercial } from '../../types';
 import { isMexicanoClient, formatBoatName } from '../../utils/constants';
 import { syncWithRemote, getAdminToken } from '../../db';
-import { normalizeCotaCode } from '../../utils/cotaUtils';
+import { normalizeCotaCode, getConfiguredTotalCotas } from '../../utils/cotaUtils';
 
 export interface ComercialCotaTransferModalProps {
   isOpen: boolean;
@@ -208,9 +208,9 @@ export default function ComercialCotaTransferModal({
     return map;
   }, [currentBoat, clients]);
 
-  // Lista de slots (C1 a C8 ou total configurado)
+  // Lista de slots (C1 até total configurado)
   const slotsList = useMemo(() => {
-    const total = Math.max(4, Math.min(8, Number(currentBoat?.totalCotas) || 8));
+    const total = getConfiguredTotalCotas(currentBoat);
     const list = [];
     for (let i = 1; i <= total; i++) {
       const slotCode = `C${i}`;

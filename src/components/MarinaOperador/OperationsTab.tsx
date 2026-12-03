@@ -17,9 +17,17 @@ import {
   Users,
   Droplets,
   Plus,
-  Ban
+  Ban,
+  Camera,
+  Trash2,
+  Package,
+  CalendarOff
 } from 'lucide-react';
 import { getBoatCode } from '../../utils/boatUtils';
+import { ChecklistDraftSummary, matchDraftSummaryForBoat } from '../../utils/checklistDraftStore';
+import { analyzeReservaAcessorios, aggregateDayAcessorios } from '../../utils/acessoriosUtils';
+import { countChecklistPhotos } from '../../utils/checklistConfig';
+import { MarinaClosedDate, formatClosedDateBR } from '../../hooks/useMarinaClosedDates';
 
 export interface OperationsTabProps {
   reservasDoDia: any[];
@@ -33,10 +41,12 @@ export interface OperationsTabProps {
   onSelectDate?: (dateStr: string) => void;
   totalDayReservationsCount?: number;
 
+  onMarcarDescida: (reserva: any) => void;
   onChecklistDescida: (reserva: any) => void;
   onMarcarSaida: (reserva: any) => void;
   onChegadaEAbastecimento: (reserva: any) => void;
   onChecklistSubida: (reserva: any) => void;
+  onFinalizarNaAgua?: (reserva: any) => void;
   onAbastecer: (reserva: any) => void;
 
   showOnlyConfirmed: boolean;
@@ -46,6 +56,10 @@ export interface OperationsTabProps {
   searchTerm: string;
   setSearchTerm: (val: string) => void;
   onAdicionarFila?: () => void;
+  draftSummaries?: ChecklistDraftSummary[];
+  onResumeDraft?: (draftKey: string) => void;
+  onDiscardDraft?: (draftKey: string) => void;
+  closedDateInfo?: MarinaClosedDate | null;
 }
 
 // Removed generateAvatar as it's no longer used
@@ -61,10 +75,12 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
   onSetToday,
   onSelectDate,
   totalDayReservationsCount,
+  onMarcarDescida,
   onChecklistDescida,
   onMarcarSaida,
   onChegadaEAbastecimento,
   onChecklistSubida,
+  onFinalizarNaAgua,
   onAbastecer,
   showOnlyConfirmed,
   setShowOnlyConfirmed,
@@ -72,12 +88,22 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
   setSortOrder,
   searchTerm,
   setSearchTerm,
-  onAdicionarFila
+  onAdicionarFila,
+  draftSummaries = [],
+  onResumeDraft,
+  onDiscardDraft,
+  closedDateInfo = null
 }) => {
   const [showFilters, setShowFilters] = useState(false);
   const [boatFilter, setBoatFilter] = useState<'todos' | 'jet' | 'lancha'>('todos');
   const [opStatusFilter, setOpStatusFilter] = useState<'todos' | 'pendente_descida' | 'pronto' | 'navegando' | 'retornou' | 'guardado' | 'cancelado'>('todos');
+  const [acessoriosFilter, setAcessoriosFilter] = useState<'todos' | 'com_acessorios' | 'sem_acessorios'>('todos');
   const filterRef = useRef<HTMLDivElement>(null);
+
+  const dayAcessorios = React.useMemo(
+    () => aggregateDayAcessorios(reservasDoDia, getCliente, getEmbarcacao),
+    [reservasDoDia, getCliente, getEmbarcacao]
+  );
 
   // Fechar o filtro ao clicar fora
   useEffect(() => {
@@ -98,12 +124,15 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
     };
   }, [showFilters]);
 
-  // Aplicar filtro local de tipo de embarcação e status operacional
+  // Aplicar filtro local de tipo de embarcação, status operacional e acessórios
   const filteredReservas = reservasDoDia.filter((reserva: any) => {
+    const boat = getEmbarcacao(reserva.embarcacaoId);
+    const client = getCliente(reserva.clienteId);
+
     // 1. Boat type
     if (boatFilter !== 'todos') {
-      const boat = getEmbarcacao(reserva.embarcacaoId);
-      if (!boat || boat.tipo !== boatFilter) return false;
+      const effectiveTipo = boat?.tipo || (reserva.tipoAvulso === 'jet' ? 'jet' : 'lancha');
+      if (effectiveTipo !== boatFilter) return false;
     }
 
     // Calcular flags de status
@@ -130,6 +159,17 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
       }
     }
 
+    // 3. Acessórios Filter
+    if (acessoriosFilter !== 'todos') {
+      const acInfo = analyzeReservaAcessorios(reserva, client, boat);
+      if (acessoriosFilter === 'com_acessorios' && acInfo.status !== 'com_acessorios') {
+        return false;
+      }
+      if (acessoriosFilter === 'sem_acessorios' && acInfo.status !== 'sem_acessorios_confirmado') {
+        return false;
+      }
+    }
+
     return true;
   });
 
@@ -144,7 +184,91 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
   });
 
   return (
-    <main className="flex-1 p-3 pb-24 w-full mx-auto max-w-7xl text-slate-800 space-y-3">
+    <main className="flex-1 p-3 pb-8 w-full mx-auto max-w-7xl text-slate-800 space-y-3">
+      {/* Banner de Marina Fechada na data selecionada */}
+      {closedDateInfo && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 shadow-xs flex items-start gap-2.5 text-rose-900">
+          <div className="w-8 h-8 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
+            <CalendarOff className="w-4 h-4" />
+          </div>
+          <div className="text-xs leading-snug">
+            <span className="font-black uppercase tracking-wider text-[11px] text-rose-800 block">
+              Marina Fechada nesta data ({formatClosedDateBR(closedDateInfo.data)})
+            </span>
+            <span className="text-rose-700 font-medium">
+              {closedDateInfo.motivo || 'Fechamento programado pelo administrador.'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Banner compacto de Checklists em Andamento (rascunhos salvos no aparelho) */}
+      {draftSummaries.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 shadow-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+              <Camera className="w-4 h-4 text-amber-600" />
+              Checklist em andamento ({draftSummaries.length})
+            </span>
+            <span className="text-[10px] font-semibold text-amber-700">
+              Salvo neste aparelho
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {draftSummaries.map((draft) => {
+              const tipoLabel =
+                draft.tipo === 'descida'
+                  ? 'Descida'
+                  : draft.tipo === 'subida'
+                  ? 'Subida'
+                  : 'Checklist';
+              return (
+                <div
+                  key={draft.draftKey}
+                  className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-black text-xs bg-slate-900 text-amber-300 px-1.5 py-0.5 rounded">
+                        {draft.boatCode}
+                      </span>
+                      <span className="text-xs font-extrabold text-slate-800 truncate">
+                        {tipoLabel} · {draft.boatName}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                      {draft.filledCount}/{draft.totalRequired || '?'} fotos
+                      {draft.pendingUploadCount > 0 && ` · ${draft.pendingUploadCount} aguardando envio`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onResumeDraft && (
+                      <button
+                        type="button"
+                        onClick={() => onResumeDraft(draft.draftKey)}
+                        className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold active:scale-95 transition cursor-pointer"
+                      >
+                        Continuar ({draft.filledCount}/{draft.totalRequired || '?'})
+                      </button>
+                    )}
+                    {onDiscardDraft && (
+                      <button
+                        type="button"
+                        onClick={() => onDiscardDraft(draft.draftKey)}
+                        title="Descartar rascunho"
+                        className="p-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 active:scale-95 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Search & Filter Header (Ligth, Clean) */}
       <div ref={filterRef} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden relative z-20">
         <div className="p-2 flex items-center gap-2">
@@ -184,12 +308,12 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
           <button
             onClick={() => setShowFilters(!showFilters)}
             className={`p-3.5 rounded-xl border flex items-center justify-center transition-colors active:scale-95 ${
-              showFilters || showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos'
+              showFilters || showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' || acessoriosFilter !== 'todos'
                 ? 'bg-blue-50 border-blue-200 text-blue-700'
                 : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <Filter className={`w-5 h-5 ${showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' ? 'fill-blue-100' : ''}`} />
+            <Filter className={`w-5 h-5 ${showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' || acessoriosFilter !== 'todos' ? 'fill-blue-100' : ''}`} />
           </button>
         </div>
 
@@ -315,6 +439,45 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                 </div>
               </div>
 
+              {/* Acessórios Filter */}
+              <div>
+                <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2.5 block">
+                  Acessórios do Passeio
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    onClick={() => setAcessoriosFilter('todos')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      acessoriosFilter === 'todos'
+                        ? 'bg-blue-600 border-blue-700 text-white shadow-md'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 shadow-sm'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    onClick={() => setAcessoriosFilter('com_acessorios')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      acessoriosFilter === 'com_acessorios'
+                        ? 'bg-amber-600 border-amber-700 text-white shadow-md'
+                        : 'bg-white border-slate-200 text-amber-800 hover:bg-amber-50 shadow-sm'
+                    }`}
+                  >
+                    Com Acessórios
+                  </button>
+                  <button
+                    onClick={() => setAcessoriosFilter('sem_acessorios')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      acessoriosFilter === 'sem_acessorios'
+                        ? 'bg-slate-800 border-slate-900 text-white shadow-md'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 shadow-sm'
+                    }`}
+                  >
+                    Sem Acessórios
+                  </button>
+                </div>
+              </div>
+
               {/* Confirmed Only Toggle */}
               <div>
                 <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2.5 block">
@@ -366,6 +529,90 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
         )}
       </div>
 
+      {/* Faixa Inteligente de Resumo de Acessórios do Dia */}
+      {dayAcessorios.totalReservasComAcessorios > 0 && (
+        <div className="bg-amber-50/90 border border-amber-200/90 rounded-2xl p-3 shadow-xs space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4 text-amber-700" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-amber-950">
+                    Acessórios do Dia ({dayAcessorios.totalReservasComAcessorios}{' '}
+                    {dayAcessorios.totalReservasComAcessorios === 1 ? 'barco' : 'barcos'})
+                  </span>
+                  {dayAcessorios.pendentesDescidaComAcessorios > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-black uppercase tracking-wide">
+                      {dayAcessorios.pendentesDescidaComAcessorios} a separar
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setAcessoriosFilter((prev) =>
+                  prev === 'com_acessorios' ? 'todos' : 'com_acessorios'
+                )
+              }
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all active:scale-95 cursor-pointer shrink-0 ${
+                acessoriosFilter === 'com_acessorios'
+                  ? 'bg-amber-700 border-amber-800 text-white'
+                  : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100/70'
+              }`}
+            >
+              {acessoriosFilter === 'com_acessorios' ? 'Mostrar todos' : 'Filtrar'}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {dayAcessorios.totalTendas > 0 && (
+              <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <span>{dayAcessorios.totalTendas}x Tenda{dayAcessorios.totalTendas > 1 ? 's' : ''}</span>
+                {dayAcessorios.pendentesTendas > 0 && dayAcessorios.pendentesTendas !== dayAcessorios.totalTendas && (
+                  <span className="text-[10px] font-bold text-amber-700">({dayAcessorios.pendentesTendas} pend.)</span>
+                )}
+              </span>
+            )}
+            {dayAcessorios.totalMesas > 0 && (
+              <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <span>{dayAcessorios.totalMesas}x Mesa{dayAcessorios.totalMesas > 1 ? 's' : ''}</span>
+                {dayAcessorios.pendentesMesas > 0 && dayAcessorios.pendentesMesas !== dayAcessorios.totalMesas && (
+                  <span className="text-[10px] font-bold text-amber-700">({dayAcessorios.pendentesMesas} pend.)</span>
+                )}
+              </span>
+            )}
+            {dayAcessorios.totalChurrasqueiras > 0 && (
+              <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <span>{dayAcessorios.totalChurrasqueiras}x Churrasq.</span>
+                {dayAcessorios.pendentesChurrasqueiras > 0 && dayAcessorios.pendentesChurrasqueiras !== dayAcessorios.totalChurrasqueiras && (
+                  <span className="text-[10px] font-bold text-amber-700">({dayAcessorios.pendentesChurrasqueiras} pend.)</span>
+                )}
+              </span>
+            )}
+            {dayAcessorios.totalCadeiras > 0 && (
+              <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <span>{dayAcessorios.totalCadeiras}x Cadeiras</span>
+                {dayAcessorios.pendentesCadeiras > 0 && dayAcessorios.pendentesCadeiras !== dayAcessorios.totalCadeiras && (
+                  <span className="text-[10px] font-bold text-amber-700">({dayAcessorios.pendentesCadeiras} pend.)</span>
+                )}
+              </span>
+            )}
+            {dayAcessorios.totalGelo > 0 && (
+              <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <span>{dayAcessorios.totalGelo}x Gelo</span>
+                {dayAcessorios.pendentesGelo > 0 && dayAcessorios.pendentesGelo !== dayAcessorios.totalGelo && (
+                  <span className="text-[10px] font-bold text-amber-700">({dayAcessorios.pendentesGelo} pend.)</span>
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Resultados / Cards */}
       {sortedReservas.length === 0 ? (
         <div className="bg-white rounded-2xl p-12 text-center border border-slate-200 shadow-sm space-y-3 mt-4">
@@ -380,6 +627,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
             const client = getCliente(reserva.clienteId);
 
             const isCancelado = reserva.status === 'cancelado' || reserva.statusMarina === 'cancelada';
+            const isPasseiosVale = reserva.origem === 'passeios_vale';
             const isGuardado = !isCancelado && (reserva.statusMarina === 'guardada' || reserva.statusOperacional === 'guardado');
             const isChegada = !isCancelado && (reserva.statusMarina === 'chegada' || reserva.statusOperacional === 'retornou');
             const isPronto = !isCancelado && (reserva.statusMarina === 'pronta' || reserva.statusOperacional === 'pronto_na_agua' || (reserva.horaDescida && !reserva.horaSubida && !isGuardado && !isChegada));
@@ -390,7 +638,26 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
             const clientName = client?.nome || reserva.nomeAvulso || reserva.clienteNome || 'Cliente';
 
             const isJet = boat?.tipo === 'jet' || reserva.tipoAvulso === 'jet';
+            const isCatamara = reserva.tipoAvulso === 'catamara';
             const displaySizeText = isJet ? 'JET' : (boat?.tamanho ? `${boat.tamanho}'` : '');
+            const descidaDraft = matchDraftSummaryForBoat(draftSummaries, {
+              tipo: 'descida',
+              reservaId: reserva.id,
+              embarcacaoId: reserva.embarcacaoId,
+              selectedDate,
+            });
+            const subidaDraft = matchDraftSummaryForBoat(draftSummaries, {
+              tipo: 'subida',
+              reservaId: reserva.id,
+              embarcacaoId: reserva.embarcacaoId,
+              selectedDate,
+            });
+            const descidaFotosCount = countChecklistPhotos(
+              reserva.fotosChecklistDescida,
+              reserva.fotosExtrasDescida
+            );
+            const hasDescidaChecklist =
+              descidaFotosCount > 0 || Boolean(reserva.checklistEquipamentos?.porEtapa?.descida);
 
             return (
               <div
@@ -441,7 +708,21 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                             #{reserva.posicaoFila} na Fila
                           </span>
                         ) : null}
-                        {reserva.origem === 'avulso' ? (
+                        {isPasseiosVale ? (
+                          <>
+                            <span className="text-[9px] font-black bg-teal-100 text-teal-800 border border-teal-200 px-1.5 py-0.5 rounded uppercase">
+                              Passeios do Vale
+                            </span>
+                            <span className="text-[9px] font-bold bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded uppercase">
+                              Sempre na Água · Sem Descida
+                            </span>
+                            {isCatamara && (
+                              <span className="text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded uppercase">
+                                Catamarã
+                              </span>
+                            )}
+                          </>
+                        ) : reserva.origem === 'avulso' ? (
                           <span className="text-[9px] font-black bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded uppercase">
                             Avulso
                           </span>
@@ -453,9 +734,14 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                           </span>
                         ) : null}
                       </div>
-                      <p className="text-xs text-slate-500 font-semibold uppercase flex items-center gap-1.5 mt-0.5">
+                      <p className="text-xs text-slate-500 font-semibold uppercase flex items-center gap-1.5 mt-0.5 flex-wrap">
                         <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="truncate max-w-[180px]">{clientName}</span>
+                        {isPasseiosVale && reserva.marinheiroPiloto && (
+                          <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200 normal-case">
+                            Marinheiro: {reserva.marinheiroPiloto}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -471,7 +757,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                     'bg-slate-100 text-slate-600 border-slate-200'
                   }`}>
                     {isCancelado && <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />}
-                    {isCancelado ? 'Cancelado' : isGuardado ? 'Guardado' : isChegada ? 'Chegou' : isSaidaMar ? 'Navegando' : isPronto ? 'Na Água' : isConfirmado ? 'Confirmado' : 'Agendado'}
+                    {isCancelado ? 'Cancelado' : isGuardado ? (isPasseiosVale ? 'Finalizado' : 'Guardado') : isChegada ? 'Chegou' : isSaidaMar ? 'Navegando' : isPronto ? 'Na Água' : isPasseiosVale ? 'Na Água' : isConfirmado ? 'Confirmado' : 'Agendado'}
                   </span>
                 </div>
 
@@ -542,6 +828,71 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                   </div>
                 )}
 
+                {/* Bloco Inteligente de Acessórios do Passeio */}
+                {!isCancelado && (() => {
+                  const acInfo = analyzeReservaAcessorios(reserva, client, boat);
+                  if (acInfo.status === 'nao_aplicavel') return null;
+
+                  if (acInfo.status === 'com_acessorios') {
+                    const phaseBadge = (!isPronto && !isSaidaMar && !isChegada && !isGuardado)
+                      ? { label: 'Separar', cls: 'bg-amber-600 text-white' }
+                      : (isChegada || isGuardado)
+                        ? { label: isGuardado ? 'Retornou' : 'Conferir retorno', cls: 'bg-emerald-600 text-white' }
+                        : { label: 'A bordo', cls: 'bg-blue-600 text-white' };
+
+                    return (
+                      <div className="pl-2">
+                        <div className="bg-amber-50 border border-amber-200/90 rounded-xl p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                              <Package className="w-4 h-4 text-amber-700 shrink-0" />
+                              <span>Levar Acessórios</span>
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${phaseBadge.cls}`}>
+                              {phaseBadge.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {acInfo.items.map((item) => (
+                              <span
+                                key={item.key}
+                                className="bg-white border border-amber-300/80 text-amber-950 font-extrabold text-xs px-2.5 py-1 rounded-lg shadow-2xs"
+                              >
+                                {item.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (acInfo.status === 'sem_acessorios_confirmado') {
+                    return (
+                      <div className="pl-2">
+                        <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                          <span className="text-slate-600 font-semibold flex items-center gap-1.5">
+                            <Package className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>Sem acessórios neste passeio</span>
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                            Confirmado
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="pl-2">
+                      <div className="text-[11px] text-slate-500 bg-slate-50/70 border border-dashed border-slate-200 rounded-xl px-3 py-1.5 flex items-center gap-1.5">
+                        <Package className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>Acessórios: cliente ainda não confirmou se levará</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Big Action Buttons - Phase logic included, sized up for dirty fingers */}
                 <div className="pl-2 space-y-3 pt-1">
                   {isCancelado ? (
@@ -565,26 +916,82 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                     </div>
                   ) : (
                     <>
-                      {/* Phase 1: Agendado/Confirmado -> Descida Píer */}
+                      {/* Phase 1: Agendado/Confirmado -> Descida Píer (ou Saída Direta para Passeios do Vale na água) */}
                       {(!isPronto && !isChegada && !isGuardado && !isSaidaMar) && (
-                        <button
-                          onClick={() => onChecklistDescida(reserva)}
-                          className="w-full py-4 sm:py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-3 transition-all shadow-md active:scale-[0.98] cursor-pointer"
-                        >
-                          <ArrowDownCircle className="w-6 h-6" />
-                          <span>Checklist Descida Píer</span>
-                        </button>
+                        isPasseiosVale ? (
+                          <button
+                            onClick={() => onMarcarSaida(reserva)}
+                            className="w-full py-4 sm:py-5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-3 transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                          >
+                            <Navigation className="w-6 h-6" />
+                            <span>Marcar Saída / Partida</span>
+                          </button>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button
+                              onClick={() => onMarcarDescida(reserva)}
+                              className="w-full py-4 sm:py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2.5 transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                            >
+                              <ArrowDownCircle className="w-6 h-6 shrink-0" />
+                              <span>Marcar Descida Píer</span>
+                            </button>
+
+                            <button
+                              onClick={() => onChecklistDescida(reserva)}
+                              className={`w-full py-4 sm:py-5 rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer ${
+                                descidaDraft
+                                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md ring-2 ring-indigo-300'
+                                  : hasDescidaChecklist
+                                  ? 'bg-emerald-50 border-2 border-emerald-500 text-emerald-700 hover:bg-emerald-100 shadow-sm'
+                                  : 'bg-white border-2 border-blue-500 text-blue-700 hover:bg-blue-50 shadow-sm'
+                              }`}
+                            >
+                              <Camera className="w-5 h-5 shrink-0" />
+                              <span>
+                                {descidaDraft
+                                  ? `Continuar Checklist (${descidaDraft.filledCount}/${descidaDraft.totalRequired || '?'})`
+                                  : hasDescidaChecklist
+                                  ? `Checklist Feito ✓ (${descidaFotosCount} fotos)`
+                                  : 'Fazer Checklist'}
+                              </span>
+                            </button>
+                          </div>
+                        )
                       )}
 
-                      {/* Phase 2: Na Água (Pronto) -> Marcar Saída */}
+                      {/* Phase 2: Na Água (Pronto) -> Marcar Saída (+ Checklist independente se ainda quiser realizar/revisar) */}
                       {isPronto && !isSaidaMar && !isChegada && !isGuardado && (
-                        <button
-                          onClick={() => onMarcarSaida(reserva)}
-                          className="w-full py-4 sm:py-5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-3 transition-all shadow-md active:scale-[0.98] cursor-pointer"
-                        >
-                          <Navigation className="w-6 h-6" />
-                          <span>Marcar Saída / Partida</span>
-                        </button>
+                        <div className="space-y-2">
+                          <button
+                            onClick={() => onMarcarSaida(reserva)}
+                            className="w-full py-4 sm:py-5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-3 transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                          >
+                            <Navigation className="w-6 h-6" />
+                            <span>Marcar Saída / Partida</span>
+                          </button>
+
+                          {!isPasseiosVale && (
+                            <button
+                              onClick={() => onChecklistDescida(reserva)}
+                              className={`w-full py-3 rounded-xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer ${
+                                descidaDraft
+                                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                                  : hasDescidaChecklist
+                                  ? 'bg-emerald-50 border border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                                  : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <Camera className="w-4 h-4 shrink-0" />
+                              <span>
+                                {descidaDraft
+                                  ? `Continuar Checklist (${descidaDraft.filledCount}/${descidaDraft.totalRequired || '?'})`
+                                  : hasDescidaChecklist
+                                  ? `Checklist Feito ✓ (${descidaFotosCount} fotos)`
+                                  : 'Fazer Checklist'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                       )}
 
                       {/* Phase 2.5/3: Na água (Pronto) OU Navegando (Saída) -> Chegada no Píer */}
@@ -615,16 +1022,33 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                             <div className="flex flex-col items-center">
                               <span>{reserva.abastecimentoLitros ? 'Re-Abastecer' : 'Abastecer'}</span>
                               {reserva.abastecimentoLitros && (
-                                <span className="text-[9px] bg-black/20 px-1.5 py-0.5 rounded mt-0.5">{reserva.abastecimentoLitros}L Registrado</span>
+                                <span className="text-[9px] bg-black/20 px-1.5 py-0.5 rounded mt-0.5">
+                                  {reserva.abastecimentoLitros}L ·{' '}
+                                  {reserva.abastecimentoStatusCobranca === 'pago'
+                                    ? 'Pago'
+                                    : !reserva.abastecimentoFormaPagamento || reserva.abastecimentoFormaPagamento === 'sem_cobranca'
+                                      ? 'Conferir'
+                                      : 'Faturado'}
+                                </span>
                               )}
                             </div>
                           </button>
                           <button
-                            onClick={() => onChecklistSubida(reserva)}
-                            className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs uppercase tracking-widest flex flex-col items-center justify-center gap-1.5 transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                            onClick={() => (isPasseiosVale && onFinalizarNaAgua ? onFinalizarNaAgua(reserva) : onChecklistSubida(reserva))}
+                            className={`w-full py-4 text-white rounded-xl font-black text-xs uppercase tracking-widest flex flex-col items-center justify-center gap-1.5 transition-all shadow-md active:scale-[0.98] cursor-pointer ${
+                              subidaDraft && !isPasseiosVale
+                                ? 'bg-emerald-700 hover:bg-emerald-800 ring-2 ring-emerald-300'
+                                : 'bg-emerald-600 hover:bg-emerald-700'
+                            }`}
                           >
                             <ArrowUpCircle className="w-5 h-5 mb-0.5" />
-                            <span>Subida / Vaga</span>
+                            <span>
+                              {isPasseiosVale
+                                ? 'Finalizar (Na Água)'
+                                : subidaDraft
+                                ? `Continuar Subida (${subidaDraft.filledCount}/${subidaDraft.totalRequired || '?'})`
+                                : 'Subida / Vaga'}
+                            </span>
                           </button>
                         </div>
                       )}

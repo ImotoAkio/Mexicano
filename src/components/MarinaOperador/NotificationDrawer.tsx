@@ -3,7 +3,6 @@ import {
   X,
   Bell,
   CheckCheck,
-  Trash2,
   Volume2,
   VolumeX,
   Smartphone,
@@ -15,71 +14,62 @@ import {
   AlertTriangle,
   Droplets,
   Sparkles,
-  Info,
   Clock,
-  ChevronRight,
-  ShieldAlert,
-  Vibrate
+  Vibrate,
+  Download,
+  Package
 } from 'lucide-react';
 import {
   MarinaNotificationItem,
-  getStoredNotifications,
-  markNotificationAsRead,
-  markAllNotificationsAsRead,
-  clearNotificationHistory,
-  deleteStoredNotification,
   isSoundEnabled,
   setSoundEnabled,
   isVibrationEnabled,
-  setVibrationEnabled,
-  isPushEnabled,
-  setPushEnabled,
-  requestNotificationPermission,
-  getNotificationPermissionStatus,
-  testMobileAlert
+  setVibrationEnabled
 } from '../../utils/marinaNotifications';
+import type { StaffPushState } from '../../lib/staffPush';
 
 export interface NotificationDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  notifications: MarinaNotificationItem[];
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
   onSelectNotification?: (item: MarinaNotificationItem) => void;
+  pushState: StaffPushState;
+  isActivatingPush?: boolean;
+  onEnablePush: () => Promise<void> | void;
+  onOpenInstallSheet?: () => void;
+  onTestPush: () => Promise<{ ok: boolean; delivered: number; message?: string }>;
 }
 
 export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   isOpen,
   onClose,
-  onSelectNotification
+  notifications,
+  onMarkRead,
+  onMarkAllRead,
+  onSelectNotification,
+  pushState,
+  isActivatingPush = false,
+  onEnablePush,
+  onOpenInstallSheet,
+  onTestPush
 }) => {
-  const [notifications, setNotifications] = useState<MarinaNotificationItem[]>([]);
-  const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const [filter, setFilter] = useState<'unread' | 'all'>('unread');
   const [soundActive, setSoundActive] = useState(isSoundEnabled());
   const [vibrationActive, setVibrationActive] = useState(isVibrationEnabled());
-  const [permissionStatus, setPermissionStatus] = useState<NotificationPermission | 'unsupported'>(
-    getNotificationPermissionStatus()
-  );
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
 
-  const loadData = () => {
-    setNotifications(getStoredNotifications());
-    setSoundActive(isSoundEnabled());
-    setVibrationActive(isVibrationEnabled());
-    setPermissionStatus(getNotificationPermissionStatus());
-  };
-
   useEffect(() => {
-    loadData();
-
-    const handleUpdate = () => {
-      loadData();
+    const syncLocalSettings = () => {
+      setSoundActive(isSoundEnabled());
+      setVibrationActive(isVibrationEnabled());
     };
-
-    window.addEventListener('marina:notifications_updated', handleUpdate);
-    window.addEventListener('marina:notification_settings_changed', handleUpdate);
-
+    syncLocalSettings();
+    window.addEventListener('marina:notification_settings_changed', syncLocalSettings);
     return () => {
-      window.removeEventListener('marina:notifications_updated', handleUpdate);
-      window.removeEventListener('marina:notification_settings_changed', handleUpdate);
+      window.removeEventListener('marina:notification_settings_changed', syncLocalSettings);
     };
   }, []);
 
@@ -103,26 +93,19 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
     setVibrationEnabled(next);
   };
 
-  const handleRequestPermission = async () => {
-    const res = await requestNotificationPermission();
-    setPermissionStatus(res);
-  };
-
   const handleTestAlert = async () => {
     setIsTesting(true);
     setTestResult(null);
     try {
-      const res = await testMobileAlert();
-      let msg = 'Alerta disparado!';
-      if (res.vibrated && res.soundPlayed) {
-        msg = 'Som e vibração ativados no aparelho!';
-      } else if (res.vibrated) {
-        msg = 'Vibração ativada no celular!';
-      } else if (res.soundPlayed) {
-        msg = 'Som do alerta reproduzido!';
+      const res = await onTestPush();
+      if (res.ok && res.delivered > 0) {
+        setTestResult(`Push enviado para ${res.delivered} aparelho(s)!`);
+      } else if (res.ok) {
+        setTestResult('Som/vibração testados! Ative o Push para receber com o app fechado.');
+      } else {
+        setTestResult(res.message || 'Som e vibração locais disparados.');
       }
-      setTestResult(msg);
-      setTimeout(() => setTestResult(null), 4000);
+      setTimeout(() => setTestResult(null), 4500);
     } catch {
       setTestResult('Erro ao testar alerta.');
     } finally {
@@ -134,7 +117,6 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
     const diff = Date.now() - timestamp;
     const minutes = Math.floor(diff / 60000);
     const hours = Math.floor(diff / 3600000);
-    const days = Math.floor(diff / 86400000);
 
     if (diff < 60000) return 'Agora mesmo';
     if (minutes < 60) return `Há ${minutes} min`;
@@ -143,12 +125,6 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       const hh = String(d.getHours()).padStart(2, '0');
       const mm = String(d.getMinutes()).padStart(2, '0');
       return `Hoje às ${hh}:${mm}`;
-    }
-    if (days === 1) {
-      const d = new Date(timestamp);
-      const hh = String(d.getHours()).padStart(2, '0');
-      const mm = String(d.getMinutes()).padStart(2, '0');
-      return `Ontem às ${hh}:${mm}`;
     }
     const d = new Date(timestamp);
     const day = String(d.getDate()).padStart(2, '0');
@@ -161,6 +137,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   const getNotificationIcon = (type: string) => {
     switch (type) {
       case 'agendamento':
+      case 'fila':
         return <Clock className="w-4 h-4 text-blue-600" />;
       case 'confirmacao':
       case 'pronta':
@@ -202,20 +179,20 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-black uppercase tracking-tight">Notificações</h3>
+                <h3 className="text-base font-black uppercase tracking-tight">Notificações de Hoje</h3>
                 {unreadCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
                     {unreadCount} nova{unreadCount > 1 ? 's' : ''}
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 font-medium">Histórico de atualizações do píer</p>
+              <p className="text-[11px] text-slate-400 font-medium">Apenas atualizações de hoje não visualizadas</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
             title="Fechar"
           >
             <X className="w-5 h-5" />
@@ -224,22 +201,52 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
 
         {/* Mobile Settings & Alert Test Bar */}
         <div className="p-3 bg-slate-50 border-b border-slate-200 space-y-2">
-          {/* Permission Prompt Banner if needed */}
-          {permissionStatus !== 'granted' && permissionStatus !== 'unsupported' && (
+          {/* Push status / activation banner */}
+          {pushState === 'needs-install' && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Download className="w-4 h-4 text-amber-600 shrink-0" />
+                <p className="text-[11px] font-semibold text-amber-950 leading-tight">
+                  No iPhone, instale o app na Tela de Início para receber notificações com ele fechado.
+                </p>
+              </div>
+              {onOpenInstallSheet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenInstallSheet();
+                  }}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-black uppercase tracking-wider shrink-0 transition-transform active:scale-95 shadow-sm cursor-pointer"
+                >
+                  Instalar
+                </button>
+              )}
+            </div>
+          )}
+
+          {pushState === 'default' && (
             <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
                 <p className="text-xs font-semibold text-blue-900 leading-tight truncate">
-                  Ativar notificações no celular
+                  Ativar Push em 2º plano no celular
                 </p>
               </div>
               <button
                 type="button"
-                onClick={handleRequestPermission}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-black uppercase tracking-wider shrink-0 transition-transform active:scale-95 shadow-sm"
+                onClick={onEnablePush}
+                disabled={isActivatingPush}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg text-xs font-black uppercase tracking-wider shrink-0 transition-transform active:scale-95 shadow-sm cursor-pointer"
               >
-                Permitir
+                {isActivatingPush ? 'Ativando...' : 'Permitir'}
               </button>
+            </div>
+          )}
+
+          {pushState === 'denied' && (
+            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-800">
+              Notificações bloqueadas nas permissões do aparelho. Libere nas configurações do navegador/app para receber em segundo plano.
             </div>
           )}
 
@@ -252,13 +259,13 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               className="flex-1 py-2 px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
             >
               <Vibrate className="w-4 h-4 text-blue-600 animate-pulse" />
-              <span>{isTesting ? 'Testando...' : 'Testar no Celular'}</span>
+              <span>{isTesting ? 'Testando...' : 'Testar Push no Celular'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleToggleSound}
-              className={`p-2 rounded-xl border flex items-center justify-center transition-all ${
+              className={`p-2 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
                 soundActive
                   ? 'bg-blue-50 border-blue-200 text-blue-600'
                   : 'bg-white border-slate-200 text-slate-400 hover:text-slate-600'
@@ -271,7 +278,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             <button
               type="button"
               onClick={handleToggleVibration}
-              className={`p-2 rounded-xl border flex items-center justify-center transition-all ${
+              className={`p-2 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
                 vibrationActive
                   ? 'bg-blue-50 border-blue-200 text-blue-600'
                   : 'bg-white border-slate-200 text-slate-400 hover:text-slate-600'
@@ -283,7 +290,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
           </div>
 
           {testResult && (
-            <p className="text-[11px] font-bold text-center text-emerald-600 bg-emerald-50 py-1 rounded-lg border border-emerald-200 animate-in fade-in">
+            <p className="text-[11px] font-bold text-center text-emerald-700 bg-emerald-50 py-1.5 px-2 rounded-lg border border-emerald-200 animate-in fade-in">
               {testResult}
             </p>
           )}
@@ -293,18 +300,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         <div className="px-4 py-2.5 bg-white border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-1">
             <button
-              onClick={() => setFilter('all')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
-                filter === 'all'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-500 hover:bg-slate-100'
-              }`}
-            >
-              Todas ({notifications.length})
-            </button>
-            <button
               onClick={() => setFilter('unread')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 filter === 'unread'
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-500 hover:bg-slate-100'
@@ -312,29 +309,27 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             >
               Não lidas ({unreadCount})
             </button>
+            <button
+              onClick={() => setFilter('all')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                filter === 'all'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-500 hover:bg-slate-100'
+              }`}
+            >
+              Hoje ({notifications.length})
+            </button>
           </div>
 
           <div className="flex items-center gap-1">
             {unreadCount > 0 && (
               <button
-                onClick={markAllNotificationsAsRead}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 transition-colors"
+                onClick={onMarkAllRead}
+                className="px-2 py-1 rounded-lg text-xs font-bold text-blue-600 hover:bg-blue-50 transition-colors flex items-center gap-1 cursor-pointer"
                 title="Marcar todas como lidas"
               >
                 <CheckCheck className="w-4 h-4" />
-              </button>
-            )}
-            {notifications.length > 0 && (
-              <button
-                onClick={() => {
-                  if (window.confirm('Deseja limpar todo o histórico de notificações?')) {
-                    clearNotificationHistory();
-                  }
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 transition-colors"
-                title="Limpar histórico"
-              >
-                <Trash2 className="w-4 h-4" />
+                <span>Limpar</span>
               </button>
             )}
           </div>
@@ -347,11 +342,13 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center mb-3 text-slate-300">
                 <Bell className="w-6 h-6" />
               </div>
-              <h4 className="text-sm font-bold text-slate-600">Nenhuma notificação</h4>
+              <h4 className="text-sm font-bold text-slate-600">
+                {filter === 'unread' ? 'Tudo em dia!' : 'Nenhuma notificação hoje'}
+              </h4>
               <p className="text-xs text-slate-400 mt-1 max-w-xs">
                 {filter === 'unread'
-                  ? 'Todas as notificações foram lidas!'
-                  : 'Atualizações em tempo real recebidas via Socket.io serão registradas e salvas aqui.'}
+                  ? 'Você não tem atualizações pendentes de visualização hoje.'
+                  : 'Novos eventos operacionais de hoje aparecerão aqui e via notificação Push.'}
               </p>
             </div>
           ) : (
@@ -359,7 +356,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               <div
                 key={item.id}
                 onClick={() => {
-                  markNotificationAsRead(item.id);
+                  if (!item.read) onMarkRead(item.id);
                   if (onSelectNotification) onSelectNotification(item);
                 }}
                 className={`p-3.5 rounded-2xl border transition-all cursor-pointer relative ${
@@ -387,9 +384,11 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                         >
                           {item.operacao || item.title.split('•')[0].trim()}
                         </span>
-                        <span className="bg-blue-600 text-white font-mono font-black text-xs px-2 py-0.5 rounded shadow-sm shrink-0">
-                          {item.boatCode || item.boatName || 'M--'}
-                        </span>
+                        {item.boatCode && (
+                          <span className="bg-blue-600 text-white font-mono font-black text-xs px-2 py-0.5 rounded shadow-sm shrink-0">
+                            {item.boatCode}
+                          </span>
+                        )}
                       </div>
                       <span className="text-[10px] font-medium text-slate-400 shrink-0">
                         {formatRelativeTime(item.timestamp)}
@@ -397,18 +396,37 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                     </div>
 
                     <div className="space-y-0.5 text-xs text-slate-600">
-                      {item.clientName && (
+                      {item.clientName ? (
                         <p className="truncate">
                           <span className="text-[10px] font-bold text-slate-400 uppercase mr-1">Cliente:</span>
                           <span className="font-semibold text-slate-800">{item.clientName}</span>
                         </p>
+                      ) : (
+                        <p className="truncate text-slate-700 font-medium">{item.message}</p>
                       )}
-                      <p className="truncate">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase mr-1">Previsão:</span>
-                        <span className="font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded font-mono text-[11px]">
-                          {item.previsaoSaida || 'Não informada'}
-                        </span>
-                      </p>
+                      {item.previsaoSaida && (
+                        <p className="truncate">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase mr-1">Previsão:</span>
+                          <span className="font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded font-mono text-[11px]">
+                            {item.previsaoSaida}
+                          </span>
+                        </p>
+                      )}
+                      {item.acessoriosResumo && (
+                        <div className="pt-1">
+                          {item.acessoriosResumo === 'Sem acessórios' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                              <Package className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>Sem acessórios</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-bold max-w-full">
+                              <Package className="w-3 h-3 text-amber-600 shrink-0" />
+                              <span className="truncate">{item.acessoriosResumo}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -416,17 +434,6 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                     {!item.read && (
                       <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse mt-1" />
                     )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteStoredNotification(item.id);
-                      }}
-                      className="p-1 rounded text-slate-300 hover:text-rose-600 hover:bg-slate-100 transition-colors"
-                      title="Excluir"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
               </div>

@@ -36,7 +36,7 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
   const totalLitersDay = totalDayReservations.reduce((sum: number, r: any) => sum + (Number(r.abastecimentoLitros) || 0), 0);
 
   return (
-    <main className="flex-1 p-4 max-w-7xl mx-auto w-full pb-24 space-y-4">
+    <main className="flex-1 p-4 max-w-7xl mx-auto w-full pb-8 space-y-4">
       {/* KPI Summary Card - Volume de Combustível em Litros */}
       <div className="bg-[#0A1024] rounded-2xl p-5 text-white flex items-center justify-between shadow-md border border-slate-800">
         <div className="flex items-center gap-3">
@@ -87,9 +87,11 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
               const litros = Number(reserva.abastecimentoLitros) || 0;
 
               const isCobrado = reserva.abastecimentoStatusCobranca === 'pago';
-              const pm = (reserva.abastecimentoFormaPagamento || 'pix').toLowerCase();
+              const rawPm = (reserva.abastecimentoFormaPagamento || '').toLowerCase();
+              const isSemCobranca = !isCobrado && (!rawPm || rawPm === 'sem_cobranca');
+              const pm = isSemCobranca ? 'sem_cobranca' : rawPm;
               const unitPrice = getFuelPrice(pm);
-              const valor = reserva.abastecimentoValorTotal || (litros * unitPrice);
+              const valor = Number(reserva.abastecimentoValorTotal) || (isSemCobranca ? 0 : litros * unitPrice);
 
               return (
                 <div
@@ -123,7 +125,7 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}>
-                            {isCobrado ? 'COBRADO' : 'PENDENTE'}
+                            {isCobrado ? 'COBRADO' : isSemCobranca ? 'SEM COBRANÇA' : 'PENDENTE'}
                           </span>
                         </div>
 
@@ -132,6 +134,12 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
                         </p>
 
                         <div className="flex items-center gap-2 mt-1.5 text-[10px] text-slate-500 flex-wrap">
+                          {isSemCobranca && (
+                            <span className="bg-amber-100/80 border border-amber-300 px-2 py-0.5 rounded-lg font-black text-amber-900 flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-amber-700" />
+                              <span>Aguardando Gerente</span>
+                            </span>
+                          )}
                           {pm === 'dinheiro' && (
                             <span className="bg-emerald-100/80 border border-emerald-300 px-2 py-0.5 rounded-lg font-black text-emerald-900 flex items-center gap-1">
                               <Banknote className="w-3 h-3 text-emerald-700" />
@@ -188,11 +196,15 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
                       <span className="text-base font-black text-blue-600 font-mono block">
                         {litros} L
                       </span>
-                      {Number(valor) > 0 && (
+                      {Number(valor) > 0 ? (
                         <span className="text-[10px] font-bold text-slate-400 block mt-0.5">
                           R$ {Number(valor).toFixed(2).replace('.', ',')}
                         </span>
-                      )}
+                      ) : isSemCobranca ? (
+                        <span className="text-[10px] font-bold text-amber-600 block mt-0.5">
+                          Conferência Gerente
+                        </span>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => handleOpenFuelModal(reserva)}

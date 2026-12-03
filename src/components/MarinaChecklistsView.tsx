@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   Camera, ChevronLeft, ChevronRight, CheckCircle2, Ship, User as UserIcon, 
   Droplets, MapPin, Clock, Search, Filter, Layers, Navigation, Anchor, 
   Eye, FileText, Download, Printer, Check, X, ShieldAlert, ArrowUpRight, ArrowDownRight, Share2, Shield, Volume2, LifeBuoy, Flame,
-  Plus, Loader2, Save, MoreVertical, SlidersHorizontal, LayoutGrid, List, ArrowUpCircle, ArrowDownCircle
+  Plus, Loader2, Save, MoreVertical, SlidersHorizontal, LayoutGrid, List, ArrowUpCircle, ArrowDownCircle, Sliders
 } from 'lucide-react';
 import { Cliente, Embarcacao, Reserva } from '../types';
 import { getBoatCode, matchesBoatSearch } from '../utils/boatUtils';
@@ -11,6 +11,12 @@ import { generateAdminReportPDF } from '../utils/pdfGenerator';
 import { ZoomableImage } from './ZoomableImage';
 import { logAction } from '../db';
 import { uploadPhotoToStorage } from '../utils/checklistStorage';
+import ChecklistEquipmentSummary from './shared/ChecklistEquipmentSummary';
+import ChecklistConfigPanel from './shared/ChecklistConfigPanel';
+import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
+import {
+  parseChecklistPhotosWithLabels,
+} from '../utils/checklistConfig';
 
 const CHECKLIST_ANGLES = [
   { id: 'painel', label: 'Painel', icon: Ship },
@@ -78,113 +84,16 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
   const [uploadingAngle, setUploadingAngle] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const ANGLE_LABELS: Record<string, string> = {
-    'frente_superior': 'Frente Parte Superior',
-    'frente_inferior': 'Frente Parte Inferior (Casco)',
-    'diagonal_esquerda_superior': 'Diagonal Esquerda Superior',
-    'lateral_esquerda_superior': 'Lateral Esquerda Superior',
-    'lateral_esquerda_inferior': 'Lateral Esquerda Inferior (Casco)',
-    'diagonal_direita_superior': 'Diagonal Direita Superior',
-    'lateral_direita_superior': 'Lateral Direita Superior',
-    'lateral_direita_inferior': 'Lateral Direita Inferior',
-    'traseira_superior': 'Traseira Superior',
-    'traseira_inferior': 'Traseira Inferior',
-    'painel': 'Painel',
-    'porta_objetos': 'Porta-Objetos',
-    'bau': 'Baú',
-    'frente': 'Frente',
-    'traseira': 'Traseira',
-    'lat_esquerda': 'Lat. Esquerda',
-    'lat_direita': 'Lat. Direita',
-    'casco_inferior': 'Casco Inferior',
-    'casco_traseiro': 'Casco Traseiro',
-    'frente_proa': 'Frente - Proa',
-    'frente_conves': 'Frente - Convés',
-    'traseira_popa': 'Traseira - Popa',
-    'traseira_plataforma': 'Traseira - Plataforma',
-    'lat_esq_proa': 'Lat. Esq - Proa',
-    'lat_esq_popa': 'Lat. Esq - Popa',
-    'lat_dir_proa': 'Lat. Dir - Proa',
-    'lat_dir_popa': 'Lat. Dir - Popa',
-  };
+  const [showConfigPanel, setShowConfigPanel] = useState(false);
+  const { config: globalChecklistConfig } = useChecklistGlobalConfig();
+  const canConfigureChecklist =
+    Boolean(isAdmin) ||
+    ['admin', 'marina_gerente'].includes(
+      (localStorage.getItem('admin_role') || '').toLowerCase()
+    );
 
-  const ANGLE_ORDER = [
-    'frente_superior',
-    'frente_inferior',
-    'diagonal_esquerda_superior',
-    'lateral_esquerda_superior',
-    'lateral_esquerda_inferior',
-    'diagonal_direita_superior',
-    'lateral_direita_superior',
-    'lateral_direita_inferior',
-    'traseira_superior',
-    'traseira_inferior',
-    'painel',
-    'porta_objetos',
-    'bau',
-    'frente',
-    'traseira',
-    'lat_esquerda',
-    'lat_direita',
-    'frente_proa',
-    'frente_conves',
-    'traseira_popa',
-    'traseira_plataforma',
-    'lat_esq_proa',
-    'lat_esq_popa',
-    'lat_dir_proa',
-    'lat_dir_popa',
-    'casco_inferior',
-    'casco_traseiro',
-  ];
-
-  const formatAngleLabel = (key: string) =>
-    ANGLE_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-
-  const parseFotosWithLabels = (fotosStr: any, extras?: any): { url: string; label: string }[] => {
-    let arr: { url: string; label: string }[] = [];
-    const extractFromValue = (val: any) => {
-      if (!val) return;
-      if (Array.isArray(val)) {
-        val.forEach((u, i) => {
-          if (typeof u === 'string' && u.trim().length > 0 && !u.startsWith('blob:')) {
-            arr.push({ url: u, label: `Foto ${i + 1}` });
-          }
-        });
-      } else if (typeof val === 'object') {
-        Object.entries(val)
-          .filter(([_, v]) => typeof v === 'string' && (v as string).trim().length > 0 && !(v as string).startsWith('blob:'))
-          .sort(([a], [b]) => {
-            const idxA = ANGLE_ORDER.indexOf(a);
-            const idxB = ANGLE_ORDER.indexOf(b);
-            return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
-          })
-          .forEach(([k, v]) => {
-            arr.push({ url: v as string, label: formatAngleLabel(k) });
-          });
-      } else if (typeof val === 'string') {
-        try {
-          const parsed = JSON.parse(val);
-          extractFromValue(parsed);
-        } catch {
-          val.split(',').filter((f: string) => f.trim().length > 0 && !f.startsWith('blob:')).forEach((u: string, i: number) => {
-            arr.push({ url: u.trim(), label: `Foto ${i + 1}` });
-          });
-        }
-      }
-    };
-
-    extractFromValue(fotosStr);
-
-    if (Array.isArray(extras)) {
-      extras.forEach((u, i) => {
-        if (typeof u === 'string' && u.trim().length > 0 && !u.startsWith('blob:')) {
-          arr.push({ url: u, label: `Extra ${i + 1}` });
-        }
-      });
-    }
-    return arr;
-  };
+  const parseFotosWithLabels = (fotosStr: any, extras?: any): { url: string; label: string }[] =>
+    parseChecklistPhotosWithLabels(fotosStr, extras, globalChecklistConfig);
 
   const parseFotos = (fotosStr: any, fallbackStr?: any): string[] => {
     const primary = parseFotosWithLabels(fotosStr).map(f => f.url);
@@ -357,12 +266,15 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
       embarcacaoId: selectedBoatId,
       clienteId: selectedClientId || getEmbarcacao(selectedBoatId)?.donos?.[0] || '',
       status: 'confirmado',
-      statusMarina: checklistMode === 'subida' ? 'guardada' : checklistMode === 'chegada' ? 'chegada' : 'descida',
+      ...(checklistMode === 'subida'
+        ? { statusMarina: 'guardada' }
+        : checklistMode === 'chegada'
+        ? { statusMarina: 'chegada' }
+        : {}),
       createdAt: new Date().toISOString()
     };
 
     if (checklistMode === 'descida') {
-      newReserva.horaDescida = horaAtual;
       newReserva.fotosChecklistDescida = allPhotoUrls;
       newReserva.observacoesChecklistDescida = checklistObservacoes;
       newReserva.operadorDescida = operadorNome || 'Operador';
@@ -420,7 +332,24 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            {canConfigureChecklist && (
+              <button
+                type="button"
+                onClick={() => setShowConfigPanel((v) => !v)}
+                className={`px-4 py-2.5 font-bold text-xs rounded-xl shadow-2xs transition-all flex items-center gap-2 cursor-pointer ${
+                  showConfigPanel
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-800'
+                }`}
+              >
+                <Sliders className="w-4 h-4" />
+                <span>{showConfigPanel ? 'Voltar aos Checklists' : 'Configurar Checklist'}</span>
+              </button>
+            )}
+
+            {!showConfigPanel && (
+              <>
             {/* Date Navigator Pill */}
             <div className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-1">
               <button onClick={handlePrevDay} className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-white transition-all cursor-pointer">
@@ -490,9 +419,18 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
               <Plus className="w-4 h-4" />
               <span>Novo Checklist</span>
             </button>
+              </>
+            )}
           </div>
         </div>
 
+        {showConfigPanel && canConfigureChecklist ? (
+          <ChecklistConfigPanel
+            boats={data?.boats || []}
+            reloadData={reloadData}
+          />
+        ) : (
+        <>
         {/* Biosynthesia 4 Executive KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           
@@ -731,6 +669,8 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
             </div>
           )}
         </div>
+        </>
+        )}
 
       </div>
 
@@ -879,7 +819,9 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
                   ? (boat.tipo === 'jet' || (boat.nome || '').toLowerCase().includes('jet'))
                   : ((inspectionReserva as any)?.embarcacaoTipo === 'jet' || ((inspectionReserva as any)?.barcoNome || (inspectionReserva as any)?.embarcacaoNome || '').toLowerCase().includes('jet'));
 
-                if (isJet) {
+                const hasEquipment = Boolean(inspectionReserva.checklistEquipamentos && typeof inspectionReserva.checklistEquipamentos === 'object' && Object.keys(inspectionReserva.checklistEquipamentos).length > 0);
+
+                if (isJet && !hasEquipment) {
                   return inspectionReserva.checklistObservacoes ? (
                     <div className="space-y-3 pt-3 border-t border-slate-100">
                       <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 text-xs text-slate-700 font-medium">
@@ -894,34 +836,17 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
                   <div className="space-y-3 pt-3 border-t border-slate-100">
                     <h4 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
                       <Shield className="w-4 h-4 text-amber-600" />
-                      <span>Segurança & Equipamentos da Lancha</span>
+                      <span>Segurança & Equipamentos da Embarcação</span>
                     </h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-bold">
-                      <div className={`p-3 rounded-2xl border flex items-center justify-between ${
-                        inspectionReserva.checklistEquipamentos?.som !== false ? 'bg-emerald-50 text-emerald-900 border-emerald-200' : 'bg-rose-50 text-rose-900 border-rose-200'
-                      }`}>
-                        <span className="flex items-center gap-1.5"><Volume2 className="w-4 h-4" /> Som</span>
-                        <span>{inspectionReserva.checklistEquipamentos?.som !== false ? '✓ OK' : '⚠️ Avaria'}</span>
-                      </div>
-                      <div className={`p-3 rounded-2xl border flex items-center justify-between ${
-                        inspectionReserva.checklistEquipamentos?.boias !== false ? 'bg-emerald-50 text-emerald-900 border-emerald-200' : 'bg-rose-50 text-rose-900 border-rose-200'
-                      }`}>
-                        <span className="flex items-center gap-1.5"><LifeBuoy className="w-4 h-4" /> Bóias</span>
-                        <span>{inspectionReserva.checklistEquipamentos?.boias !== false ? '✓ OK' : '⚠️ Avaria'}</span>
-                      </div>
-                      <div className={`p-3 rounded-2xl border flex items-center justify-between ${
-                        inspectionReserva.checklistEquipamentos?.coletes !== false ? 'bg-emerald-50 text-emerald-900 border-emerald-200' : 'bg-rose-50 text-rose-900 border-rose-200'
-                      }`}>
-                        <span className="flex items-center gap-1.5"><Shield className="w-4 h-4" /> Coletes</span>
-                        <span>{inspectionReserva.checklistEquipamentos?.coletes !== false ? '✓ OK' : '⚠️ Avaria'}</span>
-                      </div>
-                      <div className={`p-3 rounded-2xl border flex items-center justify-between ${
-                        inspectionReserva.checklistEquipamentos?.extintor !== false ? 'bg-emerald-50 text-emerald-900 border-emerald-200' : 'bg-rose-50 text-rose-900 border-rose-200'
-                      }`}>
-                        <span className="flex items-center gap-1.5"><Flame className="w-4 h-4" /> Extintor</span>
-                        <span>{inspectionReserva.checklistEquipamentos?.extintor !== false ? '✓ OK' : '⚠️ Avaria'}</span>
-                      </div>
-                    </div>
+                    <ChecklistEquipmentSummary
+                      checklistEquipamentos={inspectionReserva.checklistEquipamentos}
+                      onPhotoClick={(url, label) =>
+                        setLightbox({
+                          photos: [{ url, title: label, time: '', operador: '', phase: 'seguranca' }],
+                          currentIndex: 0,
+                        })
+                      }
+                    />
                     {inspectionReserva.checklistObservacoes && (
                       <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 text-xs text-slate-700 font-medium mt-2">
                         <span className="font-bold text-slate-900 block text-xs uppercase mb-1">Observações do Marinheiro:</span>

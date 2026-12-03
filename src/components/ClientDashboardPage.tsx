@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { LogOut, Anchor, Calendar, User, Phone, Mail, FileText, Download, Trash2, ShieldCheck, Lock, Eye, Database, Info, X, Home, Wallet, CreditCard, Ship, Bell, ChevronLeft, ChevronRight, Plus, CheckCircle, Smartphone, Share, CheckCircle2, Check, ChevronDown, Droplets, Waves, Wrench, QrCode, Ticket, RefreshCw, Search, AlertTriangle, ShieldAlert, Clock, MessageCircle, Sparkles, Compass, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { LogOut, Anchor, Calendar, User, Phone, Mail, FileText, Download, Trash2, ShieldCheck, Lock, Eye, Database, Info, X, Home, Wallet, CreditCard, Ship, Bell, ChevronLeft, ChevronRight, Plus, CheckCircle, Smartphone, Share, CheckCircle2, Check, ChevronDown, Droplets, Waves, Wrench, QrCode, Ticket, RefreshCw, Search, AlertTriangle, ShieldAlert, Clock, MessageCircle, Sparkles, Compass, ThumbsUp, ThumbsDown, CalendarOff } from 'lucide-react';
+import { setCachedMarinaClosedDates, getClosedDatesForMonth, formatClosedDateShortBR } from '../hooks/useMarinaClosedDates';
 import { JetSkiIcon } from './icons/JetSkiIcon';
 import { io } from 'socket.io-client';
 // @ts-ignore
@@ -221,8 +222,9 @@ export default function ClientDashboardPage({
   });
 
   useEffect(() => {
-    if (Array.isArray(initialMarinaDatasFechadas) && initialMarinaDatasFechadas.length > 0) {
+    if (Array.isArray(initialMarinaDatasFechadas)) {
       setMarinaDatasFechadas(initialMarinaDatasFechadas);
+      setCachedMarinaClosedDates(initialMarinaDatasFechadas);
     }
   }, [initialMarinaDatasFechadas]);
 
@@ -230,12 +232,14 @@ export default function ClientDashboardPage({
     fetch('/api/config/public?chaves=marina_datas_fechadas')
       .then(res => res.json())
       .then(data => {
-        if (data?.configs?.marina_datas_fechadas) {
+        if (data?.configs?.marina_datas_fechadas !== undefined) {
           try {
             const parsed = typeof data.configs.marina_datas_fechadas === 'string'
               ? JSON.parse(data.configs.marina_datas_fechadas)
               : data.configs.marina_datas_fechadas;
-            if (Array.isArray(parsed)) setMarinaDatasFechadas(parsed);
+            const list = Array.isArray(parsed) ? parsed : [];
+            setMarinaDatasFechadas(list);
+            setCachedMarinaClosedDates(list);
           } catch {}
         }
       })
@@ -284,7 +288,9 @@ export default function ClientDashboardPage({
         try { localStorage.setItem('pagamentos_online_habilitado_cache', isHab ? '1' : '0'); } catch {}
       }
       if (data && data.marina_datas_fechadas !== undefined) {
-        setMarinaDatasFechadas(Array.isArray(data.marina_datas_fechadas) ? data.marina_datas_fechadas : []);
+        const list = Array.isArray(data.marina_datas_fechadas) ? data.marina_datas_fechadas : [];
+        setMarinaDatasFechadas(list);
+        setCachedMarinaClosedDates(list);
       }
     });
 
@@ -2140,6 +2146,10 @@ export default function ClientDashboardPage({
               <span className="w-2.5 h-2.5 rounded-full border border-dashed border-amber-400/60 shrink-0" />
               <span>Seg/Ter (Taxa Avulsa)</span>
             </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500/30 border border-rose-400/60 shrink-0" />
+              <span>Marina Fechada</span>
+            </div>
             {!isMarinaOnlyActiveBoatGlobal && !activeBoatRules.permitirReservaExtraFds && (
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full border border-dashed border-rose-500/40 shrink-0" />
@@ -2147,6 +2157,34 @@ export default function ClientDashboardPage({
               </div>
             )}
           </div>
+
+          {(() => {
+            const closedInMonth = getClosedDatesForMonth(
+              marinaDatasFechadas,
+              currentMonth.getFullYear(),
+              currentMonth.getMonth()
+            );
+            if (closedInMonth.length === 0) return null;
+            return (
+              <div className="mt-3 pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-rose-300">
+                  <CalendarOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  Marina fechada neste mês:
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {closedInMonth.map(item => (
+                    <span
+                      key={item.data}
+                      className="inline-flex items-center gap-1 bg-rose-500/15 border border-rose-500/30 text-rose-200 px-2 py-0.5 rounded-md font-mono text-[10px]"
+                    >
+                      <strong className="text-rose-300">{formatClosedDateShortBR(item.data)}</strong>
+                      {item.motivo && <span className="font-sans text-rose-200/80">· {item.motivo}</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex items-center justify-between mb-4">

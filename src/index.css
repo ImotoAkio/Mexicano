@@ -134,7 +134,7 @@
     -webkit-touch-callout: none;
     user-select: none;
     -webkit-user-select: none;
-    overflow-x: hidden;
+    overflow-x: clip;
     margin: 0;
     padding: 0;
     width: 100%;
@@ -313,7 +313,7 @@
 .ios-scroll {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  touch-action: pan-y;
+  touch-action: pan-x pan-y;
 }
 
 @supports (padding: env(safe-area-inset-top)) {
@@ -327,10 +327,9 @@
 
 /* Standalone mode specific styles */
 @media (display-mode: standalone) {
-  /* Prevent overscroll bounce (rubber banding) on iOS */
-  html, body {
-    overscroll-behavior: none;
-    -webkit-overflow-scrolling: touch;
+  /* Prevent overscroll bounce (rubber banding) on iOS without locking internal scrollers */
+  html {
+    overscroll-behavior-y: none;
   }
 
   /* Prevent text selection for app-like feel on UI elements */

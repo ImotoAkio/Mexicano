@@ -1,9 +1,17 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { reservationDB, boatDB, clientDB } from '../db';
-import { fetchGoogleCalendarEventsRange, CalendarEvent, mergeLocalAndGoogleEvents } from '../googleCalendar';
+import { CalendarEvent } from '../googleCalendar';
 import { Embarcacao, Cliente } from '../types';
 import { isInternalMexicano } from '../utils/constants';
 import { getBoatCode } from '../utils/boatUtils';
+import {
+  useMarinaClosedDates,
+  MarinaClosedDate,
+  normalizeMarinaClosedDates,
+  toLocalDateIso,
+  formatClosedDateShortBR,
+  getClosedDatesForMonth,
+} from '../hooks/useMarinaClosedDates';
 // @ts-ignore
 import logoSrc from '../assets/images/vale_nauticos_logo_1780256879963.png';
 import { 
@@ -14,13 +22,13 @@ import {
   ChevronLeft, 
   ChevronRight, 
   Grid, 
-  Ship,
-  Sparkles,
-  Info,
   AlertCircle,
   ChevronDown,
   RefreshCw,
-  Send
+  Send,
+  Sparkles,
+  Info,
+  CalendarOff
 } from 'lucide-react';
 
 interface MonthlyCalendarGeneratorProps {
@@ -34,6 +42,65 @@ interface MonthlyCalendarGeneratorProps {
   providedReservations?: any[];
   providedClients?: Cliente[];
   marinaDatasFechadas?: Array<{ data: string; motivo: string }>;
+}
+
+type DayStatus = {
+  type: 'confirmed' | 'active' | 'canceled' | 'closed' | 'special_closed';
+  label: string;
+  sublabel?: string;
+  specialClosedMotivo?: string;
+};
+
+function fitCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (!text) return '';
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ellipsis = '…';
+  let trimmed = text;
+  while (trimmed.length > 1 && ctx.measureText(trimmed + ellipsis).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed.trimEnd() + ellipsis;
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines = 2
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = word;
+        if (lines.length === maxLines - 1) {
+          const remaining = [current, ...words.slice(i + 1)].join(' ');
+          lines.push(fitCanvasText(ctx, remaining, maxWidth));
+          return lines;
+        }
+      } else {
+        lines.push(fitCanvasText(ctx, word, maxWidth));
+        current = '';
+        if (lines.length >= maxLines) return lines;
+      }
+    }
+  }
+
+  if (current && lines.length < maxLines) {
+    lines.push(fitCanvasText(ctx, current, maxWidth));
+  }
+
+  return lines.slice(0, maxLines);
 }
 
 // Utility to get 1st and 2nd word from name
@@ -72,6 +139,23 @@ const MONTH_NAMES = [
 
 export default function MonthlyCalendarGenerator({
   marinaDatasFechadas = [], initialBoatId, initialDate, onClose, autoExport, onExport, providedBoats, providedReservations, providedClients }: MonthlyCalendarGeneratorProps) {
+  const { closedDates: storeClosedDates, isLoaded: isClosedDatesLoaded, refresh: refreshClosedDates } = useMarinaClosedDates(marinaDatasFechadas);
+
+  const normalizedPropClosedDates = useMemo<MarinaClosedDate[]>(
+    () => (Array.isArray(marinaDatasFechadas) ? normalizeMarinaClosedDates(marinaDatasFechadas) : []),
+    [marinaDatasFechadas]
+  );
+
+  const effectiveClosedDates = useMemo<MarinaClosedDate[]>(() => {
+    if (isClosedDatesLoaded) {
+      return storeClosedDates;
+    }
+    return normalizedPropClosedDates.length > 0 ? normalizedPropClosedDates : storeClosedDates;
+  }, [isClosedDatesLoaded, storeClosedDates, normalizedPropClosedDates]);
+
+  const isClosedDatesReady = isClosedDatesLoaded || normalizedPropClosedDates.length > 0;
+  const closedDatesKey = useMemo(() => JSON.stringify(effectiveClosedDates), [effectiveClosedDates]);
+
   const [boats] = useState<Embarcacao[]>(() => {
     if (providedBoats) return [...providedBoats].sort((a, b) => a.nome.localeCompare(b.nome));
     return [...boatDB.getAll()].sort((a, b) => a.nome.localeCompare(b.nome));
@@ -127,6 +211,7 @@ export default function MonthlyCalendarGenerator({
   const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const exportedKeyRef = useRef<string | null>(null);
 
   const activeBoat = boats.find(b => b.id === selectedBoatId);
 
@@ -206,12 +291,12 @@ export default function MonthlyCalendarGenerator({
       const startOfGrid = new Date(firstDay);
       startOfGrid.setDate(firstDay.getDate() - firstDay.getDay()); // Go back to Sunday
 
-      // Fetch local reservations in the 38-day range
+      // Fetch local reservations in the 42-day grid range
       const dStart = new Date(startOfGrid);
       const dEnd = new Date(startOfGrid);
       dEnd.setDate(dEnd.getDate() + 41);
-      const startStr = dStart.toISOString().split('T')[0];
-      const endStr = dEnd.toISOString().split('T')[0];
+      const startStr = toLocalDateIso(dStart);
+      const endStr = toLocalDateIso(dEnd);
 
       let localResRange;
       if (providedReservations) {
@@ -293,13 +378,19 @@ export default function MonthlyCalendarGenerator({
 
   const gridDates = getGridDates();
 
+  const monthClosedDates = useMemo(
+    () => getClosedDatesForMonth(effectiveClosedDates, currentDate.getFullYear(), currentDate.getMonth()),
+    [effectiveClosedDates, currentDate]
+  );
+
   // Highlight if a specific day is mapped to the current boat or FECHADO
-  const getDayStatus = (date: Date) => {
-    const dateStr = date.toISOString().split('T')[0];
+  const getDayStatus = (date: Date): DayStatus | null => {
+    const dateStr = toLocalDateIso(date);
     const dayOfWeek = date.getDay(); // 0 = Sunday, 1 = Monday, 2 = Tuesday...
 
+    const specialClosed = effectiveClosedDates.find(d => d.data === dateStr);
+
     // Check if there is an event for this boat code on this date
-    // Normalize code comparison (e.g. match M26 in event summary)
     const matchEvent = allEvents.find(evt => {
       const evtDate = evt.start.dateTime ? evt.start.dateTime.substring(0, 10) : evt.start.date;
       if (evtDate !== dateStr) return false;
@@ -308,7 +399,6 @@ export default function MonthlyCalendarGenerator({
     });
 
     if (matchEvent) {
-      // Try to parse clean target name (e.g., from "M26 - VALERIA" -> "VALERIA")
       let label = matchEvent.summary;
       if (label.includes('-')) {
         label = label.split('-')[1].trim();
@@ -320,25 +410,31 @@ export default function MonthlyCalendarGenerator({
       const isCanceled = currentStatus.toLowerCase() === 'cancelado' || matchEvent.summary.toLowerCase().includes('cancelado');
       const isConfirmed = currentStatus.toLowerCase() === 'confirmado';
 
-      const statusType = isCanceled 
-        ? ('canceled' as const) 
-        : isConfirmed 
-          ? ('confirmed' as const) 
+      const statusType = isCanceled
+        ? ('canceled' as const)
+        : isConfirmed
+          ? ('confirmed' as const)
           : ('active' as const);
 
-      return { type: statusType, label: `${boatCode} - ${label.toUpperCase()}` };
+      return {
+        type: statusType,
+        label: `${boatCode} - ${label.toUpperCase()}`,
+        specialClosedMotivo: specialClosed ? (specialClosed.motivo || 'Marina fechada') : undefined,
+      };
     }
 
     // Special closed dates / holidays defined by administrator
-    const specialClosed = (marinaDatasFechadas || []).find(d => d.data === dateStr);
     if (specialClosed) {
-      const lbl = specialClosed.motivo ? specialClosed.motivo.toUpperCase().substring(0, 15) : 'FECHADO';
-      return { type: 'closed' as const, label: `${boatCode} - ${lbl}` };
+      return {
+        type: 'special_closed',
+        label: 'MARINA FECHADA',
+        sublabel: specialClosed.motivo || undefined,
+      };
     }
 
     // Monday (1) and Tuesday (2) are FECHADO (closed) if there's no booking
     if (dayOfWeek === 1 || dayOfWeek === 2) {
-      return { type: 'closed' as const, label: 'FECHADO' };
+      return { type: 'closed', label: 'FECHADO' };
     }
 
     return null;
@@ -367,7 +463,7 @@ export default function MonthlyCalendarGenerator({
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, W, H);
 
-    // Title / Header background and text (plain white for blending matching logo)
+    // Title / Header background and text
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, W, 90);
 
@@ -375,7 +471,7 @@ export default function MonthlyCalendarGenerator({
     ctx.fillStyle = '#1E293B';
     const monthTitle = `${MONTH_NAMES[currentDate.getMonth()].toUpperCase()} ${currentDate.getFullYear()}`;
     const fullHeaderTitle = `PLANILHA DE OCUPAÇÃO - ${boatCode} — ${monthTitle}`;
-    ctx.fillText(fullHeaderTitle, 40, 55);
+    ctx.fillText(fitCanvasText(ctx, fullHeaderTitle, W - 240), 40, 55);
 
     // Draw brand logo in header if loaded
     if (logoImage) {
@@ -383,21 +479,42 @@ export default function MonthlyCalendarGenerator({
     }
 
     // Grid details
-    const startY = 140;
+    const startY = 134;
+    const footerH = 48;
+    const gridH = H - startY - footerH;
     const cellW = W / 7;
-    const cellH = (H - startY) / 6;
+    const cellH = gridH / 6;
 
     // Weekday headers
     ctx.fillStyle = '#64748B';
     ctx.font = 'bold 16px Inter, sans-serif';
     WEEKDAYS.forEach((day, index) => {
-      ctx.fillText(day, index * cellW + cellW / 2 - ctx.measureText(day).width / 2, 120);
+      ctx.fillText(day, index * cellW + cellW / 2 - ctx.measureText(day).width / 2, 118);
+    });
+
+    const todayStr = toLocalDateIso(new Date());
+
+    // Precompute statuses & paint special closed cell backgrounds before borders
+    const cellEntries = gridDates.map((date, index) => {
+      const r = Math.floor(index / 7);
+      const c = index % 7;
+      const x = c * cellW;
+      const y = startY + r * cellH;
+      const dateStr = toLocalDateIso(date);
+      const isCurrentMonth = date.getMonth() === currentDate.getMonth();
+      const status = getDayStatus(date);
+
+      if (status?.type === 'special_closed') {
+        ctx.fillStyle = isCurrentMonth ? '#FEF2F2' : '#FFF5F5';
+        ctx.fillRect(x, y, cellW, cellH);
+      }
+
+      return { date, x, y, dateStr, isCurrentMonth, status };
     });
 
     // Draw grid borders
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
-    // Horizontal lines
     for (let r = 0; r <= 6; r++) {
       const y = startY + r * cellH;
       ctx.beginPath();
@@ -405,109 +522,178 @@ export default function MonthlyCalendarGenerator({
       ctx.lineTo(W, y);
       ctx.stroke();
     }
-    // Vertical lines
     for (let c = 0; c <= 7; c++) {
       const x = c * cellW;
       ctx.beginPath();
       ctx.moveTo(x, startY);
-      ctx.lineTo(x, H);
+      ctx.lineTo(x, H - footerH);
       ctx.stroke();
     }
 
-    // Today marker configuration
-    const todayStr = new Date().toISOString().split('T')[0];
-
     // Render cells content
-    gridDates.forEach((date, index) => {
-      const r = Math.floor(index / 7);
-      const c = index % 7;
-      const x = c * cellW;
-      const y = startY + r * cellH;
-
-      const dateStr = date.toISOString().split('T')[0];
-      const isCurrentMonth = date.getMonth() === currentDate.getMonth();
-
-      // Draw Day count text
+    cellEntries.forEach(({ date, x, y, dateStr, isCurrentMonth, status }) => {
       ctx.fillStyle = isCurrentMonth ? '#1E293B' : '#94A3B8';
       ctx.font = 'bold 18px Inter, "Space Grotesk", sans-serif';
-      
+
       const dayNum = date.getDate().toString();
       const numW = ctx.measureText(dayNum).width;
-
       const isToday = dateStr === todayStr;
 
       if (isToday) {
-        // Draw blue badge exactly like screenshot
-        ctx.fillStyle = '#0284C7'; // sky-600
+        ctx.fillStyle = '#0284C7';
         ctx.beginPath();
-        ctx.arc(x + cellW / 2, y + 32, 18, 0, 2 * Math.PI);
+        ctx.arc(x + cellW / 2, y + 30, 17, 0, 2 * Math.PI);
         ctx.fill();
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(dayNum, x + cellW / 2 - numW / 2, y + 38);
+        ctx.fillText(dayNum, x + cellW / 2 - numW / 2, y + 36);
       } else {
-        // Just text
-        ctx.fillText(dayNum, x + cellW / 2 - numW / 2, y + 38);
+        ctx.fillText(dayNum, x + cellW / 2 - numW / 2, y + 36);
       }
 
-      // Draw status/booking bands
-      const status = getDayStatus(date);
       if (status) {
         const padding = 10;
-        const pillY = y + 65;
-        const pillH = 34;
+        const pillW = cellW - padding * 2;
 
-        ctx.beginPath();
-        if (status.type === 'closed') {
-          ctx.fillStyle = '#CC0000'; // Dark red for FECHADO
-        } else if (status.type === 'canceled') {
-          ctx.fillStyle = '#94A3B8'; // Light gray for Canceled
-        } else if (status.type === 'confirmed') {
-          ctx.fillStyle = '#16A34A'; // Green for CONFIRMADO
+        if (status.type === 'special_closed') {
+          const pillY = y + 58;
+          const pillH = 32;
+
+          ctx.beginPath();
+          ctx.fillStyle = '#CC0000';
+          ctx.roundRect ? ctx.roundRect(x + padding, pillY, pillW, pillH, 6) : ctx.rect(x + padding, pillY, pillW, pillH);
+          ctx.fill();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 11px Inter, sans-serif';
+          const fitted = fitCanvasText(ctx, status.label, pillW - 10);
+          const textW = ctx.measureText(fitted).width;
+          ctx.fillText(fitted, x + cellW / 2 - textW / 2, pillY + 20);
+
+          if (status.sublabel) {
+            ctx.fillStyle = '#991B1B';
+            ctx.font = 'bold 10.5px Inter, sans-serif';
+            const lines = wrapCanvasText(ctx, status.sublabel.toUpperCase(), cellW - 18, 2);
+            lines.forEach((line, lIdx) => {
+              const lw = ctx.measureText(line).width;
+              ctx.fillText(line, x + cellW / 2 - lw / 2, pillY + pillH + 17 + lIdx * 14);
+            });
+          }
         } else {
-          ctx.fillStyle = '#F97316'; // Orange for active pending ('AGENDADO')
-        }
-        
-        // Draw round rectangle
-        ctx.roundRect ? ctx.roundRect(x + padding, pillY, cellW - padding * 2, pillH, 6) : ctx.rect(x + padding, pillY, cellW - padding * 2, pillH);
-        ctx.fill();
+          const pillY = y + 60;
+          const pillH = 34;
 
-        // Label Text
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 12px Inter, sans-serif';
-        const labelText = status.label;
-        const textW = ctx.measureText(labelText).width;
-        ctx.fillText(labelText, x + cellW / 2 - textW / 2, pillY + 22);
+          ctx.beginPath();
+          if (status.type === 'closed') {
+            ctx.fillStyle = '#CC0000';
+          } else if (status.type === 'canceled') {
+            ctx.fillStyle = '#94A3B8';
+          } else if (status.type === 'confirmed') {
+            ctx.fillStyle = '#16A34A';
+          } else {
+            ctx.fillStyle = '#F97316';
+          }
+
+          ctx.roundRect ? ctx.roundRect(x + padding, pillY, pillW, pillH, 6) : ctx.rect(x + padding, pillY, pillW, pillH);
+          ctx.fill();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 12px Inter, sans-serif';
+          const fitted = fitCanvasText(ctx, status.label, pillW - 10);
+          const textW = ctx.measureText(fitted).width;
+          ctx.fillText(fitted, x + cellW / 2 - textW / 2, pillY + 21);
+
+          if (status.specialClosedMotivo) {
+            const badgeY = pillY + pillH + 6;
+            const badgeH = 20;
+            ctx.beginPath();
+            ctx.fillStyle = '#CC0000';
+            ctx.roundRect ? ctx.roundRect(x + padding, badgeY, pillW, badgeH, 4) : ctx.rect(x + padding, badgeY, pillW, badgeH);
+            ctx.fill();
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 9.5px Inter, sans-serif';
+            const badgeText = fitCanvasText(ctx, 'MARINA FECHADA', pillW - 8);
+            const btw = ctx.measureText(badgeText).width;
+            ctx.fillText(badgeText, x + cellW / 2 - btw / 2, badgeY + 13);
+          }
+        }
       }
     });
+
+    // Footer legend + month closed dates summary
+    const footerY = H - footerH;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, footerY, W, footerH);
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, footerY);
+    ctx.lineTo(W, footerY);
+    ctx.stroke();
+
+    const legendItems = [
+      { color: '#16A34A', text: 'Confirmado' },
+      { color: '#F97316', text: 'Agendado' },
+      { color: '#CC0000', text: 'Fechado' },
+    ];
+    let lx = 28;
+    const ly = footerY + 28;
+    ctx.font = 'bold 12px Inter, sans-serif';
+    legendItems.forEach((item) => {
+      ctx.fillStyle = item.color;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(lx, ly - 10, 12, 12, 3) : ctx.rect(lx, ly - 10, 12, 12);
+      ctx.fill();
+      lx += 18;
+      ctx.fillStyle = '#475569';
+      ctx.fillText(item.text, lx, ly);
+      lx += ctx.measureText(item.text).width + 20;
+    });
+
+    if (monthClosedDates.length > 0) {
+      const closedSummaryParts = monthClosedDates.map((d) => {
+        const short = formatClosedDateShortBR(d.data);
+        return d.motivo ? `${short} (${d.motivo})` : short;
+      });
+      const summaryRaw = `Marina fechada: ${closedSummaryParts.join(' • ')}`;
+      const maxSummaryW = W - lx - 28;
+      if (maxSummaryW > 120) {
+        ctx.font = 'bold 11.5px Inter, sans-serif';
+        ctx.fillStyle = '#B91C1C';
+        const fittedSummary = fitCanvasText(ctx, summaryRaw, maxSummaryW);
+        const sw = ctx.measureText(fittedSummary).width;
+        ctx.fillText(fittedSummary, W - 28 - sw, ly);
+      }
+    }
   };
 
-  const regenerateImage = () => {
-    setTimeout(() => {
+  useEffect(() => {
+    if (isLoading || !logoImage || !isClosedDatesReady) return;
+
+    const timer = setTimeout(() => {
       try {
         drawCanvas();
         const canvas = canvasRef.current;
         if (canvas) {
           const dataUrl = canvas.toDataURL('image/png');
           setImageUrl(dataUrl);
-          
-          // Only auto-export when the data is fully loaded, there are events, and logo is ready
-          // The delay ensures the events have been populated
-          if (autoExport && onExport && !isLoading && logoImage) {
-            onExport(dataUrl);
+
+          if (autoExport && onExport) {
+            const exportKey = `${selectedBoatId}|${currentDate.getFullYear()}-${currentDate.getMonth()}|${provResStr}`;
+            if (exportedKeyRef.current !== exportKey) {
+              exportedKeyRef.current = exportKey;
+              onExport(dataUrl);
+            }
           }
         }
       } catch (err) {
         console.error('Erro ao gerar imagem:', err);
       }
     }, 150);
-  };
 
-  useEffect(() => {
-    if (!isLoading && logoImage) {
-      regenerateImage();
-    }
-  }, [allEvents, selectedBoatId, currentDate, logoImage, isLoading]);
+    return () => clearTimeout(timer);
+  }, [allEvents, selectedBoatId, currentDate, logoImage, isLoading, isClosedDatesReady, closedDatesKey, autoExport, provResStr]);
 
   const captureClipboard = async () => {
     try {
@@ -548,7 +734,7 @@ export default function MonthlyCalendarGenerator({
       if (!canvas) return;
 
       const dataUrl = canvas.toDataURL('image/png');
-      const filename = `Escala_Marina_${boatCode}_${MONTH_NAMES[currentDate.getMonth()]}_2026.png`;
+      const filename = `Escala_Marina_${boatCode}_${MONTH_NAMES[currentDate.getMonth()]}_${currentDate.getFullYear()}.png`;
       const link = document.createElement('a');
       link.download = filename;
       link.href = dataUrl;
@@ -577,7 +763,10 @@ export default function MonthlyCalendarGenerator({
         {/* Action controllers */}
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={loadEvents}
+            onClick={() => {
+              refreshClosedDates().catch(() => {});
+              loadEvents();
+            }}
             className="inline-flex items-center px-3.5 py-2 hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
             title="Atualizar Tabela"
           >
@@ -730,6 +919,27 @@ export default function MonthlyCalendarGenerator({
         </div>
       </div>
 
+      {/* Month closed dates notice */}
+      {monthClosedDates.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs text-rose-900">
+          <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-[10px] text-rose-700">
+            <CalendarOff className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+            Marina fechada em {MONTH_NAMES[currentDate.getMonth()]}:
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {monthClosedDates.map((item) => (
+              <span
+                key={item.data}
+                className="inline-flex items-center gap-1 bg-white border border-rose-200 px-2 py-0.5 rounded-md text-[11px] font-bold text-rose-800"
+              >
+                <span className="font-mono">{formatClosedDateShortBR(item.data)}</span>
+                {item.motivo && <span className="font-medium text-rose-700">• {item.motivo}</span>}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Interactive Month Grid Output */}
       <div className="border border-slate-200 rounded-xl overflow-hidden shadow-xs bg-white">
         
@@ -742,17 +952,20 @@ export default function MonthlyCalendarGenerator({
 
         {/* Days list */}
         <div className="grid grid-cols-7 divide-x divide-y divide-slate-100 border-l border-t border-slate-50">
-          {gridDates.map((date, index) => {
-            const dateStr = date.toISOString().split('T')[0];
+          {gridDates.map((date) => {
+            const dateStr = toLocalDateIso(date);
             const isCurrentMonth = date.getMonth() === currentDate.getMonth();
             const status = getDayStatus(date);
-            const isToday = dateStr === new Date().toISOString().split('T')[0];
+            const isToday = dateStr === toLocalDateIso(new Date());
+            const isSpecialClosed = status?.type === 'special_closed';
 
             return (
               <div 
                 key={dateStr}
-                className={`min-h-[70px] p-1.5 flex flex-col justify-between transition-colors hover:bg-slate-50/30 ${
-                  isCurrentMonth ? 'bg-white' : 'bg-slate-50/30 text-slate-300'
+                className={`min-h-[76px] p-1.5 flex flex-col justify-between transition-colors ${
+                  isSpecialClosed
+                    ? isCurrentMonth ? 'bg-rose-50/80 hover:bg-rose-50' : 'bg-rose-50/40 text-slate-400'
+                    : isCurrentMonth ? 'bg-white hover:bg-slate-50/30' : 'bg-slate-50/30 text-slate-300'
                 }`}
               >
                 {/* Day num */}
@@ -768,16 +981,37 @@ export default function MonthlyCalendarGenerator({
 
                 {/* Pill display element copy-paste visual */}
                 {status ? (
-                  <div className={`mt-1.5 py-1 px-1 rounded text-[9px] font-extrabold text-center text-white line-clamp-1 uppercase leading-none ${
-                    status.type === 'closed' 
-                      ? 'bg-red-650 bg-red-600' 
-                      : status.type === 'canceled'
-                        ? 'bg-slate-400 line-through opacity-75'
-                        : status.type === 'confirmed'
-                          ? 'bg-emerald-600 font-extrabold'
-                          : 'bg-orange-500'
-                  }`} title={status.label}>
-                    {status.label}
+                  <div className="mt-1 space-y-0.5">
+                    <div
+                      className={`py-1 px-1 rounded text-[9px] font-extrabold text-center text-white line-clamp-1 uppercase leading-none ${
+                        status.type === 'special_closed' || status.type === 'closed'
+                          ? 'bg-red-600'
+                          : status.type === 'canceled'
+                            ? 'bg-slate-400 line-through opacity-75'
+                            : status.type === 'confirmed'
+                              ? 'bg-emerald-600 font-extrabold'
+                              : 'bg-orange-500'
+                      }`}
+                      title={status.sublabel ? `${status.label}: ${status.sublabel}` : status.label}
+                    >
+                      {status.label}
+                    </div>
+                    {status.type === 'special_closed' && status.sublabel && (
+                      <div
+                        className="text-[9px] font-bold text-rose-800 text-center line-clamp-2 leading-tight px-0.5"
+                        title={status.sublabel}
+                      >
+                        {status.sublabel}
+                      </div>
+                    )}
+                    {status.specialClosedMotivo && (
+                      <div
+                        className="py-0.5 px-1 rounded bg-red-600 text-white text-[8px] font-extrabold text-center uppercase leading-none line-clamp-1"
+                        title={`Marina fechada: ${status.specialClosedMotivo}`}
+                      >
+                        MARINA FECHADA
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="h-4"></div>

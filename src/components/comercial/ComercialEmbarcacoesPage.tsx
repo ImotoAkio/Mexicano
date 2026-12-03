@@ -26,7 +26,16 @@ import {
 } from 'lucide-react';
 import { boatDB, clientDB, syncWithRemote, onDbUpdate, isDbLoaded } from '../../db';
 import { Embarcacao, Cliente } from '../../types';
-import { getBoatCotaOccupancyMap, getBoatTotalCotas, getClientCotasForBoat, getBoatEstoqueResumo, getBoatCotasStatusList, normalizeCotaCode } from '../../utils/cotaUtils';
+import {
+  getBoatCotaOccupancyMap,
+  getBoatTotalCotas,
+  getConfiguredTotalCotas,
+  getBoatCotaDiagnostics,
+  getClientCotasForBoat,
+  getBoatEstoqueResumo,
+  getBoatCotasStatusList,
+  normalizeCotaCode
+} from '../../utils/cotaUtils';
 import { getTaxaAdmMensal } from '../../utils/boatUtils';
 import { isInternalMexicano, formatBoatName } from '../../utils/constants';
 import ComercialBoatDrawer from './ComercialBoatDrawer';
@@ -780,14 +789,26 @@ export default function ComercialEmbarcacoesPage({
                       <td className="py-3 px-4">
                         {(() => {
                           const estoque = getBoatEstoqueResumo(boat.id, clients, boat);
+                          const diag = getBoatCotaDiagnostics(boat.id, clients, boat);
                           const donosReais = donosList.filter(c => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome));
 
                           return (
                             <div className="flex flex-col gap-1 max-w-[260px]">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-semibold text-stone-800 text-[11px] tabular-nums">
-                                  {estoque.cotasVendidas}/{estoque.totalCotas} cotas vendidas
+                                <span className={`font-semibold text-[11px] tabular-nums ${diag.isOverCapacity ? 'text-rose-700' : 'text-stone-800'}`}>
+                                  {diag.realOccupiedCount}/{estoque.totalCotas} cotas ocupadas
                                 </span>
+                                {diag.isOverCapacity ? (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    Excedente
+                                  </span>
+                                ) : diag.hasDisconnection ? (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    Desalinhada
+                                  </span>
+                                ) : null}
                                 {estoque.cotasDisponiveis > 0 && (
                                   <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     {estoque.cotasDisponiveis} em estoque Mexicano
@@ -881,8 +902,9 @@ export default function ComercialEmbarcacoesPage({
           {filteredBoats.map(boat => {
             const donosList = boatCotistasMap.get(boat.id) || [];
             const estoque = getBoatEstoqueResumo(boat.id, clients, boat, activeReservas);
+            const diag = getBoatCotaDiagnostics(boat.id, clients, boat);
             const slots = getBoatCotasStatusList(boat.id, clients, boat, activeReservas);
-            const totalCotasBoat = Math.max(4, Math.min(8, Number(boat.totalCotas) || 8));
+            const totalCotasBoat = getConfiguredTotalCotas(boat);
 
             const isDisponivel = !boat.emManutencao && (boat.statusOperacional === 'disponivel' || !boat.statusOperacional);
             const isManutencao = boat.emManutencao || boat.statusOperacional === 'em_manutencao';
@@ -931,7 +953,18 @@ export default function ComercialEmbarcacoesPage({
                     )}
 
                     {/* Badge de disponibilidade discreto no topo direito */}
-                    <div className="absolute top-2.5 right-2.5">
+                    <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                      {diag.isOverCapacity ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold shadow-2xs border bg-rose-50 text-rose-700 border-rose-200">
+                          <AlertTriangle className="w-2.5 h-2.5" />
+                          Excedente ({diag.realOccupiedCount}/{totalCotasBoat})
+                        </span>
+                      ) : diag.hasDisconnection ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold shadow-2xs border bg-amber-50 text-amber-800 border-amber-200">
+                          <AlertTriangle className="w-2.5 h-2.5" />
+                          Desalinhada
+                        </span>
+                      ) : null}
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium shadow-2xs backdrop-blur-xs border ${
                         isSoldOut
                           ? 'bg-stone-900/80 text-stone-200 border-stone-700/60'

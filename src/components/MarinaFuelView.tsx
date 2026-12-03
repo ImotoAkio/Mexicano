@@ -247,18 +247,23 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
     .map((r: any) => {
       const litros = Number(r.abastecimentoLitros) || 0;
       const isCobrado = r.abastecimentoStatusCobranca === 'pago';
-      const pm = (r.abastecimentoFormaPagamento || 'pix').toLowerCase();
+      const rawPm = (r.abastecimentoFormaPagamento || '').toLowerCase();
+      const isSemCobranca = !isCobrado && (!rawPm || rawPm === 'sem_cobranca');
+      const pm = isSemCobranca ? 'sem_cobranca' : (rawPm || 'pix');
       const unitPrice = getFuelPrice(pm);
-      const valorTotal = r.abastecimentoValorTotal || (litros * unitPrice);
+      const valorTotal = Number(r.abastecimentoValorTotal) || (litros * unitPrice);
       return {
         id: `res_fuel_${r.id}`,
         reservaId: r.id,
         tipo: 'receita',
         categoria: 'combustivel',
-        descricao: `Abastecimento Marina (${pm === 'dinheiro' ? 'Dinheiro (Caixa)' : pm === 'cartao_credito' ? 'Crédito' : pm === 'cartao_debito' ? 'Débito' : pm === 'faturado' ? 'Faturado Admin' : 'PIX'}): ${litros}L`,
+        descricao: isSemCobranca
+          ? `Abastecimento Marina (Sem cobrança · Conferir): ${litros}L`
+          : `Abastecimento Marina (${pm === 'dinheiro' ? 'Dinheiro (Caixa)' : pm === 'cartao_credito' ? 'Crédito' : pm === 'cartao_debito' ? 'Débito' : pm === 'faturado' ? 'Faturado Admin' : 'PIX'}): ${litros}L`,
         valor: valorTotal,
         status: isCobrado ? 'pago' : 'pendente',
-        metodoPagamento: r.abastecimentoFormaPagamento || 'Pendente',
+        metodoPagamento: isSemCobranca ? 'sem_cobranca' : (r.abastecimentoFormaPagamento || 'Pendente'),
+        isSemCobranca,
         data: r.data || getTodayStr(),
         clienteId: r.clienteId,
         embarcacaoId: r.embarcacaoId,
@@ -306,7 +311,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
         if (pm !== 'dinheiro' && !desc.includes('dinheiro') && !desc.includes('caixa')) return false;
       } else if (paymentFilter === 'pix') {
         if (pm === 'dinheiro' || desc.includes('dinheiro')) return false;
-        if (pm !== 'pix' && !desc.includes('pix') && pm !== 'pendente') return false;
+        if (pm !== 'pix' && !desc.includes('pix')) return false;
       } else if (paymentFilter === 'cartao_credito') {
         if (pm !== 'cartao_credito' && !desc.includes('crédito') && !desc.includes('credito') && !desc.includes('credit')) return false;
       } else if (paymentFilter === 'cartao_debito') {
@@ -1982,7 +1987,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
                       ) : (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 tracking-tight shrink-0 border border-amber-100/50">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                            Pendente
+                            {t.metodoPagamento === 'sem_cobranca' || t.isSemCobranca ? 'Aguard. Conferência' : 'Pendente'}
                         </span>
                       )
                   );

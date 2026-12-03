@@ -16,6 +16,23 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * Concurrency queue (semáforo) para evitar saturação do 4G/Wi-Fi quando
  * várias fotos são disparadas em sequência rápida.
  */
+let activeCompressions = 0;
+const compressionQueue: Array<() => void> = [];
+
+async function enqueueCompression<T>(task: () => Promise<T>): Promise<T> {
+  if (activeCompressions >= 1) {
+    await new Promise<void>((resolve) => compressionQueue.push(resolve));
+  }
+  activeCompressions++;
+  try {
+    return await task();
+  } finally {
+    activeCompressions--;
+    const next = compressionQueue.shift();
+    if (next) next();
+  }
+}
+
 let activeUploads = 0;
 const uploadQueue: Array<() => void> = [];
 
@@ -65,97 +82,114 @@ async function encodeCanvas(canvas: HTMLCanvasElement, quality = 0.78): Promise<
 }
 
 async function compressImageClientSide(file: Blob): Promise<Blob> {
-  // 1. Método moderno com createImageBitmap (respeita orientação EXIF e evita Base64)
-  if (typeof createImageBitmap !== 'undefined') {
-    let bitmap: ImageBitmap | null = null;
-    try {
-      bitmap = await createImageBitmap(file);
-      if (bitmap) {
-        const { width, height } = fitDimensions(bitmap.width, bitmap.height);
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-
-        if (ctx) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(bitmap, 0, 0, width, height);
-          bitmap.close();
-          bitmap = null;
-
-          const compressedBlob = await encodeCanvas(canvas, 0.78);
-          canvas.width = 1;
-          canvas.height = 1;
-
-          if (
-            compressedBlob &&
-            (compressedBlob.size < file.size || file.type !== 'image/webp')
-          ) {
-            return compressedBlob;
-          }
-        } else {
-          bitmap.close();
-          bitmap = null;
-        }
-      }
-    } catch (err) {
-      console.warn('createImageBitmap falhou, usando fallback seguro:', err);
-      if (bitmap) {
-        try {
-          (bitmap as ImageBitmap).close();
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }
-
-  // 2. Fallback usando URL.createObjectURL (leve em RAM comparado a FileReader)
-  return new Promise((resolve) => {
-    let objectUrl: string | null = null;
-    try {
-      objectUrl = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = async () => {
-        try {
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
-          const { width, height } = fitDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height);
+  return enqueueCompression(async () => {
+    // 1. Método moderno com createImageBitmap (respeita orientação EXIF e evita Base64)
+    if (typeof createImageBitmap !== 'undefined') {
+      let bitmap: ImageBitmap | null = null;
+      try {
+        bitmap = await createImageBitmap(file);
+        if (bitmap) {
+          const { width, height } = fitDimensions(bitmap.width, bitmap.height);
           const canvas = document.createElement('canvas');
           canvas.width = width;
           canvas.height = height;
           const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            return resolve(file);
-          }
 
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, width, height);
+          if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(bitmap, 0, 0, width, height);
+            bitmap.close();
+            bitmap = null;
 
-          const blob = await encodeCanvas(canvas, 0.78);
-          canvas.width = 1;
-          canvas.height = 1;
+            const compressedBlob = await encodeCanvas(canvas, 0.78);
+            canvas.width = 0;
+            canvas.height = 0;
 
-          if (blob && (blob.size < file.size || file.type !== 'image/webp')) {
-            resolve(blob);
+            if (
+              compressedBlob &&
+              (compressedBlob.size < file.size || file.type !== 'image/webp')
+            ) {
+              return compressedBlob;
+            }
           } else {
+            bitmap.close();
+            bitmap = null;
+          }
+        }
+      } catch (err) {
+        console.warn('createImageBitmap falhou, usando fallback seguro:', err);
+        if (bitmap) {
+          try {
+            (bitmap as ImageBitmap).close();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    // 2. Fallback usando URL.createObjectURL (leve em RAM comparado a FileReader)
+    return new Promise((resolve) => {
+      let objectUrl: string | null = null;
+      try {
+        objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = async () => {
+          try {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            const { width, height } = fitDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height);
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              return resolve(file);
+            }
+
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, 0, 0, width, height);
+
+            const blob = await encodeCanvas(canvas, 0.78);
+            canvas.width = 0;
+            canvas.height = 0;
+
+            if (blob && (blob.size < file.size || file.type !== 'image/webp')) {
+              resolve(blob);
+            } else {
+              resolve(file);
+            }
+          } catch {
             resolve(file);
           }
-        } catch {
+        };
+        img.onerror = () => {
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
           resolve(file);
-        }
-      };
-      img.onerror = () => {
+        };
+        img.src = objectUrl;
+      } catch {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         resolve(file);
-      };
-      img.src = objectUrl;
-    } catch {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      resolve(file);
-    }
+      }
+    });
   });
+}
+
+/**
+ * Comprime uma foto de checklist (uma única vez, de forma sequencial) para WebP/JPEG leve,
+ * pronta para armazenamento local resiliente (IndexedDB), preview instantâneo e upload.
+ */
+export async function prepareChecklistPhoto(file: File | Blob): Promise<Blob> {
+  if (file.type && !file.type.startsWith('image/')) return file;
+  if (file.type === 'image/webp' && file.size <= COMPRESS_THRESHOLD_BYTES) return file;
+  try {
+    return await compressImageClientSide(file);
+  } catch (e) {
+    console.warn('Falha ao preparar imagem do checklist, mantendo original:', e);
+    return file;
+  }
 }
 
 /**
@@ -215,11 +249,15 @@ async function postChecklistImageWithTimeout(formData: FormData): Promise<string
 export async function uploadPhotoToStorage(file: File | Blob): Promise<string> {
   let finalBlob: Blob = file;
 
-  // Evita recomprimir se já veio como Blob WebP pequeno ou já comprimido
+  // Evita recomprimir se já veio como Blob WebP/JPEG otimizado ou já comprimido
   const isImage = !file.type || file.type.startsWith('image/');
-  const alreadyOptimizedWebp = file.type === 'image/webp' && (!(file instanceof File) || file.size <= COMPRESS_THRESHOLD_BYTES);
+  const alreadyOptimized =
+    ((file.type === 'image/webp' || file.type === 'image/jpeg') &&
+      !(file instanceof File) &&
+      file.size <= 350 * 1024) ||
+    (file.type === 'image/webp' && file.size <= COMPRESS_THRESHOLD_BYTES);
 
-  if (isImage && !alreadyOptimizedWebp && (file.size > COMPRESS_THRESHOLD_BYTES || file.type !== 'image/webp')) {
+  if (isImage && !alreadyOptimized && (file.size > COMPRESS_THRESHOLD_BYTES || file.type !== 'image/webp')) {
     try {
       finalBlob = await compressImageClientSide(file);
     } catch (e) {

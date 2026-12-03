@@ -12,7 +12,8 @@ import {
   ChevronRight,
   Sparkles,
   Clock,
-  ChevronUp
+  ChevronUp,
+  Package
 } from 'lucide-react';
 import { MarinaNotificationItem } from '../../utils/marinaNotifications';
 
@@ -240,6 +241,19 @@ export const NotificationBanner: React.FC<NotificationBannerProps> = ({
                   {notification.previsaoSaida || 'Não informada'}
                 </span>
               </p>
+              {notification.acessoriosResumo && (
+                notification.acessoriosResumo === 'Sem acessórios' ? (
+                  <p className="text-slate-300/80 text-[11px] font-medium truncate flex items-center gap-1 pt-0.5">
+                    <Package className="w-3 h-3 text-slate-400 shrink-0" />
+                    <span>Acessórios: Não levará</span>
+                  </p>
+                ) : (
+                  <div className="mt-1 px-2 py-1 rounded-lg bg-amber-400/20 border border-amber-400/35 text-amber-200 text-[11px] font-bold flex items-center gap-1.5 truncate">
+                    <Package className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">Acessórios: {notification.acessoriosResumo}</span>
+                  </div>
+                )
+              )}
             </div>
           </div>
 

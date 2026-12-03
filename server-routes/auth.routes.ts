@@ -306,7 +306,7 @@ authRoutes.post("/change-password", async (req, res) => {
     }
 
     const newHash = await bcrypt.hash(newPassword, 10);
-    await updateAdmin(admin.id, admin.username, newHash, admin.role, admin.funcionarioId);
+    await updateAdmin(admin.id, admin.username, newHash, admin.role, admin.funcionarioId, admin.nome);
 
     writeAuditLog(username, "admin", "CHANGE_PASSWORD_SUCCESS", req.ip);
     res.json({ success: true, message: "Senha alterada com sucesso." });

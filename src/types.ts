@@ -1,3 +1,5 @@
+import type { BoatChecklistConfig, ChecklistEquipamentosPayload } from './utils/checklistConfig';
+
 export interface Cliente {
   empresas?: string[];
   id: string;
@@ -266,6 +268,7 @@ export interface Embarcacao {
     historico?: RegistroAcessorios[];
     statusInfo?: any;
     regrasOperacao?: RegrasOperacaoEmbarcacao;
+    checklistConfig?: BoatChecklistConfig;
   };
   regrasOperacao?: RegrasOperacaoEmbarcacao;
   statusOperacional?: 'disponivel' | 'em_manutencao' | 'pendencia';
@@ -311,21 +314,23 @@ export interface Reserva {
   previsaoChegada?: string;
   destino?: string;
   pessoasABordo?: number | string;
-  acessoriosSolicitados?: { tenda?: boolean; mesa?: boolean; churrasqueira?: boolean; bancos?: number; };
+  acessoriosSolicitados?: {
+    levarAcessorios?: boolean;
+    tenda?: boolean;
+    mesa?: boolean;
+    churrasqueira?: boolean;
+    bancos?: number;
+    gelo?: boolean;
+  };
   horaDescida?: string;
   fotosExtrasDescida?: string[];
   fotosExtrasSubida?: string[];
-  fotosChecklistDescida?: string[];
-  fotosChecklistSaida?: string[];
-  fotosChecklistChegada?: string[];
+  fotosChecklistDescida?: string[] | Record<string, string | string[]>;
+  fotosChecklistSaida?: string[] | Record<string, string | string[]>;
+  fotosChecklistChegada?: string[] | Record<string, string | string[]>;
   horaSubida?: string;
-  fotosChecklistSubida?: string[];
-  checklistEquipamentos?: {
-    som?: boolean;
-    boias?: boolean;
-    coletes?: boolean;
-    extintor?: boolean;
-  };
+  fotosChecklistSubida?: string[] | Record<string, string | string[]>;
+  checklistEquipamentos?: ChecklistEquipamentosPayload;
   checklistObservacoes?: string;
   observacoesChecklistDescida?: string;
   observacoesChecklistChegada?: string;
@@ -337,13 +342,13 @@ export interface Reserva {
   operadorChegada?: string;
   operadorSubida?: string;
   confirmacaoEnviada?: boolean;
-  origem?: 'cota' | 'marina' | 'avulso' | 'comercial';
+  origem?: 'cota' | 'marina' | 'avulso' | 'comercial' | 'passeios_vale';
   finalidadeComercial?: 'sea_trial' | 'evento' | 'midia' | 'institucional';
   cotaUtilizada?: string;
   nomeAvulso?: string;
   telefoneAvulso?: string;
   modeloAvulso?: string;
-  tipoAvulso?: 'jet' | 'lancha';
+  tipoAvulso?: 'jet' | 'lancha' | 'catamara' | string;
   posicaoFila?: number;
   combustivelInicial?: string;
   litrosAbastecerPrevio?: string;
@@ -374,6 +379,7 @@ export interface SyncConfig {
 export interface Usuario {
   id: string;
   username: string;
+  nome?: string;
   senha?: string;
   role?: string;
   funcionarioId?: string;
@@ -1422,4 +1428,89 @@ export interface AtividadeOperacional {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface PasseiosValeEmbarcacao {
+  id: string;
+  nome: string;
+  tipo: 'lancha' | 'catamara' | 'jet' | 'outro';
+  capacidadePassageiros: number;
+  corCalendario: string;
+  sempreNaAgua: boolean;
+  localAtracao?: string;
+  modelo?: string;
+  tamanhoPes?: string;
+  valorPadrao?: number;
+  observacoes?: string;
+  ativo: boolean;
+  ordem: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PasseiosValeMarinheiro {
+  id: string;
+  nome: string;
+  telefone?: string;
+  habilitacao?: string;
+  ativo: boolean;
+  observacoes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PasseiosValeRota {
+  id: string;
+  nome: string;
+  duracaoPadraoHoras?: number;
+  pontoEmbarque?: string;
+  descricao?: string;
+  ativo: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PasseiosValeAgendamento {
+  id: string;
+  reservaMarinaId?: string | null;
+  embarcacaoId: string;
+  embarcacaoNome: string;
+  embarcacaoTipo: string;
+  embarcacaoCor?: string;
+  embarcacaoSempreNaAgua?: boolean;
+  data: string;
+  horaInicio: string;
+  horaFim: string;
+  periodo?: string;
+  tipoPasseio?: 'privativo' | 'compartilhado' | 'evento' | 'translado' | string;
+  clienteNome: string;
+  clienteTelefone?: string;
+  clienteDocumento?: string;
+  pessoasABordo: number;
+  marinheiroId?: string | null;
+  marinheiroNome?: string | null;
+  marinheiroTelefone?: string | null;
+  rotaId?: string | null;
+  rotaNome?: string | null;
+  pontosParada?: string | null;
+  pontoEmbarque?: string | null;
+  status: 'agendado' | 'confirmado' | 'em_navegacao' | 'concluido' | 'cancelado';
+  sincronizarMarina: boolean;
+  valorTotal?: number;
+  valorSinal?: number;
+  statusPagamento?: 'pendente' | 'sinal_pago' | 'pago' | 'cortesia';
+  observacoesNavegacao?: string | null;
+  observacoesInternas?: string | null;
+  criadoPor?: string;
+  atualizadoPor?: string;
+  createdAt: string;
+  updatedAt?: string;
+  marinaStatusMarina?: string | null;
+  marinaHoraSaida?: string | null;
+  marinaHoraChegada?: string | null;
+  marinaHoraSubida?: string | null;
+  marinaAbastecimentoLitros?: string | null;
+  marinaOperadorSaida?: string | null;
+  marinaOperadorChegada?: string | null;
+}
+
 

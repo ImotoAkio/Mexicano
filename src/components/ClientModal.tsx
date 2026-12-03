@@ -6,8 +6,12 @@ import {
   normalizeCotaCode,
   getBoatCotaOccupancyMap,
   getBoatCotasList,
-  getBoatTotalCotas
+  getConfiguredTotalCotas,
+  isSlotOccupiedByRealClient,
+  getBoatCotaDiagnostics,
+  parseExplicitCotaCode
 } from '../utils/cotaUtils';
+import { isInternalMexicano } from '../utils/constants';
 
 interface ClientModalProps {
   isOpen: boolean;
@@ -76,7 +80,7 @@ export default function ClientModal({
     return clientDB.getAll().filter(c => c.id !== editingClient?.id);
   }, [editingClient, isOpen]);
 
-  // Helper para encontrar a próxima cota livre considerando os outros clientes ativos + as demais cotas já adicionadas neste formulário
+  // Helper para encontrar a próxima cota livre considerando apenas cotistas REAIS ativos + as demais cotas já adicionadas neste formulário
   const findNextFreeCotaForBoat = (
     boatId: string,
     currentList: Array<{ embarcacaoId: string; cota: string; [key: string]: any }>,
@@ -85,23 +89,29 @@ export default function ClientModal({
     if (!boatId) return 'C1';
     const allClients = clientDB.getAll().filter(c => c.id !== editingClient?.id);
     const boatObj = boats.find(b => b.id === boatId);
+    const configuredTotal = getConfiguredTotalCotas(boatObj);
     const occupiedMap = getBoatCotaOccupancyMap(boatId, allClients, boatObj);
+    const otherDiag = getBoatCotaDiagnostics(boatId, allClients, boatObj);
 
     const usedInForm = new Set<string>();
     currentList.forEach((it, idx) => {
       if (idx !== ignoreIndex && it.embarcacaoId === boatId && it.cota) {
-        usedInForm.add(normalizeCotaCode(it.cota, 1));
+        const parsed = parseExplicitCotaCode(it.cota);
+        if (parsed) usedInForm.add(parsed);
       }
     });
 
-    const total = getBoatTotalCotas(boatObj, occupiedMap.size + usedInForm.size);
-    for (let i = 1; i <= total; i++) {
+    if (otherDiag.realOccupiedCount + usedInForm.size >= configuredTotal) {
+      return '';
+    }
+
+    for (let i = 1; i <= configuredTotal; i++) {
       const code = `C${i}`;
-      if (!occupiedMap.has(code) && !usedInForm.has(code)) {
+      if (!isSlotOccupiedByRealClient(occupiedMap, code, editingClient?.id) && !usedInForm.has(code)) {
         return code;
       }
     }
-    return `C${total + 1}`;
+    return '';
   };
   
   // Form States
@@ -426,14 +436,57 @@ export default function ClientModal({
     
     const validBoats = clientBoats.filter(cb => cb.embarcacaoId);
     if (validBoats.length > 0 && validBoats.some(cb => !cb.cota.trim())) {
-      showToast('Selecione uma cota válida para todas as embarcações selecionadas.', 'error');
+      showToast('Selecione uma cota válida (ou a embarcação atingiu o limite de cotas).', 'error');
       setActiveTab('veiculos');
       return;
     }
 
-    // Validar conflitos e duplicidades de cotas
-    const otherActiveClients = clientDB.getAll().filter(c => c.id !== (editingId || editingClient?.id));
+    // Validar conflitos, duplicidades e limite de capacidade das embarcações
+    const currentClientId = editingId || editingClient?.id;
+    const otherActiveClients = clientDB.getAll().filter(c => c.id !== currentClientId);
     const seenPairs = new Set<string>();
+
+    // Mapear cotas que o cliente já possuía antes desta edição (para permitir editar outros dados sem travar cadastros legados)
+    const prevCountByBoat = new Map<string, number>();
+    const prevSlotsByBoat = new Map<string, Set<string>>();
+    if (editingClient && editingClient.status !== 'inativo') {
+      const prevEbs = Array.isArray(editingClient.embarcacoes) && editingClient.embarcacoes.length > 0
+        ? editingClient.embarcacoes
+        : (editingClient.embarcacaoId ? [{ embarcacaoId: editingClient.embarcacaoId, cota: editingClient.cota }] : []);
+      prevEbs.forEach(eb => {
+        if (!eb?.embarcacaoId) return;
+        prevCountByBoat.set(eb.embarcacaoId, (prevCountByBoat.get(eb.embarcacaoId) || 0) + 1);
+        const code = parseExplicitCotaCode(eb.cota);
+        if (code) {
+          if (!prevSlotsByBoat.has(eb.embarcacaoId)) prevSlotsByBoat.set(eb.embarcacaoId, new Set());
+          prevSlotsByBoat.get(eb.embarcacaoId)!.add(code);
+        }
+      });
+    }
+
+    const newCountByBoat = new Map<string, number>();
+    validBoats.forEach(item => {
+      newCountByBoat.set(item.embarcacaoId, (newCountByBoat.get(item.embarcacaoId) || 0) + 1);
+    });
+
+    if (status !== 'inativo') {
+      for (const [bId, newCount] of newCountByBoat.entries()) {
+        const boatObj = boats.find(b => b.id === bId);
+        const boatLabel = boatObj?.nome || 'Embarcação';
+        const configuredTotal = getConfiguredTotalCotas(boatObj);
+        const otherDiag = getBoatCotaDiagnostics(bId, otherActiveClients, boatObj);
+        const prevCount = prevCountByBoat.get(bId) || 0;
+
+        if (newCount > prevCount && otherDiag.realOccupiedCount + newCount > configuredTotal) {
+          showToast(
+            `Capacidade esgotada em ${boatLabel}: ${otherDiag.realOccupiedCount}/${configuredTotal} cotas já estão ocupadas.`,
+            'error'
+          );
+          setActiveTab('veiculos');
+          return;
+        }
+      }
+    }
 
     for (let i = 0; i < validBoats.length; i++) {
       const item = validBoats[i];
@@ -441,6 +494,7 @@ export default function ClientModal({
       const pairKey = `${item.embarcacaoId}::${normCode}`;
       const boatObj = boats.find(b => b.id === item.embarcacaoId);
       const boatLabel = boatObj?.nome || 'Embarcação';
+      const configuredTotal = getConfiguredTotalCotas(boatObj);
 
       if (seenPairs.has(pairKey)) {
         showToast(`A cota ${normCode} da embarcação ${boatLabel} foi selecionada mais de uma vez para este cliente.`, 'error');
@@ -449,12 +503,22 @@ export default function ClientModal({
       }
       seenPairs.add(pairKey);
 
-      const occupiedMap = getBoatCotaOccupancyMap(item.embarcacaoId, otherActiveClients, boatObj);
-      const occupant = occupiedMap.get(normCode);
-      if (occupant && occupant.clienteId !== (editingId || editingClient?.id)) {
-        showToast(`A cota ${normCode} (${boatLabel}) já pertence ao cotista ${occupant.clienteNome}.`, 'error');
-        setActiveTab('veiculos');
-        return;
+      if (status !== 'inativo') {
+        const occupiedMap = getBoatCotaOccupancyMap(item.embarcacaoId, otherActiveClients, boatObj);
+        if (isSlotOccupiedByRealClient(occupiedMap, normCode, currentClientId)) {
+          const occupant = occupiedMap.get(normCode);
+          showToast(`A cota ${normCode} (${boatLabel}) já pertence ao cotista ${occupant?.clienteNome}.`, 'error');
+          setActiveTab('veiculos');
+          return;
+        }
+
+        const slotNum = parseInt(normCode.replace(/\D/g, ''), 10) || 0;
+        const prevSlots = prevSlotsByBoat.get(item.embarcacaoId);
+        if ((slotNum < 1 || slotNum > configuredTotal) && !prevSlots?.has(normCode)) {
+          showToast(`A cota ${normCode} excede o limite de ${configuredTotal} cotas de ${boatLabel}.`, 'error');
+          setActiveTab('veiculos');
+          return;
+        }
       }
     }
 
@@ -972,70 +1036,112 @@ export default function ClientModal({
                             (() => {
                               const boatObj = boats.find(b => b.id === cb.embarcacaoId);
                               const occMap = getBoatCotaOccupancyMap(cb.embarcacaoId, otherClients, boatObj);
-                              const currentNorm = normalizeCotaCode(cb.cota, idx + 1);
-                              const currentSlotNum = parseInt(currentNorm.replace(/\D/g, ''), 10) || 0;
-                              const neededTotal = Math.max(occMap.size, currentSlotNum);
-                              const slots = getBoatCotasList(boatObj, neededTotal);
+                              const otherDiag = getBoatCotaDiagnostics(cb.embarcacaoId, otherClients, boatObj);
+                              const configuredTotal = getConfiguredTotalCotas(boatObj);
+                              const currentNorm = cb.cota ? normalizeCotaCode(cb.cota, idx + 1) : '';
+                              const currentSlotNum = currentNorm ? parseInt(currentNorm.replace(/\D/g, ''), 10) || 0 : 0;
+                              const isCurrentOutOfRange = Boolean(currentNorm && currentSlotNum > configuredTotal);
+                              const usedInSameBoatOtherRows = clientBoats.filter(
+                                (other, otherIdx) => otherIdx !== idx && other.embarcacaoId === cb.embarcacaoId
+                              ).length;
+                              const isBoatFull = otherDiag.realOccupiedCount + usedInSameBoatOtherRows >= configuredTotal && !currentNorm;
+                              const slots = getBoatCotasList(boatObj, configuredTotal);
 
                               return (
-                                <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
-                                  {slots.map(slot => {
-                                    const occ = occMap.get(slot);
-                                    const occupiedByOtherClient = !!(occ && occ.clienteId !== editingClient?.id);
-                                    const usedInOtherRow = clientBoats.some(
-                                      (other, otherIdx) =>
-                                        otherIdx !== idx &&
-                                        other.embarcacaoId &&
-                                        other.embarcacaoId === cb.embarcacaoId &&
-                                        normalizeCotaCode(other.cota, otherIdx + 1) === slot
-                                    );
-                                    const isSelected = currentNorm === slot;
-                                    const isDisabled = Boolean(isValeReadOnly) || occupiedByOtherClient || usedInOtherRow;
+                                <div className="space-y-2">
+                                  {(isBoatFull || otherDiag.realOccupiedCount >= configuredTotal) && (
+                                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] flex items-start gap-2">
+                                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                                      <div>
+                                        <span className="font-semibold block">
+                                          Embarcação com capacidade completa ({otherDiag.realOccupiedCount}/{configuredTotal} cotas ocupadas)
+                                        </span>
+                                        <span className="text-[10px] text-rose-700">
+                                          {isBoatFull
+                                            ? 'Não há cotas disponíveis para vincular a este cliente.'
+                                            : 'Atenção: não há vagas livres adicionais nesta embarcação.'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
 
-                                    return (
-                                      <button
-                                        key={slot}
-                                        type="button"
-                                        disabled={isDisabled}
-                                        onClick={() => {
-                                          const newList = [...clientBoats];
-                                          newList[idx].cota = slot;
-                                          setClientBoats(newList);
-                                        }}
-                                        title={
-                                          occupiedByOtherClient
-                                            ? `Ocupada por ${occ?.clienteNome}`
-                                            : usedInOtherRow
-                                            ? 'Já selecionada em outra cota deste cliente'
-                                            : `Selecionar cota ${slot}`
-                                        }
-                                        className={`py-2 px-1.5 rounded-xl border text-xs font-bold flex flex-col items-center justify-center transition-all tabular-nums ${
-                                          isSelected
-                                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-2 ring-blue-500/20 cursor-pointer'
-                                            : isDisabled
-                                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-75'
-                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50/60 hover:border-blue-300 cursor-pointer'
-                                        }`}
-                                      >
-                                        <span className="font-mono">{slot}</span>
-                                        <span
-                                          className={`text-[9px] font-medium truncate max-w-full ${
+                                  {isCurrentOutOfRange && (
+                                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2">
+                                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                      <span>
+                                        A cota atual <strong>{currentNorm}</strong> está fora do limite de <strong>{configuredTotal} cotas</strong> desta embarcação. Selecione uma cota livre entre C1 e C{configuredTotal}.
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                                    {slots.map(slot => {
+                                      const occ = occMap.get(slot);
+                                      const isMexStock = Boolean(
+                                        occ && (occ.isMexicano || isInternalMexicano(occ.clienteId) || isInternalMexicano(occ.clienteNome))
+                                      );
+                                      const occupiedByOtherClient = isSlotOccupiedByRealClient(occMap, slot, editingClient?.id);
+                                      const usedInOtherRow = clientBoats.some(
+                                        (other, otherIdx) =>
+                                          otherIdx !== idx &&
+                                          other.embarcacaoId &&
+                                          other.embarcacaoId === cb.embarcacaoId &&
+                                          normalizeCotaCode(other.cota, otherIdx + 1) === slot
+                                      );
+                                      const isSelected = currentNorm === slot;
+                                      const isDisabled = Boolean(isValeReadOnly) || occupiedByOtherClient || usedInOtherRow;
+
+                                      return (
+                                        <button
+                                          key={slot}
+                                          type="button"
+                                          disabled={isDisabled}
+                                          onClick={() => {
+                                            const newList = [...clientBoats];
+                                            newList[idx].cota = slot;
+                                            setClientBoats(newList);
+                                          }}
+                                          title={
+                                            occupiedByOtherClient
+                                              ? `Ocupada por ${occ?.clienteNome}`
+                                              : usedInOtherRow
+                                              ? 'Já selecionada em outra cota deste cliente'
+                                              : isMexStock
+                                              ? `Cota ${slot} livre (Estoque El Mexicano)`
+                                              : `Selecionar cota ${slot}`
+                                          }
+                                          className={`py-2 px-1.5 rounded-xl border text-xs font-bold flex flex-col items-center justify-center transition-all tabular-nums ${
                                             isSelected
-                                              ? 'text-blue-100'
+                                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-2 ring-blue-500/20 cursor-pointer'
                                               : isDisabled
-                                              ? 'text-slate-400'
-                                              : 'text-emerald-600'
+                                              ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-75'
+                                              : isMexStock
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100/70 hover:border-emerald-300 cursor-pointer'
+                                              : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50/60 hover:border-blue-300 cursor-pointer'
                                           }`}
                                         >
-                                          {occupiedByOtherClient
-                                            ? 'Ocupada'
-                                            : usedInOtherRow
-                                            ? 'Em uso'
-                                            : 'Livre'}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
+                                          <span className="font-mono">{slot}</span>
+                                          <span
+                                            className={`text-[9px] font-medium truncate max-w-full ${
+                                              isSelected
+                                                ? 'text-blue-100'
+                                                : isDisabled
+                                                ? 'text-slate-400'
+                                                : 'text-emerald-600'
+                                            }`}
+                                          >
+                                            {occupiedByOtherClient
+                                              ? 'Ocupada'
+                                              : usedInOtherRow
+                                              ? 'Em uso'
+                                              : isMexStock
+                                              ? 'Estoque'
+                                              : 'Livre'}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 </div>
                               );
                             })()

@@ -10,6 +10,7 @@ import {
 import { TransacaoCaixaMarina, FechamentoCaixaMarina, Cliente, Embarcacao } from '../types';
 import SearchableSelect from './shared/SearchableSelect';
 import { generateMarinaCaixaPDF } from '../utils/pdfGenerator';
+import { getFuelPrice } from '../utils/constants';
 
 interface MarinaCaixaViewProps {
   operadorNome?: string;
@@ -884,8 +885,17 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
                   {abastecimentosPendentes.map(item => (
                     <div key={item.reservaId} className="bg-white/80 backdrop-blur-md p-3.5 rounded-[20px] shadow-sm flex items-center justify-between">
                       <div>
-                        <div className="text-[13px] font-semibold">{item.embarcacaoNome}</div>
-                        <div className="text-[11px] text-[#8E8E93]">{item.litros}L ⬢ {item.clienteNome}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[13px] font-semibold">{item.embarcacaoNome}</span>
+                          {item.semCobrancaNaHora && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              Sem cobrança · Conferir
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#8E8E93]">
+                          {item.litros}L ⬢ {item.clienteNome}{item.operador ? ` ⬢ Por: ${item.operador}` : ''}
+                        </div>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="font-semibold text-[13px]">{formatCurrency(item.valorTotal)}</span>
@@ -1458,7 +1468,12 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
                   <button
                     key={f.key}
                     type="button"
-                    onClick={() => setBaixaFormaPagto(f.key as any)}
+                    onClick={() => {
+                      setBaixaFormaPagto(f.key as any);
+                      if (baixaModalItem?.litros) {
+                        setBaixaValorTotal((Number(baixaModalItem.litros) * getFuelPrice(f.key)).toFixed(2));
+                      }
+                    }}
                     className={`py-2 text-xs font-medium rounded-xl transition-all ${
                       baixaFormaPagto === f.key
                         ? 'bg-black text-white shadow-sm font-semibold'

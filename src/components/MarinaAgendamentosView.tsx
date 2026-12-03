@@ -4,7 +4,7 @@ import {
   CheckCircle2, XCircle, HelpCircle, Ship, User, CalendarDays,
   Eye, ChevronDown, X, Plus, Anchor, Clock, ArrowDownCircle,
   Droplets, Edit2, Trash2, Sparkles, AlertCircle, RefreshCw,
-  Compass, MapPin
+  Compass, MapPin, CalendarOff
 } from 'lucide-react';
 import { JetSkiIcon } from './icons/JetSkiIcon';
 import { io } from 'socket.io-client';
@@ -12,6 +12,7 @@ import MarinaAgendamentoModal from './MarinaAgendamentoModal';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
 import { Embarcacao, Cliente, Reserva } from '../types';
 import { boatDB, clientDB, reservationDB } from '../db';
+import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
 
 type ViewMode = 'calendar' | 'list';
 
@@ -37,6 +38,7 @@ export default function MarinaAgendamentosView() {
 
   // Day Drawer in Calendar view
   const [selectedDayInfo, setSelectedDayInfo] = useState<{ dayStr: string; reservas: any[] } | null>(null);
+  const { getClosedDate } = useMarinaClosedDates();
 
   const fetchAgendamentos = async (showLoadingAnimation = true) => {
     if (showLoadingAnimation) setLoading(true);
@@ -316,6 +318,7 @@ export default function MarinaAgendamentosView() {
           <option value="marina">Embarcações da Marina</option>
           <option value="avulso">Visitantes Avulsos</option>
           <option value="cota">Cotistas da Vale</option>
+          <option value="passeios_vale">Passeios do Vale</option>
         </select>
 
         {/* Status Filter */}
@@ -527,10 +530,12 @@ export default function MarinaAgendamentosView() {
             {calendarDays.map((item, idx) => {
               const isToday = item.dateStr === todayStr;
               const isSelected = selectedDayInfo?.dayStr === item.dateStr;
+              const closedInfo = getClosedDate(item.dateStr);
 
               return (
                 <div
                   key={`${item.dateStr}-${idx}`}
+                  title={closedInfo ? `Marina fechada: ${closedInfo.motivo || 'Fechamento programado'}` : undefined}
                   onClick={() => {
                     if (item.isCurrentMonth) {
                       setSelectedDayInfo({ dayStr: item.dateStr, reservas: item.reservas });
@@ -538,34 +543,50 @@ export default function MarinaAgendamentosView() {
                   }}
                   className={`min-h-[95px] p-2 transition-all flex flex-col justify-between cursor-pointer relative group ${
                     !item.isCurrentMonth
-                      ? 'bg-slate-50/50 opacity-40'
+                      ? closedInfo ? 'bg-rose-50/40 opacity-50' : 'bg-slate-50/50 opacity-40'
                       : isSelected
-                      ? 'bg-blue-50/70 ring-2 ring-blue-500/30'
+                      ? closedInfo ? 'bg-rose-100/70 ring-2 ring-rose-500/40' : 'bg-blue-50/70 ring-2 ring-blue-500/30'
+                      : closedInfo
+                      ? 'bg-rose-50/70 border-rose-200/60 hover:bg-rose-100/50'
                       : 'hover:bg-slate-50/80'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-1">
                     <span
                       className={`text-xs font-extrabold w-6 h-6 rounded-full flex items-center justify-center ${
                         isToday
                           ? 'bg-blue-600 text-white shadow-xs'
                           : isSelected
-                          ? 'text-blue-700 font-black'
-                          : 'text-slate-700'
+                          ? closedInfo ? 'text-rose-700 font-black' : 'text-blue-700 font-black'
+                          : closedInfo ? 'text-rose-800' : 'text-slate-700'
                       }`}
                     >
                       {item.day}
                     </span>
 
-                    {item.reservasCount > 0 && (
+                    {item.reservasCount > 0 ? (
                       <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
                         {item.reservasCount} {item.reservasCount === 1 ? 'barco' : 'barcos'}
                       </span>
-                    )}
+                    ) : closedInfo ? (
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-600 text-white uppercase tracking-tight">
+                        MARINA FECHADA
+                      </span>
+                    ) : null}
                   </div>
 
-                  {/* Preview badges inside day box */}
+                  {/* Closed indicator + Preview badges inside day box */}
                   <div className="space-y-1 mt-1 overflow-hidden">
+                    {closedInfo && item.reservasCount > 0 && (
+                      <div className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-600 text-white uppercase truncate">
+                        MARINA FECHADA{closedInfo.motivo ? ` • ${closedInfo.motivo}` : ''}
+                      </div>
+                    )}
+                    {closedInfo && item.reservasCount === 0 && closedInfo.motivo && (
+                      <div className="text-[10px] font-bold text-rose-800 truncate px-0.5">
+                        {closedInfo.motivo}
+                      </div>
+                    )}
                     {item.reservas.slice(0, 2).map((res) => (
                       <div
                         key={res.id}
@@ -643,6 +664,24 @@ export default function MarinaAgendamentosView() {
                 </div>
               </div>
 
+              {(() => {
+                const dayClosed = getClosedDate(selectedDayInfo.dayStr);
+                if (!dayClosed) return null;
+                return (
+                  <div className="mb-3 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-rose-900">
+                    <CalendarOff className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div>
+                      <span className="font-extrabold uppercase tracking-wider text-[10px] text-rose-800 mr-2">
+                        Marina Fechada ({formatClosedDateBR(dayClosed.data)})
+                      </span>
+                      <span className="text-rose-700 font-medium">
+                        {dayClosed.motivo || 'Fechamento programado pelo administrador.'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {selectedDayInfo.reservas.length === 0 ? (
                 <p className="text-xs text-slate-400 py-3 text-center">
                   Nenhuma embarcação agendada para esta data.
@@ -660,7 +699,11 @@ export default function MarinaAgendamentosView() {
                             <h4 className="font-extrabold text-xs text-slate-900">
                               {res.embarcacaoNome || res.modeloAvulso}
                             </h4>
-                            {res.origem === 'avulso' ? (
+                            {res.origem === 'passeios_vale' ? (
+                              <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-teal-100 text-teal-800 uppercase">
+                                Passeios do Vale
+                              </span>
+                            ) : res.origem === 'avulso' ? (
                               <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 uppercase">
                                 Avulso
                               </span>
@@ -828,7 +871,11 @@ export default function MarinaAgendamentosView() {
 
                         {/* Origem */}
                         <td className="py-3 px-4">
-                          {res.origem === 'avulso' ? (
+                          {res.origem === 'passeios_vale' ? (
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                              Passeios do Vale
+                            </span>
+                          ) : res.origem === 'avulso' ? (
                             <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
                               Avulso
                             </span>

@@ -1,16 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Select from 'react-select';
 import { 
   Anchor, X, Ship, Users, Sliders, Calendar, FileText, 
   Trash2, Upload, ImageIcon, Volume2, RefreshCw, MessageSquare, 
-  ExternalLink, Clock, Check, Eye, Edit2, Wrench, AlertCircle
+  ExternalLink, Clock, Check, Eye, Edit2, Wrench, AlertCircle, AlertTriangle, ClipboardList
 } from 'lucide-react';
-import { boatDB, clientDB, getAdminToken } from '../db';
+import { boatDB, clientDB, getAdminToken, syncWithRemote } from '../db';
 import { fetchWhatsAppGroups, getCachedWhatsAppGroups, findWhatsAppGroup, WhatsAppGroup } from '../utils/whatsappGroups';
 import { Embarcacao, Cliente, RegrasOperacaoEmbarcacao } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
+import { isInternalMexicano, MEXICANO_INTERNAL_DISPLAY_NAME } from '../utils/constants';
+import {
+  DEFAULT_TOTAL_COTAS,
+  getConfiguredTotalCotas,
+  getBoatCotaDiagnostics,
+  getClientCotasForBoat,
+  isBoatVale
+} from '../utils/cotaUtils';
 import { getBoatOperationRules, DEFAULT_FLEET_RULES, M62_DEFAULT_RULES, isBoatM62 } from '../utils/boatRules';
 import BoatOperationRulesEditor from './shared/BoatOperationRulesEditor';
+import BoatChecklistConfigEditor from './shared/BoatChecklistConfigEditor';
+import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
+import {
+  BoatChecklistConfig,
+  getBoatChecklistEditorValue,
+} from '../utils/checklistConfig';
 
 interface BoatModalProps {
   isOpen: boolean;
@@ -25,7 +39,7 @@ interface BoatModalProps {
   initialMode?: 'view' | 'edit';
 }
 
-type TabType = 'ficha' | 'cotistas' | 'documentos' | 'regras';
+type TabType = 'ficha' | 'cotistas' | 'documentos' | 'regras' | 'checklist';
 
 export default function BoatModal({
   isOpen,
@@ -60,8 +74,10 @@ export default function BoatModal({
   const [capacidadePassageiros, setCapacidadePassageiros] = useState<number | ''>('');
   const [potencia, setPotencia] = useState('');
   
-  // Cotistas
+  // Cotistas & Cotas
   const [selectedDonos, setSelectedDonos] = useState<string[]>([]);
+  const [totalCotas, setTotalCotas] = useState<number>(DEFAULT_TOTAL_COTAS);
+  const [isReorganizingCotas, setIsReorganizingCotas] = useState(false);
   
   // Status Operacionais
   const [emManutencao, setEmManutencao] = useState(false);
@@ -89,6 +105,13 @@ export default function BoatModal({
   // Regras de Operação
   const [regrasOperacao, setRegrasOperacao] = useState<RegrasOperacaoEmbarcacao>(() => ({ ...DEFAULT_FLEET_RULES }));
   const [hasEditedRules, setHasEditedRules] = useState(false);
+
+  const { config: globalChecklistConfig } = useChecklistGlobalConfig();
+
+  // Configuração de Checklist & Acessórios
+  const [checklistConfig, setChecklistConfig] = useState<BoatChecklistConfig>(() =>
+    getBoatChecklistEditorValue(null, false, globalChecklistConfig)
+  );
   
   // Toast & Loading
   const [isSaving, setIsSaving] = useState(false);
@@ -149,7 +172,8 @@ export default function BoatModal({
     setTipoPropulsao(boat.tipo_propulsao || 'MOTOR');
     setCapacidadePassageiros(boat.capacidadePassageiros || '');
     setPotencia(boat.potencia || '');
-    setSelectedDonos(boat.donos || []);
+    setTotalCotas(getConfiguredTotalCotas(boat));
+    setSelectedDonos((boat.donos || []).filter(id => !isInternalMexicano(id)));
     
     let mappedId = boat.googleCalendarId || '';
     if (!mappedId) {
@@ -182,6 +206,7 @@ export default function BoatModal({
     setValidadeExtintor(boat.validadeExtintor || (boat.acessorios as any)?.validadeExtintor || '');
     setRegrasOperacao(getBoatOperationRules(boat));
     setHasEditedRules(true);
+    setChecklistConfig(getBoatChecklistEditorValue(boat, boat.tipo === 'jet', globalChecklistConfig));
   };
 
   const resetFormNew = () => {
@@ -199,6 +224,7 @@ export default function BoatModal({
     setTipoPropulsao('MOTOR');
     setCapacidadePassageiros('');
     setPotencia('');
+    setTotalCotas(DEFAULT_TOTAL_COTAS);
     setSelectedDonos([]);
     setGoogleCalendarId('');
     setWhatsappGroupId('');
@@ -213,6 +239,7 @@ export default function BoatModal({
     setValidadeExtintor('');
     setRegrasOperacao({ ...DEFAULT_FLEET_RULES });
     setHasEditedRules(false);
+    setChecklistConfig(getBoatChecklistEditorValue(null, false, globalChecklistConfig));
   };
 
   useEffect(() => {
@@ -361,6 +388,60 @@ export default function BoatModal({
     }
   };
 
+  const selectableClients = useMemo(
+    () => clients.filter(c => c.status !== 'inativo' && !isInternalMexicano(c.id) && !isInternalMexicano(c.nome)),
+    [clients]
+  );
+
+  const diagnostics = useMemo(() => {
+    if (!editingBoat) return null;
+    return getBoatCotaDiagnostics(editingBoat.id, clients, {
+      ...editingBoat,
+      totalCotas
+    });
+  }, [editingBoat, clients, totalCotas]);
+
+  const isLocalOverCapacity = selectedDonos.length > totalCotas;
+  const effectiveOverCapacity = isLocalOverCapacity || Boolean(diagnostics?.isOverCapacity);
+  const boatIsVale = isBoatVale(editingBoat || { empresas: ['VALE'] });
+  const occupiedCountForStock = Math.max(selectedDonos.length, diagnostics?.realOccupiedCount || 0);
+  const mexicanoFreeCotasCount = boatIsVale ? Math.max(0, totalCotas - occupiedCountForStock) : 0;
+
+  const handleReorganizeCotas = async () => {
+    if (!editingBoat) return;
+    setIsReorganizingCotas(true);
+    try {
+      const token = getAdminToken();
+      const res = await fetch(`/api/db/boats/${editingBoat.id}/reorganize-cotas`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao reorganizar cotas da embarcação.');
+      }
+      await syncWithRemote(true);
+      const refreshedClients = clientDB.getAll();
+      setClients([...refreshedClients]);
+      const refreshedBoat = boatDB.getById(editingBoat.id);
+      if (refreshedBoat) {
+        setSelectedDonos((refreshedBoat.donos || []).filter(id => !isInternalMexicano(id)));
+        onSave(refreshedBoat);
+      } else {
+        onSave(editingBoat);
+      }
+      showToast(
+        data.changes?.length > 0
+          ? `Cotas reorganizadas (${data.changes.length} ajuste(s)) e estoque El Mexicano sincronizado.`
+          : 'Vínculos e estoque El Mexicano sincronizados com sucesso.'
+      );
+    } catch (err: any) {
+      showToast(err.message || 'Erro ao reorganizar cotas.', 'error');
+    } finally {
+      setIsReorganizingCotas(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isEditing) return;
@@ -376,6 +457,36 @@ export default function BoatModal({
       showToast('Informe uma numeração válida para a embarcação.', 'error');
       setActiveTab('ficha');
       return;
+    }
+
+    const safeTotalCotas = Math.max(1, Math.floor(Number(totalCotas) || DEFAULT_TOTAL_COTAS));
+    const cleanedSelectedDonos = selectedDonos.filter(id => !isInternalMexicano(id));
+
+    if (cleanedSelectedDonos.length > safeTotalCotas) {
+      showToast(
+        `Limite excedido: ${cleanedSelectedDonos.length} cotistas selecionados para uma embarcação de ${safeTotalCotas} cotas. Remova os excedentes ou aumente o total de cotas.`,
+        'error'
+      );
+      setActiveTab('cotistas');
+      return;
+    }
+
+    if (diagnostics) {
+      const removedClientIds = new Set(
+        (editingBoat?.donos || [])
+          .filter(id => !isInternalMexicano(id) && !cleanedSelectedDonos.includes(id))
+      );
+      const remainingEntries = diagnostics.realEntries.filter(
+        entry => !removedClientIds.has(entry.clienteId)
+      ).length;
+      if (remainingEntries > safeTotalCotas) {
+        showToast(
+          `Bloqueado: esta embarcação ainda possui ${remainingEntries} cotas ocupadas por clientes ativos (acima do limite de ${safeTotalCotas}). Remova o(s) cotista(s) excedente(s) ou aumente o total de cotas.`,
+          'error'
+        );
+        setActiveTab('cotistas');
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -397,8 +508,9 @@ export default function BoatModal({
         inscricao: inscricao.trim() || undefined,
         tipo_propulsao: tipoPropulsao.trim() || undefined,
         capacidadePassageiros: capacidadePassageiros === '' ? undefined : capacidadePassageiros,
+        totalCotas: safeTotalCotas,
         potencia: potencia.trim() || undefined,
-        donos: selectedDonos,
+        donos: cleanedSelectedDonos,
         googleCalendarId: googleCalendarId.trim() || undefined,
         whatsappGroupId: whatsappGroupId.trim() || undefined,
         emManutencao,
@@ -413,10 +525,41 @@ export default function BoatModal({
         validadeExtintor: validadeExtintor || undefined,
         empresas: editingBoat?.empresas || ['VALE'],
         regrasOperacao,
-        acessorios: {
-          ...(editingBoat?.acessorios || {}),
-          regrasOperacao
-        }
+        acessorios: (() => {
+          const baseAcc = {
+            ...(editingBoat?.acessorios || {}),
+            regrasOperacao,
+          };
+          if (checklistConfig.mode === 'custom') {
+            const accIds = new Set(checklistConfig.acessorios.map((a) => a.id));
+            return {
+              ...baseAcc,
+              tenda: accIds.has('tenda'),
+              mesa: accIds.has('mesa'),
+              bancosCadeiras: accIds.has('cadeiras'),
+              churrasqueira: accIds.has('churrasqueira'),
+              som: accIds.has('som') || temSom,
+              ducha: accIds.has('ducha'),
+              solario: accIds.has('solario'),
+              extintores: checklistConfig.itensSeguranca.some((s) => s.id === 'extintor'),
+              checklistConfig: {
+                ...checklistConfig,
+                mode: 'custom' as const,
+                configured: true,
+              },
+            };
+          }
+          return {
+            ...baseAcc,
+            som: baseAcc.som || temSom,
+            checklistConfig: {
+              mode: 'global' as const,
+              configured: false,
+              itensSeguranca: [],
+              acessorios: [],
+            },
+          };
+        })(),
       };
 
       if (editingBoat) {
@@ -426,24 +569,6 @@ export default function BoatModal({
         const newId = `boat_${Date.now()}`;
         boatPayload.id = newId;
         savedBoat = boatDB.create(boatPayload) as Embarcacao;
-      }
-
-      try {
-        const token = getAdminToken();
-        const res = await fetch('/api/db/save', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({ type: 'boats', action: 'upsert', data: savedBoat })
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          console.warn('Aviso: servidor retornou status', res.status, errData);
-        }
-      } catch (err) {
-        console.warn("Aviso ao sincronizar embarcação no servidor:", err);
       }
 
       showToast(editingBoat ? 'Embarcação atualizada com sucesso.' : 'Embarcação cadastrada com sucesso.');
@@ -464,7 +589,13 @@ export default function BoatModal({
       
       {/* Toast Feedback */}
       {toast && (
-        <div className="fixed top-5 right-5 z-[70] px-4 py-3 rounded-xl shadow-lg border border-slate-200 bg-white text-slate-800 text-xs font-semibold animate-in fade-in slide-in-from-top-2">
+        <div
+          className={`fixed top-5 right-5 z-[70] px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold animate-in fade-in slide-in-from-top-2 max-w-md ${
+            toast.type === 'error'
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : 'border-slate-200 bg-white text-slate-800'
+          }`}
+        >
           {toast.message}
         </div>
       )}
@@ -601,11 +732,17 @@ export default function BoatModal({
             >
               <Users className="w-3.5 h-3.5" />
               <span>2. Cotistas & Operação</span>
-              {selectedDonos.length > 0 && (
-                <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">
-                  {selectedDonos.length}
-                </span>
-              )}
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.2 rounded-full ${
+                  effectiveOverCapacity
+                    ? 'bg-rose-100 text-rose-700'
+                    : diagnostics?.hasDisconnection
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {occupiedCountForStock}/{totalCotas}
+              </span>
             </button>
 
             <button
@@ -633,11 +770,89 @@ export default function BoatModal({
               <Sliders className="w-3.5 h-3.5" />
               <span>4. Integrações & Regras</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('checklist')}
+              className={`py-3 px-3 text-xs font-semibold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'checklist'
+                  ? 'border-slate-900 text-slate-900 font-bold'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>5. Checklist & Acessórios</span>
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.2 rounded-full ${
+                  checklistConfig.mode === 'custom'
+                    ? 'bg-violet-100 text-violet-700'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {checklistConfig.mode === 'custom' ? 'Personalizado' : 'Global'}
+              </span>
+            </button>
           </div>
         </div>
 
         {/* Form Body com Espaçamentos Amplos e Coerentes */}
         <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 sm:p-7 space-y-6 subtle-scrollbar">
+          {/* Alerta Sério Global de Excesso / Desconexão de Cotas */}
+          {(effectiveOverCapacity || diagnostics?.hasDisconnection) && (
+            <div
+              className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                effectiveOverCapacity
+                  ? 'bg-rose-50 border-rose-300 text-rose-900'
+                  : 'bg-amber-50 border-amber-300 text-amber-900'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    effectiveOverCapacity ? 'text-rose-600' : 'text-amber-600'
+                  }`}
+                />
+                <div className="space-y-0.5">
+                  <span className="font-bold block">
+                    {effectiveOverCapacity
+                      ? `ALERTA SÉRIO DE CAPACIDADE: Mais cotistas associados do que o limite de ${totalCotas} cotas`
+                      : 'Desconexão detectada nas cotas desta embarcação'}
+                  </span>
+                  <ul className="list-disc pl-4 text-[11px] space-y-0.5">
+                    {isLocalOverCapacity && (!diagnostics || !diagnostics.isOverCapacity) && (
+                      <li>{selectedDonos.length} cotistas selecionados para um limite de {totalCotas} cotas.</li>
+                    )}
+                    {diagnostics?.issues.map((issue, idx) => (
+                      <li key={idx}>{issue}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {activeTab !== 'cotistas' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('cotistas')}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-[11px] font-semibold hover:bg-slate-50 cursor-pointer"
+                  >
+                    Ver Cotistas
+                  </button>
+                )}
+                {editingBoat && diagnostics?.canAutoReorganize && (
+                  <button
+                    type="button"
+                    onClick={handleReorganizeCotas}
+                    disabled={isReorganizingCotas}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isReorganizingCotas ? 'animate-spin' : ''}`} />
+                    <span>{isReorganizingCotas ? 'Reorganizando...' : `Reorganizar (C1–C${totalCotas})`}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           
           {/* ============================================================== */}
           {/* ABA 1: FICHA NÁUTICA                                           */}
@@ -904,9 +1119,25 @@ export default function BoatModal({
                         className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800"
                       />
                     </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Total de Cotas (C1..CN) *</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        required
+                        value={totalCotas}
+                        onChange={(e) => {
+                          const val = Math.max(1, Math.min(24, parseInt(e.target.value, 10) || 1));
+                          setTotalCotas(val);
+                        }}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 text-slate-800 font-mono font-bold"
+                      />
+                    </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                     <div className="p-2.5 bg-white rounded-lg border border-slate-200">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">N° Chassi</span>
                       <span className="text-xs font-mono font-medium text-slate-800 truncate block">{chassi || 'N/I'}</span>
@@ -927,6 +1158,10 @@ export default function BoatModal({
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Capacidade</span>
                       <span className="text-xs font-medium text-slate-800 truncate block">{capacidadePassageiros ? `${capacidadePassageiros} pessoas` : 'N/I'}</span>
                     </div>
+                    <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-0.5">Total de Cotas</span>
+                      <span className="text-xs font-mono font-bold text-slate-900 truncate block">{totalCotas} cotas</span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -942,33 +1177,49 @@ export default function BoatModal({
               
               {/* Coproprietários */}
               <div className="space-y-3">
-                <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
+                <div className="border-b border-slate-100 pb-2 flex items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
                       Coproprietários (Clientes Cotistas)
                     </h4>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Clientes associados às cotas desta embarcação
+                      Clientes reais associados às cotas (máximo de {totalCotas} cotas)
                     </p>
                   </div>
-                  <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded border border-slate-200">
-                    {selectedDonos.length} {selectedDonos.length === 1 ? 'cotista' : 'cotistas'}
+                  <span
+                    className={`text-xs font-semibold px-2.5 py-0.5 rounded border ${
+                      effectiveOverCapacity
+                        ? 'text-rose-800 bg-rose-50 border-rose-200'
+                        : 'text-slate-600 bg-slate-100 border-slate-200'
+                    }`}
+                  >
+                    {occupiedCountForStock}/{totalCotas} {totalCotas === 1 ? 'cota ocupada' : 'cotas ocupadas'}
                   </span>
                 </div>
 
                 {isEditing ? (
-                  clients.length === 0 ? (
+                  selectableClients.length === 0 ? (
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">
-                      Nenhum cliente cadastrado no sistema.
+                      Nenhum cliente ativo cadastrado no sistema.
                     </div>
                   ) : (
                     <div>
                       <Select
                         isMulti
-                        options={clients.map(c => ({ value: c.id, label: `${c.nome} ${c.cpf ? `(${c.cpf})` : ''}` }))}
-                        value={clients.filter(c => selectedDonos.includes(c.id)).map(c => ({ value: c.id, label: `${c.nome} ${c.cpf ? `(${c.cpf})` : ''}` }))}
+                        options={selectableClients.map(c => ({ value: c.id, label: `${c.nome} ${c.cpf ? `(${c.cpf})` : ''}` }))}
+                        value={selectableClients
+                          .filter(c => selectedDonos.includes(c.id))
+                          .map(c => ({ value: c.id, label: `${c.nome} ${c.cpf ? `(${c.cpf})` : ''}` }))}
                         onChange={(selected: any) => {
-                          setSelectedDonos(selected ? selected.map((s: any) => s.value) : []);
+                          const nextIds = selected ? selected.map((s: any) => s.value) : [];
+                          if (nextIds.length > selectedDonos.length && nextIds.length > totalCotas) {
+                            showToast(
+                              `Limite de ${totalCotas} cotas atingido! Remova um cotista ou aumente o total de cotas na Ficha Náutica.`,
+                              'error'
+                            );
+                            return;
+                          }
+                          setSelectedDonos(nextIds);
                         }}
                         placeholder="Pesquisar e selecionar cotistas..."
                         className="react-select-container text-xs"
@@ -1001,34 +1252,73 @@ export default function BoatModal({
                 ) : (
                   selectedDonos.length === 0 ? (
                     <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl text-center">
-                      <p className="text-xs font-semibold text-slate-600">Nenhum cotista vinculado a esta embarcação.</p>
+                      <p className="text-xs font-semibold text-slate-600">Nenhum cotista real vinculado a esta embarcação.</p>
                       <p className="text-[11px] text-slate-400 mt-0.5">Clique em "Editar" para associar sócios cotistas.</p>
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {selectedDonos.map(id => {
                         const cliente = clients.find(c => c.id === id);
+                        const cotasCliente = editingBoat && cliente
+                          ? getClientCotasForBoat(cliente, editingBoat.id, clients, { ...editingBoat, totalCotas })
+                          : [];
                         return (
-                          <div key={id} className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
-                              {cliente?.nome ? cliente.nome.substring(0, 2).toUpperCase() : 'CO'}
-                            </div>
-                            <div className="overflow-hidden">
-                              <span className="text-xs font-semibold text-slate-900 block truncate">
-                                {cliente?.nome || `Cliente ID: ${id}`}
-                              </span>
-                              {cliente?.cpf && (
-                                <span className="text-[10px] text-slate-500 font-mono block">
-                                  CPF: {cliente.cpf}
+                          <div key={id} className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0">
+                                {cliente?.nome ? cliente.nome.substring(0, 2).toUpperCase() : 'CO'}
+                              </div>
+                              <div className="overflow-hidden">
+                                <span className="text-xs font-semibold text-slate-900 block truncate">
+                                  {cliente?.nome || `Cliente ID: ${id}`}
                                 </span>
-                              )}
+                                {cliente?.cpf && (
+                                  <span className="text-[10px] text-slate-500 font-mono block">
+                                    CPF: {cliente.cpf}
+                                  </span>
+                                )}
+                              </div>
                             </div>
+                            {cotasCliente.length > 0 && (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shrink-0">
+                                {cotasCliente.join(', ')}
+                              </span>
+                            )}
                           </div>
                         );
                       })}
                     </div>
                   )
                 )}
+
+                {/* Resumo do Estoque Automático El Mexicano */}
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <span className="font-semibold text-slate-800 block">
+                      {boatIsVale
+                        ? `Estoque Automático (${MEXICANO_INTERNAL_DISPLAY_NAME})`
+                        : 'Embarcação Exclusiva da Marina'}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {!boatIsVale
+                        ? 'Cotas livres não são transferidas para a El Mexicano.'
+                        : mexicanoFreeCotasCount > 0
+                        ? `${mexicanoFreeCotasCount} de ${totalCotas} cota(s) não preenchida(s) transferida(s) automaticamente para ${MEXICANO_INTERNAL_DISPLAY_NAME}.`
+                        : `Todas as ${totalCotas} cotas estão preenchidas — nenhuma cota transferida para ${MEXICANO_INTERNAL_DISPLAY_NAME}.`}
+                    </span>
+                  </div>
+                  {boatIsVale && (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border shrink-0 ${
+                        mexicanoFreeCotasCount > 0
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-white text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {mexicanoFreeCotasCount} {mexicanoFreeCotasCount === 1 ? 'livre' : 'livres'}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Status Operacionais & Checklists */}
@@ -1599,6 +1889,24 @@ export default function BoatModal({
                 />
               </div>
 
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* ABA 5: CHECKLIST & ACESSÓRIOS                                  */}
+          {/* ============================================================== */}
+          {activeTab === 'checklist' && (
+            <div className="space-y-4 animate-in fade-in-50 duration-150">
+              <BoatChecklistConfigEditor
+                value={checklistConfig}
+                onChange={(next) => {
+                  if (isEditing) {
+                    setChecklistConfig(next);
+                  }
+                }}
+                isJetSki={tipo === 'jet'}
+                disabled={!isEditing}
+              />
             </div>
           )}
 

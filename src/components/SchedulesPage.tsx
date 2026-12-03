@@ -51,10 +51,17 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
-  MessageSquare
+  MessageSquare,
+  CalendarOff
 } from 'lucide-react';
 import MonthlyCalendarGenerator from './MonthlyCalendarGenerator';
 import SearchableSelect, { SelectOption } from './shared/SearchableSelect';
+import {
+  useMarinaClosedDates,
+  setCachedMarinaClosedDates,
+  MarinaClosedDate,
+  formatClosedDateBR,
+} from '../hooks/useMarinaClosedDates';
 
 export type PierStatusKey = 'todos' | 'agendado' | 'confirmado' | 'no_pier' | 'navegando' | 'retornou' | 'guardada' | 'cancelado';
 
@@ -155,6 +162,7 @@ export default function SchedulesPage() {
   const [boats, setBoats] = useState<Embarcacao[]>([]);
   const [clients, setClients] = useState<Cliente[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const { closedDates: marinaDatasFechadas } = useMarinaClosedDates();
 
   // Stepper functions for days
   const stepDate = (offset: number) => {
@@ -246,6 +254,12 @@ export default function SchedulesPage() {
           setBoats([...boatDB.getAll()]);
           setClients([...clientDB.getAll()]);
         });
+
+        socket.on('config_updated', (data: any) => {
+          if (data && data.marina_datas_fechadas !== undefined) {
+            setCachedMarinaClosedDates(data.marina_datas_fechadas);
+          }
+        });
       } catch (e) {
         console.warn('Socket connection warning:', e);
       }
@@ -270,7 +284,7 @@ export default function SchedulesPage() {
 
   // Filtered reservations for selected day
   const dailyReservations = useMemo(() => {
-    return reservations.filter(r => r.data === selectedDate);
+    return reservations.filter(r => r.data === selectedDate && r.origem !== 'passeios_vale');
   }, [reservations, selectedDate]);
 
   const filteredDailyReservations = useMemo(() => {
@@ -386,7 +400,7 @@ export default function SchedulesPage() {
     const curMonth = calendarMonth.getMonth();
     const monthPrefix = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
 
-    const monthReservations = reservations.filter(r => r.data.startsWith(monthPrefix) && r.status !== 'cancelado');
+    const monthReservations = reservations.filter(r => r.data.startsWith(monthPrefix) && r.status !== 'cancelado' && r.origem !== 'passeios_vale');
     const dayConfirmed = dailyReservations.filter(r => r.status === 'confirmado' || (r.statusMarina as string) === 'confirmada').length;
     const dayLanchas = dailyReservations.filter(r => {
       const b = boatDB.getById(r.embarcacaoId);
@@ -649,6 +663,7 @@ export default function SchedulesPage() {
             providedBoats={boats}
             providedReservations={reservations}
             providedClients={clients}
+            marinaDatasFechadas={marinaDatasFechadas}
           />
         </div>
       ) : activeTab === 'table' ? (
@@ -680,6 +695,7 @@ export default function SchedulesPage() {
             daysRibbon={getSubsequentDays()}
             isLoading={isLoading}
             allSystemReservations={reservations}
+            marinaDatasFechadas={marinaDatasFechadas}
             forceView="table"
           />
         </div>
@@ -712,6 +728,7 @@ export default function SchedulesPage() {
             daysRibbon={getSubsequentDays()}
             isLoading={isLoading}
             allSystemReservations={reservations}
+            marinaDatasFechadas={marinaDatasFechadas}
             forceView="cards"
           />
         </div>
@@ -722,6 +739,7 @@ export default function SchedulesPage() {
         <NewBookingModal
           defaultDate={selectedDate}
           boats={boats}
+          marinaDatasFechadas={marinaDatasFechadas}
           onClose={() => setIsNewBookingModalOpen(false)}
           onSuccess={(msg) => {
             setIsNewBookingModalOpen(false);
@@ -775,6 +793,7 @@ interface DayAgendaSectionProps {
   daysRibbon?: Array<{ dateStr: string; label: string; weekday: string }>;
   isLoading?: boolean;
   allSystemReservations?: Reserva[];
+  marinaDatasFechadas?: MarinaClosedDate[];
   forceView?: 'table' | 'cards';
 }
 
@@ -802,11 +821,22 @@ function DayAgendaSection({
   daysRibbon,
   isLoading,
   allSystemReservations,
+  marinaDatasFechadas = [],
   forceView = 'table'
 }: DayAgendaSectionProps) {
   const [internalView, setInternalView] = useState<'table' | 'cards'>(forceView);
 
   const viewMode = forceView || internalView;
+
+  const closedDatesMap = useMemo(() => {
+    const map = new Map<string, MarinaClosedDate>();
+    for (const item of marinaDatasFechadas) {
+      map.set(item.data, item);
+    }
+    return map;
+  }, [marinaDatasFechadas]);
+
+  const selectedDateClosedInfo = closedDatesMap.get(selectedDate);
 
   // Active dates with bookings across system for empty state suggestions
   const activeBookingDates = useMemo(() => {
@@ -881,14 +911,20 @@ function DayAgendaSection({
           <div className="flex items-center gap-2 overflow-x-auto subtle-scrollbar w-full lg:w-auto py-1">
             {daysRibbon.map((dobj) => {
               const isSelected = selectedDate === dobj.dateStr;
+              const closedInfo = closedDatesMap.get(dobj.dateStr);
               return (
                 <button
                   key={dobj.dateStr}
                   onClick={() => onSelectDate(dobj.dateStr)}
-                  className={`flex-1 lg:flex-none flex flex-col items-center justify-center px-4 py-2 rounded-lg transition-all text-center cursor-pointer min-w-[62px] ${
+                  title={closedInfo ? `Marina fechada: ${closedInfo.motivo || 'Fechamento programado'}` : undefined}
+                  className={`flex-1 lg:flex-none flex flex-col items-center justify-center px-4 py-2 rounded-lg transition-all text-center cursor-pointer min-w-[66px] ${
                     isSelected
-                      ? 'bg-[#3758F9] text-white font-semibold shadow-xs'
-                      : 'bg-[#F9FAFB] hover:bg-white text-[#4B5563] border border-[#E5E7EB]'
+                      ? closedInfo
+                        ? 'bg-rose-600 text-white font-semibold shadow-xs'
+                        : 'bg-[#3758F9] text-white font-semibold shadow-xs'
+                      : closedInfo
+                        ? 'bg-rose-50 hover:bg-rose-100/80 text-rose-800 border border-rose-200'
+                        : 'bg-[#F9FAFB] hover:bg-white text-[#4B5563] border border-[#E5E7EB]'
                   }`}
                 >
                   <span className="text-[10px] uppercase font-bold tracking-wider leading-none mb-1 opacity-80">
@@ -897,9 +933,36 @@ function DayAgendaSection({
                   <span className="text-xs font-mono font-bold leading-none">
                     {dobj.label}
                   </span>
+                  {closedInfo && (
+                    <span className={`mt-1 text-[8px] font-extrabold uppercase tracking-tight leading-none px-1 py-0.5 rounded ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-rose-200/70 text-rose-900'
+                    }`}>
+                      Fechado
+                    </span>
+                  )}
                 </button>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Marina Closed Date Alert Banner */}
+      {selectedDateClosedInfo && (
+        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3.5 shadow-2xs flex items-start sm:items-center gap-3 text-rose-900">
+          <div className="w-8 h-8 rounded-lg bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
+            <CalendarOff className="w-4 h-4" />
+          </div>
+          <div className="flex-1 text-xs">
+            <span className="font-extrabold uppercase tracking-wider text-rose-800 block">
+              Marina Fechada nesta data ({formatClosedDateBR(selectedDate)})
+            </span>
+            <p className="text-rose-700 mt-0.5">
+              {selectedDateClosedInfo.motivo
+                ? `Motivo: ${selectedDateClosedInfo.motivo}. `
+                : 'Fechamento programado pelo administrador. '}
+              Novos agendamentos pelo Portal do Cotista estão bloqueados neste dia.
+            </p>
           </div>
         </div>
       )}
@@ -1434,6 +1497,7 @@ function DayAgendaSection({
 interface NewBookingModalProps {
   defaultDate: string;
   boats: Embarcacao[];
+  marinaDatasFechadas?: MarinaClosedDate[];
   onClose: () => void;
   onSuccess: (msg: string) => void;
 }
@@ -1445,7 +1509,7 @@ function getFirstTwoNames(fullName: string): string {
   return `${parts[0]} ${parts[1]}`;
 }
 
-function NewBookingModal({ defaultDate, boats, onClose, onSuccess }: NewBookingModalProps) {
+function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose, onSuccess }: NewBookingModalProps) {
   const [selectedBoatId, setSelectedBoatId] = useState('');
   const [selectedClientId, setSelectedClientId] = useState('');
   const [bookingMode, setBookingMode] = useState<'single' | 'distinct'>('single');
@@ -1686,6 +1750,7 @@ function NewBookingModal({ defaultDate, boats, onClose, onSuccess }: NewBookingM
           : observacoes;
 
         // Save in local DB
+        const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
         reservationDB.create({
           embarcacaoId: selectedBoatId,
           clienteId: selectedClientId,
@@ -1693,7 +1758,8 @@ function NewBookingModal({ defaultDate, boats, onClose, onSuccess }: NewBookingM
           periodo: 'dia_inteiro',
           observações: finalObs,
           status: 'agendado',
-          origem: isComercial ? 'comercial' : 'cota',
+          statusMarina: 'agendado',
+          origem: isComercial ? 'comercial' : isMarinaOnlyBoat ? 'marina' : 'cota',
           finalidadeComercial: isComercial ? finalidadeComercial : undefined,
           cotaUtilizada: isComercial ? (cotaUtilizada || boatStockResumo?.listaDisponiveis[0] || 'C1') : undefined,
           googleEventId
@@ -1819,6 +1885,7 @@ function NewBookingModal({ defaultDate, boats, onClose, onSuccess }: NewBookingM
                   initialDate={dates[0]}
                   autoExport={false}
                   providedBoats={boats}
+                  marinaDatasFechadas={marinaDatasFechadas}
                 />
               </div>
             </div>
@@ -2067,17 +2134,27 @@ function NewBookingModal({ defaultDate, boats, onClose, onSuccess }: NewBookingM
                       const formatted = isNaN(p.getTime())
                         ? dStr
                         : p.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+                      const closedMatch = marinaDatasFechadas.find(cd => cd.data === dStr);
                       return (
                         <span
                           key={dStr}
-                          className="inline-flex items-center gap-1.5 bg-[#EEF2FF] text-[#3758F9] border border-[#3758F9]/20 px-2.5 py-1 rounded-md text-xs font-medium"
+                          title={closedMatch ? `Marina fechada: ${closedMatch.motivo || 'Fechamento programado'}` : undefined}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
+                            closedMatch
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/20'
+                          }`}
                         >
-                          <CalendarIcon className="w-3 h-3 text-[#3758F9]" />
+                          {closedMatch ? (
+                            <CalendarOff className="w-3 h-3 text-rose-600" />
+                          ) : (
+                            <CalendarIcon className="w-3 h-3 text-[#3758F9]" />
+                          )}
                           <span>{formatted}</span>
                           <button
                             type="button"
                             onClick={() => handleRemoveDistinctDate(dStr)}
-                            className="text-[#3758F9]/70 hover:text-rose-600 cursor-pointer ml-0.5"
+                            className="text-current opacity-70 hover:text-rose-600 cursor-pointer ml-0.5"
                             title="Remover data"
                           >
                             <X className="w-3 h-3" />
@@ -2094,6 +2171,33 @@ function NewBookingModal({ defaultDate, boats, onClose, onSuccess }: NewBookingM
               )}
             </div>
           )}
+
+          {/* Marina Closed Dates Alert */}
+          {(() => {
+            const targetList = bookingMode === 'single' ? (date ? [date] : []) : distinctDates;
+            const matchedClosed = targetList
+              .map(d => marinaDatasFechadas.find(cd => cd.data === d))
+              .filter((x): x is MarinaClosedDate => Boolean(x));
+            if (matchedClosed.length === 0) return null;
+            return (
+              <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-900 flex items-start gap-2.5">
+                <CalendarOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <span className="font-bold uppercase tracking-wider block text-[10px] text-rose-800">
+                    Atenção: Marina Fechada na(s) data(s) selecionada(s)
+                  </span>
+                  <ul className="space-y-0.5 text-[11px] text-rose-800">
+                    {matchedClosed.map(item => (
+                      <li key={item.data}>
+                        <strong>{formatClosedDateBR(item.data)}</strong>
+                        {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 4. Observações */}
           <div className="space-y-1.5">
@@ -2203,6 +2307,8 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
     try {
       const updated = reservationDB.update(reserva.id, {
         status: statusVal,
+        statusMarina: reserva.statusMarina || 'agendado',
+        posicaoFila: reserva.posicaoFila,
         destino,
         previsaoSaida: horaSaida,
         previsaoChegada: horaChegada,

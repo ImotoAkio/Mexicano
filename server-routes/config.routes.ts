@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { JWT } from "google-auth-library";
-import { requireAdminAuth, requireAnyAuth, sensitiveLimiter, writeAuditLog } from "./middlewares";
+import { requireAdminAuth, requireAnyAuth, requireMarinaManagerOrAdminAuth, sensitiveLimiter, writeAuditLog } from "./middlewares";
 import { getConfigValue, setConfigValue } from "../server-db";
 
 const router = Router();
@@ -105,7 +105,7 @@ router.post("/calendar/config", requireAdminAuth, async (req, res) => {
 // Route: Save an activity log (Audit)
 
 // Route: Public config (only safe/cosmetic keys, no auth required)
-const PUBLIC_CONFIG_KEYS = new Set(["custom_sidebar_logo", "marina_checkin_saida", "marina_checkin_chegada", "marina_checkin_antecedencia", "marina_abertura", "marina_fechamento", "marina_horarios_semana", "marina_datas_fechadas", "pagamentos_online_habilitado"]);
+const PUBLIC_CONFIG_KEYS = new Set(["custom_sidebar_logo", "marina_checkin_saida", "marina_checkin_chegada", "marina_checkin_antecedencia", "marina_abertura", "marina_fechamento", "marina_horarios_semana", "marina_datas_fechadas", "pagamentos_online_habilitado", "checklist_global_config"]);
 router.get("/config/public", async (req, res) => {
   try {
     res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
@@ -189,6 +189,12 @@ router.get("/config", requireAdminAuth, async (req, res) => {
       try { marina_datas_fechadas = JSON.parse(marina_datas_fechadas_str); } catch { marina_datas_fechadas = []; }
     }
 
+    const checklist_global_config_str = await getConfigValue("checklist_global_config");
+    let checklist_global_config = null;
+    if (checklist_global_config_str) {
+      try { checklist_global_config = JSON.parse(checklist_global_config_str); } catch { checklist_global_config = null; }
+    }
+
     const client = await getGoogleAuthClient();
     res.json({
       google_client_id,
@@ -202,6 +208,7 @@ router.get("/config", requireAdminAuth, async (req, res) => {
       marina_fechamento,
       marina_horarios_semana,
       marina_datas_fechadas,
+      checklist_global_config,
       whatsapp_conf_template1,
       whatsapp_conf_template2,
       whatsapp_cal_template,
@@ -352,6 +359,62 @@ router.post("/config", requireAdminAuth, sensitiveLimiter, async (req, res) => {
     res.json({ success: true, pagamentos_online_habilitado: updatedPagamentosOnline });
   } catch (error: any) {
     res.status(500).json({ error: true, message: error.message || "Could not save central configurations to database." });
+  }
+});
+
+// Route: Save global checklist template configuration (Lancha & Jet Ski)
+router.post("/config/checklist", requireMarinaManagerOrAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const incoming = req.body?.config ?? req.body;
+    if (
+      !incoming ||
+      typeof incoming !== "object" ||
+      !incoming.lancha ||
+      typeof incoming.lancha !== "object" ||
+      !Array.isArray(incoming.lancha.angles) ||
+      !Array.isArray(incoming.lancha.itensSeguranca) ||
+      !Array.isArray(incoming.lancha.acessorios) ||
+      !incoming.jet ||
+      typeof incoming.jet !== "object" ||
+      !Array.isArray(incoming.jet.angles) ||
+      !Array.isArray(incoming.jet.itensSeguranca) ||
+      !Array.isArray(incoming.jet.acessorios)
+    ) {
+      return res.status(400).json({
+        error: true,
+        message: "Estrutura de configuração de checklist inválida. Informe os templates de Lancha e Jet Ski."
+      });
+    }
+
+    const user = (req as any).user;
+    const payload = {
+      version: 2 as const,
+      lancha: incoming.lancha,
+      jet: incoming.jet,
+      updatedAt: new Date().toISOString(),
+      updatedBy: user?.nome || user?.username || "admin"
+    };
+
+    await setConfigValue("checklist_global_config", JSON.stringify(payload));
+
+    const io = (req.app as any).locals?.io;
+    if (io) {
+      io.emit("config_updated", {
+        checklist_global_config: payload
+      });
+    }
+
+    writeAuditLog(
+      user?.username || user?.id || "admin",
+      user?.role || "admin",
+      "ATUALIZAR_CONFIG_CHECKLIST",
+      req.ip || "unknown",
+      "Configuração global de checklist atualizada"
+    );
+
+    res.json({ success: true, config: payload });
+  } catch (error: any) {
+    res.status(500).json({ error: true, message: error.message || "Falha ao salvar configuração global do checklist." });
   }
 });
 

@@ -16,6 +16,7 @@ export default defineConfig(() => {
         includeAssets: [
           'favicon.png',
           'MEXICANO.png',
+          'manifest-admin.webmanifest',
           'icons/*.png',
         ],
         manifest: false, // Using our own manifest.webmanifest in /public
@@ -23,7 +24,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5000000,
           navigateFallback: '/index.html',
-          navigateFallbackAllowlist: [/^\/portal/, /^\/feedback/, /^\/admin/, /^\/quiz/],
+          navigateFallbackAllowlist: [/^\/portal/, /^\/feedback/, /^\/admin/, /^\/quiz/, /^\/passeios/],
           navigateFallbackDenylist: [/^\/m\//, /^\/api\//],
           importScripts: ['/push-sw.js'],
           runtimeCaching: [

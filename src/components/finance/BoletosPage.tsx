@@ -8,49 +8,61 @@ import {
   Search,
   Calendar,
   FileText,
-  Send,
   EyeOff,
   Eye,
   AlertCircle,
   ChevronLeft,
   ChevronRight,
-  MessageSquare,
-  Trash2,
-  X,
-  Users,
   Smartphone,
   ExternalLink,
   ShieldCheck,
   CheckCircle2,
   Clock,
-  Filter,
   RefreshCw,
   Sparkles,
   Layers,
   Check,
   Copy,
-  Info,
-  Shield,
   Pause,
   Play,
   Sliders,
-  Settings2,
-  Shuffle
+  Shuffle,
+  Download,
+  RotateCcw,
+  Maximize2,
+  Minimize2
 } from 'lucide-react';
-import { clientDB, boatDB } from '../../db';
+import { clientDB, boatDB, onDbUpdate, getAdminToken } from '../../db';
 import { Cliente, Embarcacao } from '../../types';
 import { getBoatCode } from '../../utils/boatUtils';
 import Select from 'react-select';
 import { PageHeader } from '../tailadmin';
 
 interface BoletoFile {
+  id: string;
+  pageNumber?: number;
   originalName: string;
   payerName: string;
+  payerCpfCnpj?: string;
+  valorDocumento?: string;
+  vencimento?: string;
+  nossoNumero?: string;
+  demonstrativo?: string;
+  tempFileName: string;
   tempPath: string;
   localPath: string;
   clientIdEncontrado?: string;
+  suggestedClientId?: string;
   confidence: 'alta' | 'media' | 'baixa' | 'none';
+  matchReason?: string;
+  needsConfirmation?: boolean;
+  warnings?: string[];
+  userConfirmedInactive?: boolean;
+  userConfirmedCpfMismatch?: boolean;
   ignored?: boolean;
+  sendStatus?: 'pending' | 'sending' | 'success' | 'error';
+  sendError?: string;
+  sentNumber?: string;
 }
 
 interface AntiBlockConfig {
@@ -95,17 +107,6 @@ const DEFAULT_ANTIBLOCK_PROFILES: Record<'safe' | 'moderate' | 'fast', Omit<Anti
   }
 };
 
-const ALREADY_SENT_NAMES = [
-  "ALLISON GABRIEL", "ALISSON GABRIEL", "ERIVAN DA COSTA", "RINALDO LUIZ", "DOMINGOS ANGELO",
-  "PLINIO VICTOR", "THIAGO DOS REIS", "ALBERT EINSTEN", "JACKSON FERREIRA",
-  "JOAO PAULO FIGUEIREDO", "JOAO EDUARDO DE SOUZA", "IAGO DA SILVA",
-  "JEFERSON DOS SANTOS BARBOSA", "JOSIMAR RODRIGUES", "EUDES SOBREIRA",
-  "RAFAEL CAMPELO", "LUAN YURI", "HUIGO GOMES", "DARK BLACK", "FERNANDO VIEIRA",
-  "DIOGO VARGAS", "FRANCISCO BEZERRA", "JULIA INEZ CORREIA NOBRE MOTA",
-  "VICTOR GOMES", "THULIO RAMIREZ", "DIEGO BARROSO", "JOSE PHELIPE",
-  "DANILO PORTO", "FELIPE FRANCISCO", "ITALO GOMES", "LUIZ TORRISI", "WALNEY ARAUJO"
-];
-
 const PRESET_TEMPLATES = [
   {
     id: 'taxa_padrao',
@@ -124,17 +125,46 @@ const PRESET_TEMPLATES = [
   }
 ];
 
-// Helper: Spintax resolver {A|B|C}
-function parseSpintax(text: string): string {
+function cleanDigits(str?: string | null): string {
+  return String(str || '').replace(/\D/g, '');
+}
+
+function formatCpfCnpj(digits?: string | null): string {
+  const clean = cleanDigits(digits);
+  if (clean.length === 11) {
+    return clean.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  }
+  if (clean.length === 14) {
+    return clean.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  }
+  return digits || '';
+}
+
+function hasValidPhoneNumber(client?: Cliente | null): boolean {
+  return cleanDigits(client?.telefone).length >= 10;
+}
+
+function doCpfsConflict(boletoCpf?: string | null, clientCpf?: string | null): boolean {
+  const b = cleanDigits(boletoCpf);
+  const c = cleanDigits(clientCpf);
+  const bValid = b.length === 11 || b.length === 14;
+  const cValid = c.length === 11 || c.length === 14;
+  if (!bValid || !cValid) return false;
+  return b !== c;
+}
+
+// Helper: Spintax resolver {A|B|C}. When random=false, deterministically picks the first option so raw {A|B} is never sent.
+export function parseSpintax(text: string, random: boolean = true): string {
   return text.replace(/\{([^{}]+)\}/g, (match, contents) => {
-    // If it's a dynamic parameter, leave it untouched
     if (['nome', 'mes', 'ano'].includes(contents.toLowerCase())) {
       return match;
     }
-    // If it contains pipe, pick random option
     if (contents.includes('|')) {
       const parts = contents.split('|');
-      return parts[Math.floor(Math.random() * parts.length)].trim();
+      if (random) {
+        return parts[Math.floor(Math.random() * parts.length)].trim();
+      }
+      return parts[0].trim();
     }
     return match;
   });
@@ -154,20 +184,22 @@ export default function BoletosPage() {
   const [isDragging, setIsDragging] = useState(false);
 
   // WhatsApp connection state
-  const [instanceName] = useState<string>(() => {
+  const [instanceName, setInstanceName] = useState<string>(() => {
     return localStorage.getItem('finance_whatsapp_instance') || 'financeiro';
   });
   const [waStatus, setWaStatus] = useState<'checking' | 'open' | 'close' | 'error'>('checking');
 
   // Data state
   const [boletos, setBoletos] = useState<BoletoFile[]>([]);
-  const [clientes, setClientes] = useState<Cliente[]>([]);
-  const [embarcacoes, setEmbarcacoes] = useState<Embarcacao[]>([]);
+  const [clientes, setClientes] = useState<Cliente[]>(() => clientDB.getAll());
+  const [embarcacoes, setEmbarcacoes] = useState<Embarcacao[]>(() => boatDB.getAll());
 
   // Review state
   const [currentReviewIndex, setCurrentReviewIndex] = useState<number>(0);
   const [searchTerm, setSearchTerm] = useState('');
-  const [reviewFilter, setReviewFilter] = useState<'todos' | 'prontos' | 'pendentes' | 'ignorados'>('todos');
+  const [reviewFilter, setReviewFilter] = useState<'todos' | 'prontos' | 'atencao' | 'enviados' | 'ignorados'>('todos');
+  const [showPdfPreview, setShowPdfPreview] = useState<boolean>(true);
+  const [expandedPdfPreview, setExpandedPdfPreview] = useState<boolean>(false);
 
   // Month reference
   const [monthYear, setMonthYear] = useState<string>(() => {
@@ -177,7 +209,7 @@ export default function BoletosPage() {
 
   // Message template
   const [messageTemplate, setMessageTemplate] = useState<string>(PRESET_TEMPLATES[0].text);
-  const [previewSeed, setPreviewSeed] = useState<number>(0); // For live spintax re-render
+  const [previewSeed, setPreviewSeed] = useState<number>(0);
 
   // Anti-Block Settings
   const [antiBlock, setAntiBlock] = useState<AntiBlockConfig>({
@@ -189,30 +221,40 @@ export default function BoletosPage() {
 
   // Sending state & controls
   const [sendingState, setSendingState] = useState<'idle' | 'sending' | 'cooling' | 'paused' | 'completed'>('idle');
-  const [sendResults, setSendResults] = useState<{ clientId: string; status: 'success' | 'error'; error?: string }[]>([]);
+  const [sendResults, setSendResults] = useState<Array<{
+    boletoId: string;
+    clientId: string;
+    payerName?: string;
+    clientName?: string;
+    number?: string;
+    valorDocumento?: string;
+    status: 'success' | 'error';
+    error?: string;
+  }>>([]);
   const [sendProgress, setSendProgress] = useState(0);
+  const [totalToSendCount, setTotalToSendCount] = useState(0);
   const [currentSendingName, setCurrentSendingName] = useState<string>('');
   const [countdownSec, setCountdownSec] = useState<number>(0);
   const [countdownLabel, setCountdownLabel] = useState<string>('');
-  const [sentCountInCurrentBatch, setSentCountInCurrentBatch] = useState<number>(0);
 
   // Control refs
   const isCancelledRef = useRef(false);
   const isPausedRef = useRef(false);
-  const currentIndexRef = useRef(0);
 
-  useEffect(() => {
-    setClientes(clientDB.getAll());
-    setEmbarcacoes(boatDB.getAll());
-    checkWhatsAppStatus();
-  }, []);
+  const clientMap = useMemo(() => {
+    const map = new Map<string, Cliente>();
+    for (const c of clientes) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, [clientes]);
 
-  const checkWhatsAppStatus = async () => {
+  const checkWhatsAppStatus = async (overrideInstance?: string) => {
     try {
       setWaStatus('checking');
-      const token = localStorage.getItem('admin_token');
-      const inst = localStorage.getItem('finance_whatsapp_instance') || 'financeiro';
-      const res = await fetch(`/api/whatsapp/status?instance=${inst}`, {
+      const token = getAdminToken() || localStorage.getItem('admin_token');
+      const inst = overrideInstance || localStorage.getItem('finance_whatsapp_instance') || instanceName || 'financeiro';
+      const res = await fetch(`/api/whatsapp/status?instance=${encodeURIComponent(inst)}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {
@@ -227,6 +269,162 @@ export default function BoletosPage() {
     }
   };
 
+  useEffect(() => {
+    setClientes(clientDB.getAll());
+    setEmbarcacoes(boatDB.getAll());
+
+    const unsubscribe = onDbUpdate(() => {
+      const freshClients = clientDB.getAll();
+      if (freshClients.length > 0) {
+        setClientes(prev => {
+          const merged = new Map<string, Cliente>();
+          for (const c of prev) merged.set(c.id, c);
+          for (const c of freshClients) merged.set(c.id, c);
+          return Array.from(merged.values());
+        });
+      }
+      setEmbarcacoes(boatDB.getAll());
+    });
+
+    // Fetch central config for finance_whatsapp_instance
+    (async () => {
+      let activeInst = localStorage.getItem('finance_whatsapp_instance') || 'financeiro';
+      try {
+        const token = getAdminToken() || localStorage.getItem('admin_token');
+        const cfgRes = await fetch('/api/config', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        });
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          if (cfg?.finance_whatsapp_instance && typeof cfg.finance_whatsapp_instance === 'string') {
+            activeInst = cfg.finance_whatsapp_instance.trim();
+            localStorage.setItem('finance_whatsapp_instance', activeInst);
+            setInstanceName(activeInst);
+          }
+        }
+      } catch {
+        // Fallback to localStorage/default
+      }
+      await checkWhatsAppStatus(activeInst);
+    })();
+
+    return unsubscribe;
+  }, []);
+
+  // Helper: evaluate readiness & issues of each boleto
+  const getBoletoAssessment = (b: BoletoFile) => {
+    if (b.ignored) {
+      return {
+        category: 'ignorado' as const,
+        isReady: false,
+        needsAttention: false,
+        reasons: [] as string[],
+        client: b.clientIdEncontrado ? clientMap.get(b.clientIdEncontrado) || null : null,
+        suggestedClient: b.suggestedClientId ? clientMap.get(b.suggestedClientId) || null : null
+      };
+    }
+
+    if (b.sendStatus === 'success') {
+      return {
+        category: 'enviado' as const,
+        isReady: false,
+        needsAttention: false,
+        reasons: [] as string[],
+        client: b.clientIdEncontrado ? clientMap.get(b.clientIdEncontrado) || null : null,
+        suggestedClient: null
+      };
+    }
+
+    const client = b.clientIdEncontrado ? clientMap.get(b.clientIdEncontrado) || null : null;
+    const suggestedClient = b.suggestedClientId ? clientMap.get(b.suggestedClientId) || null : null;
+    const reasons: string[] = [];
+
+    if (!client) {
+      if (suggestedClient) {
+        reasons.push(
+          suggestedClient.status === 'inativo'
+            ? 'Cliente inativo — confirme manualmente'
+            : 'Sugestão por similaridade — confirme o cliente'
+        );
+      } else {
+        reasons.push('Nenhum cliente associado');
+      }
+    } else {
+      if (b.needsConfirmation) {
+        reasons.push('Aguardando confirmação do vínculo');
+      }
+      if (client.status === 'inativo' && !b.userConfirmedInactive) {
+        reasons.push('Cliente está INATIVO no cadastro');
+      }
+      if (doCpfsConflict(b.payerCpfCnpj, client.cpf) && !b.userConfirmedCpfMismatch) {
+        reasons.push('CPF/CNPJ do boleto difere do cadastro do cliente');
+      }
+      if (!hasValidPhoneNumber(client)) {
+        reasons.push('Cliente sem telefone WhatsApp válido');
+      }
+    }
+
+    const isReady = Boolean(client) && reasons.length === 0;
+    return {
+      category: isReady ? ('pronto' as const) : ('atencao' as const),
+      isReady,
+      needsAttention: !isReady,
+      reasons,
+      client,
+      suggestedClient
+    };
+  };
+
+  // Count active/ready occurrences per clientId to warn about duplicate boletos in batch
+  const clientBatchCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of boletos) {
+      if (!b.ignored && b.clientIdEncontrado) {
+        counts.set(b.clientIdEncontrado, (counts.get(b.clientIdEncontrado) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [boletos]);
+
+  const readyBoletos = useMemo(() => {
+    return boletos.filter(b => getBoletoAssessment(b).isReady);
+  }, [boletos, clientMap]);
+
+  const attentionBoletos = useMemo(() => {
+    return boletos.filter(b => getBoletoAssessment(b).needsAttention);
+  }, [boletos, clientMap]);
+
+  const sentBoletos = useMemo(() => {
+    return boletos.filter(b => b.sendStatus === 'success');
+  }, [boletos]);
+
+  const failedBoletos = useMemo(() => {
+    return boletos.filter(b => !b.ignored && b.sendStatus === 'error');
+  }, [boletos]);
+
+  const ignoradosBoletos = useMemo(() => {
+    return boletos.filter(b => b.ignored);
+  }, [boletos]);
+
+  const filteredBoletos = useMemo(() => {
+    return boletos
+      .map((row, idx) => ({ row, idx, assessment: getBoletoAssessment(row) }))
+      .filter(({ row, assessment }) => {
+        if (reviewFilter === 'prontos' && !assessment.isReady) return false;
+        if (reviewFilter === 'atencao' && !assessment.needsAttention) return false;
+        if (reviewFilter === 'enviados' && row.sendStatus !== 'success') return false;
+        if (reviewFilter === 'ignorados' && !row.ignored) return false;
+
+        if (!searchTerm) return true;
+        const q = searchTerm.toLowerCase();
+        const payer = (row.payerName || '').toLowerCase();
+        const cpf = (row.payerCpfCnpj || '').toLowerCase();
+        const file = (row.originalName || '').toLowerCase();
+        const clientName = (assessment.client?.nome || assessment.suggestedClient?.nome || '').toLowerCase();
+        return payer.includes(q) || cpf.includes(q) || file.includes(q) || clientName.includes(q);
+      });
+  }, [boletos, reviewFilter, searchTerm, clientMap]);
+
   const handleSelectAntiBlockProfile = (profile: 'safe' | 'moderate' | 'fast') => {
     setAntiBlock(prev => ({
       ...prev,
@@ -238,7 +436,7 @@ export default function BoletosPage() {
   const processUploadedFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
     if (files.length === 0) {
-      alert("Por favor selecione arquivos válidos em formato PDF.");
+      alert('Por favor selecione arquivos válidos em formato PDF.');
       return;
     }
 
@@ -247,7 +445,7 @@ export default function BoletosPage() {
     files.forEach(f => formData.append('boletos', f));
 
     try {
-      const token = localStorage.getItem('admin_token');
+      const token = getAdminToken() || localStorage.getItem('admin_token');
       const resUpload = await fetch('/api/boletos/upload', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
@@ -256,19 +454,22 @@ export default function BoletosPage() {
       const dataUpload = await resUpload.json();
 
       if (!dataUpload.success) {
-        alert("Erro no upload: " + (dataUpload.message || 'Falha ao processar arquivos.'));
+        alert('Erro no upload: ' + (dataUpload.message || 'Falha ao processar arquivos.'));
         setIsProcessing(false);
         return;
       }
 
       const uploadedBoletos = dataUpload.boletos || [];
       if (uploadedBoletos.length === 0) {
-        alert("Nenhum boleto válido foi identificado nos arquivos enviados.");
+        alert('Nenhum boleto válido foi identificado nos arquivos enviados.');
         setIsProcessing(false);
         return;
       }
 
-      const namesToMatch = uploadedBoletos.map((b: any) => b.payerName);
+      const itemsToMatch = uploadedBoletos.map((b: any) => ({
+        payerName: b.payerName || '',
+        payerCpfCnpj: b.payerCpfCnpj || ''
+      }));
 
       const resMatch = await fetch('/api/boletos/match-clients', {
         method: 'POST',
@@ -276,34 +477,54 @@ export default function BoletosPage() {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ names: namesToMatch })
+        body: JSON.stringify({ items: itemsToMatch })
       });
       const dataMatch = await resMatch.json();
 
       if (dataMatch.success) {
+        // Sync fresh server clients into component state so phones/CPFs/new clients are immediately up to date
+        if (Array.isArray(dataMatch.clients) && dataMatch.clients.length > 0) {
+          setClientes(prev => {
+            const merged = new Map<string, Cliente>();
+            for (const c of prev) merged.set(c.id, c);
+            for (const c of dataMatch.clients) {
+              const existing = merged.get(c.id);
+              merged.set(c.id, existing ? { ...existing, ...c } : c);
+            }
+            return Array.from(merged.values());
+          });
+        }
+
         const enrichedBoletos: BoletoFile[] = uploadedBoletos.map((b: any, index: number) => {
           const matchResult = dataMatch.matches ? dataMatch.matches[index] : null;
-          const shouldIgnore = ALREADY_SENT_NAMES.some(n =>
-            (b.payerName && b.payerName.toUpperCase().includes(n)) ||
-            (matchResult?.match?.nome && matchResult.match.nome.toUpperCase().includes(n))
-          );
-
           return {
             ...b,
-            clientIdEncontrado: matchResult?.match?.id,
+            id: b.id || `${Date.now()}_${index}`,
+            tempFileName: b.tempFileName || b.localPath,
+            clientIdEncontrado: matchResult?.match?.id || undefined,
+            suggestedClientId: matchResult?.suggestedMatch?.id || undefined,
             confidence: matchResult?.confidence || 'none',
-            ignored: shouldIgnore
+            matchReason: matchResult?.matchReason || 'nao_encontrado',
+            needsConfirmation: Boolean(matchResult?.needsConfirmation),
+            warnings: Array.isArray(matchResult?.warnings) ? matchResult.warnings : [],
+            ignored: false,
+            sendStatus: 'pending'
           };
         });
+
         setBoletos(enrichedBoletos);
+        setSendResults([]);
+        setSendingState('idle');
+        setSendProgress(0);
+        setReviewFilter('todos');
         setStep('review');
         setCurrentReviewIndex(0);
       } else {
-        alert("Erro ao associar clientes aos boletos.");
+        alert('Erro ao associar clientes aos boletos.');
       }
     } catch (err) {
       console.error(err);
-      alert("Erro de comunicação ao processar os boletos.");
+      alert('Erro de comunicação ao processar os boletos.');
     } finally {
       setIsProcessing(false);
     }
@@ -326,6 +547,7 @@ export default function BoletosPage() {
   const handleUpdateBoleto = (index: number, updates: Partial<BoletoFile>) => {
     setBoletos(prev => {
       const next = [...prev];
+      if (!next[index]) return prev;
       next[index] = { ...next[index], ...updates };
       return next;
     });
@@ -338,25 +560,20 @@ export default function BoletosPage() {
     setMonthYear(`${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`);
   };
 
-  // Build personalized message with Spintax and Anti-Hash
   const buildPersonalizedMessage = (clientId: string, itemIndex: number = 0, forPreview: boolean = false) => {
-    const client = clientes.find(c => c.id === clientId) || clientDB.getById(clientId);
-    const firstName = client?.nome ? client.nome.split(' ')[0] : 'Cotista';
+    const client = clientMap.get(clientId) || clientDB.getById(clientId);
+    const firstName = client?.nome ? client.nome.trim().split(/\s+/)[0] : 'Cotista';
     const [mes, ano] = monthYear.split('/');
 
     let text = messageTemplate;
 
-    // 1. Resolve Spintax {A|B|C} if enabled
-    if (antiBlock.useSpintax || forPreview) {
-      text = parseSpintax(text);
-    }
+    // Always resolve {A|B|C}: random when useSpintax or preview, deterministic first option otherwise
+    text = parseSpintax(text, Boolean(antiBlock.useSpintax || forPreview));
 
-    // 2. Replace standard placeholders
     text = text.replace(/\{nome\}/g, firstName);
     text = text.replace(/\{mes\}/g, mes || '');
     text = text.replace(/\{ano\}/g, ano || '');
 
-    // 3. Append invisible anti-hash variation for actual sends
     if (antiBlock.antiHash && !forPreview) {
       text = appendAntiHash(text, itemIndex);
     }
@@ -364,36 +581,6 @@ export default function BoletosPage() {
     return text;
   };
 
-  const activeBoletos = useMemo(() => {
-    return boletos.filter(b => !b.ignored && b.clientIdEncontrado);
-  }, [boletos]);
-
-  const pendentesBoletos = useMemo(() => {
-    return boletos.filter(b => !b.ignored && !b.clientIdEncontrado);
-  }, [boletos]);
-
-  const ignoradosBoletos = useMemo(() => {
-    return boletos.filter(b => b.ignored);
-  }, [boletos]);
-
-  const filteredBoletos = useMemo(() => {
-    return boletos
-      .map((row, idx) => ({ row, idx }))
-      .filter(({ row }) => {
-        if (reviewFilter === 'prontos' && (row.ignored || !row.clientIdEncontrado)) return false;
-        if (reviewFilter === 'pendentes' && (row.ignored || row.clientIdEncontrado)) return false;
-        if (reviewFilter === 'ignorados' && !row.ignored) return false;
-
-        if (!searchTerm) return true;
-        const q = searchTerm.toLowerCase();
-        const payer = (row.payerName || '').toLowerCase();
-        const file = (row.originalName || '').toLowerCase();
-        const clientName = (clientes.find(c => c.id === row.clientIdEncontrado)?.nome || '').toLowerCase();
-        return payer.includes(q) || file.includes(q) || clientName.includes(q);
-      });
-  }, [boletos, reviewFilter, searchTerm, clientes]);
-
-  // Anti-block countdown helper
   const waitWithCountdown = async (seconds: number, label: string) => {
     setCountdownLabel(label);
     for (let s = seconds; s > 0; s--) {
@@ -409,80 +596,98 @@ export default function BoletosPage() {
     setCountdownLabel('');
   };
 
-  // SEND LOOP WITH FULL ANTI-BLOCK GUARD
-  const handleStartSending = async () => {
-    if (activeBoletos.length === 0) return;
-
-    // Validate phone numbers
-    const validBoletos = activeBoletos.filter(b => {
-      const c = clientes.find(cl => cl.id === b.clientIdEncontrado) || clientDB.getById(b.clientIdEncontrado!);
-      return c && c.telefone && c.telefone.replace(/\D/g, '').length >= 10;
-    });
-
-    if (validBoletos.length === 0) {
-      alert("Nenhum cliente associado possui número de telefone válido cadastrado.");
-      return;
-    }
-
-    if (validBoletos.length < activeBoletos.length) {
-      const diff = activeBoletos.length - validBoletos.length;
-      if (!confirm(`Aviso: ${diff} cliente(s) não possuem telefone válido e serão pulados. Deseja prosseguir com os ${validBoletos.length} clientes válidos?`)) {
+  const handleGoToMessageStep = () => {
+    if (readyBoletos.length === 0) return;
+    if (attentionBoletos.length > 0) {
+      const ok = confirm(
+        `Atenção: existem ${attentionBoletos.length} boleto(s) que precisam de revisão (sem cliente, sugestão não confirmada, cliente inativo, CPF divergente ou sem telefone) e NÃO serão enviados.\n\nDeseja prosseguir apenas com os ${readyBoletos.length} boleto(s) prontos?`
+      );
+      if (!ok) {
+        setReviewFilter('atencao');
         return;
       }
     }
+    setStep('message');
+  };
 
-    // WhatsApp status check
+  const handleStartSending = async (onlyFailed: boolean = false) => {
+    const queue = onlyFailed ? failedBoletos : readyBoletos;
+    if (queue.length === 0) return;
+
     const inst = localStorage.getItem('finance_whatsapp_instance') || instanceName || 'financeiro';
     try {
-      const token = localStorage.getItem('admin_token');
-      const statusRes = await fetch(`/api/whatsapp/status?instance=${inst}`, {
+      const token = getAdminToken() || localStorage.getItem('admin_token');
+      const statusRes = await fetch(`/api/whatsapp/status?instance=${encodeURIComponent(inst)}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      const statusData = await statusRes.json();
-      const state = statusData?.instance?.state || 'close';
-
-      if (state !== 'open') {
-        alert("O WhatsApp não está conectado! Por favor conecte a instância antes de disparar os boletos.");
-        return;
+      if (statusRes.ok) {
+        const statusData = await statusRes.json();
+        const state = statusData?.instance?.state || 'close';
+        if (state !== 'open') {
+          alert('O WhatsApp não está conectado! Por favor conecte a instância antes de disparar os boletos.');
+          return;
+        }
       }
     } catch {
-      alert("Aviso: Não foi possível checar o status da API do WhatsApp. Tentando disparo direto...");
+      alert('Aviso: Não foi possível checar o status da API do WhatsApp. Tentando disparo direto...');
     }
 
-    // Initialize sending loop
     isCancelledRef.current = false;
     isPausedRef.current = false;
-    currentIndexRef.current = 0;
     setSendingState('sending');
     setSendProgress(0);
-    setSendResults([]);
-    setSentCountInCurrentBatch(0);
+    setTotalToSendCount(queue.length);
+    if (!onlyFailed) {
+      setSendResults([]);
+    }
 
     const [mes, ano] = monthYear.split('/');
-    const token = localStorage.getItem('admin_token');
-    const localResults: { clientId: string; status: 'success' | 'error'; error?: string }[] = [];
+    const token = getAdminToken() || localStorage.getItem('admin_token');
+    const batchResults: typeof sendResults = onlyFailed
+      ? sendResults.filter(r => r.status === 'success')
+      : [];
 
-    for (let i = 0; i < validBoletos.length; i++) {
+    // Track per-client index inside the queue so clients with 2+ boletos get unique PDF filenames
+    const clientSeenCount = new Map<string, number>();
+
+    for (let i = 0; i < queue.length; i++) {
       if (isCancelledRef.current) break;
 
-      // Handle user pause
       while (isPausedRef.current && !isCancelledRef.current) {
         setSendingState('paused');
         await new Promise(r => setTimeout(r, 400));
       }
       if (isCancelledRef.current) break;
 
-      currentIndexRef.current = i;
-      const boleto = validBoletos[i];
-      const client = clientes.find(c => c.id === boleto.clientIdEncontrado) || clientDB.getById(boleto.clientIdEncontrado!)!;
-      const firstName = client.nome ? client.nome.split(' ')[0] : 'Cotista';
-      const fileName = `${firstName} - Taxa Administrativa ${mes || ''}-${ano || ''}.pdf`;
+      const boleto = queue[i];
+      const client = clientMap.get(boleto.clientIdEncontrado!) || clientDB.getById(boleto.clientIdEncontrado!);
+      if (!client) continue;
 
-      // Build message with spintax & anti-hash
+      const firstName = client.nome ? client.nome.trim().split(/\s+/)[0] : 'Cotista';
+      const totalForClient = clientBatchCounts.get(client.id) || 1;
+      const clientOccurrence = (clientSeenCount.get(client.id) || 0) + 1;
+      clientSeenCount.set(client.id, clientOccurrence);
+
+      const suffix = totalForClient > 1
+        ? (boleto.nossoNumero ? ` (${boleto.nossoNumero.slice(-5)})` : ` (${clientOccurrence})`)
+        : '';
+      const fileName = `${firstName} - Taxa Administrativa ${mes || ''}-${ano || ''}${suffix}.pdf`;
       const textMessage = buildPersonalizedMessage(client.id, i, false);
 
       setCurrentSendingName(client.nome);
       setSendingState('sending');
+      setBoletos(prev => prev.map(item => (item.id === boleto.id ? { ...item, sendStatus: 'sending', sendError: undefined } : item)));
+
+      let itemResult: {
+        boletoId: string;
+        clientId: string;
+        payerName?: string;
+        clientName?: string;
+        number?: string;
+        valorDocumento?: string;
+        status: 'success' | 'error';
+        error?: string;
+      };
 
       try {
         const res = await fetch('/api/boletos/send', {
@@ -495,41 +700,88 @@ export default function BoletosPage() {
             instanceName: inst,
             simulateTyping: antiBlock.simulateTyping,
             boletos: [{
+              boletoId: boleto.id,
               clientId: client.id,
               number: client.telefone,
               text: textMessage,
+              tempFileName: boleto.tempFileName,
               localPath: boleto.localPath,
               fileName
             }]
           })
         });
 
-        const data = await res.json();
-        if (data.success && data.results && data.results.length > 0) {
-          localResults.push(data.results[0]);
+        let data: any = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = { success: false, message: `Resposta inválida do servidor (HTTP ${res.status})` };
+        }
+
+        const r0 = data?.results?.[0];
+        if (data?.success && r0) {
+          itemResult = {
+            boletoId: boleto.id,
+            clientId: client.id,
+            payerName: boleto.payerName,
+            clientName: client.nome,
+            number: r0.number || client.telefone,
+            valorDocumento: boleto.valorDocumento,
+            status: r0.status,
+            error: r0.error
+          };
         } else {
-          localResults.push({ clientId: client.id, status: 'error', error: data.message || 'Falha no disparo' });
+          itemResult = {
+            boletoId: boleto.id,
+            clientId: client.id,
+            payerName: boleto.payerName,
+            clientName: client.nome,
+            number: client.telefone,
+            valorDocumento: boleto.valorDocumento,
+            status: 'error',
+            error: data?.message || `Falha HTTP ${res.status}`
+          };
         }
       } catch (err: any) {
-        localResults.push({ clientId: client.id, status: 'error', error: 'Falha de rede com o servidor' });
+        itemResult = {
+          boletoId: boleto.id,
+          clientId: client.id,
+          payerName: boleto.payerName,
+          clientName: client.nome,
+          number: client.telefone,
+          valorDocumento: boleto.valorDocumento,
+          status: 'error',
+          error: err?.message || 'Falha de rede com o servidor'
+        };
       }
 
-      setSendResults([...localResults]);
-      setSendProgress(Math.round(((i + 1) / validBoletos.length) * 100));
+      batchResults.push(itemResult);
+      setBoletos(prev =>
+        prev.map(item =>
+          item.id === boleto.id
+            ? {
+                ...item,
+                sendStatus: itemResult.status,
+                sendError: itemResult.error,
+                sentNumber: itemResult.number
+              }
+            : item
+        )
+      );
+      setSendResults([...batchResults]);
+      setSendProgress(Math.round(((i + 1) / queue.length) * 100));
 
-      const isLastItem = i === validBoletos.length - 1;
+      const isLastItem = i === queue.length - 1;
       if (isLastItem || isCancelledRef.current) break;
 
-      // Anti-block Rule 1: Batch Cooling-off pause after N messages
-      const countInBatch = (i + 1);
+      const countInBatch = i + 1;
       if (antiBlock.enabled && antiBlock.pauseEvery > 0 && countInBatch % antiBlock.pauseEvery === 0) {
         setSendingState('cooling');
         await waitWithCountdown(
           antiBlock.pauseDurationSec,
-          `Pausa de resfriamento anti-bloqueio (${countInBatch}/${validBoletos.length} enviados)`
+          `Pausa de resfriamento anti-bloqueio (${countInBatch}/${queue.length} processados)`
         );
       } else if (antiBlock.enabled) {
-        // Anti-block Rule 2: Random Jitter Delay between individual sends
         const minD = Math.max(2, antiBlock.minDelaySec);
         const maxD = Math.max(minD, antiBlock.maxDelaySec);
         const randomDelay = Math.floor(Math.random() * (maxD - minD + 1)) + minD;
@@ -539,8 +791,7 @@ export default function BoletosPage() {
           `Aguardando intervalo randômico de proteção (${randomDelay}s)...`
         );
       } else {
-        // Minimal fallback delay
-        await waitWithCountdown(2, "Intervalo padrão...");
+        await waitWithCountdown(2, 'Intervalo padrão...');
       }
     }
 
@@ -558,7 +809,7 @@ export default function BoletosPage() {
   };
 
   const handleCancelSending = () => {
-    if (confirm("Deseja interromper o envio restante? Os boletos já enviados permanecerão válidos.")) {
+    if (confirm('Deseja interromper o envio restante? Os boletos já enviados permanecerão marcados como enviados.')) {
       isCancelledRef.current = true;
       isPausedRef.current = false;
     }
@@ -566,7 +817,7 @@ export default function BoletosPage() {
 
   const handleResetBatch = () => {
     if (boletos.length > 0) {
-      if (!confirm("Tem certeza que deseja descartar este lote e começar novamente?")) return;
+      if (!confirm('Tem certeza que deseja descartar este lote e começar novamente?')) return;
     }
     setStep('upload');
     setBoletos([]);
@@ -576,13 +827,53 @@ export default function BoletosPage() {
     setSendProgress(0);
   };
 
+  const handleExportCsvReport = () => {
+    const header = ['Pagina/Arquivo', 'Pagador PDF', 'CPF/CNPJ PDF', 'Valor', 'Vencimento', 'Cliente Vinculado', 'Telefone', 'Status', 'Detalhe'];
+    const rows = boletos.map(b => {
+      const c = b.clientIdEncontrado ? clientMap.get(b.clientIdEncontrado) : null;
+      const statusLabel = b.ignored
+        ? 'Ignorado'
+        : b.sendStatus === 'success'
+        ? 'Enviado'
+        : b.sendStatus === 'error'
+        ? 'Erro'
+        : getBoletoAssessment(b).isReady
+        ? 'Pronto (nao enviado)'
+        : 'Pendente/Revisao';
+      const detail = b.sendError || getBoletoAssessment(b).reasons.join('; ') || '';
+      return [
+        b.originalName,
+        b.payerName || '',
+        formatCpfCnpj(b.payerCpfCnpj),
+        b.valorDocumento || '',
+        b.vencimento || '',
+        c?.nome || '',
+        b.sentNumber || c?.telefone || '',
+        statusLabel,
+        detail
+      ].map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(';');
+    });
+
+    const csv = '\uFEFF' + [header.join(';'), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `relatorio-boletos-${monthYear.replace('/', '-')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const clientOptions = useMemo(() => {
     return clientes.map(c => {
       const boat = c.embarcacaoId ? embarcacoes.find(b => b.id === c.embarcacaoId) : null;
       const boatLabel = boat ? ` • ${getBoatCode(boat)}` : '';
+      const inactiveTag = c.status === 'inativo' ? ' [INATIVO]' : '';
+      const telTag = c.telefone ? ` (${c.telefone})` : ' [Sem Tel]';
       return {
         value: c.id,
-        label: `${c.nome}${c.telefone ? ` (${c.telefone})` : ' [Sem Tel]'}${boatLabel}`,
+        label: `${c.nome}${inactiveTag}${telTag}${boatLabel}`,
+        searchText: `${c.nome || ''} ${cleanDigits(c.cpf)} ${c.cpf || ''} ${cleanDigits(c.telefone)} ${c.telefone || ''}`.toLowerCase(),
         client: c
       };
     });
@@ -610,7 +901,7 @@ export default function BoletosPage() {
         </h3>
         <p className="text-xs sm:text-sm text-stone-500 max-w-lg mb-6 leading-relaxed">
           Arraste e solte um arquivo PDF único com múltiplas páginas ou vários PDFs individuais.
-          O sistema separa as páginas automaticamente e reconhece o nome do pagador.
+          O sistema separa as páginas automaticamente e faz a conciliação prioritariamente pelo CPF/CNPJ do pagador.
         </p>
 
         <div className="w-full max-w-md bg-stone-50 border border-stone-200/90 rounded-2xl p-4 mb-6 shadow-2xs text-left">
@@ -676,7 +967,7 @@ export default function BoletosPage() {
 
         {isProcessing && (
           <div className="mt-6 flex flex-col items-center gap-2 text-xs text-stone-500 font-medium animate-pulse">
-            <p>Separando páginas, convertendo texto e cruzando com o cadastro de clientes...</p>
+            <p>Separando páginas, extraindo CPF/CNPJ e cruzando com o cadastro atualizado do banco...</p>
           </div>
         )}
       </div>
@@ -688,7 +979,7 @@ export default function BoletosPage() {
           </div>
           <h4 className="text-sm font-bold text-stone-900 mb-1">Divisão Multipáginas</h4>
           <p className="text-xs text-stone-500 leading-relaxed">
-            Pode enviar o PDF consolidado do banco (ex: 80 boletos em um arquivo). O servidor divide página por página automaticamente.
+            Envie um PDF consolidado do banco ou vários PDFs individuais. Cada página é isolada e inspecionável antes do envio.
           </p>
         </div>
 
@@ -696,9 +987,9 @@ export default function BoletosPage() {
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mb-3 border border-emerald-100">
             <Sparkles className="w-5 h-5 text-emerald-600" />
           </div>
-          <h4 className="text-sm font-bold text-stone-900 mb-1">Reconhecimento de Sacado</h4>
+          <h4 className="text-sm font-bold text-stone-900 mb-1">Vínculo Seguro por CPF/CNPJ</h4>
           <p className="text-xs text-stone-500 leading-relaxed">
-            Identifica o nome do pagador dentro de cada folha e faz matching com os cotistas cadastrados no sistema.
+            Prioriza CPF/CNPJ exato do pagador e bloqueia trocas entre clientes distintos. Sugestões por nome exigem sua confirmação.
           </p>
         </div>
 
@@ -706,9 +997,9 @@ export default function BoletosPage() {
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mb-3 border border-emerald-100">
             <ShieldCheck className="w-5 h-5 text-emerald-600" />
           </div>
-          <h4 className="text-sm font-bold text-stone-900 mb-1">Escudo Anti-Bloqueio</h4>
+          <h4 className="text-sm font-bold text-stone-900 mb-1">Escudo Anti-Bloqueio & Reenvio</h4>
           <p className="text-xs text-stone-500 leading-relaxed">
-            Disparos com simulação de digitação, intervalos aleatórios e variações de texto para proteger seu WhatsApp de banimentos.
+            Intervalos dinâmicos, ajuste automático do 9º dígito no WhatsApp e relatório completo com reenvio só das falhas.
           </p>
         </div>
       </div>
@@ -718,25 +1009,32 @@ export default function BoletosPage() {
   // RENDER STEP 2: REVIEW
   const renderReviewStep = () => {
     const currentRow = boletos[currentReviewIndex];
-    const currentClient = currentRow?.clientIdEncontrado
-      ? clientes.find(c => c.id === currentRow.clientIdEncontrado)
-      : null;
+    const currentAssessment = currentRow ? getBoletoAssessment(currentRow) : null;
+    const currentClient = currentAssessment?.client || null;
+    const currentSuggestedClient = currentAssessment?.suggestedClient || null;
     const currentBoat = currentClient?.embarcacaoId
       ? embarcacoes.find(b => b.id === currentClient.embarcacaoId)
       : null;
+    const cpfConflict = currentRow && currentClient ? doCpfsConflict(currentRow.payerCpfCnpj, currentClient.cpf) : false;
+    const duplicateCountForClient = currentClient ? (clientBatchCounts.get(currentClient.id) || 0) : 0;
 
     return (
       <div className="space-y-4">
         <div className="bg-white rounded-2xl border border-stone-200/80 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-stone-900 tracking-tight flex items-center gap-2">
+            <h3 className="text-base font-bold text-stone-900 tracking-tight flex items-center gap-2 flex-wrap">
               <span>Revisão e Vínculo de Clientes</span>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200">
-                {activeBoletos.length} de {boletos.length} prontos para envio
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                {readyBoletos.length} de {boletos.length} prontos para envio
               </span>
+              {attentionBoletos.length > 0 && (
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {attentionBoletos.length} precisam de revisão
+                </span>
+              )}
             </h3>
             <p className="text-xs text-stone-500 mt-0.5">
-              Confirme a associação de cada boleto com o cliente cadastrado antes de prosseguir para o disparo.
+              Nenhum cliente é ignorado automaticamente. Confira os itens em &quot;Atenção&quot; antes de prosseguir.
             </p>
           </div>
 
@@ -750,11 +1048,11 @@ export default function BoletosPage() {
             </button>
             <button
               type="button"
-              onClick={() => setStep('message')}
-              disabled={activeBoletos.length === 0}
+              onClick={handleGoToMessageStep}
+              disabled={readyBoletos.length === 0}
               className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-stone-900 hover:bg-stone-800 disabled:opacity-40 transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <span>Avançar para Mensagem & Anti-Bloqueio</span>
+              <span>Avançar para Mensagem ({readyBoletos.length})</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -784,19 +1082,32 @@ export default function BoletosPage() {
                     : 'text-stone-500 hover:text-stone-900'
                 }`}
               >
-                Prontos ({activeBoletos.length})
+                Prontos ({readyBoletos.length})
               </button>
               <button
                 type="button"
-                onClick={() => setReviewFilter('pendentes')}
+                onClick={() => setReviewFilter('atencao')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                  reviewFilter === 'pendentes'
+                  reviewFilter === 'atencao'
                     ? 'bg-white text-amber-800 shadow-2xs border border-amber-200'
                     : 'text-stone-500 hover:text-stone-900'
                 }`}
               >
-                Pendentes ({pendentesBoletos.length})
+                Atenção ({attentionBoletos.length})
               </button>
+              {sentBoletos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReviewFilter('enviados')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    reviewFilter === 'enviados'
+                      ? 'bg-white text-sky-800 shadow-2xs border border-sky-200'
+                      : 'text-stone-500 hover:text-stone-900'
+                  }`}
+                >
+                  Enviados ({sentBoletos.length})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setReviewFilter('ignorados')}
@@ -815,7 +1126,7 @@ export default function BoletosPage() {
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
                 <input
                   type="text"
-                  placeholder="Buscar por pagador ou arquivo..."
+                  placeholder="Buscar por pagador, CPF/CNPJ, cliente ou arquivo..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-stone-900/20"
@@ -823,21 +1134,21 @@ export default function BoletosPage() {
               </div>
             </div>
 
-            <div className="max-h-[580px] overflow-y-auto divide-y divide-stone-100">
+            <div className="max-h-[620px] overflow-y-auto divide-y divide-stone-100">
               {filteredBoletos.length === 0 ? (
                 <div className="p-8 text-center text-xs text-stone-400">
                   Nenhum boleto encontrado com este filtro.
                 </div>
               ) : (
-                filteredBoletos.map(({ row, idx }) => {
+                filteredBoletos.map(({ row, idx, assessment }) => {
                   const isSelected = idx === currentReviewIndex;
-                  const matchedClient = row.clientIdEncontrado
-                    ? clientes.find(c => c.id === row.clientIdEncontrado)
-                    : null;
+                  const matchedClient = assessment.client;
+                  const suggestedClient = assessment.suggestedClient;
+                  const dupCount = matchedClient ? (clientBatchCounts.get(matchedClient.id) || 0) : 0;
 
                   return (
                     <div
-                      key={idx}
+                      key={row.id || idx}
                       onClick={() => setCurrentReviewIndex(idx)}
                       className={`p-3.5 flex items-start gap-3 cursor-pointer transition-colors border-l-3 ${
                         isSelected
@@ -848,56 +1159,106 @@ export default function BoletosPage() {
                       <input
                         type="checkbox"
                         checked={!row.ignored}
+                        disabled={row.sendStatus === 'success'}
                         onChange={(e) => {
                           e.stopPropagation();
                           handleUpdateBoleto(idx, { ignored: !e.target.checked });
                         }}
-                        className="w-4 h-4 mt-0.5 rounded border-stone-300 text-stone-900 focus:ring-stone-900 cursor-pointer"
+                        className="w-4 h-4 mt-0.5 rounded border-stone-300 text-stone-900 focus:ring-stone-900 cursor-pointer disabled:opacity-40"
                       />
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-1 mb-1">
+                        <div className="flex items-center justify-between gap-1 mb-0.5">
                           <p className={`text-xs font-bold truncate ${row.ignored ? 'line-through text-stone-400' : 'text-stone-900'}`}>
-                            {row.payerName || row.originalName}
+                            {row.payerName || <span className="text-rose-600 italic">Pagador não lido ({row.originalName})</span>}
                           </p>
                           <span className="text-[10px] text-stone-400 shrink-0 font-mono">
                             #{idx + 1}
                           </span>
                         </div>
 
+                        {(row.valorDocumento || row.vencimento || row.payerCpfCnpj) && (
+                          <p className="text-[10px] text-stone-400 truncate mb-1 font-mono">
+                            {row.payerCpfCnpj ? `${formatCpfCnpj(row.payerCpfCnpj)}` : 'Sem CPF/CNPJ'}
+                            {row.valorDocumento ? ` • R$ ${row.valorDocumento}` : ''}
+                            {row.vencimento ? ` • Venc ${row.vencimento}` : ''}
+                          </p>
+                        )}
+
                         <p className="text-[11px] text-stone-500 truncate mb-1.5">
                           {matchedClient ? (
                             <span className="font-medium text-stone-700">
                               ✓ {matchedClient.nome}
                             </span>
+                          ) : suggestedClient ? (
+                            <span className="text-amber-700 font-medium">
+                              ? Sugestão: {suggestedClient.nome}
+                            </span>
                           ) : (
-                            <span className="text-amber-600 font-medium">
+                            <span className="text-rose-600 font-medium">
                               ⚠ Não associado a cliente
                             </span>
                           )}
                         </p>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           {row.ignored ? (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone-100 text-stone-500">
                               <EyeOff className="w-2.5 h-2.5" /> Ignorado
                             </span>
-                          ) : row.clientIdEncontrado ? (
-                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                              row.confidence === 'alta'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
-                                : 'bg-amber-50 text-amber-700 border border-amber-200/60'
-                            }`}>
+                          ) : row.sendStatus === 'success' ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200/70">
+                              <CheckCircle2 className="w-2.5 h-2.5" /> Enviado
+                            </span>
+                          ) : row.sendStatus === 'error' ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70">
+                              <XCircle className="w-2.5 h-2.5" /> Falha no Envio
+                            </span>
+                          ) : assessment.isReady ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
                               <CheckCircle className="w-2.5 h-2.5" />
-                              {row.confidence === 'alta' ? 'Alta Confiança' : 'Média Confiança'}
+                              {row.matchReason === 'cpf_exato'
+                                ? 'CPF Exato'
+                                : row.matchReason === 'nome_exato'
+                                ? 'Nome Exato'
+                                : 'Confirmado'}
+                            </span>
+                          ) : suggestedClient ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/60">
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              {suggestedClient.status === 'inativo' ? 'Cliente Inativo' : 'Sugestão — Confirmar'}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60">
-                              <AlertCircle className="w-2.5 h-2.5" /> Pendente
+                              <AlertCircle className="w-2.5 h-2.5" /> Revisar
                             </span>
                           )}
 
-                          {matchedClient?.telefone && (
+                          {matchedClient && !hasValidPhoneNumber(matchedClient) && !row.ignored && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60">
+                              Sem Telefone
+                            </span>
+                          )}
+
+                          {matchedClient && doCpfsConflict(row.payerCpfCnpj, matchedClient.cpf) && !row.userConfirmedCpfMismatch && !row.ignored && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60">
+                              CPF Divergente
+                            </span>
+                          )}
+
+                          {matchedClient && matchedClient.status === 'inativo' && !row.userConfirmedInactive && !row.ignored && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60">
+                              Inativo
+                            </span>
+                          )}
+
+                          {dupCount > 1 && !row.ignored && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/60">
+                              {dupCount}x no lote
+                            </span>
+                          )}
+
+                          {matchedClient && hasValidPhoneNumber(matchedClient) && (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-stone-100 text-stone-600">
                               <Smartphone className="w-2.5 h-2.5 text-emerald-600" />
                               WhatsApp
@@ -922,7 +1283,7 @@ export default function BoletosPage() {
                       Detalhes do Boleto #{currentReviewIndex + 1}
                     </h4>
                     <p className="text-xs text-stone-500">
-                      Revise o cliente associado e visualize o arquivo gerado
+                      Confira o documento, CPF/CNPJ e cliente vinculado antes do disparo
                     </p>
                   </div>
 
@@ -952,40 +1313,145 @@ export default function BoletosPage() {
                 </div>
 
                 <div className="p-5 space-y-5">
-                  <div className="bg-stone-50 rounded-xl p-4 border border-stone-200/80 space-y-2.5">
-                    <div className="flex items-center justify-between">
+                  {/* PDF Extracted Metadata */}
+                  <div className="bg-stone-50 rounded-xl p-4 border border-stone-200/80 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex items-center gap-1.5">
                         <FileText className="w-3.5 h-3.5 text-stone-500" />
-                        Dados Lidos do Documento
+                        Dados Extraídos do PDF
                       </span>
-                      {currentRow.tempPath && (
-                        <a
-                          href={currentRow.tempPath}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-bold text-stone-900 hover:underline cursor-pointer"
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setShowPdfPreview(p => !p)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-stone-700 hover:text-stone-900 cursor-pointer"
                         >
-                          <Eye className="w-3.5 h-3.5 text-stone-600" />
-                          <span>Abrir PDF em nova aba</span>
-                          <ExternalLink className="w-3 h-3 text-stone-400" />
-                        </a>
-                      )}
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{showPdfPreview ? 'Ocultar Prévia' : 'Visualizar PDF'}</span>
+                        </button>
+                        {currentRow.tempPath && (
+                          <a
+                            href={currentRow.tempPath}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-stone-900 hover:underline cursor-pointer"
+                          >
+                            <span>Abrir em nova aba</span>
+                            <ExternalLink className="w-3 h-3 text-stone-400" />
+                          </a>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
                       <div>
-                        <p className="text-[11px] text-stone-400 font-medium">Nome do Arquivo</p>
-                        <p className="text-xs font-semibold text-stone-800 break-all">{currentRow.originalName}</p>
+                        <p className="text-[11px] text-stone-400 font-medium">Sacado / Pagador no PDF</p>
+                        <p className="text-xs font-bold text-stone-900">
+                          {currentRow.payerName || <span className="text-rose-600 italic">Não identificado no PDF</span>}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-stone-400 font-medium">Sacado / Pagador Identificado</p>
+                        <p className="text-[11px] text-stone-400 font-medium">CPF / CNPJ no PDF</p>
+                        <p className="text-xs font-bold font-mono text-stone-900">
+                          {currentRow.payerCpfCnpj ? formatCpfCnpj(currentRow.payerCpfCnpj) : <span className="text-stone-400 font-sans font-normal">Não encontrado</span>}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-stone-400 font-medium">Valor / Vencimento</p>
                         <p className="text-xs font-bold text-stone-900">
-                          {currentRow.payerName || <span className="text-rose-600 italic">Não identificado</span>}
+                          {currentRow.valorDocumento ? `R$ ${currentRow.valorDocumento}` : '—'}
+                          {currentRow.vencimento ? ` • ${currentRow.vencimento}` : ''}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-stone-400 font-medium">Nosso Número</p>
+                        <p className="text-xs font-mono text-stone-700">{currentRow.nossoNumero || '—'}</p>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <p className="text-[11px] text-stone-400 font-medium">Demonstrativo / Arquivo</p>
+                        <p className="text-xs text-stone-700 truncate" title={currentRow.demonstrativo || currentRow.originalName}>
+                          {currentRow.demonstrativo || currentRow.originalName}
                         </p>
                       </div>
                     </div>
+
+                    {showPdfPreview && currentRow.tempPath && (
+                      <div className="pt-2">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[11px] font-semibold text-stone-500">Prévia do Boleto</span>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedPdfPreview(p => !p)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600 hover:text-stone-900 cursor-pointer"
+                          >
+                            {expandedPdfPreview ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                            <span>{expandedPdfPreview ? 'Reduzir' : 'Expandir'}</span>
+                          </button>
+                        </div>
+                        <iframe
+                          src={`${currentRow.tempPath}#toolbar=0&navpanes=0`}
+                          title={`Prévia ${currentRow.originalName}`}
+                          className={`w-full rounded-xl border border-stone-200 bg-white transition-all ${
+                            expandedPdfPreview ? 'h-[520px]' : 'h-[260px]'
+                          }`}
+                        />
+                      </div>
+                    )}
                   </div>
 
+                  {/* Suggestion confirmation card when backend did NOT auto-confirm */}
+                  {!currentClient && currentSuggestedClient && (
+                    <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-start gap-3">
+                        <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="flex-1 min-w-0 text-xs">
+                          <p className="font-bold text-amber-950">
+                            {currentSuggestedClient.status === 'inativo'
+                              ? 'Cliente encontrado pelo CPF está INATIVO no sistema'
+                              : 'Sugestão de cliente por similaridade de nome'}
+                          </p>
+                          <p className="text-amber-800 mt-1">
+                            Cadastro sugerido: <strong>{currentSuggestedClient.nome}</strong>
+                            {currentSuggestedClient.cpf ? ` • CPF/CNPJ: ${formatCpfCnpj(currentSuggestedClient.cpf)}` : ''}
+                            {currentSuggestedClient.telefone ? ` • Tel: ${currentSuggestedClient.telefone}` : ' • [Sem telefone]'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleUpdateBoleto(currentReviewIndex, {
+                              clientIdEncontrado: currentSuggestedClient.id,
+                              suggestedClientId: undefined,
+                              needsConfirmation: false,
+                              userConfirmedInactive: currentSuggestedClient.status === 'inativo',
+                              confidence: 'alta',
+                              ignored: false
+                            });
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Confirmar este Cliente</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleUpdateBoleto(currentReviewIndex, {
+                              suggestedClientId: undefined,
+                              needsConfirmation: false
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold cursor-pointer"
+                        >
+                          Descartar Sugestão
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Manual Client Selector */}
                   <div className="space-y-2">
                     <label className="text-xs font-bold text-stone-800 block uppercase tracking-wider">
                       Vincular ao Cliente do Sistema
@@ -995,17 +1461,31 @@ export default function BoletosPage() {
                       options={clientOptions}
                       value={
                         currentRow.clientIdEncontrado
-                          ? clientOptions.find(opt => opt.value === currentRow.clientIdEncontrado)
+                          ? clientOptions.find(opt => opt.value === currentRow.clientIdEncontrado) || null
                           : null
                       }
+                      filterOption={(option, rawInput) => {
+                        if (!rawInput) return true;
+                        const q = rawInput.toLowerCase().trim();
+                        const qDigits = cleanDigits(rawInput);
+                        if (option.data.searchText.includes(q)) return true;
+                        if (qDigits && cleanDigits(option.data.searchText).includes(qDigits)) return true;
+                        return false;
+                      }}
                       onChange={(opt: any) => {
+                        const selected: Cliente | undefined = opt?.client;
                         handleUpdateBoleto(currentReviewIndex, {
-                          clientIdEncontrado: opt?.value,
-                          confidence: 'alta',
+                          clientIdEncontrado: opt?.value || undefined,
+                          suggestedClientId: undefined,
+                          needsConfirmation: false,
+                          userConfirmedInactive: selected?.status === 'inativo' ? false : undefined,
+                          userConfirmedCpfMismatch: false,
+                          matchReason: opt?.value ? 'manual' : 'nao_encontrado',
+                          confidence: opt?.value ? 'alta' : 'none',
                           ignored: false
                         });
                       }}
-                      placeholder="Pesquisar cliente pelo nome ou telefone..."
+                      placeholder="Pesquisar cliente pelo nome, CPF ou telefone..."
                       isClearable
                       className="text-xs"
                       styles={{
@@ -1013,9 +1493,7 @@ export default function BoletosPage() {
                           ...base,
                           minHeight: '40px',
                           borderRadius: '0.75rem',
-                          borderColor: currentRow.clientIdEncontrado
-                            ? '#e7e5e4'
-                            : '#fca5a5',
+                          borderColor: currentRow.clientIdEncontrado ? '#e7e5e4' : '#fca5a5',
                           boxShadow: state.isFocused ? '0 0 0 2px rgba(28, 25, 23, 0.1)' : 'none',
                           '&:hover': {
                             borderColor: '#a8a29e'
@@ -1025,11 +1503,76 @@ export default function BoletosPage() {
                     />
                   </div>
 
+                  {/* Duplicate client warning in batch */}
+                  {currentClient && duplicateCountForClient > 1 && (
+                    <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-900">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>Múltiplos boletos no lote:</strong> este cliente está vinculado a{' '}
+                        <strong>{duplicateCountForClient}</strong> boletos neste lote (ex.: múltiplas cotas ou embarcações).
+                        Cada boleto será enviado com nome de arquivo distinto.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* CPF Mismatch Warning */}
+                  {currentClient && cpfConflict && (
+                    <div className="bg-rose-50 border border-rose-300 rounded-2xl p-4 space-y-2.5 text-xs">
+                      <div className="flex items-start gap-2.5">
+                        <XCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-rose-900">
+                            ATENÇÃO: CPF/CNPJ do boleto difere do cadastro do cliente!
+                          </p>
+                          <p className="text-rose-800 mt-0.5">
+                            Boleto: <strong className="font-mono">{formatCpfCnpj(currentRow.payerCpfCnpj)}</strong> | Cadastro:{' '}
+                            <strong className="font-mono">{formatCpfCnpj(currentClient.cpf)}</strong>
+                          </p>
+                        </div>
+                      </div>
+                      {!currentRow.userConfirmedCpfMismatch && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateBoleto(currentReviewIndex, { userConfirmedCpfMismatch: true })}
+                          className="px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer"
+                        >
+                          Confirmo que o vínculo está correto mesmo assim
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Inactive Client Warning */}
+                  {currentClient && currentClient.status === 'inativo' && !currentRow.userConfirmedInactive && (
+                    <div className="bg-rose-50 border border-rose-300 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-rose-900">Cliente marcado como INATIVO no cadastro</p>
+                          <p className="text-rose-800">Confirme se realmente deseja enviar este boleto para ele.</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateBoleto(currentReviewIndex, { userConfirmedInactive: true })}
+                        className="px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold shrink-0 cursor-pointer"
+                      >
+                        Liberar Envio
+                      </button>
+                    </div>
+                  )}
+
                   {currentClient ? (
-                    <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-4 space-y-3">
+                    <div className={`border rounded-2xl p-4 space-y-3 ${
+                      currentAssessment?.isReady
+                        ? 'bg-emerald-50/70 border-emerald-200/80'
+                        : 'bg-amber-50/60 border-amber-200/80'
+                    }`}>
                       <div className="flex items-start justify-between">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white font-bold flex items-center justify-center text-sm shadow-2xs">
+                          <div className={`w-10 h-10 rounded-xl text-white font-bold flex items-center justify-center text-sm shadow-2xs ${
+                            currentAssessment?.isReady ? 'bg-emerald-600' : 'bg-amber-600'
+                          }`}>
                             {currentClient.nome ? currentClient.nome.charAt(0).toUpperCase() : 'C'}
                           </div>
                           <div>
@@ -1042,40 +1585,52 @@ export default function BoletosPage() {
                                   Embarcação: {getBoatCode(currentBoat)} (Cota {currentClient.cota || 'N/A'})
                                 </span>
                               ) : (
-                                <span>Cliente Geral</span>
+                                <span>Cota {currentClient.cota || 'N/A'}</span>
                               )}
                             </p>
                           </div>
                         </div>
 
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
-                          <Check className="w-3 h-3" /> Vinculado
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          currentAssessment?.isReady
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          <Check className="w-3 h-3" />
+                          {currentAssessment?.isReady ? 'Pronto p/ Envio' : 'Requer Atenção'}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-emerald-200/60 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-black/10 text-xs">
                         <div className="flex items-center gap-1.5 text-stone-700">
                           <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
                           <span className="font-medium">Telefone:</span>
                           <span className="font-bold text-stone-900">
-                            {currentClient.telefone || <span className="text-rose-600 font-semibold">Sem telefone cadastrado</span>}
+                            {hasValidPhoneNumber(currentClient)
+                              ? currentClient.telefone
+                              : <span className="text-rose-600 font-semibold">Sem telefone válido</span>}
                           </span>
                         </div>
-                        {currentClient.cpf && (
-                          <div className="flex items-center gap-1.5 text-stone-700">
-                            <span className="font-medium text-stone-500">CPF:</span>
-                            <span className="font-mono text-stone-900">{currentClient.cpf}</span>
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1.5 text-stone-700">
+                          <span className="font-medium text-stone-500">CPF/CNPJ:</span>
+                          <span className="font-mono text-stone-900">
+                            {currentClient.cpf ? formatCpfCnpj(currentClient.cpf) : 'Não cadastrado'}
+                          </span>
+                          {!cpfConflict && cleanDigits(currentRow.payerCpfCnpj) && cleanDigits(currentClient.cpf) && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              Confere
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4 flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="bg-rose-50/70 border border-rose-200/80 rounded-2xl p-4 flex items-start gap-3">
+                      <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
                       <div className="text-xs">
-                        <p className="font-bold text-amber-900 mb-0.5">Boleto sem cliente vinculado</p>
-                        <p className="text-amber-700">
-                          Selecione um cliente no campo acima para associar este boleto e permitir o envio por WhatsApp.
+                        <p className="font-bold text-rose-900 mb-0.5">Boleto sem cliente vinculado</p>
+                        <p className="text-rose-700">
+                          Selecione um cliente no campo acima para associar este boleto e liberar o envio por WhatsApp.
                         </p>
                       </div>
                     </div>
@@ -1084,8 +1639,9 @@ export default function BoletosPage() {
                   <div className="pt-4 border-t border-stone-100 flex items-center justify-between gap-3">
                     <button
                       type="button"
+                      disabled={currentRow.sendStatus === 'success'}
                       onClick={() => handleUpdateBoleto(currentReviewIndex, { ignored: !currentRow.ignored })}
-                      className={`px-4 py-2 text-xs font-bold rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                      className={`px-4 py-2 text-xs font-bold rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
                         currentRow.ignored
                           ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                           : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
@@ -1129,20 +1685,20 @@ export default function BoletosPage() {
 
   // RENDER STEP 3: MESSAGE & SEND WITH ANTIBLOCK
   const renderMessageStep = () => {
-    // ACTIVE SENDING / COOLING / PAUSED VIEW
     if (sendingState === 'sending' || sendingState === 'cooling' || sendingState === 'paused' || sendingState === 'completed') {
+      const successCount = sendResults.filter(r => r.status === 'success').length;
+      const errorCount = sendResults.filter(r => r.status === 'error').length;
+
       return (
-        <div className="bg-white rounded-2xl border border-stone-200/80 p-8 shadow-xs max-w-2xl mx-auto text-center space-y-6">
+        <div className="bg-white rounded-2xl border border-stone-200/80 p-8 shadow-xs max-w-3xl mx-auto text-center space-y-6">
           {sendingState !== 'completed' ? (
             <>
-              {/* Anti-block state badge */}
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold bg-stone-100 text-stone-800 border border-stone-200/80">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
                 <span>Escudo Anti-Bloqueio Ativo</span>
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               </div>
 
-              {/* Status Graphic */}
               <div className="relative w-28 h-28 mx-auto flex items-center justify-center">
                 <div className={`w-28 h-28 rounded-full border-4 ${
                   sendingState === 'cooling'
@@ -1179,11 +1735,10 @@ export default function BoletosPage() {
                 </p>
 
                 <p className="text-[11px] text-stone-400 mt-1">
-                  {sendResults.length} de {activeBoletos.length} boletos processados no lote atual
+                  {sendResults.length} de {totalToSendCount} boletos processados ({successCount} enviados, {errorCount} falhas)
                 </p>
               </div>
 
-              {/* Progress bar */}
               <div className="w-full bg-stone-100 h-2.5 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 rounded-full ${
@@ -1193,7 +1748,6 @@ export default function BoletosPage() {
                 />
               </div>
 
-              {/* Control Buttons (Pause / Resume / Cancel) */}
               <div className="flex items-center justify-center gap-3 pt-2">
                 {sendingState === 'paused' ? (
                   <button
@@ -1227,37 +1781,51 @@ export default function BoletosPage() {
             </>
           ) : (
             <>
-              {/* COMPLETED REPORT */}
-              <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 mx-auto flex items-center justify-center shadow-xs">
-                <CheckCircle2 className="w-8 h-8" />
+              <div className={`w-16 h-16 rounded-full mx-auto flex items-center justify-center shadow-xs border ${
+                errorCount > 0
+                  ? 'bg-amber-50 text-amber-600 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-600 border-emerald-200'
+              }`}>
+                {errorCount > 0 ? <AlertTriangle className="w-8 h-8" /> : <CheckCircle2 className="w-8 h-8" />}
               </div>
 
               <div>
                 <h3 className="text-xl font-bold text-stone-900 tracking-tight">
-                  Disparo Concluído!
+                  {errorCount > 0 ? 'Disparo Finalizado com Pendências' : 'Disparo Concluído com Sucesso!'}
                 </h3>
                 <p className="text-xs text-stone-500 mt-1">
-                  {sendResults.filter(r => r.status === 'success').length} de {sendResults.length} boletos enviados com sucesso.
+                  {successCount} enviado(s) • {errorCount} falha(s) • {attentionBoletos.length} em revisão
                 </p>
               </div>
 
-              {/* Detailed Results Log */}
-              <div className="border border-stone-200/80 rounded-xl overflow-hidden text-left max-h-64 overflow-y-auto divide-y divide-stone-100">
+              <div className="border border-stone-200/80 rounded-xl overflow-hidden text-left max-h-80 overflow-y-auto divide-y divide-stone-100">
                 {sendResults.map((r, i) => {
-                  const client = clientes.find(c => c.id === r.clientId) || clientDB.getById(r.clientId);
+                  const client = clientMap.get(r.clientId) || clientDB.getById(r.clientId);
                   return (
-                    <div key={i} className="p-3 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
+                    <div key={r.boletoId || i} className="p-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         {r.status === 'success' ? (
                           <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
                         ) : (
                           <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
                         )}
-                        <span className="font-semibold text-stone-800">{client?.nome || 'Cliente'}</span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-stone-800 truncate">
+                            {r.clientName || client?.nome || 'Cliente'}
+                            {r.valorDocumento ? <span className="text-stone-400 font-normal"> • R$ {r.valorDocumento}</span> : null}
+                          </p>
+                          <p className="text-[11px] text-stone-400 truncate font-mono">
+                            {r.number || client?.telefone || 'Sem número'}
+                            {r.payerName ? ` • PDF: ${r.payerName}` : ''}
+                          </p>
+                        </div>
                       </div>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                        r.status === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                      }`}>
+                      <span
+                        title={r.error || ''}
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded max-w-[260px] truncate shrink-0 ${
+                          r.status === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
                         {r.status === 'success' ? 'Enviado' : (r.error || 'Falha')}
                       </span>
                     </div>
@@ -1265,21 +1833,52 @@ export default function BoletosPage() {
                 })}
               </div>
 
-              <div className="flex items-center justify-center gap-3 pt-2">
+              <div className="flex items-center justify-center gap-2.5 pt-2 flex-wrap">
+                {failedBoletos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleStartSending(true)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 shadow-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reenviar Apenas Falhas ({failedBoletos.length})</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSendingState('idle');
+                    setStep('review');
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-stone-700 bg-stone-50 border border-stone-200 hover:bg-stone-100 cursor-pointer"
+                >
+                  Voltar à Revisão
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
                     const text = sendResults.map(r => {
-                      const c = clientes.find(cl => cl.id === r.clientId) || clientDB.getById(r.clientId);
-                      return `${r.status === 'success' ? 'OK' : 'ERRO'} | ${c?.nome} | ${r.error || ''}`;
+                      const c = clientMap.get(r.clientId) || clientDB.getById(r.clientId);
+                      return `${r.status === 'success' ? 'OK' : 'ERRO'} | ${r.clientName || c?.nome} | ${r.number || ''} | ${r.error || ''}`;
                     }).join('\n');
-                    navigator.clipboard.writeText("Relatório de Envio:\n" + text);
-                    alert("Relatório copiado!");
+                    navigator.clipboard.writeText('Relatório de Envio:\n' + text);
+                    alert('Relatório copiado!');
                   }}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-stone-700 bg-stone-50 border border-stone-200 hover:bg-stone-100 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5 text-stone-500" />
                   <span>Copiar Relatório</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportCsvReport}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-stone-700 bg-stone-50 border border-stone-200 hover:bg-stone-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-stone-500" />
+                  <span>Exportar CSV</span>
                 </button>
 
                 <button
@@ -1297,22 +1896,21 @@ export default function BoletosPage() {
     }
 
     // NORMAL COMPOSER VIEW
-    const sampleBoleto = activeBoletos[0];
+    const sampleBoleto = readyBoletos[0];
     const sampleClient = sampleBoleto?.clientIdEncontrado
-      ? clientes.find(c => c.id === sampleBoleto.clientIdEncontrado)
+      ? clientMap.get(sampleBoleto.clientIdEncontrado) || null
       : null;
     const previewMessage = sampleClient
       ? buildPersonalizedMessage(sampleClient.id, previewSeed, true)
-      : parseSpintax(messageTemplate);
+      : parseSpintax(messageTemplate, true);
 
     const [mes, ano] = monthYear.split('/');
     const sampleFileName = sampleClient
-      ? `${sampleClient.nome.split(' ')[0]} - Taxa Administrativa ${mes || ''}-${ano || ''}.pdf`
+      ? `${sampleClient.nome.trim().split(/\s+/)[0]} - Taxa Administrativa ${mes || ''}-${ano || ''}.pdf`
       : 'Boleto.pdf';
 
     return (
       <div className="space-y-5">
-        {/* Step Header */}
         <div className="bg-white rounded-2xl border border-stone-200/80 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-stone-900 tracking-tight">
@@ -1334,7 +1932,27 @@ export default function BoletosPage() {
           </div>
         </div>
 
-        {/* Anti-Block Guard Card (Highlights Security) */}
+        {attentionBoletos.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-amber-900">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+              <span>
+                <strong>{attentionBoletos.length} boleto(s)</strong> estão em &quot;Atenção&quot; (sem vínculo confirmado ou sem telefone) e ficarão de fora deste disparo.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setReviewFilter('atencao');
+                setStep('review');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-900 text-white font-bold shrink-0 cursor-pointer"
+            >
+              Revisar Agora
+            </button>
+          </div>
+        )}
+
         <div className="bg-gradient-to-r from-emerald-950 via-stone-900 to-stone-900 text-white rounded-2xl p-5 shadow-xs border border-emerald-900/60">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
@@ -1356,7 +1974,6 @@ export default function BoletosPage() {
               </div>
             </div>
 
-            {/* Profile Selection Pills */}
             <div className="flex items-center gap-1.5 bg-white/10 p-1 rounded-xl border border-white/10 shrink-0 self-start md:self-auto">
               {(['safe', 'moderate', 'fast'] as const).map(prof => (
                 <button
@@ -1386,7 +2003,6 @@ export default function BoletosPage() {
             </div>
           </div>
 
-          {/* Quick summary badges */}
           <div className="mt-4 pt-3.5 border-t border-white/10 flex flex-wrap items-center gap-3 text-xs text-stone-300">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Clock className="w-3.5 h-3.5 text-emerald-400" />
@@ -1400,16 +2016,15 @@ export default function BoletosPage() {
             <span className="text-stone-600">•</span>
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Check className="w-3.5 h-3.5 text-emerald-400" />
-              Status <strong className="text-white">"Digitando..."</strong> antes do disparo
+              Status <strong className="text-white">&quot;Digitando...&quot;</strong>: {antiBlock.simulateTyping ? 'Ativo' : 'Desligado'}
             </span>
             <span className="text-stone-600">•</span>
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Shuffle className="w-3.5 h-3.5 text-emerald-400" />
-              Spintax & Anti-Hash ativados
+              Spintax: {antiBlock.useSpintax ? 'Aleatório' : 'Fixo (1ª opção)'}
             </span>
           </div>
 
-          {/* Advanced collapsible settings */}
           {showAntiBlockDetails && (
             <div className="mt-4 pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
               <div className="bg-white/5 p-3 rounded-xl border border-white/10">
@@ -1463,11 +2078,8 @@ export default function BoletosPage() {
           )}
         </div>
 
-        {/* Message Editor & WhatsApp Preview Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Column: Template Editor */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs space-y-5">
-            {/* Template Presets */}
             <div>
               <label className="text-xs font-bold text-stone-700 uppercase tracking-wider block mb-2">
                 Modelos com Anti-Bloqueio Integrado
@@ -1486,14 +2098,13 @@ export default function BoletosPage() {
               </div>
             </div>
 
-            {/* Textarea */}
             <div>
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-bold text-stone-800 uppercase tracking-wider">
                   Texto da Mensagem
                 </label>
                 <span className="text-[11px] text-stone-400">
-                  Suporta Spintax: <code className="text-stone-700 font-mono">{"{Opção 1|Opção 2}"}</code>
+                  Suporta Spintax: <code className="text-stone-700 font-mono">{'{Opção 1|Opção 2}'}</code>
                 </span>
               </div>
 
@@ -1504,7 +2115,6 @@ export default function BoletosPage() {
                 className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3.5 text-xs sm:text-sm font-medium text-stone-800 leading-relaxed focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 resize-none font-mono"
               />
 
-              {/* Variable & Spintax Chips */}
               <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
                 <span className="text-[11px] font-semibold text-stone-400 mr-1">Inserir:</span>
                 {['{nome}', '{mes}', '{ano}', '{Olá|Oi|Prezado(a)}', '{Segue|Encaminhamos}'].map(chip => (
@@ -1520,7 +2130,6 @@ export default function BoletosPage() {
               </div>
             </div>
 
-            {/* Pre-flight Checklist */}
             <div className="bg-stone-50 rounded-xl p-4 border border-stone-200/80 space-y-2 text-xs">
               <span className="font-bold text-stone-700 uppercase tracking-wider block">
                 Resumo da Operação
@@ -1528,7 +2137,7 @@ export default function BoletosPage() {
               <div className="grid grid-cols-2 gap-2 text-stone-600">
                 <div>
                   <span className="text-stone-400">Boletos prontos:</span>{' '}
-                  <span className="font-bold text-stone-900">{activeBoletos.length} arquivos</span>
+                  <span className="font-bold text-stone-900">{readyBoletos.length} arquivos</span>
                 </div>
                 <div>
                   <span className="text-stone-400">Mês de Referência:</span>{' '}
@@ -1537,7 +2146,13 @@ export default function BoletosPage() {
                 <div>
                   <span className="text-stone-400">Perfil de Proteção:</span>{' '}
                   <span className="font-bold text-emerald-700 uppercase">
-                    {antiBlock.profile === 'safe' ? 'Seguro' : antiBlock.profile === 'moderate' ? 'Moderado' : 'Rápido'}
+                    {antiBlock.profile === 'safe'
+                      ? 'Seguro'
+                      : antiBlock.profile === 'moderate'
+                      ? 'Moderado'
+                      : antiBlock.profile === 'custom'
+                      ? 'Personalizado'
+                      : 'Rápido'}
                   </span>
                 </div>
                 <div>
@@ -1547,19 +2162,17 @@ export default function BoletosPage() {
               </div>
             </div>
 
-            {/* Start Send Button */}
             <button
               type="button"
-              onClick={handleStartSending}
-              disabled={activeBoletos.length === 0}
+              onClick={() => handleStartSending(false)}
+              disabled={readyBoletos.length === 0}
               className="w-full py-4 rounded-xl font-bold text-sm text-white bg-emerald-600 hover:bg-emerald-700 active:scale-98 transition-all shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <ShieldCheck className="w-4 h-4 text-emerald-200" />
-              <span>Iniciar Disparo com Anti-Bloqueio ({activeBoletos.length} boletos)</span>
+              <span>Iniciar Disparo com Anti-Bloqueio ({readyBoletos.length} boletos)</span>
             </button>
           </div>
 
-          {/* Right Column: WhatsApp Mockup Preview */}
           <div className="lg:col-span-5 bg-stone-100 rounded-3xl p-3 border-4 border-stone-200 shadow-md">
             <div className="bg-[#075E54] rounded-2xl px-4 py-3 text-white flex items-center justify-between shadow-sm mb-3">
               <div className="flex items-center gap-3">
@@ -1572,7 +2185,6 @@ export default function BoletosPage() {
                 </div>
               </div>
 
-              {/* Button to test random spintax variation in preview */}
               <button
                 type="button"
                 onClick={() => setPreviewSeed(p => p + 1)}
@@ -1592,7 +2204,7 @@ export default function BoletosPage() {
               }}
             >
               <div className="self-center bg-white/80 backdrop-blur-xs text-[10px] font-medium text-stone-600 px-2.5 py-1 rounded-full shadow-2xs">
-                Hoje • Prévia para {sampleClient?.nome ? sampleClient.nome.split(' ')[0] : 'Cotista'}
+                Hoje • Prévia para {sampleClient?.nome ? sampleClient.nome.trim().split(/\s+/)[0] : 'Cotista'}
               </div>
 
               <div className="self-end bg-[#dcf8c6] max-w-[90%] rounded-2xl rounded-tr-none p-2.5 shadow-2xs border border-emerald-100/50 space-y-2">
@@ -1628,18 +2240,22 @@ export default function BoletosPage() {
 
   return (
     <div className="w-full space-y-6 pb-12">
-      {/* 1. Page Header */}
       <PageHeader
         pageTitle="Boletos & Cobrança em Lote"
-        subtitle="Divisão automática de PDFs multipáginas, conciliação inteligente de sacados e disparo oficial com proteção anti-bloqueio"
+        subtitle="Divisão automática de PDFs multipáginas, conciliação por CPF/CNPJ e disparo com validação rígida e reenvio"
         breadcrumbs={[
-          { label: "Financeiro" },
-          { label: "Recebíveis & Cobrança" },
-          { label: "Boletos & Cobrança" }
+          { label: 'Financeiro' },
+          { label: 'Recebíveis & Cobrança' },
+          { label: 'Boletos & Cobrança' }
         ]}
         actions={
           <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-200/80 text-xs shadow-2xs">
+            <button
+              type="button"
+              onClick={() => checkWhatsAppStatus()}
+              title={`Instância: ${instanceName} (clique para atualizar status)`}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-200/80 text-xs shadow-2xs cursor-pointer hover:bg-stone-50"
+            >
               <span className={`w-2 h-2 rounded-full ${
                 waStatus === 'open'
                   ? 'bg-emerald-500 animate-pulse'
@@ -1648,9 +2264,9 @@ export default function BoletosPage() {
                   : 'bg-rose-500'
               }`} />
               <span className="font-semibold text-stone-700">
-                {waStatus === 'open' ? 'WhatsApp Online' : waStatus === 'checking' ? 'Checando WhatsApp...' : 'WhatsApp Offline'}
+                {waStatus === 'open' ? `WhatsApp Online (${instanceName})` : waStatus === 'checking' ? 'Checando WhatsApp...' : `WhatsApp Offline (${instanceName})`}
               </span>
-            </div>
+            </button>
 
             {step !== 'upload' && (
               <button
@@ -1666,7 +2282,6 @@ export default function BoletosPage() {
         }
       />
 
-      {/* 2. Stepper */}
       <div className="bg-white rounded-2xl border border-stone-200/80 p-2 shadow-xs">
         <div className="grid grid-cols-3 gap-2">
           <button
@@ -1708,12 +2323,15 @@ export default function BoletosPage() {
 
           <button
             type="button"
-            disabled={activeBoletos.length === 0}
-            onClick={() => setStep('message')}
+            disabled={readyBoletos.length === 0 && sendingState === 'idle'}
+            onClick={() => {
+              if (sendingState !== 'idle') setStep('message');
+              else handleGoToMessageStep();
+            }}
             className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
               step === 'message'
                 ? 'bg-stone-900 text-white shadow-2xs cursor-pointer'
-                : activeBoletos.length === 0
+                : readyBoletos.length === 0 && sendingState === 'idle'
                 ? 'text-stone-300 cursor-not-allowed'
                 : 'text-stone-500 hover:text-stone-900 hover:bg-stone-50 cursor-pointer'
             }`}
@@ -1728,7 +2346,6 @@ export default function BoletosPage() {
         </div>
       </div>
 
-      {/* 3. Executive KPI Metric Cards */}
       {boletos.length > 0 && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div className="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-2xs">
@@ -1745,39 +2362,40 @@ export default function BoletosPage() {
           <div className="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-2xs">
             <p className="text-[11px] font-medium text-stone-400 uppercase tracking-wider">Prontos p/ Disparo</p>
             <div className="flex items-baseline justify-between mt-1">
-              <p className="text-2xl font-black text-emerald-700 tabular-nums">{activeBoletos.length}</p>
+              <p className="text-2xl font-black text-emerald-700 tabular-nums">{readyBoletos.length}</p>
               <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-md">
                 Validados
               </span>
             </div>
-            <p className="text-[11px] text-stone-400 mt-1">Vinculados e ativos</p>
+            <p className="text-[11px] text-stone-400 mt-1">Com cliente e WhatsApp válido</p>
           </div>
 
           <div className="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-2xs">
-            <p className="text-[11px] font-medium text-stone-400 uppercase tracking-wider">Pendentes</p>
+            <p className="text-[11px] font-medium text-stone-400 uppercase tracking-wider">Atenção / Revisar</p>
             <div className="flex items-baseline justify-between mt-1">
-              <p className="text-2xl font-black text-amber-700 tabular-nums">{pendentesBoletos.length}</p>
+              <p className="text-2xl font-black text-amber-700 tabular-nums">{attentionBoletos.length}</p>
               <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-md">
-                Atenção
+                Revisão
               </span>
             </div>
-            <p className="text-[11px] text-stone-400 mt-1">Sem cliente associado</p>
+            <p className="text-[11px] text-stone-400 mt-1">Pendentes, sugestões ou sem tel.</p>
           </div>
 
           <div className="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-2xs">
-            <p className="text-[11px] font-medium text-stone-400 uppercase tracking-wider">Ignorados</p>
+            <p className="text-[11px] font-medium text-stone-400 uppercase tracking-wider">Enviados / Ignorados</p>
             <div className="flex items-baseline justify-between mt-1">
-              <p className="text-2xl font-black text-stone-500 tabular-nums">{ignoradosBoletos.length}</p>
-              <span className="text-[11px] font-semibold text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md">
-                Desmarcados
+              <p className="text-2xl font-black text-stone-700 tabular-nums">
+                {sentBoletos.length} <span className="text-sm font-semibold text-stone-400">/ {ignoradosBoletos.length}</span>
+              </p>
+              <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-2 py-0.5 rounded-md">
+                Concluídos
               </span>
             </div>
-            <p className="text-[11px] text-stone-400 mt-1">Não receberão cobrança</p>
+            <p className="text-[11px] text-stone-400 mt-1">Disparados e desmarcados</p>
           </div>
         </div>
       )}
 
-      {/* 4. Active Step Content */}
       {step === 'upload' && renderUploadStep()}
       {step === 'review' && renderReviewStep()}
       {step === 'message' && renderMessageStep()}

@@ -11,13 +11,15 @@ import {
   Check,
   Send,
   Copy,
-  Loader2
+  Loader2,
+  CalendarOff
 } from 'lucide-react';
 import { LeadComercial, Embarcacao, Cliente } from '../../types';
 import { boatDB, clientDB, reservationDB, onDbUpdate, syncWithRemote } from '../../db';
 import { MEXICANO_INTERNAL_CLIENT_ID, MEXICANO_INTERNAL_CLIENT_NAME } from '../../utils/constants';
 import { createGoogleCalendarEvent } from '../../googleCalendar';
 import MonthlyCalendarGenerator from '../MonthlyCalendarGenerator';
+import { useMarinaClosedDates, formatClosedDateBR } from '../../hooks/useMarinaClosedDates';
 
 interface SearchableBoatSelectProps {
   boats: Embarcacao[];
@@ -221,6 +223,8 @@ export default function ComercialSeaTrialModal({
   const [dataVisita, setDataVisita] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [observacoes, setObservacoes] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const { closedDates: marinaDatasFechadas, getClosedDate } = useMarinaClosedDates();
+  const closedDateInfo = dataVisita ? getClosedDate(dataVisita) : undefined;
 
   // Estados da tela de sucesso e integração WhatsApp
   const [isSuccessState, setIsSuccessState] = useState<boolean>(false);
@@ -636,6 +640,7 @@ export default function ComercialSeaTrialModal({
                 initialBoatId={selectedBoat?.id || selectedBoatId}
                 initialDate={dataVisita}
                 autoExport={false}
+                marinaDatasFechadas={marinaDatasFechadas}
               />
             </div>
           </div>
@@ -761,6 +766,18 @@ export default function ComercialSeaTrialModal({
           </div>
 
           {/* Status de Disponibilidade na Marina */}
+          {closedDateInfo && (
+            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 flex items-start gap-2">
+              <CalendarOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="text-[11px] leading-tight">
+                <span className="font-bold block">Marina Fechada nesta data ({formatClosedDateBR(closedDateInfo.data)}):</span>
+                <span className="text-rose-800">
+                  {closedDateInfo.motivo || 'Fechamento programado pelo administrador.'}
+                </span>
+              </div>
+            </div>
+          )}
+
           {conflitoReserva ? (
             <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 text-amber-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -768,12 +785,12 @@ export default function ComercialSeaTrialModal({
                 <span className="font-bold">Aviso de Agenda:</span> Já existe reserva de cotista ({conflitoReserva.clienteNome}) nesta data. Alinhe com a Marina antes da demonstração.
               </div>
             </div>
-          ) : (
+          ) : !closedDateInfo ? (
             <div className="p-2 rounded-xl bg-stone-50 border border-stone-200/60 text-stone-600 flex items-center gap-2">
               <CheckCircle2 className="w-3.5 h-3.5 text-stone-500" />
               <span className="text-[11px]">Embarcação sem conflito de reservas nesta data.</span>
             </div>
-          )}
+          ) : null}
 
           {/* Observações Opcionais */}
           <div>

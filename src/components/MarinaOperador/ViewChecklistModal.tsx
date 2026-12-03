@@ -12,6 +12,16 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
+import {
+  ChecklistDraftSummary,
+  matchDraftSummaryForBoat,
+} from '../../utils/checklistDraftStore';
+import ChecklistEquipmentSummary from '../shared/ChecklistEquipmentSummary';
+import { useChecklistGlobalConfig } from '../../hooks/useChecklistGlobalConfig';
+import {
+  parseChecklistPhotosWithLabels,
+} from '../../utils/checklistConfig';
+
 export interface ViewChecklistModalProps {
   reserva: any;
   getEmbarcacao: (id: string) => any;
@@ -19,6 +29,8 @@ export interface ViewChecklistModalProps {
   onClose: () => void;
   onOpenChecklistForDescida: (reserva: any) => void;
   onOpenChecklistForSubida: (reserva: any) => void;
+  draftSummaries?: ChecklistDraftSummary[];
+  selectedDate?: string;
 }
 
 const renderSafetyItem = (reserva: any, key: string, label: string, IconClass: any) => {
@@ -40,101 +52,35 @@ export const ViewChecklistModal: React.FC<ViewChecklistModalProps> = ({
   getCliente,
   onClose,
   onOpenChecklistForDescida,
-  onOpenChecklistForSubida
+  onOpenChecklistForSubida,
+  draftSummaries,
+  selectedDate,
 }) => {
   const [zoomState, setZoomState] = useState<{
     stage: string;
     photos: { label: string; url: string }[];
     index: number;
   } | null>(null);
+  const { config: globalChecklistConfig } = useChecklistGlobalConfig();
 
   if (!reserva) return null;
 
-  const formatAngleLabel = (key: string) => {
-    const labels: Record<string, string> = {
-      // Novos ângulos de Jet Ski (13 itens)
-      'frente_superior': 'Frente Parte Superior',
-      'frente_inferior': 'Frente Parte Inferior (Casco)',
-      'diagonal_esquerda_superior': 'Diagonal Esquerda Superior',
-      'lateral_esquerda_superior': 'Lateral Esquerda Superior',
-      'lateral_esquerda_inferior': 'Lateral Esquerda Inferior (Casco)',
-      'diagonal_direita_superior': 'Diagonal Direita Superior',
-      'lateral_direita_superior': 'Lateral Direita Superior',
-      'lateral_direita_inferior': 'Lateral Direita Inferior',
-      'traseira_superior': 'Traseira Superior',
-      'traseira_inferior': 'Traseira Inferior',
-      'painel': 'Painel',
-      'porta_objetos': 'Porta-Objetos',
-      'bau': 'Baú',
-      // Legado Jet Ski
-      'frente': 'Frente',
-      'traseira': 'Traseira',
-      'lat_esquerda': 'Lat. Esquerda',
-      'lat_direita': 'Lat. Direita',
-      'casco_inferior': 'Casco Inferior',
-      'casco_traseiro': 'Casco Traseiro',
-      // Lancha
-      'frente_proa': 'Frente - Proa',
-      'frente_conves': 'Frente - Convés',
-      'traseira_popa': 'Traseira - Popa',
-      'traseira_plataforma': 'Traseira - Plataforma',
-      'lat_esq_proa': 'Lat. Esq - Proa',
-      'lat_esq_popa': 'Lat. Esq - Popa',
-      'lat_dir_proa': 'Lat. Dir - Proa',
-      'lat_dir_popa': 'Lat. Dir - Popa',
-    };
-    return labels[key] || key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-  };
+  const effectiveDate = selectedDate || reserva.data || reserva.date;
+  const descidaDraft = matchDraftSummaryForBoat(draftSummaries, {
+    tipo: 'descida',
+    reservaId: reserva.id,
+    embarcacaoId: reserva.embarcacaoId,
+    selectedDate: effectiveDate,
+  });
+  const subidaDraft = matchDraftSummaryForBoat(draftSummaries, {
+    tipo: 'subida',
+    reservaId: reserva.id,
+    embarcacaoId: reserva.embarcacaoId,
+    selectedDate: effectiveDate,
+  });
 
-  const ANGLE_ORDER = [
-    'frente_superior',
-    'frente_inferior',
-    'diagonal_esquerda_superior',
-    'lateral_esquerda_superior',
-    'lateral_esquerda_inferior',
-    'diagonal_direita_superior',
-    'lateral_direita_superior',
-    'lateral_direita_inferior',
-    'traseira_superior',
-    'traseira_inferior',
-    'painel',
-    'porta_objetos',
-    'bau',
-    'frente_proa',
-    'frente_conves',
-    'traseira_popa',
-    'traseira_plataforma',
-    'lat_esq_proa',
-    'lat_esq_popa',
-    'lat_dir_proa',
-    'lat_dir_popa',
-    'casco_inferior',
-    'casco_traseiro',
-  ];
-
-  const parseFotos = (fotos: any, extras: any = []) => {
-    let arr: { label: string, url: string }[] = [];
-    if (Array.isArray(fotos)) {
-      arr = fotos.map((url, i) => ({ label: `Foto ${i + 1}`, url }));
-    } else if (fotos && typeof fotos === 'object') {
-      arr = Object.entries(fotos)
-        .filter(([_, v]) => typeof v === 'string')
-        .sort(([a], [b]) => {
-          const idxA = ANGLE_ORDER.indexOf(a);
-          const idxB = ANGLE_ORDER.indexOf(b);
-          return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
-        })
-        .map(([k, v]) => ({ label: formatAngleLabel(k), url: v as string }));
-    }
-    if (Array.isArray(extras)) {
-      extras.forEach((url, i) => {
-        if (typeof url === 'string') {
-          arr.push({ label: `Extra ${i + 1}`, url });
-        }
-      });
-    }
-    return arr;
-  };
+  const parseFotos = (fotos: any, extras: any = []) =>
+    parseChecklistPhotosWithLabels(fotos, extras, globalChecklistConfig);
 
   const fotosDescida = parseFotos(reserva.fotosChecklistDescida, reserva.fotosExtrasDescida);
   const fotosSubida = parseFotos(reserva.fotosChecklistSubida, reserva.fotosExtrasSubida);
@@ -284,7 +230,9 @@ export const ViewChecklistModal: React.FC<ViewChecklistModalProps> = ({
               const hasObsDescida = Boolean(reserva.checklistObservacoes);
               const hasObsSubida = Boolean(reserva.observacoesSubida);
 
-              if (viewIsJet) {
+              const hasEquipment = Boolean(reserva.checklistEquipamentos && typeof reserva.checklistEquipamentos === 'object' && Object.keys(reserva.checklistEquipamentos).length > 0);
+
+              if (viewIsJet && !hasEquipment) {
                 return (hasObsDescida || hasObsSubida) ? (
                   <div className="space-y-2 pt-2 border-t border-slate-100">
                     {hasObsDescida && (
@@ -304,20 +252,21 @@ export const ViewChecklistModal: React.FC<ViewChecklistModalProps> = ({
               }
 
               return (
-                <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="space-y-3 pt-2 border-t border-slate-100">
                   <h4 className="font-black text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                     <Shield className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Segurança & Equipamentos da Lancha</span>
+                    <span>Segurança & Equipamentos da Embarcação</span>
                   </h4>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
-                    {renderSafetyItem(reserva, 'coletes', 'Coletes', Shield)}
-                    {renderSafetyItem(reserva, 'extintor', 'Extintor', Flame)}
-                    {renderSafetyItem(reserva, 'cortaCorrente', 'Corta-Corrente', Activity)}
-                    {renderSafetyItem(reserva, 'ancora', 'Âncora', Anchor)}
-                    {renderSafetyItem(reserva, 'documento', 'Documentos', FileText)}
-                    {renderSafetyItem(reserva, 'boiaCircular', 'Bóia Circular', LifeBuoy)}
-                    {renderSafetyItem(reserva, 'primeirosSocorros', 'P. Socorros', Pocket)}
-                  </div>
+                  <ChecklistEquipmentSummary
+                    checklistEquipamentos={reserva.checklistEquipamentos}
+                    onPhotoClick={(url, label) =>
+                      setZoomState({
+                        stage: 'Segurança',
+                        photos: [{ label, url }],
+                        index: 0,
+                      })
+                    }
+                  />
                   {hasObsDescida && (
                     <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 text-[11px] text-slate-700 font-medium mt-1">
                       <span className="font-bold text-slate-900 block text-[10px] uppercase">Observações da Descida:</span>
@@ -342,18 +291,30 @@ export const ViewChecklistModal: React.FC<ViewChecklistModalProps> = ({
                 onClose();
                 onOpenChecklistForDescida(reserva);
               }}
-              className="flex-1 py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-colors cursor-pointer text-center active:scale-95 shadow-sm"
+              className={`flex-1 py-3.5 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-colors cursor-pointer text-center active:scale-95 shadow-sm ${
+                descidaDraft
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-blue-600 hover:bg-blue-700'
+              }`}
             >
-              Checklist Descida
+              {descidaDraft
+                ? `Continuar Descida (${descidaDraft.filledCount}/${descidaDraft.totalRequired})`
+                : 'Checklist Descida'}
             </button>
             <button
               onClick={() => {
                 onClose();
                 onOpenChecklistForSubida(reserva);
               }}
-              className="flex-1 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-colors cursor-pointer text-center active:scale-95 shadow-sm"
+              className={`flex-1 py-3.5 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-colors cursor-pointer text-center active:scale-95 shadow-sm ${
+                subidaDraft
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
             >
-              Checklist Subida
+              {subidaDraft
+                ? `Continuar Subida (${subidaDraft.filledCount}/${subidaDraft.totalRequired})`
+                : 'Checklist Subida'}
             </button>
           </div>
         </div>

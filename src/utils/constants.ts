@@ -31,17 +31,32 @@ export const FUEL_PRICES = {
 export type FuelPaymentMethod = keyof typeof FUEL_PRICES;
 
 export const getFuelPrice = (method: string): number => {
-  return FUEL_PRICES[method as FuelPaymentMethod] || 9;
+  const normalized = String(method || '').toLowerCase().trim();
+  if (normalized === 'debito') return FUEL_PRICES.cartao_debito;
+  if (normalized === 'credito') return FUEL_PRICES.cartao_credito;
+  return FUEL_PRICES[normalized as FuelPaymentMethod] || 9;
 };
 
 export const getFuelPaymentLabel = (method: string): string => {
-  switch (method) {
-    case 'dinheiro': return 'Dinheiro (Caixa Físico)';
-    case 'cartao_credito': return 'Cartão de Crédito';
-    case 'cartao_debito': return 'Cartão de Débito';
-    case 'faturado': return 'Faturado / Administradora';
+  const normalized = String(method || '').toLowerCase().trim();
+  switch (normalized) {
+    case '':
+    case 'sem_cobranca':
+    case 'pendente':
+      return 'Sem cobrança (Conferir)';
+    case 'dinheiro':
+      return 'Dinheiro (Caixa Físico)';
+    case 'cartao_credito':
+    case 'credito':
+      return 'Cartão de Crédito';
+    case 'cartao_debito':
+    case 'debito':
+      return 'Cartão de Débito';
+    case 'faturado':
+      return 'Faturado / Administradora';
     case 'pix':
-    default: return 'PIX (Digital)';
+    default:
+      return 'PIX (Digital)';
   }
 };
 

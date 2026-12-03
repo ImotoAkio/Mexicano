@@ -63,6 +63,7 @@ const ValidarEmbarquePage = lazy(() => import('./components/ValidarEmbarquePage'
 const ControleAtividadesPage = lazy(() => import('./components/ControleAtividadesPage'));
 const ServicosGeraisDashboard = lazy(() => import('./components/ServicosGeraisDashboard'));
 const McpAdminPage = lazy(() => import('./components/McpAdminPage'));
+const PasseiosValeDashboard = lazy(() => import('./components/passeios-vale/PasseiosValeDashboard'));
 import { clientDB, boatDB, reservationDB, registrosAtividadesDB } from './db';
 import {
   Compass,
@@ -146,7 +147,7 @@ const AdminFuelWrapper = () => {
   return <AdminFuelPage data={data} setData={setData} reloadData={loadData} operadorNome="Admin" isAdmin={true} />;
 };
 
-type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub';
+type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub' | 'passeios-vale';
 
 function persistClientSessionToken(token: string, reservaId?: string | null) {
   if (!token || token === 'null' || token === 'undefined') return;
@@ -344,7 +345,7 @@ export default function App() {
 
   // Fetch admin role
   useEffect(() => {
-    if (isAuthenticated && currentPath.startsWith('/admin') && (!adminRole || !adminName) && !isRoleLoading) {
+    if (isAuthenticated && (currentPath.startsWith('/admin') || currentPath.startsWith('/passeios')) && (!adminRole || !adminName) && !isRoleLoading) {
       setIsRoleLoading(true);
       fetch('/api/auth/validate', {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` }
@@ -378,7 +379,8 @@ export default function App() {
   // Load DB into memory
   useEffect(() => {
     let isMounted = true;
-    if (isAuthenticated && !isAdminDbLoaded) {
+    const roleNow = (adminRole || localStorage.getItem('admin_role') || '').toLowerCase().trim();
+    if (isAuthenticated && !isAdminDbLoaded && roleNow !== 'passeios_vale') {
       loadFromRemote().then((data) => {
         if (isMounted) {
           setDbData(data);
@@ -393,7 +395,7 @@ export default function App() {
 
   // Real-time synchronization for Admin/Marina/Peças/Financeiro dashboard
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && (adminRole || localStorage.getItem('admin_role') || '').toLowerCase().trim() !== 'passeios_vale') {
       const token = localStorage.getItem('admin_token');
       const socket = io('/', { path: '/socket.io', auth: { token } });
 
@@ -468,7 +470,7 @@ export default function App() {
   const isPecasServicos = effectiveRole === 'pecas_servicos';
   const isFinanceiro = effectiveRole === 'financeiro';
   const isComercial = effectiveRole === 'comercial';
-  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-whatsapp', 'pecas-indicadores', 'comercial-hub', 'marina-hub'].includes(activeTab);
+  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-whatsapp', 'pecas-indicadores', 'comercial-hub', 'marina-hub', 'passeios-vale'].includes(activeTab);
 
   const menuGroups = [
     {
@@ -542,6 +544,12 @@ export default function App() {
       ]
     },
     {
+      group: 'Empresas Parceiras',
+      items: [
+        { id: 'passeios-vale' as TabType, label: 'Passeios do Vale', icon: Anchor },
+      ]
+    },
+    {
       group: 'Administração & Sistema',
       items: [
         { id: 'mcp-manager' as TabType, label: 'Servidor MCP & IA Gemini', icon: Bot },
@@ -558,7 +566,7 @@ export default function App() {
     ...group,
     items: group.items.filter(item => {
       // Regra estrita: O módulo UTV e o gerenciamento do Servidor MCP são exclusivos para o administrador
-      if ((item.id.startsWith('utv-') || item.id === 'mcp-manager') && !isAdmin) {
+      if ((item.id.startsWith('utv-') || item.id === 'mcp-manager' || item.id === 'passeios-vale') && !isAdmin) {
         return false;
       }
       if (isFinanceiro) {
@@ -640,7 +648,7 @@ export default function App() {
 
   const isFeedbackRoute = currentPath === '/feedback' || currentPath.startsWith('/feedback');
   const isQuizRoute = currentPath === '/simulado' || currentPath.startsWith('/simulado/');
-  const isAdminRoute = currentPath.startsWith('/admin');
+  const isAdminRoute = currentPath.startsWith('/admin') || currentPath === '/passeios' || currentPath.startsWith('/passeios-do-vale');
   const isSimuladorRoute = currentPath === '/simulador-epi';
   const isSharedChecklistRoute = currentPath.startsWith('/checklist/share/');
   const isPierTvRoute = currentPath === '/tv-pier' || currentPath.startsWith('/tv-pier');
@@ -828,7 +836,7 @@ export default function App() {
 
   if (normalizedRole === 'marina_operador') {
     return (
-      <div className="admin-panel h-full w-full">
+      <div className="h-[100dvh] w-full overflow-hidden">
         <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div></div>}>
           <MarinaOperadorDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
@@ -851,6 +859,16 @@ export default function App() {
       <div className="admin-panel h-full w-full">
         <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
           <MarinaDashboard onLogout={handleLogout} operadorNome={adminName} />
+        </Suspense>
+      </div>
+    );
+  }
+
+  if (normalizedRole === 'passeios_vale') {
+    return (
+      <div className="admin-panel min-h-screen w-full">
+        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-teal-700 border-t-transparent rounded-full animate-spin"></div></div>}>
+          <PasseiosValeDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
       </div>
     );
@@ -1088,6 +1106,7 @@ export default function App() {
                 {activeTab === 'utv-rateio' && isAdmin && <UtvPage initialTab="rateio" />}
                 {activeTab === 'comercial-hub' && <ComercialDashboard onLogout={handleLogout} operadorNome={adminName} />}
                 {activeTab === 'marina-hub' && <MarinaDashboard onLogout={handleLogout} operadorNome={adminName} />}
+                {activeTab === 'passeios-vale' && isAdmin && <PasseiosValeDashboard embedded operadorNome={adminName} />}
               </Suspense>
             </ErrorBoundary>
           </div>

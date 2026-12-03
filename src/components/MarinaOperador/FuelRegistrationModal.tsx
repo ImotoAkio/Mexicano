@@ -19,8 +19,8 @@ import { getFuelPrice } from '../../utils/constants';
 
 export interface FuelRegistrationData {
   liters: number;
-  statusCobranca: 'pago' | 'pendente';
-  paymentType: 'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | null;
+  statusCobranca: 'sem_cobranca' | 'pago' | 'pendente';
+  paymentType: 'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | 'sem_cobranca' | null;
   comprovanteUrl: string | null;
 }
 
@@ -46,8 +46,8 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
   standaloneClient
 }) => {
   const [liters, setLiters] = useState<string>('');
-  const [statusCobranca, setStatusCobranca] = useState<'pago' | 'pendente'>('pendente');
-  const [paymentType, setPaymentType] = useState<'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | null>('pix');
+  const [statusCobranca, setStatusCobranca] = useState<'sem_cobranca' | 'pago' | 'pendente'>('sem_cobranca');
+  const [paymentType, setPaymentType] = useState<'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | 'sem_cobranca' | null>(null);
   const [comprovanteUrl, setComprovanteUrl] = useState<string | null>(null);
 
   const [isUploading, setIsUploading] = useState(false);
@@ -60,17 +60,30 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
       // Prioritize abastecimentoLitros; clear out fallback to avoid legacy overlap in UI state
       if (reservaTarget && reservaTarget.abastecimentoLitros) {
         setLiters((reservaTarget.abastecimentoLitros).toString());
-        setStatusCobranca(reservaTarget.abastecimentoStatusCobranca === 'pago' ? 'pago' : 'pendente');
-        setPaymentType(reservaTarget.abastecimentoFormaPagamento || (reservaTarget.abastecimentoStatusCobranca === 'pendente' ? null : 'pix'));
+        if (reservaTarget.abastecimentoStatusCobranca === 'pago') {
+          setStatusCobranca('pago');
+          setPaymentType(reservaTarget.abastecimentoFormaPagamento || 'pix');
+        } else if (reservaTarget.abastecimentoFormaPagamento === 'faturado') {
+          setStatusCobranca('pendente');
+          setPaymentType('faturado');
+        } else {
+          setStatusCobranca('sem_cobranca');
+          setPaymentType(null);
+        }
         setComprovanteUrl(reservaTarget.abastecimentoComprovanteUrl || null);
       } else {
         setLiters('');
-        setStatusCobranca(standaloneMode === 'avulso' ? 'pago' : 'pendente');
-        setPaymentType(standaloneMode === 'avulso' ? 'pix' : 'faturado');
+        if (standaloneMode === 'avulso') {
+          setStatusCobranca('pago');
+          setPaymentType('pix');
+        } else {
+          setStatusCobranca('sem_cobranca');
+          setPaymentType(null);
+        }
         setComprovanteUrl(null);
       }
     }
-  }, [isOpen, reservaTarget]);
+  }, [isOpen, reservaTarget, standaloneMode]);
 
   if (!isOpen) return null;
 
@@ -183,33 +196,62 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
 
               {/* Payment Status Segmented Control (Only for boats, avulso is always paid immediately) */}
               {standaloneMode !== 'avulso' && (
-                <div className="space-y-3 border-t border-slate-100 pt-5">
+                <div className="space-y-2.5 border-t border-slate-100 pt-5">
                   <label className="text-xs font-bold text-slate-700 uppercase tracking-widest block">Condição de Cobrança</label>
-                  <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
+                  <div className="space-y-2 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
                     <button
                       type="button"
-                      onClick={() => { setStatusCobranca('pendente'); setPaymentType('faturado'); }}
-                      className={`py-3 px-3 rounded-lg text-xs tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 font-black ${
-                        statusCobranca === 'pendente'
-                          ? 'bg-purple-900 text-white shadow-md'
-                          : 'text-slate-500 hover:text-slate-900 border border-transparent'
+                      onClick={() => { setStatusCobranca('sem_cobranca'); setPaymentType(null); }}
+                      className={`w-full py-3 px-3 rounded-lg text-xs tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 font-black ${
+                        statusCobranca === 'sem_cobranca'
+                          ? 'bg-amber-600 text-white shadow-md'
+                          : 'bg-white/70 text-slate-600 hover:text-slate-900 border border-slate-200/60'
                       }`}
                     >
-                      <Building2 className="w-4 h-4 text-purple-300" />
-                      <span>ADMINISTRADORA</span>
+                      <Clock className={`w-4 h-4 ${statusCobranca === 'sem_cobranca' ? 'text-amber-100' : 'text-amber-600'}`} />
+                      <span>APENAS REGISTRAR (SEM COBRANÇA NA HORA)</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => { setStatusCobranca('pago'); if (paymentType === 'faturado' || !paymentType) setPaymentType('pix'); }}
-                      className={`py-3 px-3 rounded-lg text-xs tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 font-black ${
-                        statusCobranca === 'pago'
-                          ? 'bg-cyan-600 text-white shadow-md'
-                          : 'text-slate-500 hover:text-cyan-700 border border-transparent'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>PAGO NO ATO</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => { setStatusCobranca('pendente'); setPaymentType('faturado'); }}
+                        className={`py-2.5 px-3 rounded-lg text-xs tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 font-black ${
+                          statusCobranca === 'pendente'
+                            ? 'bg-purple-900 text-white shadow-md'
+                            : 'text-slate-500 hover:text-slate-900 border border-transparent'
+                        }`}
+                      >
+                        <Building2 className={`w-4 h-4 ${statusCobranca === 'pendente' ? 'text-purple-300' : 'text-purple-600'}`} />
+                        <span>ADMINISTRADORA</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setStatusCobranca('pago'); if (paymentType === 'faturado' || paymentType === 'sem_cobranca' || !paymentType) setPaymentType('pix'); }}
+                        className={`py-2.5 px-3 rounded-lg text-xs tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 font-black ${
+                          statusCobranca === 'pago'
+                            ? 'bg-cyan-600 text-white shadow-md'
+                            : 'text-slate-500 hover:text-cyan-700 border border-transparent'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>PAGO NO ATO</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Sem Cobrança Mode */}
+              {statusCobranca === 'sem_cobranca' && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 animate-in fade-in">
+                  <div className="p-2 rounded-lg bg-amber-100 text-amber-700 shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-amber-950 text-sm">Apenas Registro (Sem Cobrança na Hora)</h4>
+                    <p className="text-xs text-amber-900 mt-1 font-medium leading-relaxed">
+                      Apenas a quantidade de <strong>{liters}L</strong> será registrada na saída/chegada e descontada do estoque. Este abastecimento irá para conferência e cobrança do <strong>Gerente da Marina</strong>.
+                    </p>
                   </div>
                 </div>
               )}
@@ -341,13 +383,17 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
             type="button"
             onClick={handleSubmit}
             disabled={isSubmitting || isUploading || Number(liters) < 0}
-            className="w-full py-4 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`w-full py-4 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+              Number(liters) > 0 && statusCobranca === 'sem_cobranca'
+                ? 'bg-amber-600 hover:bg-amber-700'
+                : 'bg-cyan-600 hover:bg-cyan-700'
+            }`}
           >
             {isSubmitting ? (
                <Loader2 className="w-5 h-5 animate-spin" />
             ) : (
               Number(liters) > 0 ? (
-                <span>Confirmar Inclusão</span>
+                <span>{statusCobranca === 'sem_cobranca' ? 'Registrar sem Cobrança' : 'Confirmar Inclusão'}</span>
               ) : (
                 <span>Concluir sem Abastecer</span>
               )

@@ -10,7 +10,7 @@ const evolutionHttpsAgent = new https.Agent({ rejectUnauthorized: false });
 /**
  * Valida e sanitiza o nome da instância da Evolution API para prevenir SSRF / Path Traversal
  */
-function resolveEvolutionInstance(customInstance?: any): string {
+export function resolveEvolutionInstance(customInstance?: any): string {
   const fallback = process.env.EVOLUTION_INSTANCE || "mexicano";
   if (!customInstance || typeof customInstance !== 'string') return fallback;
   const cleaned = customInstance.trim();
@@ -22,7 +22,7 @@ function resolveEvolutionInstance(customInstance?: any): string {
 }
 
 // Helper: fetch com tolerância a certificados SSL autoassinados para a Evolution API (Usando https nativo para evitar bugs do undici/vite-node)
-async function evolutionFetch(urlStr: string, options: RequestInit = {}): Promise<Response> {
+export async function evolutionFetch(urlStr: string, options: RequestInit = {}): Promise<Response> {
   return new Promise((resolve, reject) => {
     try {
       const url = new URL(urlStr);
@@ -70,7 +70,7 @@ async function evolutionFetch(urlStr: string, options: RequestInit = {}): Promis
   });
 }
 
-function parseEvolutionError(errorText: string, fallbackText: string, recipient: string) {
+export function parseEvolutionError(errorText: string, fallbackText: string, recipient: string) {
   try {
     const parsed = JSON.parse(errorText);
     if (parsed?.response?.message) {

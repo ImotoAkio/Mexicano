@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Anchor, ArrowDownCircle, CheckCircle2, ArrowUpCircle, Image as ImageIcon, Download, Loader2, Compass, Shield, Flame, Activity, FileText, Pocket, LifeBuoy } from 'lucide-react';
 import Logo from './Logo';
+import ChecklistEquipmentSummary from './shared/ChecklistEquipmentSummary';
+import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
+import {
+  parseChecklistPhotosWithLabels,
+} from '../utils/checklistConfig';
 
 const renderSafetyItem = (reserva: any, key: string, label: string, IconClass: any) => {
   const status = reserva.checklistEquipamentos?.[key];
@@ -20,6 +25,7 @@ export default function SharedChecklistPage({ checklistId }: { checklistId: stri
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalPhotos, setModalPhotos] = useState<{title: string, urls: string[]} | null>(null);
+  const { config: globalChecklistConfig } = useChecklistGlobalConfig();
 
   useEffect(() => {
     fetch(`/api/public/checklist/${checklistId}`)
@@ -39,103 +45,8 @@ export default function SharedChecklistPage({ checklistId }: { checklistId: stri
       });
   }, [checklistId]);
 
-  const formatAngleLabel = (key: string) => {
-    const labels: Record<string, string> = {
-      // Novos ângulos de Jet Ski (13 itens)
-      'frente_superior': 'Frente Parte Superior',
-      'frente_inferior': 'Frente Parte Inferior (Casco)',
-      'diagonal_esquerda_superior': 'Diagonal Esquerda Superior',
-      'lateral_esquerda_superior': 'Lateral Esquerda Superior',
-      'lateral_esquerda_inferior': 'Lateral Esquerda Inferior (Casco)',
-      'diagonal_direita_superior': 'Diagonal Direita Superior',
-      'lateral_direita_superior': 'Lateral Direita Superior',
-      'lateral_direita_inferior': 'Lateral Direita Inferior',
-      'traseira_superior': 'Traseira Superior',
-      'traseira_inferior': 'Traseira Inferior',
-      'painel': 'Painel',
-      'porta_objetos': 'Porta-Objetos',
-      'bau': 'Baú',
-      // Legado Jet Ski
-      'frente': 'Frente',
-      'traseira': 'Traseira',
-      'lat_esquerda': 'Lat. Esquerda',
-      'lat_direita': 'Lat. Direita',
-      'casco_inferior': 'Casco Inferior',
-      'casco_traseiro': 'Casco Traseiro',
-      // Lancha
-      'frente_proa': 'Frente - Proa',
-      'frente_conves': 'Frente - Convés',
-      'traseira_popa': 'Traseira - Popa',
-      'traseira_plataforma': 'Traseira - Plataforma',
-      'lat_esq_proa': 'Lat. Esq - Proa',
-      'lat_esq_popa': 'Lat. Esq - Popa',
-      'lat_dir_proa': 'Lat. Dir - Proa',
-      'lat_dir_popa': 'Lat. Dir - Popa',
-    };
-    return labels[key] || key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-  };
-
-  const ANGLE_ORDER = [
-    'frente_superior',
-    'frente_inferior',
-    'diagonal_esquerda_superior',
-    'lateral_esquerda_superior',
-    'lateral_esquerda_inferior',
-    'diagonal_direita_superior',
-    'lateral_direita_superior',
-    'lateral_direita_inferior',
-    'traseira_superior',
-    'traseira_inferior',
-    'painel',
-    'porta_objetos',
-    'bau',
-    'frente_proa',
-    'frente_conves',
-    'traseira_popa',
-    'traseira_plataforma',
-    'lat_esq_proa',
-    'lat_esq_popa',
-    'lat_dir_proa',
-    'lat_dir_popa',
-    'casco_inferior',
-    'casco_traseiro',
-  ];
-
-  const parseFotos = (fotosStr: any, extras: any = []): { label: string, url: string }[] => {
-    let arr: { label: string, url: string }[] = [];
-    if (!fotosStr) {
-       arr = [];
-    } else if (Array.isArray(fotosStr)) {
-       arr = fotosStr.map((url, i) => ({ label: `Foto ${i + 1}`, url }));
-    } else if (typeof fotosStr === 'object') {
-       arr = Object.entries(fotosStr)
-         .filter(([_, v]) => typeof v === 'string')
-         .sort(([a], [b]) => {
-           const idxA = ANGLE_ORDER.indexOf(a);
-           const idxB = ANGLE_ORDER.indexOf(b);
-           return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
-         })
-         .map(([k, v]) => ({ label: formatAngleLabel(k), url: v as string }));
-    } else if (typeof fotosStr === 'string') {
-      try {
-        const parsed = JSON.parse(fotosStr);
-        arr = Array.isArray(parsed)
-          ? parsed.map((url, i) => ({ label: `Foto ${i + 1}`, url }))
-          : [];
-      } catch (e) {
-        arr = fotosStr.split(',').filter((f: string) => f.trim().length > 0).map((url: string, i: number) => ({ label: `Foto ${i + 1}`, url }));
-      }
-    }
-
-    if (Array.isArray(extras)) {
-      extras.forEach((url, i) => {
-        if (typeof url === 'string') {
-          arr.push({ label: `Extra ${i + 1}`, url });
-        }
-      });
-    }
-    return arr;
-  };
+  const parseFotos = (fotosStr: any, extras: any = []): { label: string; url: string }[] =>
+    parseChecklistPhotosWithLabels(fotosStr, extras, globalChecklistConfig);
 
   const handleDownloadAll = (fotos: { label: string, url: string }[], title: string) => {
     // Para simplificar, abre cada URL. Em uma app real, poderia gerar um ZIP no backend.
@@ -271,7 +182,9 @@ export default function SharedChecklistPage({ checklistId }: { checklistId: stri
         {(() => {
           const isJet = data?.embarcacaoTipo === 'jet' || (data?.embarcacaoNome || '').toLowerCase().includes('jet');
 
-          if (isJet) {
+          const hasEquipment = Boolean(data.checklistEquipamentos && typeof data.checklistEquipamentos === 'object' && Object.keys(data.checklistEquipamentos).length > 0);
+
+          if (isJet && !hasEquipment) {
             return data.checklistObservacoes ? (
               <div className="bg-[#111111] rounded-2xl border border-white/5 p-6 mb-6">
                 <div className="bg-[#1A1A1A] p-4 rounded-xl border border-white/10 text-xs text-white/80">
@@ -286,17 +199,13 @@ export default function SharedChecklistPage({ checklistId }: { checklistId: stri
             <div className="bg-[#111111] rounded-2xl border border-white/5 p-6 mb-6">
               <h3 className="text-lg font-medium text-white/90 mb-4 flex items-center gap-2">
                 <Shield className="w-5 h-5 text-[#B69D74]" />
-                <span>Segurança & Equipamentos da Lancha</span>
+                <span>Segurança & Equipamentos da Embarcação</span>
               </h3>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-bold">
-                {renderSafetyItem(data, 'coletes', 'Coletes', Shield)}
-                {renderSafetyItem(data, 'extintor', 'Extintor', Flame)}
-                {renderSafetyItem(data, 'cortaCorrente', 'Corta-Corrente', Activity)}
-                {renderSafetyItem(data, 'ancora', 'Âncora', Anchor)}
-                {renderSafetyItem(data, 'documento', 'Documentação', FileText)}
-                {renderSafetyItem(data, 'boiaCircular', 'Bóia Circular', LifeBuoy)}
-                {renderSafetyItem(data, 'primeirosSocorros', 'P. Socorros', Pocket)}
-              </div>
+              <ChecklistEquipmentSummary
+                checklistEquipamentos={data.checklistEquipamentos}
+                theme="dark"
+                onPhotoClick={(url, label) => setModalPhotos({ title: label, urls: [url] })}
+              />
               {data.checklistObservacoes && (
                 <div className="bg-[#1A1A1A] p-4 rounded-xl border border-white/10 text-xs text-white/80 mt-4">
                   <span className="font-bold text-[#B69D74] block uppercase tracking-wider text-[10px] mb-1">Observações do Marinheiro:</span>

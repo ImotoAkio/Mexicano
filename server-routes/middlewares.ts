@@ -147,6 +147,33 @@ export function requireStrictAdminAuth(req: express.Request, res: express.Respon
   });
 }
 
+export function requirePasseiosValeAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ error: true, message: "Token de autenticação não fornecido." });
+  }
+
+  const token = authHeader.substring(7);
+  if (!token || token === "null" || token === "undefined") {
+    return res.status(401).json({ error: true, message: "Token de autenticação inválido." });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as any;
+    if (isMcpOAuthToken(decoded)) {
+      return res.status(403).json({ error: true, message: "Token OAuth do MCP não autorizado nesta rota." });
+    }
+    const userRole = (decoded.role || "").toLowerCase().trim();
+    if (!["passeios_vale", "admin", "marina_gerente"].includes(userRole)) {
+      return res.status(403).json({ error: true, message: "Acesso restrito ao painel Passeios do Vale." });
+    }
+    (req as any).user = decoded;
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: true, message: "Token inválido ou expirado." });
+  }
+}
+
 export async function requireClientAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {

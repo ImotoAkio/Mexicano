@@ -8,10 +8,12 @@ import {
   devolverColetesCaixaMarina,
   getCaixaMarinaFechamento,
   salvarCaixaMarinaFechamento,
-  getAbastecimentosPendentesCaixa
+  getAbastecimentosPendentesCaixa,
+  invalidateDbCache
 } from "../server-db";
 import { getDbPool } from "../server-db";
 import { getFuelPrice } from "../src/utils/constants";
+import { dispatchMarinaOperadorEvent, getTodayBrasilia } from "../server-marina-notifications";
 
 async function handleUpsert(item: any) {
   await upsertCaixaMarinaTransacao(item);
@@ -117,6 +119,19 @@ router.post("/transacoes/devolver-coletes", requireMarinaManagerOrAdminAuth, sen
     await devolverColetesCaixaMarina(id, devolvidoPor || 'Gerente');
     const io = (req.app as any).locals.io;
     if (io) io.emit('marina_caixa_update', { action: 'devolver_coletes', id });
+    const actorUser = (req as any).user;
+    void dispatchMarinaOperadorEvent({
+      io,
+      eventDate: getTodayBrasilia(),
+      type: "info",
+      severity: "info",
+      operacao: "Devolução de Coletes",
+      customTitle: "Devolução de Coletes",
+      customMessage: "Coletes salva-vidas devolvidos no caixa.",
+      actorUserId: String(actorUser?.id || actorUser?.username || ""),
+      actorName: actorUser?.nome || actorUser?.username,
+      dedupeKey: `coletes:${id}`,
+    }).catch(() => {});
     res.json({ success: true });
   } catch (err: any) {
     console.error("[Caixa Marina Devolver Coletes Error]", err);
@@ -176,7 +191,15 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
     if (!reserva) return res.status(404).json({ error: true, message: "Reserva não encontrada." });
 
     const litros = Number(reserva.abastecimentoLitros) || 0;
-    const finalFormaPagamento = formaPagamento || reserva.abastecimentoFormaPagamento || 'pix';
+    const rawPagamento = String(formaPagamento || reserva.abastecimentoFormaPagamento || 'pix').toLowerCase().trim();
+    const finalFormaPagamento =
+      rawPagamento === 'sem_cobranca'
+        ? 'pix'
+        : rawPagamento === 'debito'
+          ? 'cartao_debito'
+          : rawPagamento === 'credito'
+            ? 'cartao_credito'
+            : rawPagamento;
     const finalValor = Number(valorTotal) || Number(reserva.abastecimentoValorTotal) || (litros * getFuelPrice(finalFormaPagamento));
     const finalOperador = operadorNome || 'Gerente';
     const finalComprovante = comprovanteUrl || reserva.abastecimentoComprovanteUrl || null;
@@ -191,6 +214,7 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
        WHERE id = ?`,
       [finalFormaPagamento, finalValor, finalComprovante, reservaId]
     );
+    invalidateDbCache();
 
     // 2. Criar lançamento no Caixa da Marina
     const caixaTransacao = {
@@ -226,7 +250,16 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
     
     const io = (req.app as any).locals.io;
     if (io) {
-      io.emit('marina_update', { action: 'update', reservation: { id: reservaId, abastecimentoStatusCobranca: 'pago' } });
+      io.emit('marina_update', {
+        action: 'update',
+        reservation: {
+          id: reservaId,
+          abastecimentoStatusCobranca: 'pago',
+          abastecimentoFormaPagamento: finalFormaPagamento,
+          abastecimentoValorTotal: finalValor,
+          abastecimentoComprovanteUrl: finalComprovante
+        }
+      });
       io.emit('marina_caixa_update', { action: 'upsert', data: caixaTransacao });
     }
 

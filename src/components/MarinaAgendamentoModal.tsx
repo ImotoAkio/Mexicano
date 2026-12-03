@@ -2,12 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   X, Calendar, Clock, Anchor, Ship, User, Phone,
   Droplets, Users, MapPin, Compass, AlertCircle,
-  CheckCircle2, Search, Sparkles, Plus, Save
+  CheckCircle2, Search, Sparkles, Plus, Save, CalendarOff
 } from 'lucide-react';
 import { boatDB, clientDB } from '../db';
 import { isInternalMexicano } from '../utils/constants';
 import { Embarcacao, Cliente } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
+import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
 
 interface MarinaAgendamentoModalProps {
   isOpen: boolean;
@@ -40,6 +41,8 @@ export default function MarinaAgendamentoModal({
 
   // Shared fields
   const [data, setData] = useState(() => initialDate || new Date().toISOString().split('T')[0]);
+  const { getClosedDate } = useMarinaClosedDates();
+  const selectedClosedDateInfo = data ? getClosedDate(data) : undefined;
   const [previsaoSaida, setPrevisaoSaida] = useState('09:00');
   const [previsaoChegada, setPrevisaoChegada] = useState('');
   const [marinheiroPiloto, setMarinheiroPiloto] = useState('');
@@ -546,6 +549,20 @@ export default function MarinaAgendamentoModal({
               </div>
             </div>
           </div>
+
+          {selectedClosedDateInfo && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-rose-900">
+              <CalendarOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-extrabold uppercase tracking-wider text-[10px] text-rose-800 block">
+                  Aviso: Marina Fechada em {formatClosedDateBR(selectedClosedDateInfo.data)}
+                </span>
+                <span className="text-rose-700">
+                  {selectedClosedDateInfo.motivo || 'Fechamento programado pelo administrador.'}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Navigation & Pilot info */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

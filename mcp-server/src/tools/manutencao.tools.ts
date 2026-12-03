@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { queryReadOnly } from "../db.js";
-import { sanitizeMaintenance, enforceLimit } from "../security.js";
+import { sanitizeMaintenance, enforceLimit, safeJsonParse } from "../security.js";
 
 export const ListarManutencoesSchema = z.object({
   embarcacaoId: z
@@ -144,8 +144,17 @@ export async function handlerConsultarDetalhesOs(
     encontrado: true,
     os: {
       ...sanitizeMaintenance(os),
-      pecasUtilizadas: os.pecas ? JSON.parse(os.pecas) : [],
-      acessoriosChecados: os.acessorios ? JSON.parse(os.acessorios) : [],
+      pecasUtilizadas: safeJsonParse(os.pecas, []),
+      acessoriosChecados: safeJsonParse(os.acessorios, []),
+      custoReal: os.custoReal ? Number(os.custoReal) : undefined,
+      valorRepassado: os.valorRepassado ? Number(os.valorRepassado) : undefined,
+      margemLucro: os.margemLucro ? Number(os.margemLucro) : undefined,
+      orcamentoAprovado: Boolean(os.orcamentoAprovado),
+      orcamentoStatus: os.orcamentoStatus || undefined,
+      modalidadeCobranca: os.modalidadeCobranca || undefined,
+      transacoesGeradas: safeJsonParse(os.transacoesGeradas, undefined),
+      aprovacoesCotistas: safeJsonParse(os.aprovacoesCotistas, undefined),
+      timeline: safeJsonParse(os.timeline, undefined),
       horasMotorAtual: os.horasMotorAtual || 0,
       proximaRevisaoHoras: os.proximaRevisaoHoras || 0,
     },

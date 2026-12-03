@@ -47,7 +47,7 @@ export default function McpAdminPage() {
   const [permitirReservas, setPermitirReservas] = useState(true);
   const [permitirWhatsapp, setPermitirWhatsapp] = useState(true);
   const [permitirLeituraWhatsapp, setPermitirLeituraWhatsapp] = useState(true);
-  const [whatsappInstanciasPermitidas, setWhatsappInstanciasPermitidas] = useState<string[]>(['mexicano']);
+  const [whatsappInstanciasPermitidas, setWhatsappInstanciasPermitidas] = useState<string[]>(['*']);
   const [availableWhatsappInstances, setAvailableWhatsappInstances] = useState<
     Array<{
       instancia: string;
@@ -81,7 +81,7 @@ export default function McpAdminPage() {
     {
       id: 'welcome',
       role: 'model',
-      text: 'Olá! Sou o **Gemini conectado ao Servidor MCP da Marina El Mexicano**. Tenho acesso em tempo real às ferramentas do sistema (Visão 360°, Clientes, Embarcações, Reservas, Financeiro, Manutenções, UTV, Combustível e **leitura/envio de WhatsApp via Evolution API**).\n\nO que você gostaria de consultar ou executar agora?',
+      text: 'Olá! Sou o **Gemini conectado ao Servidor MCP da Marina El Mexicano**. Tenho acesso em tempo real às ferramentas do sistema: Visão 360°, Clientes, Embarcações, **Reservas (consulta, disponibilidade, criação, edição e cancelamento)**, **Financeiro Completo & Verificação/Auditoria (lançamentos, parcelas, contas bancárias, fluxo de caixa/DRE, Caixa da Marina e inadimplência)**, Manutenções, UTV, Combustível e **leitura/envio de WhatsApp multi-instância via Evolution API**.\n\nO que você gostaria de consultar ou executar agora?',
       timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -127,7 +127,7 @@ export default function McpAdminPage() {
         setWhatsappInstanciasPermitidas(
           Array.isArray(data.config.whatsappInstanciasPermitidas) && data.config.whatsappInstanciasPermitidas.length > 0
             ? data.config.whatsappInstanciasPermitidas
-            : ['mexicano']
+            : ['*']
         );
         setTokenVersion(Number(data.config.tokenVersion) || 1);
         setSandboxAtiva(Boolean(data.config.sandboxAtiva));
@@ -383,14 +383,14 @@ export default function McpAdminPage() {
   };
 
   const quickPrompts = [
-    'Quais são as saídas de barcos agendadas para hoje?',
-    'Liste as últimas conversas recebidas no WhatsApp e identifique os clientes',
-    'Busque nas mensagens recentes do WhatsApp pedidos de reserva ou comprovantes',
+    'Faça uma verificação completa de consistência nos registros financeiros (divergências, GEMP, Asaas e clientes desincronizados)',
+    'Qual o resumo financeiro deste mês com detalhamento por empresa e saldo das contas bancárias?',
+    'Liste os clientes inadimplentes com maior valor em aberto e seus títulos vencidos detalhados',
+    'Mostre as movimentações e fechamentos recentes do Caixa da Marina',
+    'Quais são as saídas de barcos agendadas para hoje e a disponibilidade da EL MEXICANO 99 para amanhã?',
+    'Liste as instâncias do WhatsApp e as últimas conversas recebidas (mexicano e financeiro_199998)',
+    'Busque nas mensagens recentes do WhatsApp pedidos de reserva ou comprovantes financeiros',
     'Me dê a visão 360 completa da embarcação EL MEXICANO 99',
-    'Qual o resumo financeiro deste mês?',
-    'Liste os clientes inadimplentes com maior valor em aberto',
-    'Qual o nível atual do estoque de combustível da marina?',
-    'Verifique o status da conexão do WhatsApp e se o Sandbox está ativo',
   ];
 
   if (loading) {
@@ -431,7 +431,7 @@ export default function McpAdminPage() {
                   </span>
                 </h1>
                 <p className="text-xs text-slate-300">
-                  Model Context Protocol integrado ao domínio principal — {tools.length} ferramentas homologadas (Consultas, Reservas e WhatsApp)
+                  Model Context Protocol integrado ao domínio principal — {tools.length || 33} ferramentas homologadas (Financeiro Completo + Verificação, Reservas e WhatsApp)
                 </p>
               </div>
             </div>
@@ -505,7 +505,7 @@ export default function McpAdminPage() {
               <div className="flex items-center gap-2.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
-                  Console Gemini ({geminiModel}) + {tools.length || 26} Tools MCP Ativas
+                  Console Gemini ({geminiModel}) + {tools.length || 33} Tools MCP Ativas
                 </span>
               </div>
               <button
@@ -1035,15 +1035,16 @@ export default function McpAdminPage() {
                         Instâncias WhatsApp Liberadas no MCP
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        Por padrão, apenas <code className="text-[10px]">mexicano</code> fica acessível ao Gemini. Selecione abaixo quais instâncias da Evolution API o MCP pode consultar/usar.
+                        Por padrão, todas as instâncias ativas (como <code className="text-[10px]">mexicano</code> e <code className="text-[10px]">financeiro_199998</code>) ficam liberadas. Se preferir, restrinja abaixo a instâncias específicas.
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {(() => {
+                      const isAllWildcard = whatsappInstanciasPermitidas.includes('*');
                       const knownMap = new Map<string, { instancia: string; conectada: boolean; status: string; totalMensagens?: number }>();
                       for (const inst of availableWhatsappInstances) {
-                        if (inst.instancia) {
+                        if (inst.instancia && !inst.instancia.startsWith('test_inst_')) {
                           knownMap.set(inst.instancia, {
                             instancia: inst.instancia,
                             conectada: Boolean(inst.conectada),
@@ -1053,7 +1054,7 @@ export default function McpAdminPage() {
                         }
                       }
                       for (const saved of whatsappInstanciasPermitidas) {
-                        if (!knownMap.has(saved)) {
+                        if (saved !== '*' && !knownMap.has(saved)) {
                           knownMap.set(saved, { instancia: saved, conectada: false, status: 'salva' });
                         }
                       }
@@ -1061,45 +1062,66 @@ export default function McpAdminPage() {
                         knownMap.set('mexicano', { instancia: 'mexicano', conectada: true, status: 'padrão' });
                       }
 
-                      return Array.from(knownMap.values()).map((item) => {
-                        const selected = whatsappInstanciasPermitidas.includes(item.instancia);
-                        return (
+                      return (
+                        <>
                           <button
-                            key={item.instancia}
                             type="button"
                             disabled={saving}
                             onClick={() => {
-                              const exists = whatsappInstanciasPermitidas.includes(item.instancia);
-                              if (exists && whatsappInstanciasPermitidas.length <= 1) {
-                                showToast('Mantenha pelo menos uma instância WhatsApp liberada (padrão: mexicano).', 'error');
-                                return;
-                              }
-                              const next = exists
-                                ? whatsappInstanciasPermitidas.filter((n) => n !== item.instancia)
-                                : [...whatsappInstanciasPermitidas, item.instancia];
-                              setWhatsappInstanciasPermitidas(next);
-                              handleSaveConfig({ whatsappInstanciasPermitidas: next });
+                              setWhatsappInstanciasPermitidas(['*']);
+                              handleSaveConfig({ whatsappInstanciasPermitidas: ['*'] });
                             }}
                             className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
-                              selected
-                                ? 'bg-[#186b77] text-white border-[#186b77] shadow-xs'
+                              isAllWildcard
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                                 : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                             }`}
                           >
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                item.conectada ? 'bg-emerald-400' : 'bg-slate-400'
-                              }`}
-                            />
-                            <span className="font-mono">{item.instancia}</span>
-                            {typeof item.totalMensagens === 'number' && (
-                              <span className={`text-[10px] ${selected ? 'text-teal-100' : 'text-slate-400'}`}>
-                                ({item.totalMensagens.toLocaleString('pt-BR')} msgs)
-                              </span>
-                            )}
+                            <span>Todas as instâncias ativas (*)</span>
                           </button>
-                        );
-                      });
+
+                          {Array.from(knownMap.values()).map((item) => {
+                            const selected = !isAllWildcard && whatsappInstanciasPermitidas.includes(item.instancia);
+                            return (
+                              <button
+                                key={item.instancia}
+                                type="button"
+                                disabled={saving}
+                                onClick={() => {
+                                  let next: string[];
+                                  if (isAllWildcard) {
+                                    next = [item.instancia];
+                                  } else if (whatsappInstanciasPermitidas.includes(item.instancia)) {
+                                    const filtered = whatsappInstanciasPermitidas.filter((n) => n !== item.instancia);
+                                    next = filtered.length > 0 ? filtered : ['*'];
+                                  } else {
+                                    next = [...whatsappInstanciasPermitidas, item.instancia];
+                                  }
+                                  setWhatsappInstanciasPermitidas(next);
+                                  handleSaveConfig({ whatsappInstanciasPermitidas: next });
+                                }}
+                                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#186b77] text-white border-[#186b77] shadow-xs'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className={`w-2 h-2 rounded-full ${
+                                    item.conectada ? 'bg-emerald-400' : 'bg-slate-400'
+                                  }`}
+                                />
+                                <span className="font-mono">{item.instancia}</span>
+                                {typeof item.totalMensagens === 'number' && (
+                                  <span className={`text-[10px] ${selected ? 'text-teal-100' : 'text-slate-400'}`}>
+                                    ({item.totalMensagens.toLocaleString('pt-BR')} msgs)
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </>
+                      );
                     })()}
                   </div>
                 </div>

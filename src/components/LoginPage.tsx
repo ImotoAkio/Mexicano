@@ -17,6 +17,8 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  const isPasseiosRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/passeios');
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -93,9 +95,16 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
               <Logo className="h-10 w-10 text-[#B69D74] shrink-0" />
               <span className="text-[#B69D74] font-medium tracking-[0.2em] text-xs uppercase">VILA NÁUTICA</span>
             </div>
-            <h1 className="text-3xl md:text-4xl font-semibold mb-2 text-white">Acesso Interno</h1>
+            <h1 className="text-3xl md:text-4xl font-semibold mb-2 text-white">
+              {isPasseiosRoute ? 'Passeios do Vale' : 'Acesso Interno'}
+            </h1>
+            {isPasseiosRoute && (
+              <span className="inline-flex items-center px-2.5 py-0.5 mb-2 rounded-full text-[11px] font-semibold bg-teal-500/20 text-teal-200 border border-teal-400/30">
+                Passeios do Vale · Acesso Parceiro
+              </span>
+            )}
             <p className="text-white/70 text-sm leading-relaxed">
-              Portal de colaboradores (Marina, Vale Administradora e Mexicano Lanchas).
+              Portal de colaboradores e parceiros (Marina, Vale Administradora, Mexicano Lanchas e Passeios do Vale).
             </p>
           </div>
 

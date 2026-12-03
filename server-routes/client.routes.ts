@@ -4,6 +4,7 @@ import { getDbPool, pullDatabase, getClientPortalData, invalidateDbCache, invali
 import { requireClientAuth, sensitiveLimiter, whatsappLimiter } from "./middlewares";
 import { writeAuditLog } from "./middlewares";
 import { getVapidKeys, saveClientPushSubscription, removeClientPushSubscription } from "../server-push";
+import { notifyReservationChangeForOperador } from "../server-marina-notifications";
 import { triggerSameDayReservationNotification } from "../server-notifications-scheduler";
 import {
   getBoatOperationRules,
@@ -544,6 +545,12 @@ clientRoutes.post("/reserve", requireClientAuth, sensitiveLimiter, async (req, r
     const fetchedBoat = dbData.boats.find((b: any) => b.id === embarcacaoId);
     const enrichedRes = { ...newRes, embarcacaoNome: fetchedBoat?.nome || embarcacaoId, clienteNome: client.nome };
     req.app.locals.io?.emit("marina_update", { action: 'new', reservation: enrichedRes });
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "new",
+      previous: null,
+      next: enrichedRes,
+    }).catch(() => {});
 
     if (isPaidExtraDay && createdTx) {
       writeAuditLog(
@@ -673,7 +680,7 @@ clientRoutes.post("/checkin", requireClientAuth, async (req, res) => {
     }
 
     const [resRows] = await currentPool.query(
-      "SELECT id, embarcacaoId, clienteId, status, data FROM Reservas WHERE id = ? AND clienteId = ?",
+      "SELECT id, embarcacaoId, clienteId, status, data, posicaoFila FROM Reservas WHERE id = ? AND clienteId = ?",
       [id, userId]
     );
     const reserva = (resRows as any[])[0];
@@ -728,15 +735,40 @@ clientRoutes.post("/checkin", requireClientAuth, async (req, res) => {
 
     const acessoriosJson = acessoriosSolicitados ? JSON.stringify(acessoriosSolicitados) : null;
 
+    let resolvedPosicaoFila = Number(reserva.posicaoFila) || 0;
+    if (resolvedPosicaoFila <= 0) {
+      const [maxRows] = await currentPool.query(
+        "SELECT COALESCE(MAX(posicaoFila), 0) as maxPos FROM Reservas WHERE data = ? AND status != 'cancelado'",
+        [reserva.data]
+      );
+      resolvedPosicaoFila = Number((maxRows as any[])[0]?.maxPos || 0) + 1;
+    }
+
     // Update reservation. Removed setting horaSaida and horaChegada during check-in so operational status isn't corrupted.
     await currentPool.query(
-      "UPDATE Reservas SET previsaoSaida = ?, previsaoChegada = ?, pessoasABordo = ?, destino = ?, acessoriosSolicitados = ?, statusMarina = 'agendado', status = 'confirmado' WHERE id = ? AND clienteId = ?",
-      [previsaoSaida, previsaoChegada, pessoasABordo, destino, acessoriosJson, id, userId]
+      "UPDATE Reservas SET previsaoSaida = ?, previsaoChegada = ?, pessoasABordo = ?, destino = ?, acessoriosSolicitados = ?, statusMarina = 'agendado', status = 'confirmado', posicaoFila = ? WHERE id = ? AND clienteId = ?",
+      [previsaoSaida, previsaoChegada, pessoasABordo, destino, acessoriosJson, resolvedPosicaoFila, id, userId]
     );
     invalidateDbCache();
 
     const [rows] = await currentPool.query("SELECT * FROM Reservas WHERE id = ? AND clienteId = ?", [id, userId]);
-    const updatedRes = (rows as any[])[0] || { id, clienteId: userId, previsaoSaida, previsaoChegada, pessoasABordo, destino, acessoriosSolicitados: acessoriosJson, statusMarina: 'agendado', status: 'confirmado' };
+    const rawUpdatedRes = (rows as any[])[0] || { id, clienteId: userId, previsaoSaida, previsaoChegada, pessoasABordo, destino, acessoriosSolicitados: acessoriosJson, statusMarina: 'agendado', status: 'confirmado', posicaoFila: resolvedPosicaoFila };
+
+    let parsedAcessoriosSolicitados = rawUpdatedRes.acessoriosSolicitados;
+    if (typeof parsedAcessoriosSolicitados === "string") {
+      try {
+        parsedAcessoriosSolicitados = JSON.parse(parsedAcessoriosSolicitados);
+      } catch {
+        parsedAcessoriosSolicitados = acessoriosSolicitados || undefined;
+      }
+    } else if (parsedAcessoriosSolicitados === null && acessoriosSolicitados) {
+      parsedAcessoriosSolicitados = acessoriosSolicitados;
+    }
+
+    const updatedRes = {
+      ...rawUpdatedRes,
+      acessoriosSolicitados: parsedAcessoriosSolicitados ?? undefined
+    };
 
     const fetchedBoatCheckin = dbData.boats.find((b: any) => b.id === updatedRes.embarcacaoId);
 
@@ -748,6 +780,12 @@ clientRoutes.post("/checkin", requireClientAuth, async (req, res) => {
     };
 
     req.app.locals.io?.emit("marina_update", { action: 'checkin', reservation: enrichedRes });
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "checkin",
+      previous: reserva,
+      next: enrichedRes,
+    }).catch(() => {});
 
     res.json({ success: true, reservation: updatedRes });
   } catch (err: any) {
@@ -772,7 +810,7 @@ clientRoutes.post("/cancel-reservation", requireClientAuth, async (req, res) => 
     }
 
     const [checkRows] = await currentPool.query(
-      "SELECT id, status, data, statusMarina FROM Reservas WHERE id = ? AND clienteId = ?",
+      "SELECT id, status, data, statusMarina, embarcacaoId, clienteId, previsaoSaida FROM Reservas WHERE id = ? AND clienteId = ?",
       [id, userId]
     );
     const existingRes = (checkRows as any[])[0];
@@ -849,6 +887,12 @@ clientRoutes.post("/cancel-reservation", requireClientAuth, async (req, res) => 
       `Reserva cancelada: ${id}${linkedTxs.length > 0 ? ` (cobrança vinculada cancelada: ${linkedTxs.map(t => t.id).join(',')})` : ''}`
     );
     req.app.locals.io?.emit("marina_update", { action: 'cancel', reservation: { id, status: 'cancelado' } });
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "cancel",
+      previous: existingRes,
+      next: { ...existingRes, status: 'cancelado' },
+    }).catch(() => {});
 
     res.json({ success: true });
   } catch (err: any) {
@@ -1077,6 +1121,18 @@ clientRoutes.post("/contestar", requireClientAuth, sensitiveLimiter, async (req,
     if (io) {
       io.emit("marina_update", { action: 'cancel', reservation: { id: reservaId, status: 'cancelado', contestadaPor: userId } });
       io.emit("marina_update", { action: 'new', reservation: newRes });
+      void notifyReservationChangeForOperador({
+        io,
+        action: "cancel",
+        previous: targetRes,
+        next: { ...targetRes, status: 'cancelado' },
+      }).catch(() => {});
+      void notifyReservationChangeForOperador({
+        io,
+        action: "new",
+        previous: null,
+        next: { ...newRes, clienteNome: client.nome },
+      }).catch(() => {});
       // Specific event for contestation — for targeted notifications
       io.emit("contestacao", {
         cancelledReservationId: reservaId,

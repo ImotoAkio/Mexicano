@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle, Navigation, Clock, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Navigation, Clock, CheckCircle2, CalendarOff } from 'lucide-react';
 import { getBoatCode } from '../../utils/boatUtils';
 import { motion, AnimatePresence } from 'motion/react';
 import { io } from 'socket.io-client';
 import Logo from '../../components/Logo';
+import { useMarinaClosedDates, setCachedMarinaClosedDates } from '../../hooks/useMarinaClosedDates';
 
 export default function PierTvDisplay() {
   const [data, setData] = useState<any>(null);
@@ -69,6 +70,12 @@ export default function PierTvDisplay() {
       fetchData(); // Atualiza a tela imediatamente quando recebe uma mudança
     });
 
+    socket.on('config_updated', (payload: any) => {
+      if (payload && payload.marina_datas_fechadas !== undefined) {
+        setCachedMarinaClosedDates(payload.marina_datas_fechadas);
+      }
+    });
+
     socket.on('disconnect', (reason) => {
        console.log('[TVPier] Socket desconectado:', reason);
     });
@@ -83,6 +90,8 @@ export default function PierTvDisplay() {
   const getCliente = (id: string) => data?.clients?.find((c: any) => c.id === id);
 
   const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const { getClosedDate } = useMarinaClosedDates();
+  const todayClosedInfo = getClosedDate(todayStr);
   const reservasDoDia = (data?.reservations || []).filter((r: any) => {
     const dStr = (r.data || r.date || '').split('T')[0];
     return dStr === todayStr && r.status !== 'cancelado';
@@ -92,15 +101,16 @@ export default function PierTvDisplay() {
     const boat = getEmbarcacao(reserva.embarcacaoId);
 
     // Default mapped values
+    const isPasseiosVale = reserva.origem === 'passeios_vale';
     const isGuardado = reserva.statusMarina === 'guardada' || reserva.statusOperacional === 'guardado';
     const isChegada = reserva.statusMarina === 'chegada' || reserva.statusOperacional === 'retornou';
     const isPronto = reserva.statusMarina === 'pronta' || reserva.statusOperacional === 'pronto_na_agua' || (reserva.horaDescida && !reserva.horaSubida && !isGuardado && !isChegada);
     const isSaidaMar = !!reserva.horaSaida;
     const isConfirmado = !isGuardado && !isChegada && !isPronto && (reserva.status === 'confirmado' || reserva.statusMarina === 'confirmada');
 
-    let statusText = 'Agendado';
-    let statusClass = 'bg-[#f0f0f5] text-[#86868b]';
-    let dotColor = 'bg-[#86868b]';
+    let statusText = isPasseiosVale ? 'Na Água (Parceiro)' : 'Agendado';
+    let statusClass = isPasseiosVale ? 'bg-[#e6f7f5] text-[#0f766e]' : 'bg-[#f0f0f5] text-[#86868b]';
+    let dotColor = isPasseiosVale ? 'bg-[#0f766e]' : 'bg-[#86868b]';
 
     if (isGuardado) {
       statusText = 'Finalizada';
@@ -122,7 +132,7 @@ export default function PierTvDisplay() {
       statusClass = 'bg-[#e5fcf4] text-[#008f5d]';
       dotColor = 'bg-[#00d084]';
     }
-    else if (isConfirmado) {
+    else if (isConfirmado && !isPasseiosVale) {
       statusText = 'Em Preparação';
       statusClass = 'bg-[#ffffff] text-[#1d1d1f] border border-[#d2d2d7]/40 shadow-sm';
       dotColor = 'bg-[#0071e3]';
@@ -138,7 +148,11 @@ export default function PierTvDisplay() {
     }
 
     const vaga = boat?.vaga || reserva.embarcacaoVaga;
-    const boatNumber = vaga ? vaga.toString() : (boat?.numero?.toString().padStart(2, '0') || boat?.nome?.match(/\d+/)?.[0]?.padStart(2, '0') || (reserva.posicaoFila ? `#${reserva.posicaoFila}` : '--'));
+    const boatNumber = isPasseiosVale
+      ? 'ÁGUA'
+      : vaga
+      ? vaga.toString()
+      : (boat?.numero?.toString().padStart(2, '0') || boat?.nome?.match(/\d+/)?.[0]?.padStart(2, '0') || (reserva.posicaoFila ? `#${reserva.posicaoFila}` : '--'));
     const boatName = boat ? getBoatCode(boat) : (reserva.modeloAvulso || reserva.barcoNome || reserva.embarcacaoNome || 'Avulso');
 
     return {
@@ -150,6 +164,7 @@ export default function PierTvDisplay() {
       statusClass,
       dotColor,
       isFinished: isGuardado,
+      isPasseiosVale,
       sortTime: reserva.previsaoSaida || '23:59',
       isLate: false
     };
@@ -157,7 +172,7 @@ export default function PierTvDisplay() {
 
   // Mark as late if scheduled time < currentTime and not ready
   activeItems.forEach((item: any) => {
-    if (item.statusText.toUpperCase() === 'AGENDADO' || item.statusText.toUpperCase() === 'EM PREPARAÇÃO') {
+    if (!item.isPasseiosVale && (item.statusText.toUpperCase() === 'AGENDADO' || item.statusText.toUpperCase() === 'EM PREPARAÇÃO')) {
       if (item.time && item.time.includes(':')) {
         const [h, m] = item.time.split(':').map(Number);
         const schedTime = new Date();
@@ -261,9 +276,19 @@ export default function PierTvDisplay() {
             <Logo useCustomLogo={true} className="h-14 w-auto max-w-[200px]" />
           </div>
           <div>
-            <h1 className="text-[36px] leading-none font-semibold tracking-[-0.02em] text-[#1d1d1f]">
-              Painel de Saídas
-            </h1>
+            <div className="flex items-center gap-4 flex-wrap">
+              <h1 className="text-[36px] leading-none font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+                Painel de Saídas
+              </h1>
+              {todayClosedInfo && (
+                <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-rose-600 text-white text-sm font-bold tracking-wide shadow-sm">
+                  <CalendarOff className="w-4 h-4 shrink-0" />
+                  <span>
+                    MARINA FECHADA HOJE{todayClosedInfo.motivo ? ` — ${todayClosedInfo.motivo}` : ''}
+                  </span>
+                </span>
+              )}
+            </div>
             <p className="text-[#86868b] font-medium tracking-tight mt-1">
               Ao vivo &bull; {new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' })}
             </p>

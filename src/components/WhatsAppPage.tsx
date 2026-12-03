@@ -9,7 +9,8 @@ import { toPng } from 'html-to-image';
 import logoUrl from '../assets/images/vale_nauticos_logo_1780256879963.png';
 import { ShieldAlert, Smartphone, UserCheck, UserX, QrCode, LogOut, CheckCircle, MessageSquare, Calendar as CalendarIcon, Check, AlertTriangle, 
   RefreshCw, Search, Send, Clock, Ship, CalendarDays, Wallet, Paperclip, FileText, Users, Plus, Trash2, Play, Pause, X, CheckSquare, Square, File, Image as ImageIcon, Sparkles, Filter
-, Download, Clipboard, ArrowLeft } from 'lucide-react';
+, Download, Clipboard, ArrowLeft, CalendarOff } from 'lucide-react';
+import { useMarinaClosedDates, formatClosedDateShortBR } from '../hooks/useMarinaClosedDates';
 import {
   getTodayBrasiliaStr,
   normalizeDueDateYMD,
@@ -1294,10 +1295,12 @@ const handleToggleSelectClient = (id: string) => {
   }, []);
 
   // --- CALENDARS LOGIC ---
+  const { closedDates: marinaDatasFechadas } = useMarinaClosedDates();
   const [calMonth, setCalMonth] = useState(() => {
     const today = new Date();
     return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
   });
+  const calMonthClosedDates = marinaDatasFechadas.filter(d => d.data.startsWith(calMonth));
   
   const [calBoats, setCalBoats] = useState<Embarcacao[]>([]);
   const [calSearch, setCalSearch] = useState('');
@@ -2000,6 +2003,28 @@ const handleToggleSelectClient = (id: string) => {
                  Variáveis disponíveis: <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Nome da embarcação), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{grupo}'}</code> (Nome do grupo), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{mes}'}</code> (Mês por extenso, ex: Julho de 2026), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{ano}'}</code> (Ano, ex: 2026).
                </p>
             </div>
+
+            {calMonthClosedDates.length > 0 ? (
+              <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 shrink-0 flex flex-wrap items-center gap-2 text-xs text-rose-900">
+                <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-[10px] text-rose-700">
+                  <CalendarOff className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  Datas com Marina Fechada neste mês (incluídas nas imagens):
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {calMonthClosedDates.map(item => (
+                    <span key={item.data} className="inline-flex items-center gap-1 bg-white border border-rose-200 px-2 py-0.5 rounded-md text-[11px] font-bold text-rose-800">
+                      <span className="font-mono">{formatClosedDateShortBR(item.data)}</span>
+                      {item.motivo && <span className="font-medium text-rose-700">• {item.motivo}</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 shrink-0 flex items-center gap-2 text-[11px] text-slate-500">
+                <CalendarOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>Nenhum feriado ou fechamento especial cadastrado para {calMonth.split('-').reverse().join('/')} (apenas segundas e terças padrão aparecem como FECHADO).</span>
+              </div>
+            )}
 
             {calBoats.length === 0 && (
               <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-800 flex items-start gap-2">
@@ -2919,9 +2944,11 @@ const handleToggleSelectClient = (id: string) => {
       {activeMainTab === 'calendars' && calSendingStatus === 'sending' && activeProcessingBoatId && (
          <div className="fixed -left-[9999px] top-0 opacity-0 pointer-events-none">
            <MonthlyCalendarGenerator 
+             key={`${activeProcessingBoatId}-${calMonth}`}
              initialBoatId={activeProcessingBoatId}
              initialDate={`${calMonth}-01`}
              autoExport={true}
+             marinaDatasFechadas={marinaDatasFechadas}
              onExport={(base64) => {
                 handleCalendarExported(base64);
              }}

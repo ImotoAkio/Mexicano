@@ -32,11 +32,13 @@ import {
 import {
   ListarReservasSchema,
   ConsultarSaidasDoDiaSchema,
+  VerificarDisponibilidadeReservaSchema,
   CriarReservaSchema,
   AtualizarReservaSchema,
   CancelarReservaSchema,
   handlerListarReservas,
   handlerConsultarSaidasDoDia,
+  handlerVerificarDisponibilidadeReserva,
   handlerCriarReserva,
   handlerAtualizarReserva,
   handlerCancelarReserva,
@@ -45,10 +47,22 @@ import {
 import {
   ConsultarResumoFinanceiroSchema,
   ListarTransacoesFinanceirasSchema,
+  ConsultarDetalhesTransacaoSchema,
   ConsultarInadimplentesSchema,
+  VerificarRegistrosFinanceirosSchema,
+  ConsultarContasBancariasSchema,
+  ConsultarFluxoCaixaDreSchema,
+  ConsultarCaixaMarinaSchema,
+  ConsultarCadastrosFinanceirosSchema,
   handlerConsultarResumoFinanceiro,
   handlerListarTransacoesFinanceiras,
+  handlerConsultarDetalhesTransacao,
   handlerConsultarInadimplentes,
+  handlerVerificarRegistrosFinanceiros,
+  handlerConsultarContasBancarias,
+  handlerConsultarFluxoCaixaDre,
+  handlerConsultarCaixaMarina,
+  handlerConsultarCadastrosFinanceiros,
 } from "./tools/financeiro.tools.js";
 
 import {
@@ -93,7 +107,7 @@ import {
 function createMcpServerInstance() {
   const server = new McpServer({
     name: "mexicano-gestao-nautica",
-    version: "1.2.0",
+    version: "1.4.0",
   });
 
   const formatResult = (data: any) => ({
@@ -115,7 +129,7 @@ function createMcpServerInstance() {
 
   server.tool(
     "obter_visao_360_embarcacao",
-    "Retorna a visão 360° de uma embarcação: ficha técnica, todos os cotistas cadastrados, próximas saídas agendadas, últimas ordens de serviço (OS) e abastecimentos recentes.",
+    "Retorna a visão 360° de uma embarcação: ficha técnica, todos os cotistas cadastrados, resumo financeiro vinculado, próximas saídas agendadas, últimas ordens de serviço (OS) e abastecimentos recentes.",
     ObterVisao360EmbarcacaoSchema.shape,
     async (args) => formatResult(await handlerVisao360Embarcacao(args))
   );
@@ -153,7 +167,7 @@ function createMcpServerInstance() {
   // ── 4. RESERVAS & MARINA (CONSULTAS E AÇÕES) ───────────────────────────
   server.tool(
     "listar_reservas",
-    "Lista reservas e agendamentos de uso das embarcações com filtros por período (datas), barco, cliente e status.",
+    "Lista reservas e agendamentos de uso das embarcações com filtros por período (datas), barco (ID ou nome), cliente (ID ou nome), origem e status.",
     ListarReservasSchema.shape,
     async (args) => formatResult(await handlerListarReservas(args))
   );
@@ -166,15 +180,22 @@ function createMcpServerInstance() {
   );
 
   server.tool(
+    "verificar_disponibilidade_reserva",
+    "Verifica disponibilidade de uma embarcação para uma data ou período, checando datas em que a marina está fechada, status de manutenção e reservas já existentes.",
+    VerificarDisponibilidadeReservaSchema.shape,
+    async (args) => formatResult(await handlerVerificarDisponibilidadeReserva(args))
+  );
+
+  server.tool(
     "criar_reserva",
-    "Cria uma nova reserva ou agendamento de saída (cota, marina ou visitante avulso), validando disponibilidade da embarcação, manutenção e datas de fechamento.",
+    "Cria uma nova reserva ou agendamento de saída (cota, marina, comercial ou visitante avulso), aceitando embarcacaoId ou nomeEmbarcacao e clienteId ou nomeCliente, validando disponibilidade, manutenção e datas de fechamento.",
     CriarReservaSchema.shape,
     async (args) => formatResult(await handlerCriarReserva(args))
   );
 
   server.tool(
     "atualizar_reserva",
-    "Atualiza dados de uma reserva existente (data, período, status, horários previstos, destino, pessoas a bordo, marinheiro ou observações).",
+    "Atualiza dados de uma reserva existente (data, período, status, horários previstos, destino, pessoas a bordo, marinheiro, abastecimento prévio, acessórios ou observações).",
     AtualizarReservaSchema.shape,
     async (args) => formatResult(await handlerAtualizarReserva(args))
   );
@@ -186,26 +207,68 @@ function createMcpServerInstance() {
     async (args) => formatResult(await handlerCancelarReserva(args))
   );
 
-  // ── 5. FINANCEIRO ──────────────────────────────────────────────────────
+  // ── 5. FINANCEIRO & VERIFICAÇÃO ────────────────────────────────────────
   server.tool(
     "consultar_resumo_financeiro",
-    "Retorna o balanço financeiro consolidado (receitas previstas vs recebidas, despesas pagas vs a pagar, inadimplência e saldo líquido) em um período.",
+    "Retorna o balanço financeiro consolidado (receitas recebidas, a vencer, vencidas/inadimplência, negociadas, despesas pagas/a pagar, saldos, valores originais/juros/multas/descontos/taxas, quebra por empresa e top categorias). Suporta periodoCompleto=true.",
     ConsultarResumoFinanceiroSchema.shape,
     async (args) => formatResult(await handlerConsultarResumoFinanceiro(args))
   );
 
   server.tool(
     "listar_transacoes_financeiras",
-    "Lista transações financeiras (receitas e despesas) com filtros por status, categoria, cliente, barco e período.",
+    "Lista transações financeiras com todos os detalhes (valores originais/juros/multas/descontos/taxas/saldos, banco, plano de contas, centro de custo, fornecedor, Asaas, GEMP) e filtros completos + resumo financeiro do filtro.",
     ListarTransacoesFinanceirasSchema.shape,
     async (args) => formatResult(await handlerListarTransacoesFinanceiras(args))
   );
 
   server.tool(
+    "consultar_detalhes_transacao",
+    "Retorna todos os detalhes de uma transação financeira por transacaoId, asaasPaymentId ou gempDocumento, incluindo metadados completos GEMP/Asaas, todas as parcelas irmãs do parcelamento e eventos de webhook Asaas.",
+    ConsultarDetalhesTransacaoSchema.shape,
+    async (args) => formatResult(await handlerConsultarDetalhesTransacao(args))
+  );
+
+  server.tool(
     "consultar_inadimplentes",
-    "Gera um relatório ordenado dos clientes com mensalidades ou taxas de marina atrasadas, total devido e quantidade de títulos.",
+    "Gera relatório ordenado de inadimplentes considerando títulos vencidos e lançados com vencimento passado, saldo em aberto real, dias de atraso e lista detalhada dos títulos vencidos por cliente.",
     ConsultarInadimplentesSchema.shape,
     async (args) => formatResult(await handlerConsultarInadimplentes(args))
+  );
+
+  server.tool(
+    "verificar_registros_financeiros",
+    "Executa auditoria e verificação de consistência nos registros financeiros: divergências de status/vencimento, títulos pagos sem data, conciliação GEMP, receitas/despesas sem vínculo, clientes desincronizados, baixas parciais, cobranças Asaas e abastecimentos pendentes no caixa.",
+    VerificarRegistrosFinanceirosSchema.shape,
+    async (args) => formatResult(await handlerVerificarRegistrosFinanceiros(args))
+  );
+
+  server.tool(
+    "consultar_contas_bancarias",
+    "Lista todas as contas bancárias, caixas físicos e maquininhas com saldo inicial, receitas/despesas realizadas, saldo atual calculado, valores a receber/pagar vinculados e totais sem conta vinculada.",
+    ConsultarContasBancariasSchema.shape,
+    async (args) => formatResult(await handlerConsultarContasBancarias(args))
+  );
+
+  server.tool(
+    "consultar_fluxo_caixa_dre",
+    "Gera demonstrativo financeiro / fluxo de caixa agrupado por mês, categoria, plano de contas, centro de custo, método de pagamento ou empresa, com visão por competência (vencimento) ou caixa (pagamento).",
+    ConsultarFluxoCaixaDreSchema.shape,
+    async (args) => formatResult(await handlerConsultarFluxoCaixaDre(args))
+  );
+
+  server.tool(
+    "consultar_caixa_marina",
+    "Consulta as movimentações diárias do Caixa da Marina (entradas, saídas, PIX, dinheiro, cartões, faturado, combustível, coletes salva-vidas) e os fechamentos diários de caixa.",
+    ConsultarCaixaMarinaSchema.shape,
+    async (args) => formatResult(await handlerConsultarCaixaMarina(args))
+  );
+
+  server.tool(
+    "consultar_cadastros_financeiros",
+    "Consulta cadastros auxiliares e módulos financeiros: resumo geral de contadores, planos de contas, centros de custo, fornecedores, vendas comerciais de cotas e atividades financeiras.",
+    ConsultarCadastrosFinanceirosSchema.shape,
+    async (args) => formatResult(await handlerConsultarCadastrosFinanceiros(args))
   );
 
   // ── 6. MANUTENÇÃO & OS ─────────────────────────────────────────────────
@@ -311,7 +374,7 @@ async function main() {
     const server = createMcpServerInstance();
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    console.error("🚀 Servidor MCP Gestão Náutica v1.2.0 iniciado via Stdio (Consultas + Reservas + WhatsApp).");
+    console.error("🚀 Servidor MCP Gestão Náutica v1.4.0 iniciado via Stdio (33 tools: Financeiro Completo + Verificação + Reservas + WhatsApp).");
   } else {
     const app = express();
     const TRUSTED_ORIGINS = [
@@ -360,7 +423,7 @@ async function main() {
       res.json({
         status: dbStatus.connected ? "healthy" : "degraded",
         service: "mexicano-mcp-server",
-        version: "1.2.0",
+        version: "1.4.0",
         db: dbStatus,
         uptime: process.uptime(),
       });
@@ -395,7 +458,6 @@ async function main() {
         });
       }
 
-      // Apenas cabeçalhos Authorization ou X-MCP-API-Key (nunca ?apiKey= na URL)
       const authHeader = req.headers.authorization;
       const headerKey = (req.headers["x-mcp-api-key"] as string) || "";
       const bearerToken = authHeader?.startsWith("Bearer ")
@@ -427,7 +489,6 @@ async function main() {
       next();
     });
 
-    // Gerenciador de sessões SSE vinculadas ao token autenticador
     const transports = new Map<string, { transport: SSEServerTransport; fingerprint: string }>();
 
     app.get("/sse", async (req, res) => {
@@ -472,9 +533,9 @@ async function main() {
     const host = config.mcp.host;
     app.listen(port, host, () => {
       console.log(`=======================================================`);
-      console.log(`⚓ SERVIDOR MCP GESTÃO NÁUTICA v1.2.0 ONLINE`);
+      console.log(`⚓ SERVIDOR MCP GESTÃO NÁUTICA v1.4.0 ONLINE`);
       console.log(`📡 Endereço: ${host}:${port}`);
-      console.log(`🧰 Tools: 21 Consultas + 3 Reservas + 2 WhatsApp Escrita/Status (26 total)`);
+      console.log(`🧰 Tools: 33 total (Visão 360°, Financeiro + Verificação, Reservas, WhatsApp)`);
       console.log(`🔑 Autenticação MCP_API_KEY: ${config.mcp.apiKey ? "Obrigatória (Fail-Closed Ativo)" : "BLOQUEADO (Defina MCP_API_KEY no .env)"}`);
       console.log(`🔗 Endpoint SSE: http://${host}:${port}/sse`);
       console.log(`❤️  Healthcheck:  http://${host}:${port}/health`);

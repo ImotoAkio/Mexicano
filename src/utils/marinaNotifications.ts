@@ -34,6 +34,9 @@ export interface MarinaNotificationItem {
   vaga?: string;
   reservationId?: string;
   details?: string;
+  eventDate?: string;
+  actorUserId?: string;
+  acessoriosResumo?: string;
 }
 
 /**
@@ -381,8 +384,8 @@ export async function sendSystemNotification(title: string, body: string, data?:
   try {
     const options: NotificationOptions & { vibrate?: number[] } = {
       body,
-      icon: '/logos/favicon.ico',
-      badge: '/logos/favicon.ico',
+      icon: '/icons/icon-192x192.png',
+      badge: '/icons/icon-96x96.png',
       tag: `marina_${Date.now()}`,
       vibrate: [300, 100, 300, 100, 450],
       data

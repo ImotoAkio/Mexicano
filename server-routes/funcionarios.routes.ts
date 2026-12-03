@@ -30,7 +30,8 @@ router.post("/admin/users/save", requireAdminAuth, sensitiveLimiter, async (req,
     if (action === 'delete') {
       await deleteAdmin(data.id);
     } else if (action === 'upsert') {
-      if (!data.funcionarioId) {
+      const isPartnerRole = String(data.role || '').toLowerCase().trim() === 'passeios_vale';
+      if (!isPartnerRole && !data.funcionarioId) {
         return res.status(400).json({ error: true, message: "É obrigatório associar um colaborador do DP ao usuário." });
       }
       if (data.id) {
@@ -38,10 +39,10 @@ router.post("/admin/users/save", requireAdminAuth, sensitiveLimiter, async (req,
         if (data.password) {
           hash = await bcrypt.hash(data.password, 12);
         }
-        await updateAdmin(data.id, data.username, hash, data.role, data.funcionarioId);
+        await updateAdmin(data.id, data.username, hash, data.role, data.funcionarioId || null, data.nome || null);
       } else {
         const hash = await bcrypt.hash(data.password, 12);
-        await createAdmin(data.username, hash, data.role || 'admin', data.funcionarioId);
+        await createAdmin(data.username, hash, data.role || 'admin', data.funcionarioId || null, data.nome || null);
       }
     }
     res.json({ success: true });

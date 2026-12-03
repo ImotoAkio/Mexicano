@@ -5,6 +5,7 @@ import {
   Save,
   Check,
   AlertCircle,
+  AlertTriangle,
   Building2,
   Users,
   Anchor,
@@ -37,7 +38,14 @@ import {
 } from 'lucide-react';
 import { Embarcacao, Cliente, Reserva, LeadComercial, RegrasOperacaoEmbarcacao } from '../../types';
 import { boatDB, getAdminToken, syncWithRemote } from '../../db';
-import { DEFAULT_TOTAL_COTAS, getBoatCotasStatusList, getBoatEstoqueResumo } from '../../utils/cotaUtils';
+import {
+  DEFAULT_TOTAL_COTAS,
+  getBoatCotasStatusList,
+  getBoatEstoqueResumo,
+  getConfiguredTotalCotas,
+  getBoatCotaDiagnostics
+} from '../../utils/cotaUtils';
+import { isInternalMexicano } from '../../utils/constants';
 import { isJetSkiBoat, getBoatCode } from '../../utils/boatUtils';
 import { getBoatOperationRules, DEFAULT_FLEET_RULES } from '../../utils/boatRules';
 import BoatOperationRulesEditor from '../shared/BoatOperationRulesEditor';
@@ -80,6 +88,7 @@ export default function ComercialBoatDrawer({
 
   const [activeTab, setActiveTab] = useState<DrawerTab>('cotas');
   const [isSaving, setIsSaving] = useState(false);
+  const [isReorganizingCotas, setIsReorganizingCotas] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -164,7 +173,7 @@ export default function ComercialBoatDrawer({
       setMarcaMotor(editingBoat.marcaMotor || '');
       setTipoPropulsao(editingBoat.tipo_propulsao || (isJet ? 'Hidrojato' : 'Centro-Rabeta'));
       setCapacidadePassageiros(editingBoat.capacidadePassageiros || (isJet ? 3 : 8));
-      setTotalCotas(editingBoat.totalCotas && Number(editingBoat.totalCotas) > 0 ? Number(editingBoat.totalCotas) : DEFAULT_TOTAL_COTAS);
+      setTotalCotas(getConfiguredTotalCotas(editingBoat));
       setValorCota(editingBoat.valorCota ? Number(editingBoat.valorCota) : 0);
       setTaxaAdmMensal(
         editingBoat.taxaAdmMensal && Number(editingBoat.taxaAdmMensal) > 0
@@ -227,7 +236,7 @@ export default function ComercialBoatDrawer({
       setItensConforto(savedConforto);
       setNewItemConfortoInput('');
 
-      setSelectedDonos(Array.isArray(editingBoat.donos) ? [...editingBoat.donos] : []);
+      setSelectedDonos(Array.isArray(editingBoat.donos) ? editingBoat.donos.filter(id => !isInternalMexicano(id)) : []);
 
       setAcessorios({
         tenda: !!editingBoat.acessorios?.tenda,
@@ -346,6 +355,45 @@ export default function ComercialBoatDrawer({
       }
     } catch (err: any) {
       alert(err.message || 'Erro de comunicação');
+    }
+  };
+
+  // Diagnóstico de consistência e capacidade das cotas
+  const diagnostics = useMemo(() => {
+    if (!editingBoat) return null;
+    return getBoatCotaDiagnostics(editingBoat.id, clients, {
+      ...editingBoat,
+      totalCotas
+    });
+  }, [editingBoat, clients, totalCotas]);
+
+  const handleReorganizeCotas = async () => {
+    if (!editingBoat) return;
+    setIsReorganizingCotas(true);
+    setErrorMessage(null);
+    try {
+      const token = getAdminToken() || localStorage.getItem('admin_token');
+      const res = await fetch(`/api/db/boats/${editingBoat.id}/reorganize-cotas`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao reorganizar cotas.');
+      }
+      await syncWithRemote(true).catch(() => {});
+      const refreshedBoat = boatDB.getById(editingBoat.id);
+      if (refreshedBoat && onSave) onSave(refreshedBoat);
+      setSuccessMessage(
+        data.changes?.length > 0
+          ? `Cotas reorganizadas (${data.changes.length} ajuste(s)) e estoque El Mexicano sincronizado.`
+          : 'Vínculos e estoque El Mexicano sincronizados com sucesso.'
+      );
+      setTimeout(() => setSuccessMessage(null), 4000);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Erro ao reorganizar cotas.');
+    } finally {
+      setIsReorganizingCotas(false);
     }
   };
 
@@ -532,6 +580,14 @@ export default function ComercialBoatDrawer({
       return;
     }
 
+    const safeTotalCotas = Math.max(1, Math.min(24, Math.floor(Number(totalCotas) || DEFAULT_TOTAL_COTAS)));
+    if (diagnostics && diagnostics.realOccupiedCount > safeTotalCotas) {
+      setErrorMessage(
+        `Não é possível reduzir para ${safeTotalCotas} cotas: há ${diagnostics.realOccupiedCount} cotas vinculadas a clientes ativos. Aumente o total ou remova cotistas excedentes.`
+      );
+      return;
+    }
+
     setIsSaving(true);
     setErrorMessage(null);
 
@@ -569,7 +625,7 @@ export default function ComercialBoatDrawer({
         marcaMotor: marcaMotor.trim(),
         tipo_propulsao: tipoPropulsao.trim(),
         capacidadePassageiros: Number(capacidadePassageiros) || 0,
-        totalCotas: Math.max(4, Math.min(8, Number(totalCotas) || DEFAULT_TOTAL_COTAS)),
+        totalCotas: safeTotalCotas,
         valorCota: Number(valorCota) || 0,
         taxaAdmMensal: Number(taxaAdmMensal) || 0,
         vaga: vaga.trim(),
@@ -581,7 +637,7 @@ export default function ComercialBoatDrawer({
         imagemUrl: primaryCoverUrl,
         fotos: finalFotos,
         descricaoComercial: descricaoComercial.trim(),
-        donos: selectedDonos,
+        donos: selectedDonos.filter(id => !isInternalMexicano(id)),
         regrasOperacao,
         acessorios: {
           ...acessorios,
@@ -787,6 +843,48 @@ export default function ComercialBoatDrawer({
           {/* ============================================================= */}
           {activeTab === 'cotas' && (
             <div className="space-y-4">
+              {/* Banner Sério de Alerta de Capacidade / Desconexão de Cotas */}
+              {diagnostics?.hasDisconnection && (
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                    diagnostics.isOverCapacity
+                      ? 'bg-rose-50 border-rose-300 text-rose-900'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        diagnostics.isOverCapacity ? 'text-rose-600' : 'text-amber-600'
+                      }`}
+                    />
+                    <div className="space-y-0.5">
+                      <span className="font-bold block">
+                        {diagnostics.isOverCapacity
+                          ? `ALERTA SÉRIO: Embarcação acima da capacidade (${diagnostics.realOccupiedCount}/${diagnostics.configuredTotalCotas} cotas)`
+                          : 'Desconexão detectada na numeração ou estoque de cotas'}
+                      </span>
+                      <ul className="list-disc pl-4 text-[11px] space-y-0.5">
+                        {diagnostics.issues.map((issue, idx) => (
+                          <li key={idx}>{issue}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                  {diagnostics.canAutoReorganize && !isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={handleReorganizeCotas}
+                      disabled={isReorganizingCotas}
+                      className="h-8 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isReorganizingCotas ? 'animate-spin' : ''}`} />
+                      <span>{isReorganizingCotas ? 'Reorganizando...' : `Reorganizar (C1–C${totalCotas})`}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Faixa de Resumo Compacta e Tabular */}
               {resumoEstoque && (
                 <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white rounded-xl border border-stone-200/70 text-xs">
@@ -812,19 +910,25 @@ export default function ComercialBoatDrawer({
                 </div>
               )}
 
-              {/* Lista Unificada das Cotas (C1 até C8) sem Poluição Visual */}
+              {/* Lista Unificada das Cotas (C1 até CN) sem Poluição Visual */}
               <div className="bg-white rounded-xl border border-stone-200/80 divide-y divide-stone-100 overflow-hidden">
                 {cotasStatusList.map(cotaInfo => {
                   const isMexicano = cotaInfo.status === 'disponivel_mexicano';
                   const isRepasse = cotaInfo.status === 'em_repasse';
                   const isReservada = cotaInfo.status === 'reservada';
                   const isVendida = cotaInfo.status === 'vendida';
+                  const isRetida = Boolean(cotaInfo.isRetida);
+                  const isOutOfRange = Boolean(cotaInfo.isOutOfRange);
 
                   return (
                     <div
                       key={cotaInfo.cota}
                       className={`p-4 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        isMexicano
+                        isOutOfRange
+                          ? 'bg-rose-50/40'
+                          : isRetida
+                          ? 'bg-amber-50/30'
+                          : isMexicano
                           ? 'bg-emerald-50/20 hover:bg-emerald-50/40'
                           : isReservada
                           ? 'bg-amber-50/20'
@@ -835,7 +939,11 @@ export default function ComercialBoatDrawer({
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div
                           className={`w-10 h-10 rounded-xl flex items-center justify-center font-semibold text-xs shrink-0 tabular-nums border ${
-                            isMexicano
+                            isOutOfRange
+                              ? 'bg-rose-50 text-rose-800 border-rose-300'
+                              : isRetida
+                              ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                              : isMexicano
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
                               : isRepasse
                               ? 'bg-sky-50 text-sky-800 border-sky-200/80'
@@ -852,11 +960,23 @@ export default function ComercialBoatDrawer({
                             <p className="text-sm font-semibold text-stone-900 truncate">
                               {isMexicano
                                 ? 'Disponível — Estoque El Mexicano'
+                                : isRetida
+                                ? 'Vaga retida (reorganize as cotas)'
                                 : isReservada
                                 ? `Reservada: ${cotaInfo.reservaInfo?.leadNome || 'Lead Comercial'}`
                                 : cotaInfo.clienteNome}
                             </p>
 
+                            {isOutOfRange && (
+                              <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                Fora do limite
+                              </span>
+                            )}
+                            {isRetida && (
+                              <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200/60">
+                                Reorganização pendente
+                              </span>
+                            )}
                             {isMexicano && (
                               <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/60">
                                 Venda direta
@@ -906,8 +1026,8 @@ export default function ComercialBoatDrawer({
 
                       {/* Lado Direito: Ações por Cota (Sóbrias e Hierárquicas) */}
                       <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                        {/* Ações para Cotas Disponíveis ou Repasse */}
-                        {(isMexicano || isRepasse) && (
+                        {/* Ações para Cotas Disponíveis ou Repasse (bloqueadas se retida ou em excesso) */}
+                        {(isMexicano || isRepasse) && !isRetida && !diagnostics?.isOverCapacity && (
                           <>
                             <button
                               type="button"
@@ -1280,17 +1400,25 @@ export default function ComercialBoatDrawer({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-stone-600 block">Total de cotas (4 a 8)</label>
-                    <select
+                    <label className="text-xs font-medium text-stone-600 block">Total de cotas (1 a 24)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={24}
                       disabled={isReadOnly}
                       value={totalCotas}
-                      onChange={e => setTotalCotas(Number(e.target.value))}
-                      className="w-full h-9 px-3 rounded-lg border border-stone-200 text-xs font-semibold text-stone-900 focus:outline-none focus:border-stone-400"
-                    >
-                      <option value={4}>4 Cotas (C1 a C4)</option>
-                      <option value={6}>6 Cotas (C1 a C6)</option>
-                      <option value={8}>8 Cotas (C1 a C8 - Padrão Náutico)</option>
-                    </select>
+                      onChange={e => setTotalCotas(Math.max(1, Math.min(24, parseInt(e.target.value, 10) || 1)))}
+                      className={`w-full h-9 px-3 rounded-lg border text-xs font-semibold tabular-nums focus:outline-none ${
+                        diagnostics && totalCotas < diagnostics.realOccupiedCount
+                          ? 'border-rose-400 bg-rose-50 text-rose-900 focus:border-rose-500'
+                          : 'border-stone-200 text-stone-900 focus:border-stone-400'
+                      }`}
+                    />
+                    {diagnostics && totalCotas < diagnostics.realOccupiedCount && (
+                      <p className="text-[11px] font-semibold text-rose-700 mt-1">
+                        Alerta: há {diagnostics.realOccupiedCount} cotistas ativos vinculados, acima do limite de {totalCotas} cotas.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

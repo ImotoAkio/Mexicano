@@ -13,6 +13,14 @@ import { chamadoDB } from '../db';
 import { ZoomableImage } from './ZoomableImage';
 import UserAvatarMenu from './header/UserAvatarMenu';
 import SystemSettingsModal from './header/SystemSettingsModal';
+import ChecklistEquipmentSummary from './shared/ChecklistEquipmentSummary';
+import ChecklistConfigPanel from './shared/ChecklistConfigPanel';
+import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
+import {
+  getChecklistFailedLabels,
+  hasChecklistEquipmentIssues,
+  parseChecklistPhotosWithLabels,
+} from '../utils/checklistConfig';
 
 const renderSafetyItem = (reserva: any, key: string, label: string, IconClass: any) => {
   const status = reserva.checklistEquipamentos?.[key];
@@ -49,7 +57,11 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // all, descida, chegada, subida
   
-  const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'timeline' | 'config'>('list');
+  const { config: globalChecklistConfig } = useChecklistGlobalConfig();
+  const canConfigureChecklist = ['admin', 'marina_gerente'].includes(
+    (localStorage.getItem('admin_role') || 'admin').toLowerCase()
+  );
   const [selectedTimelineBoatId, setSelectedTimelineBoatId] = useState<string>('');
   
   const [modalPhotos, setModalPhotos] = useState<{title: string, urls: string[]} | null>(null);
@@ -93,103 +105,8 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
     return b ? getBoatCode(b) : 'Desconhecido';
   };
 
-  const formatAngleLabel = (key: string) => {
-    const labels: Record<string, string> = {
-      // Novos ângulos de Jet Ski (13 itens)
-      'frente_superior': 'Frente Parte Superior',
-      'frente_inferior': 'Frente Parte Inferior (Casco)',
-      'diagonal_esquerda_superior': 'Diagonal Esquerda Superior',
-      'lateral_esquerda_superior': 'Lateral Esquerda Superior',
-      'lateral_esquerda_inferior': 'Lateral Esquerda Inferior (Casco)',
-      'diagonal_direita_superior': 'Diagonal Direita Superior',
-      'lateral_direita_superior': 'Lateral Direita Superior',
-      'lateral_direita_inferior': 'Lateral Direita Inferior',
-      'traseira_superior': 'Traseira Superior',
-      'traseira_inferior': 'Traseira Inferior',
-      'painel': 'Painel',
-      'porta_objetos': 'Porta-Objetos',
-      'bau': 'Baú',
-      // Legado Jet Ski
-      'frente': 'Frente',
-      'traseira': 'Traseira',
-      'lat_esquerda': 'Lat. Esquerda',
-      'lat_direita': 'Lat. Direita',
-      'casco_inferior': 'Casco Inferior',
-      'casco_traseiro': 'Casco Traseiro',
-      // Lancha
-      'frente_proa': 'Frente - Proa',
-      'frente_conves': 'Frente - Convés',
-      'traseira_popa': 'Traseira - Popa',
-      'traseira_plataforma': 'Traseira - Plataforma',
-      'lat_esq_proa': 'Lat. Esq - Proa',
-      'lat_esq_popa': 'Lat. Esq - Popa',
-      'lat_dir_proa': 'Lat. Dir - Proa',
-      'lat_dir_popa': 'Lat. Dir - Popa',
-    };
-    return labels[key] || key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-  };
-
-  const ANGLE_ORDER = [
-    'frente_superior',
-    'frente_inferior',
-    'diagonal_esquerda_superior',
-    'lateral_esquerda_superior',
-    'lateral_esquerda_inferior',
-    'diagonal_direita_superior',
-    'lateral_direita_superior',
-    'lateral_direita_inferior',
-    'traseira_superior',
-    'traseira_inferior',
-    'painel',
-    'porta_objetos',
-    'bau',
-    'frente_proa',
-    'frente_conves',
-    'traseira_popa',
-    'traseira_plataforma',
-    'lat_esq_proa',
-    'lat_esq_popa',
-    'lat_dir_proa',
-    'lat_dir_popa',
-    'casco_inferior',
-    'casco_traseiro',
-  ];
-
-  const parseFotos = (fotosStr: any, extras: any = []): { label: string, url: string }[] => {
-    let arr: { label: string, url: string }[] = [];
-    if (!fotosStr) {
-       arr = [];
-    } else if (Array.isArray(fotosStr)) {
-       arr = fotosStr.map((url, i) => ({ label: `Foto ${i + 1}`, url }));
-    } else if (typeof fotosStr === 'object') {
-       arr = Object.entries(fotosStr)
-         .filter(([_, v]) => typeof v === 'string')
-         .sort(([a], [b]) => {
-           const idxA = ANGLE_ORDER.indexOf(a);
-           const idxB = ANGLE_ORDER.indexOf(b);
-           return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
-         })
-         .map(([k, v]) => ({ label: formatAngleLabel(k), url: v as string }));
-    } else if (typeof fotosStr === 'string') {
-      try {
-        const parsed = JSON.parse(fotosStr);
-        arr = Array.isArray(parsed)
-          ? parsed.map((url, i) => ({ label: `Foto ${i + 1}`, url }))
-          : [];
-      } catch (e) {
-        arr = fotosStr.split(',').filter((f: string) => f.trim().length > 0).map((url: string, i: number) => ({ label: `Foto ${i + 1}`, url }));
-      }
-    }
-
-    if (Array.isArray(extras)) {
-      extras.forEach((url, i) => {
-        if (typeof url === 'string') {
-          arr.push({ label: `Extra ${i + 1}`, url });
-        }
-      });
-    }
-    return arr;
-  };
+  const parseFotos = (fotosStr: any, extras: any = []): { label: string; url: string }[] =>
+    parseChecklistPhotosWithLabels(fotosStr, extras, globalChecklistConfig);
 
   const filteredReservations = useMemo(() => {
     if (!data.reservations) return [];
@@ -197,7 +114,13 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
       .filter(r => r.data >= startDate && r.data <= endDate)
       .filter(r => {
         if (statusFilter === 'all') return true;
-        if (statusFilter === 'descida') return !!r.horaDescida;
+        if (statusFilter === 'descida') {
+          return (
+            !!r.horaDescida ||
+            parseFotos(r.fotosChecklistDescida || r.fotosChecklistSaida, r.fotosExtrasDescida).length > 0 ||
+            Boolean((r as any).checklistEquipamentos?.porEtapa?.descida)
+          );
+        }
         if (statusFilter === 'chegada') return !!r.horaChegada;
         if (statusFilter === 'subida') return !!r.horaSubida;
         return true;
@@ -293,19 +216,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
     setCreatingChamadoId(res.id);
     try {
       const raw = res as any;
-      const SAFETY_LABELS: Record<string, string> = {
-        coletes: 'Coletes',
-        extintor: 'Extintor',
-        cortaCorrente: 'Corta-Corrente',
-        ancora: 'Âncora',
-        documento: 'Documentos',
-        boiaCircular: 'Bóia Circular',
-        primeirosSocorros: 'P. Socorros',
-      };
-      const eq = (raw.checklistEquipamentos || {}) as Record<string, boolean | undefined>;
-      const failedItems = Object.entries(SAFETY_LABELS)
-        .filter(([key]) => eq[key] === false)
-        .map(([, label]) => label);
+      const failedItems = getChecklistFailedLabels(raw.checklistEquipamentos);
 
       const boat = data.boats?.find(b => b.id === res.embarcacaoId);
       const client = data.clients?.find(c => c.id === res.clienteId);
@@ -418,6 +329,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
         </div>
       </div>
 
+      {viewMode !== 'config' && (
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-6">
         <div className="flex flex-col md:flex-row gap-4 items-end">
           <div className="flex-1 w-full">
@@ -466,21 +378,37 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
           </div>
         </div>
       </div>
+      )}
 
-      <div className="flex gap-4 mb-6">
+      <div className="flex flex-wrap gap-3 mb-6">
         <button 
           onClick={() => setViewMode('list')}
-          className={`px-4 py-2 rounded-lg flex items-center gap-2 font-medium text-sm transition-colors ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+          className={`px-4 py-2 rounded-lg flex items-center gap-2 font-medium text-sm transition-colors cursor-pointer ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
         >
           <LayoutList className="w-4 h-4" /> Lista de Checklists
         </button>
         <button 
           onClick={() => setViewMode('timeline')}
-          className={`px-4 py-2 rounded-lg flex items-center gap-2 font-medium text-sm transition-colors ${viewMode === 'timeline' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
+          className={`px-4 py-2 rounded-lg flex items-center gap-2 font-medium text-sm transition-colors cursor-pointer ${viewMode === 'timeline' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}
         >
           <GitCommit className="w-4 h-4" /> Linha do Tempo
         </button>
+        {canConfigureChecklist && (
+          <button
+            onClick={() => setViewMode('config')}
+            className={`px-4 py-2 rounded-lg flex items-center gap-2 font-medium text-sm transition-colors cursor-pointer ${viewMode === 'config' ? 'bg-slate-900 text-white shadow-md' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'}`}
+          >
+            <Sliders className="w-4 h-4" /> Configurar Checklist
+          </button>
+        )}
       </div>
+
+      {viewMode === 'config' && canConfigureChecklist && (
+        <ChecklistConfigPanel
+          boats={data.boats || []}
+          reloadData={reloadData}
+        />
+      )}
 
       {viewMode === 'timeline' && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-6">
@@ -785,7 +713,9 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
                   ? (boat.tipo === 'jet' || (boat.nome || '').toLowerCase().includes('jet'))
                   : ((viewingRes as any)?.embarcacaoTipo === 'jet' || ((viewingRes as any)?.barcoNome || (viewingRes as any)?.embarcacaoNome || '').toLowerCase().includes('jet'));
 
-                if (isJet) {
+                const hasEquipment = Boolean(viewingRes.checklistEquipamentos && typeof viewingRes.checklistEquipamentos === 'object' && Object.keys(viewingRes.checklistEquipamentos).length > 0);
+
+                if (isJet && !hasEquipment) {
                   return viewingRes.checklistObservacoes ? (
                     <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs text-slate-700 font-medium">
                       <span className="font-bold text-slate-900 block text-xs uppercase mb-1">Observações do Marinheiro:</span>
@@ -798,17 +728,12 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
                   <div className="bg-white border rounded-xl p-5 border-amber-100">
                     <h4 className="font-semibold text-slate-800 flex items-center gap-2 mb-3">
                       <Shield className="w-5 h-5 text-amber-600" />
-                      <span>Segurança & Equipamentos da Lancha</span>
+                      <span>Segurança & Equipamentos da Embarcação</span>
                     </h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-bold">
-                      {renderSafetyItem(viewingRes, 'coletes', 'Coletes', Shield)}
-                      {renderSafetyItem(viewingRes, 'extintor', 'Extintor', Flame)}
-                      {renderSafetyItem(viewingRes, 'cortaCorrente', 'Corta-Corrente', Activity)}
-                      {renderSafetyItem(viewingRes, 'ancora', 'Âncora', Anchor)}
-                      {renderSafetyItem(viewingRes, 'documento', 'Documentos', FileText)}
-                      {renderSafetyItem(viewingRes, 'boiaCircular', 'Bóia Circular', LifeBuoy)}
-                      {renderSafetyItem(viewingRes, 'primeirosSocorros', 'P. Socorros', Pocket)}
-                    </div>
+                    <ChecklistEquipmentSummary
+                      checklistEquipamentos={viewingRes.checklistEquipamentos}
+                      onPhotoClick={(url, label) => setModalPhotos({ title: label, urls: [url] })}
+                    />
                     {viewingRes.checklistObservacoes && (
                       <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs text-slate-700 font-medium mt-3">
                         <span className="font-bold text-slate-900 block text-xs uppercase mb-1">Observações do Marinheiro:</span>
@@ -834,7 +759,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
                   onClick={() => handleOpenChamadoFromChecklist(viewingRes)}
                   disabled={creatingChamadoId === viewingRes.id}
                   className={`px-4 py-2 rounded-lg font-semibold text-sm transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
-                    Object.values((viewingRes as any).checklistEquipamentos || {}).some(v => v === false)
+                    hasChecklistEquipmentIssues((viewingRes as any).checklistEquipamentos)
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200'
                   }`}

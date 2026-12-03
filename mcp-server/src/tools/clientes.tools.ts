@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { queryReadOnly } from "../db.js";
-import { sanitizeClient, enforceLimit } from "../security.js";
+import { sanitizeClient, enforceLimit, normalizeRelationEmpresa } from "../security.js";
 
 export const ListarClientesSchema = z.object({
   empresa: z
@@ -71,10 +71,13 @@ export async function handlerListarClientes(args: z.infer<typeof ListarClientesS
   }
 
   if (empresa && empresa !== "Todos") {
-    whereClauses.push(
-      "EXISTS (SELECT 1 FROM ClienteEmpresas ce WHERE ce.clienteId = c.id AND ce.empresa = ?)"
-    );
-    params.push(empresa);
+    const normEmp = normalizeRelationEmpresa(empresa);
+    if (normEmp) {
+      whereClauses.push(
+        "EXISTS (SELECT 1 FROM ClienteEmpresas ce WHERE ce.clienteId = c.id AND ce.empresa = ?)"
+      );
+      params.push(normEmp);
+    }
   }
 
   const whereSql = whereClauses.join(" AND ");

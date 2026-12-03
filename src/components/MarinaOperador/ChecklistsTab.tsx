@@ -8,6 +8,8 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { getBoatCode } from '../../utils/boatUtils';
+import { ChecklistDraftSummary, matchDraftSummaryForBoat } from '../../utils/checklistDraftStore';
+import { countChecklistPhotos } from '../../utils/checklistConfig';
 
 export interface ChecklistsTabProps {
   totalDayReservations: any[];
@@ -17,6 +19,7 @@ export interface ChecklistsTabProps {
   onViewChecklist: (reserva: any) => void;
   selectedDate?: string;
   formatDisplayDate?: (date: string) => string;
+  draftSummaries?: ChecklistDraftSummary[];
 }
 
 export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
@@ -26,10 +29,11 @@ export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
   onOpenAvulsoModal,
   onViewChecklist,
   selectedDate,
-  formatDisplayDate
+  formatDisplayDate,
+  draftSummaries
 }) => {
   return (
-    <main className="flex-1 p-4 max-w-7xl mx-auto w-full pb-24 space-y-3">
+    <main className="flex-1 p-4 max-w-7xl mx-auto w-full pb-8 space-y-3">
       {/* Top Control Bar with Search Select Button */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div>
@@ -79,20 +83,20 @@ export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
             const fotosChecklistDescida = reserva.fotosChecklistDescida || (reserva.checklists?.find((c:any) => c.tipo === 'descida')?.fotos || {});
             const fotosChecklistSubida = reserva.fotosChecklistSubida || (reserva.checklists?.find((c:any) => c.tipo === 'subida')?.fotos || {});
 
-            const countFotos = (fotos: any, extras: any = []) => {
-              const mainCount = Array.isArray(fotos)
-                ? fotos.filter((u) => typeof u === 'string').length
-                : fotos && typeof fotos === 'object'
-                ? Object.values(fotos).filter((u) => typeof u === 'string').length
-                : 0;
-              const extrasCount = Array.isArray(extras)
-                ? extras.filter((u) => typeof u === 'string').length
-                : 0;
-              return mainCount + extrasCount;
-            };
-
-            const descidaCount = countFotos(fotosChecklistDescida, reserva.fotosExtrasDescida);
-            const subidaCount = countFotos(fotosChecklistSubida, reserva.fotosExtrasSubida);
+            const descidaCount = countChecklistPhotos(fotosChecklistDescida, reserva.fotosExtrasDescida);
+            const subidaCount = countChecklistPhotos(fotosChecklistSubida, reserva.fotosExtrasSubida);
+            const descidaDraft = matchDraftSummaryForBoat(draftSummaries, {
+              tipo: 'descida',
+              reservaId: reserva.id,
+              embarcacaoId: reserva.embarcacaoId,
+              selectedDate,
+            });
+            const subidaDraft = matchDraftSummaryForBoat(draftSummaries, {
+              tipo: 'subida',
+              reservaId: reserva.id,
+              embarcacaoId: reserva.embarcacaoId,
+              selectedDate,
+            });
 
             const isCancelado = reserva.status === 'cancelado' || reserva.statusMarina === 'cancelada';
             const hasDescidaFotos = descidaCount > 0;
@@ -134,6 +138,22 @@ export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
                     <p className={`text-xs font-bold uppercase mt-0.5 ${isCancelado ? 'text-rose-600' : 'text-blue-600'}`}>
                       {client?.nome || reserva.clienteNome || 'Cliente'}
                     </p>
+                    {(descidaDraft || subidaDraft) && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        {descidaDraft && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            Em andamento · Descida {descidaDraft.filledCount}/{descidaDraft.totalRequired}
+                          </span>
+                        )}
+                        {subidaDraft && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            Em andamento · Subida {subidaDraft.filledCount}/{subidaDraft.totalRequired}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 

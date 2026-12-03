@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAdminAuth, requireAnyAuth } from "./middlewares";
+import { triggerSameDayReservationNotification } from "../server-notifications-scheduler";
 import {
   getDbPool,
   getDbStatus,
@@ -10,11 +11,29 @@ import {
   bulkSyncDatabase,
   getControlesSom, upsertControleSom,
   upsertRegistroAtividade,
-  standardizeClientCotasInDatabase
+  standardizeClientCotasInDatabase,
+  reconcileBoatCotasWithMexicano,
+  reorganizeBoatCotasInDatabase,
+  upsertChecklistDraftDb,
+  listChecklistDraftsDb,
+  findChecklistDraftDb,
+  deleteChecklistDraftDb,
+  syncReservaToPasseiosVale
 } from "../server-db";
 import { io } from "../server";
+import { notifyReservationChangeForOperador } from "../server-marina-notifications";
 
 const router = Router();
+
+function extractRequestOrigin(req: any): string | undefined {
+  if (req?.headers?.origin) return String(req.headers.origin);
+  if (req?.headers?.referer) {
+    try {
+      return new URL(String(req.headers.referer)).origin;
+    } catch {}
+  }
+  return undefined;
+}
 
 // ==========================================
 // DB Connection and Status Endpoints
@@ -113,12 +132,98 @@ router.post("/save", requireAdminAuth, async (req, res) => {
       }
     } else if (type === "reservations") {
       const socketIo = (req.app?.locals?.io || io);
+      const user = (req as any).user;
+      const actorUserId = String(user?.id || user?.username || "");
+      const actorName = user?.nome || user?.username;
+      const currentPoolForPrev = getDbPool();
+      let existingRes: any = null;
+      const targetId = data?.id || data;
+      if (currentPoolForPrev && targetId) {
+        try {
+          const [prevRows] = await currentPoolForPrev.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [targetId]);
+          existingRes = (prevRows as any[])[0] || null;
+        } catch {}
+      }
+
       if (action === "delete") {
-        await deleteReservation(data.id || data);
+        await deleteReservation(targetId);
         socketIo?.emit("marina_update", { action: 'delete', reservation: data });
+        if (existingRes) {
+          const syncedPv = await syncReservaToPasseiosVale({ ...existingRes, status: 'cancelado' }).catch(() => null);
+          if (syncedPv) socketIo?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
+        }
+        void notifyReservationChangeForOperador({
+          io: socketIo,
+          action: "delete",
+          previous: existingRes,
+          next: existingRes || data,
+          actorUserId,
+          actorName,
+        }).catch(() => {});
       } else {
-        await upsertReservation(data);
-        socketIo?.emit("marina_update", { action: action === 'create' ? 'new' : 'upsert', reservation: data });
+        const savedMeta = await upsertReservation(data);
+        const syncedPv = await syncReservaToPasseiosVale({ ...data, origem: savedMeta.origem }).catch(() => null);
+        if (syncedPv) {
+          socketIo?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
+        }
+
+        let boat: any = null;
+        let client: any = null;
+        const currentPool = getDbPool();
+        if (currentPool) {
+          const [boatRes, clientRes] = await Promise.all([
+            data.embarcacaoId && data.embarcacaoId !== 'embarcacao_avulsa'
+              ? currentPool.query("SELECT * FROM Embarcacoes WHERE id = ? LIMIT 1", [data.embarcacaoId]).catch(() => [[]])
+              : Promise.resolve([[]]),
+            data.clienteId && data.clienteId !== 'cliente_avulso' && data.clienteId !== 'cliente_marina'
+              ? currentPool.query("SELECT * FROM Clientes WHERE id = ? LIMIT 1", [data.clienteId]).catch(() => [[]])
+              : Promise.resolve([[]])
+          ]);
+          boat = (boatRes[0] as any[])[0] || null;
+          client = (clientRes[0] as any[])[0] || null;
+        }
+
+        const enrichedRes = {
+          ...data,
+          posicaoFila: savedMeta.posicaoFila,
+          statusMarina: savedMeta.statusMarina,
+          origem: savedMeta.origem,
+          embarcacaoNome: boat?.nome || data.modeloAvulso || data.embarcacaoNome || 'Embarcação',
+          embarcacaoVaga: boat?.vaga || data.embarcacaoVaga || null,
+          embarcacaoTipo: boat?.tipo || data.tipoAvulso || 'lancha',
+          clienteNome: client?.nome || data.nomeAvulso || data.clienteNome || 'Cliente',
+          clienteTelefone: client?.telefone || data.telefoneAvulso || null
+        };
+
+        const socketAction =
+          savedMeta.wasNew || action === 'create'
+            ? 'new'
+            : savedMeta.previousStatus !== 'confirmado' && enrichedRes.status === 'confirmado'
+            ? 'checkin'
+            : 'upsert';
+
+        socketIo?.emit("marina_update", { action: socketAction, reservation: enrichedRes });
+        void notifyReservationChangeForOperador({
+          io: socketIo,
+          action: socketAction,
+          previous: existingRes,
+          next: { ...enrichedRes, embarcacao: boat, cliente: client },
+          actorUserId,
+          actorName,
+        }).catch(() => {});
+
+        if ((savedMeta.wasNew || action === 'create') && enrichedRes.status !== 'cancelado' && enrichedRes.status !== 'confirmado') {
+          void triggerSameDayReservationNotification({
+            reserva: enrichedRes,
+            client,
+            boat,
+            origin: extractRequestOrigin(req)
+          }).catch((notifErr: any) => {
+            console.error("[Admin Reserva Mesmo Dia] Erro ao enviar notificação imediata:", notifErr?.message || notifErr);
+          });
+        }
+
+        return res.json({ success: true, reservation: enrichedRes });
       }
     } else if (type === "controles_som") {
       if (action === "upsert") {
@@ -131,7 +236,7 @@ router.post("/save", requireAdminAuth, async (req, res) => {
     res.json({ success: true });
   } catch (err: any) {
     console.error(`Error saving db item type=${type} action=${action}:`, err);
-    res.status(500).json({ error: true, message: err.message || "Failed to save record to remote database." });
+    res.status(err?.statusCode || 500).json({ error: true, message: err.message || "Failed to save record to remote database." });
   }
 });
 
@@ -155,9 +260,23 @@ router.post("/standardize-cotas", requireAdminAuth, async (req, res) => {
     const currentPool = getDbPool();
     if (!currentPool) return res.status(503).json({ error: true, message: "Banco de dados indisponível." });
     await standardizeClientCotasInDatabase(currentPool);
-    res.json({ success: true, message: "Cotas padronizadas com sucesso no banco de dados." });
+    await reconcileBoatCotasWithMexicano(currentPool);
+    res.json({ success: true, message: "Cotas padronizadas e reconciliadas com sucesso no banco de dados." });
   } catch (err: any) {
     res.status(500).json({ error: true, message: err.message || "Erro ao padronizar cotas." });
+  }
+});
+
+router.post("/boats/:id/reorganize-cotas", requireAdminAuth, async (req, res) => {
+  try {
+    const currentPool = getDbPool();
+    if (!currentPool) return res.status(503).json({ error: true, message: "Banco de dados indisponível." });
+    const result = await reorganizeBoatCotasInDatabase(currentPool, req.params.id);
+    const socketIo = (req.app?.locals?.io || io);
+    socketIo?.emit("marina_update", { action: 'reorganize_cotas', boatId: req.params.id });
+    res.json(result);
+  } catch (err: any) {
+    res.status(err?.statusCode || 500).json({ error: true, message: err.message || "Erro ao reorganizar cotas da embarcação." });
   }
 });
 
@@ -186,6 +305,85 @@ logsRouter.post("/action", requireAdminAuth, async (req, res) => {
   } catch (err: any) {
     console.error("Error saving action log:", err);
     res.status(500).json({ error: true, message: err.message || "Failed to save action log." });
+  }
+});
+
+// ==========================================
+// Checklist Drafts Persistence Endpoints
+// ==========================================
+
+router.get("/checklist-drafts", requireAdminAuth, async (_req, res) => {
+  try {
+    const drafts = await listChecklistDraftsDb();
+    res.json({ success: true, drafts });
+  } catch (err: any) {
+    console.error("Error listing checklist drafts:", err);
+    res.status(500).json({ error: true, message: err.message || "Falha ao listar rascunhos de checklist." });
+  }
+});
+
+router.get("/checklist-drafts/find", requireAdminAuth, async (req, res) => {
+  try {
+    const draft = await findChecklistDraftDb({
+      draftKey: typeof req.query.draftKey === "string" ? req.query.draftKey : undefined,
+      tipo: typeof req.query.tipo === "string" ? req.query.tipo : undefined,
+      reservaId: typeof req.query.reservaId === "string" ? req.query.reservaId : undefined,
+      embarcacaoId: typeof req.query.embarcacaoId === "string" ? req.query.embarcacaoId : undefined,
+      selectedDate: typeof req.query.selectedDate === "string" ? req.query.selectedDate : undefined,
+    });
+    res.json({ success: true, draft });
+  } catch (err: any) {
+    console.error("Error finding checklist draft:", err);
+    res.status(500).json({ error: true, message: err.message || "Falha ao buscar rascunho de checklist." });
+  }
+});
+
+router.post("/checklist-drafts", requireAdminAuth, async (req, res) => {
+  try {
+    const draft = req.body?.draft || req.body;
+    if (!draft || !draft.draftKey || !draft.tipo) {
+      return res.status(400).json({ error: true, message: "draftKey e tipo são obrigatórios." });
+    }
+    const user = (req as any).user;
+    await upsertChecklistDraftDb(draft, user?.nome || user?.username);
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error("Error saving checklist draft:", err);
+    res.status(500).json({ error: true, message: err.message || "Falha ao salvar rascunho de checklist." });
+  }
+});
+
+router.delete("/checklist-drafts", requireAdminAuth, async (req, res) => {
+  try {
+    const source = (req.body && Object.keys(req.body).length > 0 ? req.body : req.query) as any;
+    await deleteChecklistDraftDb({
+      draftKey: typeof source.draftKey === "string" ? source.draftKey : undefined,
+      tipo: typeof source.tipo === "string" ? source.tipo : undefined,
+      reservaId: typeof source.reservaId === "string" ? source.reservaId : undefined,
+      embarcacaoId: typeof source.embarcacaoId === "string" ? source.embarcacaoId : undefined,
+      selectedDate: typeof source.selectedDate === "string" ? source.selectedDate : undefined,
+    });
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error("Error deleting checklist draft:", err);
+    res.status(500).json({ error: true, message: err.message || "Falha ao excluir rascunho de checklist." });
+  }
+});
+
+router.post("/checklist-drafts/delete", requireAdminAuth, async (req, res) => {
+  try {
+    const source = (req.body && Object.keys(req.body).length > 0 ? req.body : req.query) as any;
+    await deleteChecklistDraftDb({
+      draftKey: typeof source.draftKey === "string" ? source.draftKey : undefined,
+      tipo: typeof source.tipo === "string" ? source.tipo : undefined,
+      reservaId: typeof source.reservaId === "string" ? source.reservaId : undefined,
+      embarcacaoId: typeof source.embarcacaoId === "string" ? source.embarcacaoId : undefined,
+      selectedDate: typeof source.selectedDate === "string" ? source.selectedDate : undefined,
+    });
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error("Error deleting checklist draft:", err);
+    res.status(500).json({ error: true, message: err.message || "Falha ao excluir rascunho de checklist." });
   }
 });
 

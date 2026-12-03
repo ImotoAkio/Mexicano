@@ -28,6 +28,7 @@ import {
   DEFAULT_FLEET_RULES
 } from '../utils/boatRules';
 import BoatOperationRulesEditor from './shared/BoatOperationRulesEditor';
+import { setCachedMarinaClosedDates } from '../hooks/useMarinaClosedDates';
 
 interface IntegrationsPageProps { onNavigate?: (tab: any) => void; }
 
@@ -328,6 +329,7 @@ export default function IntegrationsPage({ onNavigate }: IntegrationsPageProps) 
         }
         if (data.marina_datas_fechadas && Array.isArray(data.marina_datas_fechadas)) {
           setMarinaDatasFechadas(data.marina_datas_fechadas);
+          setCachedMarinaClosedDates(data.marina_datas_fechadas);
         }
         if (data.has_asaas_api_key) {
           setAsaasApiKey('__UNCHANGED__');
@@ -374,6 +376,10 @@ export default function IntegrationsPage({ onNavigate }: IntegrationsPageProps) 
             localStorage.setItem('pagamentos_online_habilitado_cache', String(val));
           } catch {}
           setLastSavedTimestamp(new Date().toLocaleTimeString('pt-BR'));
+        }
+        if (data && data.marina_datas_fechadas !== undefined) {
+          const updated = setCachedMarinaClosedDates(data.marina_datas_fechadas);
+          setMarinaDatasFechadas(updated);
         }
       });
     } catch (e) {
@@ -494,6 +500,7 @@ export default function IntegrationsPage({ onNavigate }: IntegrationsPageProps) 
       if (!res.ok || data.error) {
         showToast(data.message || 'Falha ao salvar configurações', 'error');
       } else {
+        setCachedMarinaClosedDates(marinaDatasFechadas);
         showToast('Configurações da Marina salvas com sucesso!');
       }
     } catch (err: any) {

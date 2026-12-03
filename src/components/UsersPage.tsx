@@ -23,7 +23,7 @@ export default function UsersPage() {
   
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'marina_operador' | 'servicos_gerais' | 'marina_gerente' | 'financeiro' | 'pecas_servicos' | 'comercial'>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'marina_operador' | 'servicos_gerais' | 'marina_gerente' | 'financeiro' | 'pecas_servicos' | 'comercial' | 'passeios_vale'>('all');
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -32,10 +32,11 @@ export default function UsersPage() {
   
   // Form Fields
   const [formUsername, setFormUsername] = useState('');
+  const [formDisplayName, setFormDisplayName] = useState('');
   const [formFuncionarioId, setFormFuncionarioId] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [formConfirmPassword, setFormConfirmPassword] = useState('');
-  const [formRole, setFormRole] = useState<'admin' | 'marina_operador' | 'servicos_gerais' | 'marina_gerente' | 'financeiro' | 'pecas_servicos' | 'comercial'>('admin');
+  const [formRole, setFormRole] = useState<'admin' | 'marina_operador' | 'servicos_gerais' | 'marina_gerente' | 'financeiro' | 'pecas_servicos' | 'comercial' | 'passeios_vale'>('admin');
   const [formError, setFormError] = useState<string | null>(null);
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
 
@@ -95,6 +96,7 @@ export default function UsersPage() {
     setModalMode('create');
     setSelectedUser(null);
     setFormUsername('');
+    setFormDisplayName('');
     setFormFuncionarioId('');
     setFormPassword('');
     setFormConfirmPassword('');
@@ -108,6 +110,7 @@ export default function UsersPage() {
     setModalMode('edit');
     setSelectedUser(user);
     setFormUsername(user.username || '');
+    setFormDisplayName(user.nome || '');
     setFormFuncionarioId(user.funcionarioId || '');
     setFormPassword('');
     setFormConfirmPassword('');
@@ -127,7 +130,7 @@ export default function UsersPage() {
       return;
     }
 
-    if (!formFuncionarioId) {
+    if (formRole !== 'passeios_vale' && !formFuncionarioId) {
       setFormError('É obrigatório selecionar um colaborador do Departamento Pessoal.');
       return;
     }
@@ -149,7 +152,8 @@ export default function UsersPage() {
       data: {
         id: selectedUser?.id || undefined,
         username: formUsername.trim(),
-        funcionarioId: formFuncionarioId,
+        nome: formDisplayName.trim() || undefined,
+        funcionarioId: formFuncionarioId || null,
         password: formPassword || undefined,
         role: formRole
       }
@@ -282,6 +286,7 @@ export default function UsersPage() {
             <option value="financeiro">Financeiro</option>
             <option value="pecas_servicos">Peças e Serviços</option>
             <option value="comercial">Comercial</option>
+            <option value="passeios_vale">Passeios do Vale (Parceiro)</option>
           </select>
         </div>
       </div>
@@ -329,6 +334,11 @@ export default function UsersPage() {
                             <span className="font-semibold text-slate-900 block">{displayNome}</span>
                             {displayCargo && <span className="text-[11px] text-slate-400 block">{displayCargo}</span>}
                           </div>
+                        ) : user.role === 'passeios_vale' ? (
+                          <div>
+                            <span className="font-semibold text-teal-800 block">{user.nome || 'Passeios do Vale'}</span>
+                            <span className="text-[11px] text-slate-400 block">Empresa Parceira</span>
+                          </div>
                         ) : (
                           <span className="text-amber-600 text-[11px] font-semibold flex items-center gap-1">
                             <ShieldAlert className="w-3.5 h-3.5 shrink-0" /> Sem colaborador vinculado
@@ -349,6 +359,8 @@ export default function UsersPage() {
                             ? 'bg-orange-100 text-orange-700 border border-orange-200'
                             : user.role === 'comercial'
                             ? 'bg-purple-100 text-purple-700 border border-purple-200'
+                            : user.role === 'passeios_vale'
+                            ? 'bg-teal-100 text-teal-800 border border-teal-200'
                             : 'bg-amber-100 text-amber-700 border border-amber-200'
                         }`}>
                           {user.role === 'marina_operador' 
@@ -363,6 +375,8 @@ export default function UsersPage() {
                             ? 'Peças/Serviços' 
                             : user.role === 'comercial' 
                             ? 'Comercial' 
+                            : user.role === 'passeios_vale'
+                            ? 'Passeios do Vale'
                             : 'Admin'}
                         </span>
                       </td>
@@ -446,21 +460,25 @@ export default function UsersPage() {
 
                 {/* Colaborador DP */}
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">Colaborador Vinculado (DP) *</label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Colaborador Vinculado (DP) {formRole === 'passeios_vale' ? '(Opcional)' : '*'}
+                  </label>
                   <select
-                    required
+                    required={formRole !== 'passeios_vale'}
                     value={formFuncionarioId}
                     onChange={(e) => setFormFuncionarioId(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all"
                   >
-                    <option value="">Selecione o colaborador do DP...</option>
+                    <option value="">
+                      {formRole === 'passeios_vale' ? 'Nenhum (usuário parceiro externo)...' : 'Selecione o colaborador do DP...'}
+                    </option>
                     {colaboradores.map((colab) => (
                       <option key={colab.id} value={colab.id}>
                         {colab.nome} {colab.cargo ? `(${colab.cargo} - ${colab.setor})` : `(${colab.setor})`}
                       </option>
                     ))}
                   </select>
-                  {colaboradores.length === 0 && (
+                  {colaboradores.length === 0 && formRole !== 'passeios_vale' && (
                     <p className="text-[11px] text-amber-600 font-medium mt-1">
                       ⚠️ Nenhum colaborador encontrado. Cadastre um colaborador no Departamento Pessoal primeiro.
                     </p>
@@ -482,8 +500,22 @@ export default function UsersPage() {
                     <option value="financeiro">Financeiro (Acesso Exclusivo Financeiro)</option>
                     <option value="pecas_servicos">Peças e Serviços (Manutenção, Agenda e Financeiro)</option>
                     <option value="comercial">Comercial (Clientes, Cotas, Embarcações e Contratos)</option>
+                    <option value="passeios_vale">Passeios do Vale (Painel Parceiro Isolado)</option>
                   </select>
                 </div>
+
+                {formRole === 'passeios_vale' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">Nome de Exibição</label>
+                    <input
+                      type="text"
+                      value={formDisplayName}
+                      onChange={(e) => setFormDisplayName(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all"
+                      placeholder="ex: Coordenação Passeios do Vale"
+                    />
+                  </div>
+                )}
 
                 {/* Password */}
                 <div className="space-y-1.5">

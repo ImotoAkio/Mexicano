@@ -562,6 +562,56 @@ export async function initializeDatabase() {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN observacoesSubida TEXT;`);
     } catch (e) {}
 
+    // Backfill idempotente: numeração de fila (posicaoFila) e statusMarina para reservas antigas/manuais
+    try {
+      const [missingQueueRows] = await connection.query(`
+        SELECT id, data
+        FROM Reservas
+        WHERE status != 'cancelado'
+          AND (posicaoFila IS NULL OR posicaoFila <= 0)
+        ORDER BY data ASC, createdAt ASC, id ASC
+      `);
+      const missingList = missingQueueRows as Array<{ id: string; data: string }>;
+      if (missingList.length > 0) {
+        const byDate = new Map<string, string[]>();
+        for (const row of missingList) {
+          if (!row.data) continue;
+          if (!byDate.has(row.data)) byDate.set(row.data, []);
+          byDate.get(row.data)!.push(row.id);
+        }
+        for (const [dateStr, ids] of byDate.entries()) {
+          const [maxRows] = await connection.query(
+            `SELECT COALESCE(MAX(posicaoFila), 0) as maxPos
+             FROM Reservas
+             WHERE data = ? AND status != 'cancelado'`,
+            [dateStr]
+          );
+          let nextPos = Number((maxRows as any[])[0]?.maxPos || 0);
+          for (const resId of ids) {
+            nextPos += 1;
+            await connection.query(
+              `UPDATE Reservas SET posicaoFila = ? WHERE id = ?`,
+              [nextPos, resId]
+            );
+          }
+        }
+      }
+
+      await connection.query(`
+        UPDATE Reservas
+        SET statusMarina = CASE
+          WHEN horaSubida IS NOT NULL AND horaSubida != '' THEN 'guardada'
+          WHEN horaChegada IS NOT NULL AND horaChegada != '' THEN 'chegada'
+          WHEN horaSaida IS NOT NULL AND horaSaida != '' THEN 'saida'
+          WHEN horaDescida IS NOT NULL AND horaDescida != '' THEN 'pier'
+          ELSE 'agendado'
+        END
+        WHERE statusMarina IS NULL OR statusMarina = ''
+      `);
+    } catch (backfillErr) {
+      console.warn("Reservas backfill migration warning:", backfillErr);
+    }
+
     // 4. ControlesSom Table
     await connection.query(`
       CREATE TABLE IF NOT EXISTS ControlesSom (
@@ -603,6 +653,10 @@ export async function initializeDatabase() {
 
     try {
       await connection.query(`ALTER TABLE AdminUsers ADD COLUMN funcionarioId VARCHAR(50) NULL;`);
+    } catch (e) {}
+
+    try {
+      await connection.query(`ALTER TABLE AdminUsers ADD COLUMN nome VARCHAR(150) NULL;`);
     } catch (e) {}
 
     // 7. ClienteAuth Table (Security Phase 1)
@@ -1935,6 +1989,42 @@ export async function initializeDatabase() {
     `);
     console.log("✅ AtividadesOperacionais table ready.");
 
+    // 29. ChecklistRascunhos Table (Persistência em servidor de checklists em andamento)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS ChecklistRascunhos (
+        draftKey VARCHAR(191) PRIMARY KEY,
+        tipo VARCHAR(30) NOT NULL,
+        reservaId VARCHAR(120) NULL,
+        embarcacaoId VARCHAR(120) NULL,
+        selectedDate VARCHAR(20) NOT NULL,
+        boatCode VARCHAR(60) NULL,
+        boatName VARCHAR(255) NULL,
+        boatTipo VARCHAR(40) NULL,
+        isJetSki TINYINT(1) NOT NULL DEFAULT 0,
+        totalRequired INT NOT NULL DEFAULT 0,
+        step INT NOT NULL DEFAULT 0,
+        activeAngleIdx INT NOT NULL DEFAULT 0,
+        remoteFotos LONGTEXT NULL,
+        extraItems LONGTEXT NULL,
+        itensSeguranca TEXT NULL,
+        observacoes TEXT NULL,
+        angleTimestamps TEXT NULL,
+        deletedAngles TEXT NULL,
+        reservaSnapshot TEXT NULL,
+        embarcacaoSnapshot TEXT NULL,
+        operadorNome VARCHAR(120) NULL,
+        updatedAt BIGINT NOT NULL,
+        INDEX idx_chk_draft_reserva (reservaId, tipo),
+        INDEX idx_chk_draft_boat (embarcacaoId, tipo, selectedDate),
+        INDEX idx_chk_draft_updated (updatedAt)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    checklistRascunhosReady = true;
+    console.log("✅ ChecklistRascunhos table ready.");
+
+    await ensurePasseiosValeTables(connection);
+    console.log("✅ Passeios do Vale tables ready.");
+
     connection.release();
     isInitialized = true;
     console.log("VPS Database tables validated/initialized successfully.");
@@ -1951,6 +2041,9 @@ export async function initializeDatabase() {
 let dbCache: { data: any; timestamp: number } | null = null;
 let inFlightPullPromise: Promise<any> | null = null;
 const CACHE_TTL_MS = 180000; // 3 minutes cache (auto-invalidated on writes)
+let lastReservationsFetchMs = 0;
+let inFlightReservationsRefresh: Promise<any[]> | null = null;
+const RESERVATIONS_FRESH_TTL_MS = 5000; // 5s freshness for operational reservations across servers/processes
 
 let cachedTransacoesData: { [key: string]: { timestamp: number; data: any[] } } = {};
 let inFlightTransacoesPromises: { [key: string]: Promise<any> | null } = {};
@@ -1963,6 +2056,8 @@ export function invalidateTransacoesCache() {
 export function invalidateDbCache() {
   dbCache = null;
   inFlightPullPromise = null;
+  lastReservationsFetchMs = 0;
+  inFlightReservationsRefresh = null;
   invalidateTransacoesCache();
 }
 
@@ -2223,7 +2318,7 @@ function parseReservationRow(r: any) {
     checklistEquipamentos,
     checklistObservacoes: r.checklistObservacoes || r.observacoesDescida || "",
     observacoesSubida: r.observacoesSubida || "",
-    acessoriosSolicitados: r.acessoriosSolicitados ? (typeof r.acessoriosSolicitados === "string" ? JSON.parse(r.acessoriosSolicitados) : r.acessoriosSolicitados) : undefined,
+    acessoriosSolicitados: safeJsonParse(r.acessoriosSolicitados),
   };
 }
 
@@ -2463,6 +2558,28 @@ let lastPullOverdueUpdate = 0;
 // Fetch core operational database records (parallelized & deduplicated)
 export async function pullDatabase(forceFresh = false) {
   if (!forceFresh && dbCache && (Date.now() - dbCache.timestamp < CACHE_TTL_MS)) {
+    if (Date.now() - lastReservationsFetchMs >= RESERVATIONS_FRESH_TTL_MS) {
+      const currentPool = getDbPool();
+      if (currentPool) {
+        if (!inFlightReservationsRefresh) {
+          inFlightReservationsRefresh = currentPool
+            .query("SELECT * FROM Reservas")
+            .then(([rows]) => (rows as any[]).map(parseReservationRow))
+            .finally(() => {
+              inFlightReservationsRefresh = null;
+            });
+        }
+        try {
+          const freshReservations = await inFlightReservationsRefresh;
+          if (dbCache) {
+            dbCache.data = { ...dbCache.data, reservations: freshReservations };
+            lastReservationsFetchMs = Date.now();
+          }
+        } catch (err) {
+          console.warn("[pullDatabase reservations refresh warning]:", err);
+        }
+      }
+    }
     return dbCache.data;
   }
 
@@ -2721,6 +2838,7 @@ export async function pullDatabase(forceFresh = false) {
       data: result,
       timestamp: Date.now()
     };
+    lastReservationsFetchMs = dbCache.timestamp;
 
     return result;
   };
@@ -2732,12 +2850,68 @@ export async function pullDatabase(forceFresh = false) {
   return inFlightPullPromise;
 }
 
+export function createValidationError(message: string) {
+  const err: any = new Error(message);
+  err.statusCode = 400;
+  return err;
+}
+
 // Upsert a single client record
 export async function upsertClient(client: any) {
   invalidateDbCache();
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   if (!client || !client.id) throw new Error("Invalid client object: id is required.");
+
+  const isMexClient = client.id === MEXICANO_INTERNAL_CLIENT_ID || isInternalMexicanoEntity(client.id) || isInternalMexicanoEntity(client.nome);
+  const nextStatus = client.status || 'ativo';
+
+  // Ler estado anterior do cliente para detectar barcos afetados e evitar bloquear edições de cadastros legados já excedentes
+  let prevBoatIds = new Set<string>();
+  const prevCountByBoat = new Map<string, number>();
+  const prevSlotsByBoat = new Map<string, Set<string>>();
+  try {
+    const [prevRows]: any = await currentPool.query(
+      "SELECT embarcacaoId, cota, embarcacoes, status FROM Clientes WHERE id = ? LIMIT 1",
+      [client.id]
+    );
+    const prev = prevRows && prevRows[0];
+    if (prev) {
+      const wasActive = (prev.status || 'ativo') !== 'inativo';
+      let prevEbs: any[] = [];
+      if (prev.embarcacoes) {
+        try {
+          prevEbs = typeof prev.embarcacoes === 'string' ? JSON.parse(prev.embarcacoes) : prev.embarcacoes;
+          if (!Array.isArray(prevEbs)) prevEbs = [];
+        } catch {
+          prevEbs = [];
+        }
+      }
+      if (prevEbs.length > 0) {
+        prevEbs.forEach((eb: any) => {
+          if (!eb?.embarcacaoId) return;
+          prevBoatIds.add(eb.embarcacaoId);
+          if (wasActive) {
+            prevCountByBoat.set(eb.embarcacaoId, (prevCountByBoat.get(eb.embarcacaoId) || 0) + 1);
+            const code = parseExplicitCota(eb.cota);
+            if (code) {
+              if (!prevSlotsByBoat.has(eb.embarcacaoId)) prevSlotsByBoat.set(eb.embarcacaoId, new Set());
+              prevSlotsByBoat.get(eb.embarcacaoId)!.add(code);
+            }
+          }
+        });
+      } else if (prev.embarcacaoId) {
+        prevBoatIds.add(prev.embarcacaoId);
+        if (wasActive) {
+          prevCountByBoat.set(prev.embarcacaoId, 1);
+          const code = parseExplicitCota(prev.cota);
+          if (code) {
+            prevSlotsByBoat.set(prev.embarcacaoId, new Set([code]));
+          }
+        }
+      }
+    }
+  } catch {}
 
   // Garantir padronização rigorosa da cota (C1, C2...) antes de persistir no banco MySQL
   let parsedEbs: any[] = [];
@@ -2746,6 +2920,142 @@ export async function upsertClient(client: any) {
       parsedEbs = typeof client.embarcacoes === 'string' ? JSON.parse(client.embarcacoes) : client.embarcacoes;
     } catch {
       parsedEbs = [];
+    }
+  }
+
+  if (!isMexClient && nextStatus !== 'inativo') {
+    const entriesToValidate: Array<{ idx: number; embarcacaoId: string; cota: string | null }> = [];
+    if (Array.isArray(parsedEbs) && parsedEbs.length > 0) {
+      parsedEbs.forEach((eb: any, idx: number) => {
+        if (eb?.embarcacaoId) {
+          entriesToValidate.push({
+            idx,
+            embarcacaoId: eb.embarcacaoId,
+            cota: parseExplicitCota(eb?.cota)
+          });
+        }
+      });
+    } else if (client.embarcacaoId) {
+      entriesToValidate.push({
+        idx: 0,
+        embarcacaoId: client.embarcacaoId,
+        cota: parseExplicitCota(client.cota)
+      });
+    }
+
+    if (entriesToValidate.length > 0) {
+      const boatIds = Array.from(new Set(entriesToValidate.map(e => e.embarcacaoId)));
+      const [otherClients]: any = await currentPool.query(
+        "SELECT id, nome, embarcacaoId, cota, embarcacoes FROM Clientes WHERE (status IS NULL OR status != 'inativo') AND id != ? AND id != ?",
+        [client.id, MEXICANO_INTERNAL_CLIENT_ID]
+      );
+
+      for (const bId of boatIds) {
+        const [boatRows]: any = await currentPool.query(
+          "SELECT id, nome, totalCotas FROM Embarcacoes WHERE id = ? LIMIT 1",
+          [bId]
+        );
+        const boatRow = boatRows && boatRows[0];
+        if (!boatRow) continue;
+
+        const totalCotas =
+          Number(boatRow.totalCotas) > 0
+            ? Number(boatRow.totalCotas)
+            : (boatRow.nome === 'M55' || boatRow.id === 'boat_M55' ? 8 : 4);
+        const boatLabel = boatRow.nome || bId;
+
+        const otherOccupiedMap = new Map<string, string>();
+        let otherRealCount = 0;
+
+        for (const other of otherClients as any[]) {
+          let otherEbs: any[] = [];
+          if (other.embarcacoes) {
+            try {
+              otherEbs = typeof other.embarcacoes === 'string' ? JSON.parse(other.embarcacoes) : other.embarcacoes;
+              if (!Array.isArray(otherEbs)) otherEbs = [];
+            } catch {
+              otherEbs = [];
+            }
+          }
+          const matching = otherEbs.filter((eb: any) => eb && eb.embarcacaoId === bId);
+          if (matching.length > 0) {
+            matching.forEach((eb: any) => {
+              otherRealCount++;
+              const code = parseExplicitCota(eb.cota);
+              if (code && !otherOccupiedMap.has(code)) {
+                otherOccupiedMap.set(code, other.nome || other.id);
+              }
+            });
+          } else if (other.embarcacaoId === bId) {
+            otherRealCount++;
+            const code = parseExplicitCota(other.cota);
+            if (code && !otherOccupiedMap.has(code)) {
+              otherOccupiedMap.set(code, other.nome || other.id);
+            }
+          }
+        }
+
+        const boatEntries = entriesToValidate.filter(e => e.embarcacaoId === bId);
+        const prevCount = prevCountByBoat.get(bId) || 0;
+        const prevSlots = prevSlotsByBoat.get(bId) || new Set<string>();
+
+        if (boatEntries.length > prevCount && otherRealCount + boatEntries.length > totalCotas) {
+          throw createValidationError(
+            `Limite de cotas atingido na embarcação ${boatLabel}: ${otherRealCount} de ${totalCotas} cotas já estão ocupadas por outros cotistas.`
+          );
+        }
+
+        const usedInClientForBoat = new Set<string>();
+        // Primeiro registrar as cotas explícitas informadas
+        for (const entry of boatEntries) {
+          if (entry.cota) {
+            if (usedInClientForBoat.has(entry.cota)) {
+              throw createValidationError(
+                `A cota ${entry.cota} da embarcação ${boatLabel} foi selecionada mais de uma vez para este cliente.`
+              );
+            }
+            const conflictName = otherOccupiedMap.get(entry.cota);
+            if (conflictName) {
+              throw createValidationError(
+                `A cota ${entry.cota} (${boatLabel}) já pertence ao cotista ${conflictName}.`
+              );
+            }
+            const slotNum = parseInt(entry.cota.replace(/\D/g, ''), 10) || 0;
+            if ((slotNum < 1 || slotNum > totalCotas) && !prevSlots.has(entry.cota)) {
+              throw createValidationError(
+                `A cota ${entry.cota} excede o limite configurado de ${totalCotas} cotas da embarcação ${boatLabel}.`
+              );
+            }
+            usedInClientForBoat.add(entry.cota);
+          }
+        }
+
+        // Alocar automaticamente o primeiro slot livre dentro de 1..totalCotas para entradas sem cota explícita
+        for (const entry of boatEntries) {
+          if (!entry.cota) {
+            let assigned: string | null = null;
+            for (let s = 1; s <= totalCotas; s++) {
+              const candidate = `C${s}`;
+              if (!otherOccupiedMap.has(candidate) && !usedInClientForBoat.has(candidate)) {
+                assigned = candidate;
+                break;
+              }
+            }
+            if (!assigned) {
+              throw createValidationError(
+                `Não há cotas livres dentro do limite de ${totalCotas} cotas na embarcação ${boatLabel}.`
+              );
+            }
+            entry.cota = assigned;
+            usedInClientForBoat.add(assigned);
+            if (Array.isArray(parsedEbs) && parsedEbs[entry.idx]) {
+              parsedEbs[entry.idx].cota = assigned;
+            } else if (!Array.isArray(parsedEbs) || parsedEbs.length === 0) {
+              client.cota = assigned;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -2924,6 +3234,22 @@ export async function upsertClient(client: any) {
       await currentPool.query("INSERT IGNORE INTO ClienteEmpresas (clienteId, empresa) VALUES ?", [values]);
     }
   }
+
+  // Reconciliar cotas e donos de todas as embarcações afetadas (anteriores + atuais)
+  if (!isMexClient) {
+    const newBoatIds = new Set<string>();
+    if (Array.isArray(client.embarcacoes) && client.embarcacoes.length > 0) {
+      client.embarcacoes.forEach((eb: any) => {
+        if (eb?.embarcacaoId) newBoatIds.add(eb.embarcacaoId);
+      });
+    } else if (client.embarcacaoId) {
+      newBoatIds.add(client.embarcacaoId);
+    }
+    const affectedBoatIds = new Set<string>([...prevBoatIds, ...newBoatIds]);
+    for (const bId of affectedBoatIds) {
+      await reconcileBoatCotasWithMexicano(currentPool, bId);
+    }
+  }
 }
 
 // Soft-deactivate a single client record (prevent data loss)
@@ -2931,7 +3257,34 @@ export async function deleteClient(id: string) {
   invalidateDbCache();
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+
+  const affectedBoatIds = new Set<string>();
+  try {
+    const [rows]: any = await currentPool.query(
+      "SELECT embarcacaoId, embarcacoes FROM Clientes WHERE id = ? LIMIT 1",
+      [id]
+    );
+    const row = rows && rows[0];
+    if (row) {
+      if (row.embarcacaoId) affectedBoatIds.add(row.embarcacaoId);
+      if (row.embarcacoes) {
+        try {
+          const ebs = typeof row.embarcacoes === 'string' ? JSON.parse(row.embarcacoes) : row.embarcacoes;
+          if (Array.isArray(ebs)) {
+            ebs.forEach((eb: any) => {
+              if (eb?.embarcacaoId) affectedBoatIds.add(eb.embarcacaoId);
+            });
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+
   await currentPool.query("UPDATE Clientes SET status = 'inativo' WHERE id = ?", [id]);
+
+  for (const bId of affectedBoatIds) {
+    await reconcileBoatCotasWithMexicano(currentPool, bId);
+  }
 }
 
 export async function deleteControleSom(id: string) {
@@ -3008,8 +3361,8 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
     await ensureInternalMexicanoClient(connectionOrPool);
 
     const boatQuery = specificBoatId
-      ? "SELECT id, totalCotas, donos FROM Embarcacoes WHERE id = ?"
-      : "SELECT id, totalCotas, donos FROM Embarcacoes";
+      ? "SELECT id, nome, totalCotas, donos FROM Embarcacoes WHERE id = ?"
+      : "SELECT id, nome, totalCotas, donos FROM Embarcacoes";
     const [boatRows] = await connectionOrPool.query(boatQuery, specificBoatId ? [specificBoatId] : []);
 
     const [empRows] = await connectionOrPool.query(
@@ -3028,6 +3381,7 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
       "SELECT id, nome, embarcacaoId, cota, embarcacoes FROM Clientes WHERE (status IS NULL OR status != 'inativo') AND id != ?",
       [MEXICANO_INTERNAL_CLIENT_ID]
     );
+    const activeRealClientIds = new Set<string>((clientRows as any[]).map((c: any) => c.id));
 
     const [mexRows] = await connectionOrPool.query(
       "SELECT id, embarcacoes FROM Clientes WHERE id = ?",
@@ -3059,25 +3413,10 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
         }
       }
 
-      // Se a embarcação NÃO pertence à Vale Administradora (ex: cadastrada exclusivamente pela Marina):
-      if (!isValeBoat) {
-        // 1. Remover qualquer cota desta embarcação do estoque da entidade El Mexicano
-        mexEmbarcacoes = mexEmbarcacoes.filter(eb => eb.embarcacaoId !== bId);
-
-        // 2. Garantir que a entidade interna Mexicano NÃO conste nos donos desta embarcação
-        if (currentDonos.includes(MEXICANO_INTERNAL_CLIENT_ID)) {
-          currentDonos = currentDonos.filter(id => id !== MEXICANO_INTERNAL_CLIENT_ID);
-          await connectionOrPool.query(
-            "UPDATE Embarcacoes SET donos = ? WHERE id = ?",
-            [JSON.stringify(currentDonos), bId]
-          );
-        }
-        continue;
-      }
-
-      const totalCotas = Number(b.totalCotas) > 0 ? Number(b.totalCotas) : (b.nome === 'M55' || b.id === 'boat_M55' ? 8 : 4);
-
       const occupiedByRealClients = new Set<string>();
+      const realOwnerIds: string[] = [];
+      const realOwnerIdSet = new Set<string>();
+      let realEntryCount = 0;
 
       for (const cli of clientRows as any[]) {
         let cliEbs: any[] = [];
@@ -3089,21 +3428,58 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
             cliEbs = [];
           }
         }
-        if (cliEbs.length > 0) {
-          cliEbs.forEach(eb => {
-            if (eb && eb.embarcacaoId === bId && eb.cota) {
-              const m = String(eb.cota).trim().toUpperCase().match(/(?:COTA|C)?[\s\-_]*0*(\d+)/i);
-              if (m) occupiedByRealClients.add(`C${parseInt(m[1], 10)}`);
-            }
+        const matchingEbs = cliEbs.filter(eb => eb && eb.embarcacaoId === bId);
+        if (matchingEbs.length > 0) {
+          if (!realOwnerIdSet.has(cli.id)) {
+            realOwnerIdSet.add(cli.id);
+            realOwnerIds.push(cli.id);
+          }
+          matchingEbs.forEach(eb => {
+            realEntryCount++;
+            const explicit = parseExplicitCota(eb.cota);
+            if (explicit) occupiedByRealClients.add(explicit);
           });
-        } else if (cli.embarcacaoId === bId && cli.cota) {
-          const m = String(cli.cota).trim().toUpperCase().match(/(?:COTA|C)?[\s\-_]*0*(\d+)/i);
-          if (m) occupiedByRealClients.add(`C${parseInt(m[1], 10)}`);
+        } else if (cli.embarcacaoId === bId) {
+          if (!realOwnerIdSet.has(cli.id)) {
+            realOwnerIdSet.add(cli.id);
+            realOwnerIds.push(cli.id);
+          }
+          realEntryCount++;
+          const explicit = parseExplicitCota(cli.cota);
+          if (explicit) occupiedByRealClients.add(explicit);
         }
       }
 
+      // Se a embarcação NÃO pertence à Vale Administradora (ex: cadastrada exclusivamente pela Marina):
+      if (!isValeBoat) {
+        // 1. Remover qualquer cota desta embarcação do estoque da entidade El Mexicano
+        mexEmbarcacoes = mexEmbarcacoes.filter(eb => eb.embarcacaoId !== bId);
+
+        // 2. Garantir que a entidade interna Mexicano e clientes inativos NÃO constem nos donos desta embarcação
+        const nextMarinaDonos: string[] = [];
+        for (const dId of currentDonos) {
+          if (dId !== MEXICANO_INTERNAL_CLIENT_ID && activeRealClientIds.has(dId) && !nextMarinaDonos.includes(dId)) {
+            nextMarinaDonos.push(dId);
+          }
+        }
+        for (const rId of realOwnerIds) {
+          if (!nextMarinaDonos.includes(rId)) nextMarinaDonos.push(rId);
+        }
+        if (JSON.stringify(nextMarinaDonos) !== JSON.stringify(currentDonos)) {
+          await connectionOrPool.query(
+            "UPDATE Embarcacoes SET donos = ? WHERE id = ?",
+            [JSON.stringify(nextMarinaDonos), bId]
+          );
+        }
+        continue;
+      }
+
+      const totalCotas = Number(b.totalCotas) > 0 ? Number(b.totalCotas) : (b.nome === 'M55' || b.id === 'boat_M55' ? 8 : 4);
+      const mexicanoAllowance = Math.max(0, totalCotas - realEntryCount);
+
       const stockCotas: string[] = [];
       for (let i = 1; i <= totalCotas; i++) {
+        if (stockCotas.length >= mexicanoAllowance) break;
         const code = `C${i}`;
         if (!occupiedByRealClients.has(code)) {
           stockCotas.push(code);
@@ -3118,31 +3494,16 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
         });
       });
 
-      currentDonos = [];
-      if (b.donos) {
-        try {
-          currentDonos = typeof b.donos === 'string' ? JSON.parse(b.donos) : b.donos;
-          if (!Array.isArray(currentDonos)) currentDonos = [];
-        } catch {
-          currentDonos = [];
-        }
-      }
-
       const hasStock = stockCotas.length > 0;
-      let donosChanged = false;
-
-      if (hasStock && !currentDonos.includes(MEXICANO_INTERNAL_CLIENT_ID)) {
-        currentDonos.push(MEXICANO_INTERNAL_CLIENT_ID);
-        donosChanged = true;
-      } else if (!hasStock && currentDonos.includes(MEXICANO_INTERNAL_CLIENT_ID)) {
-        currentDonos = currentDonos.filter(id => id !== MEXICANO_INTERNAL_CLIENT_ID);
-        donosChanged = true;
+      const nextDonos = [...realOwnerIds];
+      if (hasStock) {
+        nextDonos.push(MEXICANO_INTERNAL_CLIENT_ID);
       }
 
-      if (donosChanged) {
+      if (JSON.stringify(nextDonos) !== JSON.stringify(currentDonos)) {
         await connectionOrPool.query(
           "UPDATE Embarcacoes SET donos = ? WHERE id = ?",
-          [JSON.stringify(currentDonos), bId]
+          [JSON.stringify(nextDonos), bId]
         );
       }
     }
@@ -3156,6 +3517,176 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
   } catch (err) {
     console.warn("[reconcileBoatCotasWithMexicano] Warning:", err);
   }
+}
+
+export async function reorganizeBoatCotasInDatabase(connectionOrPool: any, boatId: string) {
+  if (!boatId) throw createValidationError("ID da embarcação é obrigatório.");
+
+  const [boatRows]: any = await connectionOrPool.query(
+    "SELECT id, nome, totalCotas FROM Embarcacoes WHERE id = ? LIMIT 1",
+    [boatId]
+  );
+  const boat = boatRows && boatRows[0];
+  if (!boat) {
+    const err: any = new Error("Embarcação não encontrada.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const totalCotas =
+    Number(boat.totalCotas) > 0
+      ? Number(boat.totalCotas)
+      : (boat.nome === 'M55' || boat.id === 'boat_M55' ? 8 : 4);
+
+  const [clientRows]: any = await connectionOrPool.query(
+    "SELECT id, nome, embarcacaoId, cota, embarcacoes FROM Clientes WHERE (status IS NULL OR status != 'inativo') AND id != ?",
+    [MEXICANO_INTERNAL_CLIENT_ID]
+  );
+
+  interface EntryRef {
+    client: any;
+    ebs: any[];
+    ebIndex: number | null; // null quando vem apenas de client.embarcacaoId
+    currentCode: string | null;
+    slotNum: number;
+    assignedCode?: string;
+  }
+
+  const entries: EntryRef[] = [];
+  for (const cli of clientRows) {
+    let ebs: any[] = [];
+    if (cli.embarcacoes) {
+      try {
+        ebs = typeof cli.embarcacoes === 'string' ? JSON.parse(cli.embarcacoes) : cli.embarcacoes;
+        if (!Array.isArray(ebs)) ebs = [];
+      } catch {
+        ebs = [];
+      }
+    }
+    const matchingIndexes: number[] = [];
+    ebs.forEach((eb: any, idx: number) => {
+      if (eb && eb.embarcacaoId === boatId) matchingIndexes.push(idx);
+    });
+
+    if (matchingIndexes.length > 0) {
+      matchingIndexes.forEach(idx => {
+        const parsed = parseExplicitCota(ebs[idx]?.cota);
+        const slotNum = parsed ? parseInt(parsed.replace(/\D/g, ''), 10) || 0 : 0;
+        entries.push({
+          client: cli,
+          ebs,
+          ebIndex: idx,
+          currentCode: parsed,
+          slotNum
+        });
+      });
+    } else if (cli.embarcacaoId === boatId) {
+      const parsed = parseExplicitCota(cli.cota);
+      const slotNum = parsed ? parseInt(parsed.replace(/\D/g, ''), 10) || 0 : 0;
+      entries.push({
+        client: cli,
+        ebs: [],
+        ebIndex: null,
+        currentCode: parsed,
+        slotNum
+      });
+    }
+  }
+
+  if (entries.length > totalCotas) {
+    throw createValidationError(
+      `Não é possível reorganizar automaticamente: a embarcação ${boat.nome} possui ${entries.length} cotas vinculadas para um limite de ${totalCotas}. Aumente o total de cotas ou remova o(s) cotista(s) excedente(s) primeiro.`
+    );
+  }
+
+  const usedSlots = new Set<string>();
+  const pendingReallocation: EntryRef[] = [];
+
+  // Passada 1: preservar primeira ocorrência válida dentro de 1..totalCotas
+  for (const entry of entries) {
+    if (entry.currentCode && entry.slotNum >= 1 && entry.slotNum <= totalCotas && !usedSlots.has(entry.currentCode)) {
+      entry.assignedCode = entry.currentCode;
+      usedSlots.add(entry.currentCode);
+    } else {
+      pendingReallocation.push(entry);
+    }
+  }
+
+  // Passada 2: realocar entradas duplicadas ou fora da faixa (C5+) para os primeiros slots livres
+  for (const entry of pendingReallocation) {
+    let freeCode: string | null = null;
+    for (let s = 1; s <= totalCotas; s++) {
+      const candidate = `C${s}`;
+      if (!usedSlots.has(candidate)) {
+        freeCode = candidate;
+        break;
+      }
+    }
+    if (!freeCode) {
+      throw createValidationError(`Não foi possível encontrar vaga livre dentro de C1..C${totalCotas}.`);
+    }
+    entry.assignedCode = freeCode;
+    usedSlots.add(freeCode);
+  }
+
+  const changes: Array<{ clienteId: string; clienteNome: string; de: string; para: string }> = [];
+  const modifiedClients = new Map<string, { ebs: any[]; primaryBoatId: string; primaryCota: string }>();
+
+  for (const entry of entries) {
+    const cli = entry.client;
+    const prevLabel = entry.currentCode || '(sem cota)';
+    const nextCode = entry.assignedCode!;
+    if (prevLabel !== nextCode || entry.ebIndex === null) {
+      if (!modifiedClients.has(cli.id)) {
+        const clonedEbs = Array.isArray(entry.ebs) ? entry.ebs.map((x: any) => ({ ...x })) : [];
+        modifiedClients.set(cli.id, {
+          ebs: clonedEbs,
+          primaryBoatId: cli.embarcacaoId || '',
+          primaryCota: cli.cota || ''
+        });
+      }
+      const mod = modifiedClients.get(cli.id)!;
+      if (entry.ebIndex !== null && mod.ebs[entry.ebIndex]) {
+        mod.ebs[entry.ebIndex].cota = nextCode;
+      } else {
+        mod.ebs.push({ embarcacaoId: boatId, cota: nextCode, plano: 'normal' });
+      }
+      if (mod.primaryBoatId === boatId) {
+        const firstForBoat = mod.ebs.find((x: any) => x?.embarcacaoId === boatId);
+        if (firstForBoat) mod.primaryCota = firstForBoat.cota;
+      } else if (!mod.primaryBoatId && mod.ebs.length > 0) {
+        mod.primaryBoatId = mod.ebs[0].embarcacaoId;
+        mod.primaryCota = mod.ebs[0].cota;
+      }
+      if (prevLabel !== nextCode) {
+        changes.push({
+          clienteId: cli.id,
+          clienteNome: cli.nome,
+          de: prevLabel,
+          para: nextCode
+        });
+      }
+    }
+  }
+
+  for (const [cliId, mod] of modifiedClients.entries()) {
+    await connectionOrPool.query(
+      "UPDATE Clientes SET embarcacaoId = ?, cota = ?, embarcacoes = ? WHERE id = ?",
+      [mod.primaryBoatId || null, mod.primaryCota || null, JSON.stringify(mod.ebs), cliId]
+    );
+  }
+
+  await reconcileBoatCotasWithMexicano(connectionOrPool, boatId);
+  invalidateDbCache();
+
+  return {
+    success: true,
+    boatId,
+    boatNome: boat.nome,
+    totalCotas,
+    updatedClientsCount: modifiedClients.size,
+    changes
+  };
 }
 
 let boatMediaColumnsEnsured = false;
@@ -3417,10 +3948,96 @@ export async function deleteBoat(id: string) {
 }
 
 // Upsert a single reservation record
-export async function upsertReservation(reserva: any) {
+export async function upsertReservation(reserva: any): Promise<{
+  posicaoFila: number;
+  statusMarina: string;
+  origem: string;
+  wasNew: boolean;
+  previousStatus: string | null;
+}> {
   invalidateDbCache();
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+
+  const [existingRows] = await currentPool.query(
+    `SELECT id, data, status, posicaoFila, statusMarina, origem, confirmacaoEnviada
+     FROM Reservas WHERE id = ? LIMIT 1`,
+    [reserva.id]
+  );
+  const existing = (existingRows as any[])[0] || null;
+  const wasNew = !existing;
+  const previousStatus: string | null = existing?.status || null;
+
+  let resolvedPosicaoFila = 0;
+  const incomingPos = Number(reserva.posicaoFila) || 0;
+  const existingPos = Number(existing?.posicaoFila) || 0;
+
+  if (reserva.status === 'cancelado') {
+    resolvedPosicaoFila = existingPos || incomingPos || 0;
+  } else if (wasNew) {
+    if (incomingPos > 0) {
+      resolvedPosicaoFila = incomingPos;
+    } else {
+      const [maxRows] = await currentPool.query(
+        `SELECT COALESCE(MAX(posicaoFila), 0) as maxPos
+         FROM Reservas
+         WHERE data = ? AND status != 'cancelado'`,
+        [reserva.data]
+      );
+      resolvedPosicaoFila = Number((maxRows as any[])[0]?.maxPos || 0) + 1;
+    }
+  } else if (existing.data !== reserva.data) {
+    const [maxRows] = await currentPool.query(
+      `SELECT COALESCE(MAX(posicaoFila), 0) as maxPos
+       FROM Reservas
+       WHERE data = ? AND status != 'cancelado' AND id != ?`,
+      [reserva.data, reserva.id]
+    );
+    resolvedPosicaoFila = Number((maxRows as any[])[0]?.maxPos || 0) + 1;
+  } else if (incomingPos > 0) {
+    resolvedPosicaoFila = incomingPos;
+  } else if (existingPos > 0) {
+    resolvedPosicaoFila = existingPos;
+  } else {
+    const [maxRows] = await currentPool.query(
+      `SELECT COALESCE(MAX(posicaoFila), 0) as maxPos
+       FROM Reservas
+       WHERE data = ? AND status != 'cancelado' AND id != ?`,
+      [reserva.data, reserva.id]
+    );
+    resolvedPosicaoFila = Number((maxRows as any[])[0]?.maxPos || 0) + 1;
+  }
+
+  let resolvedStatusMarina = typeof reserva.statusMarina === 'string' && reserva.statusMarina.trim()
+    ? reserva.statusMarina.trim()
+    : '';
+  if (!resolvedStatusMarina) {
+    if (reserva.horaSubida) resolvedStatusMarina = 'guardada';
+    else if (reserva.horaChegada) resolvedStatusMarina = 'chegada';
+    else if (reserva.horaSaida) resolvedStatusMarina = 'saida';
+    else if (reserva.horaDescida) resolvedStatusMarina = 'pier';
+    else resolvedStatusMarina = 'agendado';
+  }
+
+  let resolvedOrigem = typeof reserva.origem === 'string' && reserva.origem.trim()
+    ? reserva.origem.trim()
+    : (existing?.origem || '');
+  if (!resolvedOrigem) {
+    if (reserva.embarcacaoId && reserva.embarcacaoId !== 'embarcacao_avulsa') {
+      try {
+        const [empRows] = await currentPool.query(
+          `SELECT empresa FROM EmbarcacaoEmpresas WHERE embarcacaoId = ?`,
+          [reserva.embarcacaoId]
+        );
+        const empList = (empRows as any[]).map((r: any) => r.empresa);
+        resolvedOrigem = empList.includes('MARINA') && !empList.includes('VALE') ? 'marina' : 'cota';
+      } catch {
+        resolvedOrigem = 'cota';
+      }
+    } else {
+      resolvedOrigem = 'cota';
+    }
+  }
 
   const obs = reserva.observações || reserva.observacoes || null;
 
@@ -3520,7 +4137,7 @@ export async function upsertReservation(reserva: any) {
     fotosChecklistChegadaStr,
     reserva.previsaoSaida || null,
     reserva.previsaoChegada || null,
-    reserva.statusMarina || null,
+    resolvedStatusMarina,
     reserva.horaDescida || null,
     fotosChecklistDescidaStr,
     reserva.operadorDescida || null,
@@ -3543,12 +4160,12 @@ export async function upsertReservation(reserva: any) {
     reserva.tipoReserva || 'garantida',
     reserva.contestadaPor || null,
     reserva.contestadaEm || null,
-    reserva.origem || 'cota',
+    resolvedOrigem,
     reserva.nomeAvulso || null,
     reserva.telefoneAvulso || null,
     reserva.modeloAvulso || null,
     reserva.tipoAvulso || null,
-    reserva.posicaoFila || 0,
+    resolvedPosicaoFila,
     reserva.combustivelInicial || null,
     reserva.litrosAbastecerPrevio || null,
     reserva.marinheiroPiloto || null,
@@ -3561,6 +4178,13 @@ export async function upsertReservation(reserva: any) {
   ];
 
   await currentPool.query(query, values);
+  return {
+    posicaoFila: resolvedPosicaoFila,
+    statusMarina: resolvedStatusMarina,
+    origem: resolvedOrigem,
+    wasNew,
+    previousStatus
+  };
 }
 
 // Cancel (or update status) of reservation
@@ -3735,8 +4359,8 @@ export async function bulkSyncDatabase(payload: { clients: any[]; boats: any[]; 
           somRetirado, somTesteSaida, somTesteRetorno, horaSaida, horaChegada, fotosChecklistSaida, fotosChecklistChegada,
           previsaoSaida, previsaoChegada, destino, pessoasABordo, statusMarina, horaDescida, fotosChecklistDescida,
           operadorDescida, operadorSaida, operadorChegada, confirmacaoEnviada, litrosAbastecidos,
-          fotosExtrasDescida, fotosExtrasSubida, checklistEquipamentos, checklistObservacoes, observacoesSubida)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          fotosExtrasDescida, fotosExtrasSubida, checklistEquipamentos, checklistObservacoes, observacoesSubida, posicaoFila)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           embarcacaoId = VALUES(embarcacaoId), clienteId = VALUES(clienteId),
           data = VALUES(data), periodo = VALUES(periodo), observacoes = VALUES(observacoes),
@@ -3746,7 +4370,7 @@ export async function bulkSyncDatabase(payload: { clients: any[]; boats: any[]; 
           fotosChecklistSaida = VALUES(fotosChecklistSaida), fotosChecklistChegada = VALUES(fotosChecklistChegada),
           previsaoSaida = VALUES(previsaoSaida), previsaoChegada = VALUES(previsaoChegada),
           destino = VALUES(destino), pessoasABordo = VALUES(pessoasABordo),
-          statusMarina = VALUES(statusMarina), horaDescida = VALUES(horaDescida),
+          statusMarina = COALESCE(NULLIF(VALUES(statusMarina), ''), statusMarina, 'agendado'), horaDescida = VALUES(horaDescida),
           fotosChecklistDescida = VALUES(fotosChecklistDescida),
           operadorDescida = VALUES(operadorDescida), operadorSaida = VALUES(operadorSaida),
           operadorChegada = VALUES(operadorChegada), confirmacaoEnviada = GREATEST(COALESCE(confirmacaoEnviada, 0), VALUES(confirmacaoEnviada)),
@@ -3755,7 +4379,8 @@ export async function bulkSyncDatabase(payload: { clients: any[]; boats: any[]; 
           fotosExtrasSubida = VALUES(fotosExtrasSubida),
           checklistEquipamentos = VALUES(checklistEquipamentos),
           checklistObservacoes = VALUES(checklistObservacoes),
-          observacoesSubida = VALUES(observacoesSubida)
+          observacoesSubida = VALUES(observacoesSubida),
+          posicaoFila = CASE WHEN VALUES(posicaoFila) > 0 THEN VALUES(posicaoFila) ELSE posicaoFila END
       `, [
         res.id, res.embarcacaoId, res.clienteId, res.data, res.periodo,
         obs, res.googleEventId || null, res.status || "confirmado",
@@ -3765,11 +4390,12 @@ export async function bulkSyncDatabase(payload: { clients: any[]; boats: any[]; 
         fotosChecklistSaidaStr, fotosChecklistChegadaStr,
         res.previsaoSaida || null, res.previsaoChegada || null,
         res.destino || null, res.pessoasABordo || null,
-        res.statusMarina || null, res.horaDescida || null, fotosChecklistDescidaStr,
+        res.statusMarina || 'agendado', res.horaDescida || null, fotosChecklistDescidaStr,
         res.operadorDescida || null, res.operadorSaida || null, res.operadorChegada || null,
         res.confirmacaoEnviada ? 1 : 0, res.litrosAbastecidos || null,
         fotosExtrasDescidaStr, fotosExtrasSubidaStr, checklistEquipamentosStr,
-        res.checklistObservacoes || null, res.observacoesSubida || null
+        res.checklistObservacoes || null, res.observacoesSubida || null,
+        Number(res.posicaoFila) || 0
       ]);
     }
 
@@ -3949,13 +4575,13 @@ export async function getAdminByUsername(username: string) {
 }
 
 // Create a new admin user
-export async function createAdmin(username: string, passwordHash: string, role: string = 'admin', funcionarioId?: string | null) {
+export async function createAdmin(username: string, passwordHash: string, role: string = 'admin', funcionarioId?: string | null, nome?: string | null) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
   await currentPool.query(
-    "INSERT INTO AdminUsers (username, passwordHash, role, funcionarioId) VALUES (?, ?, ?, ?)",
-    [username, passwordHash, role, funcionarioId || null]
+    "INSERT INTO AdminUsers (username, passwordHash, role, funcionarioId, nome) VALUES (?, ?, ?, ?, ?)",
+    [username, passwordHash, role, funcionarioId || null, nome || null]
   );
 }
 
@@ -3965,7 +4591,7 @@ export async function getAllAdmins() {
   if (!currentPool) return [];
 
   const [rows] = await currentPool.query(
-    `SELECT a.id, a.username, a.role, a.funcionarioId, f.nome as funcionarioNome, f.cargo as funcionarioCargo, f.setor as funcionarioSetor, a.createdAt 
+    `SELECT a.id, a.username, a.nome, a.role, a.funcionarioId, f.nome as funcionarioNome, f.cargo as funcionarioCargo, f.setor as funcionarioSetor, a.createdAt 
      FROM AdminUsers a 
      LEFT JOIN Funcionarios f ON a.funcionarioId = f.id 
      ORDER BY a.createdAt DESC`
@@ -3982,31 +4608,32 @@ export async function deleteAdmin(id: number) {
 }
 
 // Update an administrative user
-export async function updateAdmin(id: number, username: string, passwordHash?: string, role?: string, funcionarioId?: string | null) {
+export async function updateAdmin(id: number, username: string, passwordHash?: string, role?: string, funcionarioId?: string | null, nome?: string | null) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
   const fId = funcionarioId !== undefined ? funcionarioId : null;
+  const displayNome = nome !== undefined ? (nome || null) : null;
 
   if (passwordHash && role) {
     await currentPool.query(
-      "UPDATE AdminUsers SET username = ?, passwordHash = ?, role = ?, funcionarioId = ? WHERE id = ?",
-      [username, passwordHash, role, fId, id]
+      "UPDATE AdminUsers SET username = ?, passwordHash = ?, role = ?, funcionarioId = ?, nome = ? WHERE id = ?",
+      [username, passwordHash, role, fId, displayNome, id]
     );
   } else if (passwordHash) {
     await currentPool.query(
-      "UPDATE AdminUsers SET username = ?, passwordHash = ?, funcionarioId = ? WHERE id = ?",
-      [username, passwordHash, fId, id]
+      "UPDATE AdminUsers SET username = ?, passwordHash = ?, funcionarioId = ?, nome = ? WHERE id = ?",
+      [username, passwordHash, fId, displayNome, id]
     );
   } else if (role) {
     await currentPool.query(
-      "UPDATE AdminUsers SET username = ?, role = ?, funcionarioId = ? WHERE id = ?",
-      [username, role, fId, id]
+      "UPDATE AdminUsers SET username = ?, role = ?, funcionarioId = ?, nome = ? WHERE id = ?",
+      [username, role, fId, displayNome, id]
     );
   } else {
     await currentPool.query(
-      "UPDATE AdminUsers SET username = ?, funcionarioId = ? WHERE id = ?",
-      [username, fId, id]
+      "UPDATE AdminUsers SET username = ?, funcionarioId = ?, nome = ? WHERE id = ?",
+      [username, fId, displayNome, id]
     );
   }
 }
@@ -5568,7 +6195,8 @@ export async function getAbastecimentosPendentesCaixa(): Promise<any[]> {
 
   return (rows as any[]).map(r => {
     const litros = Number(r.abastecimentoLitros) || 0;
-    const formaPagamentoSugerida = r.abastecimentoFormaPagamento || 'pix';
+    const semCobrancaNaHora = !r.abastecimentoFormaPagamento || r.abastecimentoFormaPagamento === 'sem_cobranca';
+    const formaPagamentoSugerida = semCobrancaNaHora ? 'pix' : r.abastecimentoFormaPagamento;
     const valorUnitario = getFuelPrice(formaPagamentoSugerida);
     const valorTotal = Number(r.abastecimentoValorTotal) || (litros * valorUnitario);
 
@@ -5583,6 +6211,8 @@ export async function getAbastecimentosPendentesCaixa(): Promise<any[]> {
       litros,
       valorTotal,
       formaPagamentoSugerida,
+      formaPagamentoRegistrada: r.abastecimentoFormaPagamento || null,
+      semCobrancaNaHora,
       operador: r.abastecimentoOperador || r.operadorChegada || 'Marinheiro',
       comprovanteUrl: r.abastecimentoComprovanteUrl
     };
@@ -6732,37 +7362,52 @@ export async function createVendaCompleta(payload: any): Promise<any> {
     const boatRow = (boatRows as any[])[0];
     if (!boatRow) throw new Error("Embarcação não encontrada no banco de dados.");
 
-    // Validar exclusividade da cota nesta embarcação (outro cliente ativo não pode ocupar a mesma cota)
+    const totalCotasBoat =
+      Number(boatRow.totalCotas) > 0
+        ? Number(boatRow.totalCotas)
+        : (boatRow.nome === 'M55' || boatRow.id === 'boat_M55' ? 8 : 4);
+    const cotaNum = parseInt(cota.replace(/\D/g, ''), 10) || 0;
+    if (cotaNum < 1 || cotaNum > totalCotasBoat) {
+      throw createValidationError(`A cota ${cota} é inválida para a embarcação ${boatRow.nome} (limite: C1 a C${totalCotasBoat}).`);
+    }
+
+    // Validar exclusividade da cota e capacidade real (ignorando estoque El Mexicano)
     const [activeCliRows] = await connection.query(
       "SELECT id, nome, embarcacaoId, cota, embarcacoes FROM Clientes WHERE (status IS NULL OR status != 'inativo') AND id != ?",
-      [clienteId]
+      [MEXICANO_INTERNAL_CLIENT_ID]
     );
-    for (const other of activeCliRows as any[]) {
-      let otherEbs: any[] = [];
-      if (other.embarcacoes) {
+    let realActiveEntriesCount = 0;
+    for (const cliItem of activeCliRows as any[]) {
+      let itemEbs: any[] = [];
+      if (cliItem.embarcacoes) {
         try {
-          otherEbs = typeof other.embarcacoes === 'string' ? JSON.parse(other.embarcacoes) : other.embarcacoes;
-          if (!Array.isArray(otherEbs)) otherEbs = [];
+          itemEbs = typeof cliItem.embarcacoes === 'string' ? JSON.parse(cliItem.embarcacoes) : cliItem.embarcacoes;
+          if (!Array.isArray(itemEbs)) itemEbs = [];
         } catch {
-          otherEbs = [];
+          itemEbs = [];
         }
       }
-      const hasSameCotaInList = otherEbs.some((eb: any) => {
-        if (!eb || eb.embarcacaoId !== embarcacaoId) return false;
-        const m = String(eb.cota || '').trim().toUpperCase().match(/^(?:COTA|C)[\s\-_]*0*(\d+)$/i);
-        return m ? `C${parseInt(m[1], 10)}` === cota : false;
-      });
-      const hasSamePrimary =
-        otherEbs.length === 0 &&
-        other.embarcacaoId === embarcacaoId &&
-        (() => {
-          const m = String(other.cota || '').trim().toUpperCase().match(/^(?:COTA|C)[\s\-_]*0*(\d+)$/i);
-          return m ? `C${parseInt(m[1], 10)}` === cota : false;
-        })();
-
-      if (hasSameCotaInList || hasSamePrimary) {
-        throw new Error(`A cota ${cota} já pertence ao titular ${other.nome} nesta embarcação.`);
+      const matchingEbs = itemEbs.filter((eb: any) => eb && eb.embarcacaoId === embarcacaoId);
+      if (matchingEbs.length > 0) {
+        realActiveEntriesCount += matchingEbs.length;
+        if (cliItem.id !== clienteId) {
+          const hasSameCotaInList = matchingEbs.some((eb: any) => parseExplicitCota(eb?.cota) === cota);
+          if (hasSameCotaInList) {
+            throw createValidationError(`A cota ${cota} já pertence ao titular ${cliItem.nome} nesta embarcação.`);
+          }
+        }
+      } else if (cliItem.embarcacaoId === embarcacaoId) {
+        realActiveEntriesCount++;
+        if (cliItem.id !== clienteId && parseExplicitCota(cliItem.cota) === cota) {
+          throw createValidationError(`A cota ${cota} já pertence ao titular ${cliItem.nome} nesta embarcação.`);
+        }
       }
+    }
+
+    if (realActiveEntriesCount >= totalCotasBoat) {
+      throw createValidationError(
+        `Capacidade esgotada: a embarcação ${boatRow.nome} já possui ${realActiveEntriesCount}/${totalCotasBoat} cotas ocupadas.`
+      );
     }
 
     const boatLabel = boatRow.numero
@@ -9433,6 +10078,1211 @@ export async function deleteAtividadeOperacional(id: string): Promise<void> {
   }
   await currentPool.query(`DELETE FROM AtividadesOperacionais WHERE id = ?`, [id]);
 }
+
+// ==========================================
+// MÓDULO DE RASCUNHOS DE CHECKLIST (PERSISTÊNCIA RESILIENTE EM SERVIDOR)
+// ==========================================
+
+let checklistRascunhosReady = false;
+const memoryChecklistRascunhos = new Map<string, any>();
+
+async function ensureChecklistRascunhosTable(pool: any): Promise<boolean> {
+  if (!pool) return false;
+  if (checklistRascunhosReady) return true;
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS ChecklistRascunhos (
+        draftKey VARCHAR(191) PRIMARY KEY,
+        tipo VARCHAR(30) NOT NULL,
+        reservaId VARCHAR(120) NULL,
+        embarcacaoId VARCHAR(120) NULL,
+        selectedDate VARCHAR(20) NOT NULL,
+        boatCode VARCHAR(60) NULL,
+        boatName VARCHAR(255) NULL,
+        boatTipo VARCHAR(40) NULL,
+        isJetSki TINYINT(1) NOT NULL DEFAULT 0,
+        totalRequired INT NOT NULL DEFAULT 0,
+        step INT NOT NULL DEFAULT 0,
+        activeAngleIdx INT NOT NULL DEFAULT 0,
+        remoteFotos LONGTEXT NULL,
+        extraItems LONGTEXT NULL,
+        itensSeguranca TEXT NULL,
+        observacoes TEXT NULL,
+        angleTimestamps TEXT NULL,
+        deletedAngles TEXT NULL,
+        reservaSnapshot TEXT NULL,
+        embarcacaoSnapshot TEXT NULL,
+        operadorNome VARCHAR(120) NULL,
+        updatedAt BIGINT NOT NULL,
+        INDEX idx_chk_draft_reserva (reservaId, tipo),
+        INDEX idx_chk_draft_boat (embarcacaoId, tipo, selectedDate),
+        INDEX idx_chk_draft_updated (updatedAt)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    checklistRascunhosReady = true;
+    return true;
+  } catch (err) {
+    console.warn("[ensureChecklistRascunhosTable] Warning:", err);
+    return false;
+  }
+}
+
+function parseJsonSafe<T>(val: any, fallback: T): T {
+  if (val == null || val === '') return fallback;
+  if (typeof val === 'object') return val as T;
+  if (typeof val === 'string') {
+    try {
+      return JSON.parse(val) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+function parseChecklistDraftRow(row: any): any {
+  if (!row) return null;
+  return {
+    draftKey: String(row.draftKey),
+    tipo: String(row.tipo || 'descida'),
+    reservaId: row.reservaId || null,
+    embarcacaoId: row.embarcacaoId || null,
+    selectedDate: String(row.selectedDate || ''),
+    boatCode: row.boatCode || 'M--',
+    boatName: row.boatName || 'Embarcação',
+    boatTipo: row.boatTipo || undefined,
+    isJetSki: Boolean(row.isJetSki),
+    totalRequired: Number(row.totalRequired || 0),
+    step: Number(row.step || 0),
+    activeAngleIdx: Number(row.activeAngleIdx || 0),
+    remoteFotos: parseJsonSafe<Record<string, string>>(row.remoteFotos, {}),
+    pendingAngleBlobs: {},
+    extraItems: parseJsonSafe<any[]>(row.extraItems, []),
+    itensSeguranca: parseJsonSafe<any>(row.itensSeguranca, {}),
+    observacoes: typeof row.observacoes === 'string' ? row.observacoes : '',
+    angleTimestamps: parseJsonSafe<Record<string, number>>(row.angleTimestamps, {}),
+    deletedAngles: parseJsonSafe<Record<string, number>>(row.deletedAngles, {}),
+    reservaSnapshot: parseJsonSafe<any>(row.reservaSnapshot, null),
+    embarcacaoSnapshot: parseJsonSafe<any>(row.embarcacaoSnapshot, null),
+    operadorNome: row.operadorNome || null,
+    updatedAt: Number(row.updatedAt || Date.now()),
+  };
+}
+
+function sanitizeRemoteFotos(raw: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' && v.trim() && !v.startsWith('blob:')) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function mergeServerDraftPayloads(existing: any, incoming: any): any {
+  if (!existing) {
+    return {
+      ...incoming,
+      remoteFotos: sanitizeRemoteFotos(incoming.remoteFotos),
+      angleTimestamps: incoming.angleTimestamps || {},
+      deletedAngles: incoming.deletedAngles || {},
+      extraItems: Array.isArray(incoming.extraItems) ? incoming.extraItems : [],
+      updatedAt: Number(incoming.updatedAt || Date.now()),
+    };
+  }
+
+  const existingUpdated = Number(existing.updatedAt || 0);
+  const incomingUpdated = Number(incoming.updatedAt || Date.now());
+  const newer = incomingUpdated >= existingUpdated ? incoming : existing;
+  const older = newer === incoming ? existing : incoming;
+
+  const existingFotos = sanitizeRemoteFotos(existing.remoteFotos);
+  const incomingFotos = sanitizeRemoteFotos(incoming.remoteFotos);
+  const existingTs: Record<string, number> = existing.angleTimestamps || {};
+  const incomingTs: Record<string, number> = incoming.angleTimestamps || {};
+  const existingDel: Record<string, number> = existing.deletedAngles || {};
+  const incomingDel: Record<string, number> = incoming.deletedAngles || {};
+
+  const allAngleKeys = new Set<string>([
+    ...Object.keys(existingFotos),
+    ...Object.keys(incomingFotos),
+    ...Object.keys(existingTs),
+    ...Object.keys(incomingTs),
+    ...Object.keys(existingDel),
+    ...Object.keys(incomingDel),
+  ]);
+
+  const mergedFotos: Record<string, string> = {};
+  const mergedTs: Record<string, number> = {};
+  const mergedDel: Record<string, number> = {};
+
+  for (const k of allAngleKeys) {
+    const delA = Number(existingDel[k] || 0);
+    const delB = Number(incomingDel[k] || 0);
+    const maxDel = Math.max(delA, delB);
+
+    const urlA = existingFotos[k];
+    const urlB = incomingFotos[k];
+    const tsA = urlA ? Number(existingTs[k] || existingUpdated) : 0;
+    const tsB = urlB ? Number(incomingTs[k] || incomingUpdated) : 0;
+    const maxPhotoTs = Math.max(tsA, tsB);
+
+    if (maxDel > 0) mergedDel[k] = maxDel;
+
+    if (maxDel > maxPhotoTs) {
+      // Ângulo foi removido explicitamente depois da última captura
+      continue;
+    }
+
+    if (urlA && urlB) {
+      mergedFotos[k] = tsB >= tsA ? urlB : urlA;
+      mergedTs[k] = Math.max(tsA, tsB);
+    } else if (urlB) {
+      mergedFotos[k] = urlB;
+      mergedTs[k] = tsB;
+    } else if (urlA) {
+      mergedFotos[k] = urlA;
+      mergedTs[k] = tsA;
+    }
+  }
+
+  // Merge extraItems mantendo uploads remotos
+  const newerExtras = Array.isArray(newer.extraItems) ? newer.extraItems : [];
+  const olderExtras = Array.isArray(older.extraItems) ? older.extraItems : [];
+  const olderExtraById = new Map<string, any>();
+  for (const item of olderExtras) {
+    if (item?.id) olderExtraById.set(item.id, item);
+  }
+  const mergedExtras: any[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of newerExtras) {
+    if (!item?.id) continue;
+    seenIds.add(item.id);
+    const olderMatch = olderExtraById.get(item.id);
+    const remoteUrl =
+      (item.remoteUrl && !String(item.remoteUrl).startsWith('blob:') && item.remoteUrl) ||
+      (olderMatch?.remoteUrl && !String(olderMatch.remoteUrl).startsWith('blob:') && olderMatch.remoteUrl) ||
+      undefined;
+    if (remoteUrl) {
+      mergedExtras.push({ id: item.id, remoteUrl, status: 'uploaded' });
+    }
+  }
+  // Inclui extras já enviados do registro antigo caso tenham sido enviados em concorrência recente
+  for (const item of olderExtras) {
+    if (!item?.id || seenIds.has(item.id)) continue;
+    if (item.remoteUrl && !String(item.remoteUrl).startsWith('blob:') && olderUpdatedDiffSmall(existingUpdated, incomingUpdated)) {
+      mergedExtras.push({ id: item.id, remoteUrl: item.remoteUrl, status: 'uploaded' });
+    }
+  }
+
+  return {
+    ...older,
+    ...newer,
+    draftKey: String(incoming.draftKey || existing.draftKey),
+    remoteFotos: mergedFotos,
+    angleTimestamps: mergedTs,
+    deletedAngles: mergedDel,
+    extraItems: mergedExtras,
+    observacoes: newer.observacoes || older.observacoes || '',
+    updatedAt: Math.max(existingUpdated, incomingUpdated),
+  };
+}
+
+function olderUpdatedDiffSmall(a: number, b: number): boolean {
+  return Math.abs(a - b) < 15000;
+}
+
+export async function upsertChecklistDraftDb(draft: any, operadorNome?: string): Promise<void> {
+  if (!draft || !draft.draftKey || !draft.tipo) return;
+  const currentPool = getDbPool();
+  const hasDb = currentPool ? await ensureChecklistRascunhosTable(currentPool) : false;
+
+  if (!hasDb || !currentPool) {
+    const existing = memoryChecklistRascunhos.get(draft.draftKey) || null;
+    const merged = mergeServerDraftPayloads(existing, { ...draft, operadorNome: operadorNome || draft.operadorNome || null });
+    memoryChecklistRascunhos.set(merged.draftKey, merged);
+    return;
+  }
+
+  let existing: any = null;
+  try {
+    const [rows] = await currentPool.query(
+      "SELECT * FROM ChecklistRascunhos WHERE draftKey = ? LIMIT 1",
+      [draft.draftKey]
+    );
+    if ((rows as any[]).length > 0) {
+      existing = parseChecklistDraftRow((rows as any[])[0]);
+    } else if (draft.reservaId) {
+      const [resRows] = await currentPool.query(
+        "SELECT * FROM ChecklistRascunhos WHERE reservaId = ? AND tipo = ? ORDER BY updatedAt DESC LIMIT 1",
+        [draft.reservaId, draft.tipo]
+      );
+      if ((resRows as any[]).length > 0) {
+        existing = parseChecklistDraftRow((resRows as any[])[0]);
+      }
+    }
+  } catch (err) {
+    console.warn("[upsertChecklistDraftDb] lookup warning:", err);
+  }
+
+  const merged = mergeServerDraftPayloads(existing, {
+    ...draft,
+    operadorNome: operadorNome || draft.operadorNome || existing?.operadorNome || null,
+  });
+
+  await currentPool.query(
+    `INSERT INTO ChecklistRascunhos (
+      draftKey, tipo, reservaId, embarcacaoId, selectedDate, boatCode, boatName, boatTipo,
+      isJetSki, totalRequired, step, activeAngleIdx, remoteFotos, extraItems, itensSeguranca,
+      observacoes, angleTimestamps, deletedAngles, reservaSnapshot, embarcacaoSnapshot, operadorNome, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      tipo = VALUES(tipo),
+      reservaId = COALESCE(VALUES(reservaId), reservaId),
+      embarcacaoId = COALESCE(VALUES(embarcacaoId), embarcacaoId),
+      selectedDate = VALUES(selectedDate),
+      boatCode = COALESCE(VALUES(boatCode), boatCode),
+      boatName = COALESCE(VALUES(boatName), boatName),
+      boatTipo = COALESCE(VALUES(boatTipo), boatTipo),
+      isJetSki = VALUES(isJetSki),
+      totalRequired = VALUES(totalRequired),
+      step = VALUES(step),
+      activeAngleIdx = VALUES(activeAngleIdx),
+      remoteFotos = VALUES(remoteFotos),
+      extraItems = VALUES(extraItems),
+      itensSeguranca = VALUES(itensSeguranca),
+      observacoes = VALUES(observacoes),
+      angleTimestamps = VALUES(angleTimestamps),
+      deletedAngles = VALUES(deletedAngles),
+      reservaSnapshot = COALESCE(VALUES(reservaSnapshot), reservaSnapshot),
+      embarcacaoSnapshot = COALESCE(VALUES(embarcacaoSnapshot), embarcacaoSnapshot),
+      operadorNome = COALESCE(VALUES(operadorNome), operadorNome),
+      updatedAt = GREATEST(updatedAt, VALUES(updatedAt))`,
+    [
+      merged.draftKey,
+      merged.tipo,
+      merged.reservaId || null,
+      merged.embarcacaoId || null,
+      merged.selectedDate || '',
+      merged.boatCode || null,
+      merged.boatName || null,
+      merged.boatTipo || null,
+      merged.isJetSki ? 1 : 0,
+      Number(merged.totalRequired || 0),
+      Number(merged.step || 0),
+      Number(merged.activeAngleIdx || 0),
+      JSON.stringify(merged.remoteFotos || {}),
+      JSON.stringify(merged.extraItems || []),
+      JSON.stringify(merged.itensSeguranca || {}),
+      merged.observacoes || '',
+      JSON.stringify(merged.angleTimestamps || {}),
+      JSON.stringify(merged.deletedAngles || {}),
+      merged.reservaSnapshot ? JSON.stringify(merged.reservaSnapshot) : null,
+      merged.embarcacaoSnapshot ? JSON.stringify(merged.embarcacaoSnapshot) : null,
+      merged.operadorNome || null,
+      Number(merged.updatedAt || Date.now()),
+    ]
+  );
+}
+
+export async function listChecklistDraftsDb(maxAgeMs = 72 * 60 * 60 * 1000): Promise<any[]> {
+  const cutoff = Date.now() - maxAgeMs;
+  const currentPool = getDbPool();
+  const hasDb = currentPool ? await ensureChecklistRascunhosTable(currentPool) : false;
+
+  if (!hasDb || !currentPool) {
+    const out: any[] = [];
+    for (const [k, v] of memoryChecklistRascunhos.entries()) {
+      if (Number(v.updatedAt || 0) < cutoff) {
+        memoryChecklistRascunhos.delete(k);
+      } else {
+        out.push(v);
+      }
+    }
+    return out.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  }
+
+  await currentPool.query("DELETE FROM ChecklistRascunhos WHERE updatedAt < ?", [cutoff]).catch(() => {});
+  const [rows] = await currentPool.query(
+    "SELECT * FROM ChecklistRascunhos WHERE updatedAt >= ? ORDER BY updatedAt DESC",
+    [cutoff]
+  );
+  return (rows as any[]).map(parseChecklistDraftRow).filter(Boolean);
+}
+
+export async function findChecklistDraftDb(params: {
+  draftKey?: string;
+  tipo?: string;
+  reservaId?: string;
+  embarcacaoId?: string;
+  selectedDate?: string;
+}): Promise<any | null> {
+  const maxAgeMs = 72 * 60 * 60 * 1000;
+  const cutoff = Date.now() - maxAgeMs;
+  const recentBoatCutoff = Date.now() - 18 * 60 * 60 * 1000;
+  const currentPool = getDbPool();
+  const hasDb = currentPool ? await ensureChecklistRascunhosTable(currentPool) : false;
+
+  if (!hasDb || !currentPool) {
+    const all = await listChecklistDraftsDb(maxAgeMs);
+    if (params.draftKey) {
+      const exact = all.find((d) => d.draftKey === params.draftKey);
+      if (exact) return exact;
+    }
+    if (params.reservaId && params.tipo) {
+      const byRes = all.find((d) => d.reservaId === params.reservaId && d.tipo === params.tipo);
+      if (byRes) return byRes;
+    }
+    if (params.embarcacaoId && params.tipo && params.selectedDate) {
+      const byBoatDate = all.find(
+        (d) =>
+          d.embarcacaoId === params.embarcacaoId &&
+          d.tipo === params.tipo &&
+          d.selectedDate === params.selectedDate
+      );
+      if (byBoatDate) return byBoatDate;
+    }
+    if (params.embarcacaoId && params.tipo) {
+      const byRecent = all.find(
+        (d) =>
+          d.embarcacaoId === params.embarcacaoId &&
+          d.tipo === params.tipo &&
+          Number(d.updatedAt || 0) >= recentBoatCutoff
+      );
+      if (byRecent) return byRecent;
+    }
+    return null;
+  }
+
+  if (params.draftKey) {
+    const [rows] = await currentPool.query(
+      "SELECT * FROM ChecklistRascunhos WHERE draftKey = ? AND updatedAt >= ? LIMIT 1",
+      [params.draftKey, cutoff]
+    );
+    if ((rows as any[]).length > 0) return parseChecklistDraftRow((rows as any[])[0]);
+  }
+
+  if (params.reservaId && params.tipo) {
+    const [rows] = await currentPool.query(
+      "SELECT * FROM ChecklistRascunhos WHERE reservaId = ? AND tipo = ? AND updatedAt >= ? ORDER BY updatedAt DESC LIMIT 1",
+      [params.reservaId, params.tipo, cutoff]
+    );
+    if ((rows as any[]).length > 0) return parseChecklistDraftRow((rows as any[])[0]);
+  }
+
+  if (params.embarcacaoId && params.tipo && params.selectedDate) {
+    const [rows] = await currentPool.query(
+      "SELECT * FROM ChecklistRascunhos WHERE embarcacaoId = ? AND tipo = ? AND selectedDate = ? AND updatedAt >= ? ORDER BY updatedAt DESC LIMIT 1",
+      [params.embarcacaoId, params.tipo, params.selectedDate, cutoff]
+    );
+    if ((rows as any[]).length > 0) return parseChecklistDraftRow((rows as any[])[0]);
+  }
+
+  if (params.embarcacaoId && params.tipo) {
+    const [rows] = await currentPool.query(
+      "SELECT * FROM ChecklistRascunhos WHERE embarcacaoId = ? AND tipo = ? AND updatedAt >= ? ORDER BY updatedAt DESC LIMIT 1",
+      [params.embarcacaoId, params.tipo, recentBoatCutoff]
+    );
+    if ((rows as any[]).length > 0) return parseChecklistDraftRow((rows as any[])[0]);
+  }
+
+  return null;
+}
+
+export async function deleteChecklistDraftDb(params: {
+  draftKey?: string;
+  tipo?: string;
+  reservaId?: string;
+  embarcacaoId?: string;
+  selectedDate?: string;
+}): Promise<void> {
+  const currentPool = getDbPool();
+  const hasDb = currentPool ? await ensureChecklistRascunhosTable(currentPool) : false;
+
+  if (!hasDb || !currentPool) {
+    if (params.draftKey) memoryChecklistRascunhos.delete(params.draftKey);
+    for (const [k, d] of memoryChecklistRascunhos.entries()) {
+      if (params.reservaId && params.tipo && d.reservaId === params.reservaId && d.tipo === params.tipo) {
+        memoryChecklistRascunhos.delete(k);
+      } else if (
+        params.embarcacaoId &&
+        params.tipo &&
+        params.selectedDate &&
+        d.embarcacaoId === params.embarcacaoId &&
+        d.tipo === params.tipo &&
+        d.selectedDate === params.selectedDate
+      ) {
+        memoryChecklistRascunhos.delete(k);
+      }
+    }
+    return;
+  }
+
+  if (params.draftKey) {
+    await currentPool.query("DELETE FROM ChecklistRascunhos WHERE draftKey = ?", [params.draftKey]);
+  }
+  if (params.reservaId && params.tipo) {
+    await currentPool.query(
+      "DELETE FROM ChecklistRascunhos WHERE reservaId = ? AND tipo = ?",
+      [params.reservaId, params.tipo]
+    );
+  }
+  if (params.embarcacaoId && params.tipo && params.selectedDate) {
+    await currentPool.query(
+      "DELETE FROM ChecklistRascunhos WHERE embarcacaoId = ? AND tipo = ? AND selectedDate = ?",
+      [params.embarcacaoId, params.tipo, params.selectedDate]
+    );
+  }
+}
+
+// ==========================================
+// Passeios do Vale (Empresa Parceira)
+// ==========================================
+
+let passeiosValeTablesReady = false;
+let passeiosValeTablesPromise: Promise<boolean> | null = null;
+
+export async function ensurePasseiosValeTables(existingConn?: any): Promise<boolean> {
+  if (passeiosValeTablesReady && !existingConn) return true;
+  if (passeiosValeTablesPromise && !existingConn) return passeiosValeTablesPromise;
+
+  const runner = async (): Promise<boolean> => {
+    const conn = existingConn || getDbPool();
+    if (!conn) return false;
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS PasseiosValeEmbarcacoes (
+        id VARCHAR(60) PRIMARY KEY,
+        nome VARCHAR(150) NOT NULL,
+        tipo VARCHAR(40) NOT NULL DEFAULT 'lancha',
+        capacidadePassageiros INT NOT NULL DEFAULT 12,
+        corCalendario VARCHAR(20) NOT NULL DEFAULT '#0f766e',
+        sempreNaAgua TINYINT(1) NOT NULL DEFAULT 1,
+        localAtracao VARCHAR(120) NULL,
+        modelo VARCHAR(120) NULL,
+        tamanhoPes VARCHAR(40) NULL,
+        valorPadrao DECIMAL(10,2) NULL,
+        observacoes TEXT NULL,
+        ativo TINYINT(1) NOT NULL DEFAULT 1,
+        ordem INT NOT NULL DEFAULT 0,
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS PasseiosValeMarinheiros (
+        id VARCHAR(60) PRIMARY KEY,
+        nome VARCHAR(150) NOT NULL,
+        telefone VARCHAR(50) NULL,
+        habilitacao VARCHAR(100) NULL,
+        ativo TINYINT(1) NOT NULL DEFAULT 1,
+        observacoes TEXT NULL,
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS PasseiosValeRotas (
+        id VARCHAR(60) PRIMARY KEY,
+        nome VARCHAR(180) NOT NULL,
+        duracaoPadraoHoras DECIMAL(4,1) NULL,
+        pontoEmbarque VARCHAR(150) NULL,
+        descricao TEXT NULL,
+        ativo TINYINT(1) NOT NULL DEFAULT 1,
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS PasseiosValeAgendamentos (
+        id VARCHAR(60) PRIMARY KEY,
+        reservaMarinaId VARCHAR(50) NULL,
+        embarcacaoId VARCHAR(60) NOT NULL,
+        embarcacaoNome VARCHAR(150) NOT NULL,
+        embarcacaoTipo VARCHAR(40) NOT NULL DEFAULT 'lancha',
+        data VARCHAR(20) NOT NULL,
+        horaInicio VARCHAR(10) NOT NULL,
+        horaFim VARCHAR(10) NOT NULL,
+        periodo VARCHAR(30) DEFAULT 'personalizado',
+        tipoPasseio VARCHAR(40) DEFAULT 'privativo',
+        clienteNome VARCHAR(180) NOT NULL,
+        clienteTelefone VARCHAR(50) NULL,
+        clienteDocumento VARCHAR(50) NULL,
+        pessoasABordo INT NOT NULL DEFAULT 2,
+        marinheiroId VARCHAR(60) NULL,
+        marinheiroNome VARCHAR(150) NULL,
+        marinheiroTelefone VARCHAR(50) NULL,
+        rotaId VARCHAR(60) NULL,
+        rotaNome VARCHAR(255) NULL,
+        pontosParada TEXT NULL,
+        pontoEmbarque VARCHAR(150) DEFAULT 'Marina Club Velho Chico',
+        status VARCHAR(30) NOT NULL DEFAULT 'agendado',
+        sincronizarMarina TINYINT(1) NOT NULL DEFAULT 1,
+        valorTotal DECIMAL(10,2) NULL,
+        valorSinal DECIMAL(10,2) NULL,
+        statusPagamento VARCHAR(30) DEFAULT 'pendente',
+        observacoesNavegacao TEXT NULL,
+        observacoesInternas TEXT NULL,
+        criadoPor VARCHAR(120) NULL,
+        atualizadoPor VARCHAR(120) NULL,
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NULL,
+        INDEX idx_pv_ag_data (data),
+        INDEX idx_pv_ag_boat_data (embarcacaoId, data),
+        INDEX idx_pv_ag_reserva (reservaMarinaId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    const nowIso = new Date().toISOString();
+
+    const [boatCountRows] = await conn.query("SELECT COUNT(*) as cnt FROM PasseiosValeEmbarcacoes");
+    if (Number((boatCountRows as any[])[0]?.cnt || 0) === 0) {
+      await conn.query(
+        `INSERT INTO PasseiosValeEmbarcacoes (id, nome, tipo, capacidadePassageiros, corCalendario, sempreNaAgua, localAtracao, modelo, tamanhoPes, valorPadrao, observacoes, ativo, ordem, createdAt, updatedAt)
+         VALUES
+           (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?),
+           (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'pv_boat_lancha', 'Passeios do Vale', 'lancha', 12, '#0f766e', 1, 'Vaga Molhada (Na Água)', 'Lancha Passeios do Vale', null, null, 'Embarcação principal de passeios — permanece atracada na água.', 1, 1, nowIso, nowIso,
+          'pv_boat_catamara', 'Catamarã', 'catamara', 25, '#2563eb', 1, 'Vaga Molhada (Na Água)', 'Catamarã Passeios do Vale', null, null, 'Catamarã para passeios em grupo e eventos — permanece atracado na água.', 1, 2, nowIso, nowIso,
+        ]
+      );
+    }
+
+    const [rotaCountRows] = await conn.query("SELECT COUNT(*) as cnt FROM PasseiosValeRotas");
+    if (Number((rotaCountRows as any[])[0]?.cnt || 0) === 0) {
+      await conn.query(
+        `INSERT INTO PasseiosValeRotas (id, nome, duracaoPadraoHoras, pontoEmbarque, descricao, ativo, createdAt, updatedAt)
+         VALUES
+           (?, ?, ?, ?, ?, ?, ?, ?),
+           (?, ?, ?, ?, ?, ?, ?, ?),
+           (?, ?, ?, ?, ?, ?, ?, ?),
+           (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'pv_rota_rodeadouro', 'Ilha do Rodeadouro', 4.0, 'Marina Club Velho Chico', 'Navegação até a Ilha do Rodeadouro com parada para banho e retorno pelo canal principal.', 1, nowIso, nowIso,
+          'pv_rota_maroto', 'Ilha do Maroto', 5.0, 'Marina Club Velho Chico', 'Roteiro até a Ilha do Maroto com parada em banco de areia e navegação panorâmica.', 1, nowIso, nowIso,
+          'pv_rota_pordosol', 'Pôr do Sol — Orla Petrolina / Juazeiro', 2.5, 'Marina Club Velho Chico', 'Passeio contemplativo ao entardecer pela Orla de Petrolina e Juazeiro com vista da Ponte Presidente Dutra.', 1, nowIso, nowIso,
+          'pv_rota_ponte', 'Ponte Presidente Dutra & Ilhas', 4.0, 'Marina Club Velho Chico', 'Contorno da Ponte Presidente Dutra com parada nas ilhas fluviais do Rio São Francisco.', 1, nowIso, nowIso,
+        ]
+      );
+    }
+
+    passeiosValeTablesReady = true;
+    return true;
+  };
+
+  if (existingConn) {
+    return runner();
+  }
+
+  passeiosValeTablesPromise = runner().catch((err) => {
+    passeiosValeTablesPromise = null;
+    throw err;
+  });
+  return passeiosValeTablesPromise;
+}
+
+function parsePasseiosValeBoatRow(row: any) {
+  if (!row) return null;
+  return {
+    ...row,
+    capacidadePassageiros: Number(row.capacidadePassageiros) || 12,
+    sempreNaAgua: row.sempreNaAgua === 1 || row.sempreNaAgua === true,
+    valorPadrao: row.valorPadrao !== null && row.valorPadrao !== undefined ? Number(row.valorPadrao) : undefined,
+    ativo: row.ativo === 1 || row.ativo === true,
+    ordem: Number(row.ordem) || 0,
+  };
+}
+
+function parsePasseiosValeMarinheiroRow(row: any) {
+  if (!row) return null;
+  return {
+    ...row,
+    ativo: row.ativo === 1 || row.ativo === true,
+  };
+}
+
+function parsePasseiosValeRotaRow(row: any) {
+  if (!row) return null;
+  return {
+    ...row,
+    duracaoPadraoHoras: row.duracaoPadraoHoras !== null && row.duracaoPadraoHoras !== undefined ? Number(row.duracaoPadraoHoras) : undefined,
+    ativo: row.ativo === 1 || row.ativo === true,
+  };
+}
+
+function parsePasseiosValeAgendamentoRow(row: any) {
+  if (!row) return null;
+  return {
+    ...row,
+    pessoasABordo: Number(row.pessoasABordo) || 1,
+    sincronizarMarina: row.sincronizarMarina === 1 || row.sincronizarMarina === true,
+    valorTotal: row.valorTotal !== null && row.valorTotal !== undefined ? Number(row.valorTotal) : undefined,
+    valorSinal: row.valorSinal !== null && row.valorSinal !== undefined ? Number(row.valorSinal) : undefined,
+    embarcacaoSempreNaAgua: row.embarcacaoSempreNaAgua === 1 || row.embarcacaoSempreNaAgua === true || row.embarcacaoSempreNaAgua === undefined,
+  };
+}
+
+export async function getPasseiosValeEmbarcacoes(includeInactive = true) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return [];
+  const sql = includeInactive
+    ? "SELECT * FROM PasseiosValeEmbarcacoes ORDER BY ordem ASC, nome ASC"
+    : "SELECT * FROM PasseiosValeEmbarcacoes WHERE ativo = 1 ORDER BY ordem ASC, nome ASC";
+  const [rows] = await pool.query(sql);
+  return (rows as any[]).map(parsePasseiosValeBoatRow);
+}
+
+export async function getPasseiosValeEmbarcacaoById(id: string) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return null;
+  const [rows] = await pool.query("SELECT * FROM PasseiosValeEmbarcacoes WHERE id = ? LIMIT 1", [id]);
+  return parsePasseiosValeBoatRow((rows as any[])[0]);
+}
+
+export async function upsertPasseiosValeEmbarcacao(boat: any) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  const nowIso = new Date().toISOString();
+  const id = boat.id || `pv_boat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  await pool.query(
+    `INSERT INTO PasseiosValeEmbarcacoes (
+      id, nome, tipo, capacidadePassageiros, corCalendario, sempreNaAgua, localAtracao,
+      modelo, tamanhoPes, valorPadrao, observacoes, ativo, ordem, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      nome = VALUES(nome),
+      tipo = VALUES(tipo),
+      capacidadePassageiros = VALUES(capacidadePassageiros),
+      corCalendario = VALUES(corCalendario),
+      sempreNaAgua = VALUES(sempreNaAgua),
+      localAtracao = VALUES(localAtracao),
+      modelo = VALUES(modelo),
+      tamanhoPes = VALUES(tamanhoPes),
+      valorPadrao = VALUES(valorPadrao),
+      observacoes = VALUES(observacoes),
+      ativo = VALUES(ativo),
+      ordem = VALUES(ordem),
+      updatedAt = VALUES(updatedAt)`,
+    [
+      id,
+      String(boat.nome || '').trim(),
+      boat.tipo || 'lancha',
+      Math.max(1, Number(boat.capacidadePassageiros) || 12),
+      boat.corCalendario || '#0f766e',
+      boat.sempreNaAgua === false || boat.sempreNaAgua === 0 ? 0 : 1,
+      boat.localAtracao || 'Vaga Molhada (Na Água)',
+      boat.modelo || null,
+      boat.tamanhoPes || null,
+      boat.valorPadrao !== undefined && boat.valorPadrao !== '' && boat.valorPadrao !== null ? Number(boat.valorPadrao) : null,
+      boat.observacoes || null,
+      boat.ativo === false || boat.ativo === 0 ? 0 : 1,
+      Number(boat.ordem) || 0,
+      boat.createdAt || nowIso,
+      nowIso,
+    ]
+  );
+  return getPasseiosValeEmbarcacaoById(id);
+}
+
+export async function deletePasseiosValeEmbarcacao(id: string): Promise<{ deactivated: boolean }> {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  const [rows] = await pool.query("SELECT COUNT(*) as cnt FROM PasseiosValeAgendamentos WHERE embarcacaoId = ?", [id]);
+  const count = Number((rows as any[])[0]?.cnt || 0);
+  if (count > 0) {
+    await pool.query("UPDATE PasseiosValeEmbarcacoes SET ativo = 0, updatedAt = ? WHERE id = ?", [new Date().toISOString(), id]);
+    return { deactivated: true };
+  }
+  await pool.query("DELETE FROM PasseiosValeEmbarcacoes WHERE id = ?", [id]);
+  return { deactivated: false };
+}
+
+export async function getPasseiosValeMarinheiros(includeInactive = true) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return [];
+  const sql = includeInactive
+    ? "SELECT * FROM PasseiosValeMarinheiros ORDER BY nome ASC"
+    : "SELECT * FROM PasseiosValeMarinheiros WHERE ativo = 1 ORDER BY nome ASC";
+  const [rows] = await pool.query(sql);
+  return (rows as any[]).map(parsePasseiosValeMarinheiroRow);
+}
+
+export async function upsertPasseiosValeMarinheiro(m: any) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  const nowIso = new Date().toISOString();
+  const id = m.id || `pv_mar_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  await pool.query(
+    `INSERT INTO PasseiosValeMarinheiros (id, nome, telefone, habilitacao, ativo, observacoes, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       nome = VALUES(nome),
+       telefone = VALUES(telefone),
+       habilitacao = VALUES(habilitacao),
+       ativo = VALUES(ativo),
+       observacoes = VALUES(observacoes),
+       updatedAt = VALUES(updatedAt)`,
+    [
+      id,
+      String(m.nome || '').trim(),
+      m.telefone || null,
+      m.habilitacao || null,
+      m.ativo === false || m.ativo === 0 ? 0 : 1,
+      m.observacoes || null,
+      m.createdAt || nowIso,
+      nowIso,
+    ]
+  );
+  const [rows] = await pool.query("SELECT * FROM PasseiosValeMarinheiros WHERE id = ? LIMIT 1", [id]);
+  return parsePasseiosValeMarinheiroRow((rows as any[])[0]);
+}
+
+export async function deletePasseiosValeMarinheiro(id: string) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  await pool.query("DELETE FROM PasseiosValeMarinheiros WHERE id = ?", [id]);
+}
+
+export async function getPasseiosValeRotas(includeInactive = true) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return [];
+  const sql = includeInactive
+    ? "SELECT * FROM PasseiosValeRotas ORDER BY nome ASC"
+    : "SELECT * FROM PasseiosValeRotas WHERE ativo = 1 ORDER BY nome ASC";
+  const [rows] = await pool.query(sql);
+  return (rows as any[]).map(parsePasseiosValeRotaRow);
+}
+
+export async function upsertPasseiosValeRota(rota: any) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  const nowIso = new Date().toISOString();
+  const id = rota.id || `pv_rota_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  await pool.query(
+    `INSERT INTO PasseiosValeRotas (id, nome, duracaoPadraoHoras, pontoEmbarque, descricao, ativo, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       nome = VALUES(nome),
+       duracaoPadraoHoras = VALUES(duracaoPadraoHoras),
+       pontoEmbarque = VALUES(pontoEmbarque),
+       descricao = VALUES(descricao),
+       ativo = VALUES(ativo),
+       updatedAt = VALUES(updatedAt)`,
+    [
+      id,
+      String(rota.nome || '').trim(),
+      rota.duracaoPadraoHoras !== undefined && rota.duracaoPadraoHoras !== '' && rota.duracaoPadraoHoras !== null
+        ? Number(rota.duracaoPadraoHoras)
+        : null,
+      rota.pontoEmbarque || 'Marina Club Velho Chico',
+      rota.descricao || null,
+      rota.ativo === false || rota.ativo === 0 ? 0 : 1,
+      rota.createdAt || nowIso,
+      nowIso,
+    ]
+  );
+  const [rows] = await pool.query("SELECT * FROM PasseiosValeRotas WHERE id = ? LIMIT 1", [id]);
+  return parsePasseiosValeRotaRow((rows as any[])[0]);
+}
+
+export async function deletePasseiosValeRota(id: string) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  await pool.query("DELETE FROM PasseiosValeRotas WHERE id = ?", [id]);
+}
+
+export async function getPasseiosValeAgendamentos(filters?: {
+  embarcacaoId?: string;
+  marinheiroId?: string;
+  dataInicio?: string;
+  dataFim?: string;
+  status?: string;
+  search?: string;
+}) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return [];
+
+  const conditions: string[] = [];
+  const params: any[] = [];
+
+  if (filters?.embarcacaoId && filters.embarcacaoId !== 'todas') {
+    conditions.push("a.embarcacaoId = ?");
+    params.push(filters.embarcacaoId);
+  }
+  if (filters?.marinheiroId && filters.marinheiroId !== 'todos') {
+    conditions.push("a.marinheiroId = ?");
+    params.push(filters.marinheiroId);
+  }
+  if (filters?.dataInicio) {
+    conditions.push("a.data >= ?");
+    params.push(filters.dataInicio);
+  }
+  if (filters?.dataFim) {
+    conditions.push("a.data <= ?");
+    params.push(filters.dataFim);
+  }
+  if (filters?.status && filters.status !== 'todos') {
+    conditions.push("a.status = ?");
+    params.push(filters.status);
+  }
+  if (filters?.search && filters.search.trim()) {
+    const q = `%${filters.search.trim().toLowerCase()}%`;
+    conditions.push("(LOWER(a.clienteNome) LIKE ? OR LOWER(a.embarcacaoNome) LIKE ? OR LOWER(COALESCE(a.rotaNome, '')) LIKE ? OR LOWER(COALESCE(a.marinheiroNome, '')) LIKE ?)");
+    params.push(q, q, q, q);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const [rows] = await pool.query(
+    `SELECT a.*,
+            e.corCalendario as embarcacaoCor,
+            e.sempreNaAgua as embarcacaoSempreNaAgua,
+            r.statusMarina as marinaStatusMarina,
+            r.horaSaida as marinaHoraSaida,
+            r.horaChegada as marinaHoraChegada,
+            r.horaSubida as marinaHoraSubida,
+            r.abastecimentoLitros as marinaAbastecimentoLitros,
+            r.operadorSaida as marinaOperadorSaida,
+            r.operadorChegada as marinaOperadorChegada
+     FROM PasseiosValeAgendamentos a
+     LEFT JOIN PasseiosValeEmbarcacoes e ON a.embarcacaoId = e.id
+     LEFT JOIN Reservas r ON a.reservaMarinaId = r.id
+     ${whereClause}
+     ORDER BY a.data ASC, a.horaInicio ASC`,
+    params
+  );
+
+  return (rows as any[]).map(parsePasseiosValeAgendamentoRow);
+}
+
+export async function getPasseiosValeAgendamentoById(id: string) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return null;
+  const [rows] = await pool.query(
+    `SELECT a.*,
+            e.corCalendario as embarcacaoCor,
+            e.sempreNaAgua as embarcacaoSempreNaAgua,
+            r.statusMarina as marinaStatusMarina,
+            r.horaSaida as marinaHoraSaida,
+            r.horaChegada as marinaHoraChegada,
+            r.horaSubida as marinaHoraSubida,
+            r.abastecimentoLitros as marinaAbastecimentoLitros,
+            r.operadorSaida as marinaOperadorSaida,
+            r.operadorChegada as marinaOperadorChegada
+     FROM PasseiosValeAgendamentos a
+     LEFT JOIN PasseiosValeEmbarcacoes e ON a.embarcacaoId = e.id
+     LEFT JOIN Reservas r ON a.reservaMarinaId = r.id
+     WHERE a.id = ?
+     LIMIT 1`,
+    [id]
+  );
+  return parsePasseiosValeAgendamentoRow((rows as any[])[0]);
+}
+
+export async function checkPasseiosValeConflict(
+  embarcacaoId: string,
+  data: string,
+  horaInicio: string,
+  horaFim: string,
+  excludeId?: string
+) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return null;
+
+  const params: any[] = [embarcacaoId, data, horaFim, horaInicio];
+  let sql = `
+    SELECT id, clienteNome, horaInicio, horaFim, status
+    FROM PasseiosValeAgendamentos
+    WHERE embarcacaoId = ?
+      AND data = ?
+      AND status != 'cancelado'
+      AND horaInicio < ?
+      AND horaFim > ?
+  `;
+  if (excludeId) {
+    sql += " AND id != ?";
+    params.push(excludeId);
+  }
+  sql += " LIMIT 1";
+  const [rows] = await pool.query(sql, params);
+  return (rows as any[])[0] || null;
+}
+
+export async function upsertPasseiosValeAgendamento(ag: any) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  const nowIso = new Date().toISOString();
+  const id = ag.id || `pv_ag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+  await pool.query(
+    `INSERT INTO PasseiosValeAgendamentos (
+      id, reservaMarinaId, embarcacaoId, embarcacaoNome, embarcacaoTipo,
+      data, horaInicio, horaFim, periodo, tipoPasseio,
+      clienteNome, clienteTelefone, clienteDocumento, pessoasABordo,
+      marinheiroId, marinheiroNome, marinheiroTelefone,
+      rotaId, rotaNome, pontosParada, pontoEmbarque,
+      status, sincronizarMarina, valorTotal, valorSinal, statusPagamento,
+      observacoesNavegacao, observacoesInternas, criadoPor, atualizadoPor, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      reservaMarinaId = VALUES(reservaMarinaId),
+      embarcacaoId = VALUES(embarcacaoId),
+      embarcacaoNome = VALUES(embarcacaoNome),
+      embarcacaoTipo = VALUES(embarcacaoTipo),
+      data = VALUES(data),
+      horaInicio = VALUES(horaInicio),
+      horaFim = VALUES(horaFim),
+      periodo = VALUES(periodo),
+      tipoPasseio = VALUES(tipoPasseio),
+      clienteNome = VALUES(clienteNome),
+      clienteTelefone = VALUES(clienteTelefone),
+      clienteDocumento = VALUES(clienteDocumento),
+      pessoasABordo = VALUES(pessoasABordo),
+      marinheiroId = VALUES(marinheiroId),
+      marinheiroNome = VALUES(marinheiroNome),
+      marinheiroTelefone = VALUES(marinheiroTelefone),
+      rotaId = VALUES(rotaId),
+      rotaNome = VALUES(rotaNome),
+      pontosParada = VALUES(pontosParada),
+      pontoEmbarque = VALUES(pontoEmbarque),
+      status = VALUES(status),
+      sincronizarMarina = VALUES(sincronizarMarina),
+      valorTotal = VALUES(valorTotal),
+      valorSinal = VALUES(valorSinal),
+      statusPagamento = VALUES(statusPagamento),
+      observacoesNavegacao = VALUES(observacoesNavegacao),
+      observacoesInternas = VALUES(observacoesInternas),
+      atualizadoPor = VALUES(atualizadoPor),
+      updatedAt = VALUES(updatedAt)`,
+    [
+      id,
+      ag.reservaMarinaId || null,
+      ag.embarcacaoId,
+      ag.embarcacaoNome,
+      ag.embarcacaoTipo || 'lancha',
+      ag.data,
+      ag.horaInicio,
+      ag.horaFim,
+      ag.periodo || 'personalizado',
+      ag.tipoPasseio || 'privativo',
+      String(ag.clienteNome || '').trim(),
+      ag.clienteTelefone || null,
+      ag.clienteDocumento || null,
+      Math.max(1, Number(ag.pessoasABordo) || 1),
+      ag.marinheiroId || null,
+      ag.marinheiroNome || null,
+      ag.marinheiroTelefone || null,
+      ag.rotaId || null,
+      ag.rotaNome || null,
+      ag.pontosParada || null,
+      ag.pontoEmbarque || 'Marina Club Velho Chico',
+      ag.status || 'agendado',
+      ag.sincronizarMarina === false || ag.sincronizarMarina === 0 ? 0 : 1,
+      ag.valorTotal !== undefined && ag.valorTotal !== '' && ag.valorTotal !== null ? Number(ag.valorTotal) : null,
+      ag.valorSinal !== undefined && ag.valorSinal !== '' && ag.valorSinal !== null ? Number(ag.valorSinal) : null,
+      ag.statusPagamento || 'pendente',
+      ag.observacoesNavegacao || null,
+      ag.observacoesInternas || null,
+      ag.criadoPor || null,
+      ag.atualizadoPor || null,
+      ag.createdAt || nowIso,
+      nowIso,
+    ]
+  );
+
+  return getPasseiosValeAgendamentoById(id);
+}
+
+export async function deletePasseiosValeAgendamento(id: string) {
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("MySQL Connection pool is offline.");
+  await pool.query("DELETE FROM PasseiosValeAgendamentos WHERE id = ?", [id]);
+}
+
+function getCurrentBrasiliaTimeHHMM(): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+  } catch {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+}
+
+export async function syncPasseiosValeToReserva(agendamento: any, boat: any): Promise<any | null> {
+  const pool = getDbPool();
+  if (!pool) return null;
+
+  const shouldSync = agendamento.sincronizarMarina !== false && agendamento.sincronizarMarina !== 0;
+
+  if (!shouldSync) {
+    if (agendamento.reservaMarinaId) {
+      await pool.query("UPDATE Reservas SET status = 'cancelado' WHERE id = ?", [agendamento.reservaMarinaId]);
+      await pool.query("UPDATE PasseiosValeAgendamentos SET reservaMarinaId = NULL WHERE id = ?", [agendamento.id]);
+      invalidateDbCache();
+    }
+    return null;
+  }
+
+  let existingRes: any = null;
+  if (agendamento.reservaMarinaId) {
+    const [rows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [agendamento.reservaMarinaId]);
+    existingRes = (rows as any[])[0] || null;
+  }
+
+  const reservaId =
+    existingRes?.id ||
+    agendamento.reservaMarinaId ||
+    `res_pv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const sempreNaAgua = boat ? (boat.sempreNaAgua === 1 || boat.sempreNaAgua === true) : true;
+
+  // Monta observações operacionais de navegação (NUNCA inclui observacoesInternas)
+  const obsParts: string[] = ['Passeios do Vale'];
+  if (agendamento.tipoPasseio) obsParts.push(`Modalidade: ${agendamento.tipoPasseio}`);
+  if (agendamento.pontoEmbarque) obsParts.push(`Embarque: ${agendamento.pontoEmbarque}`);
+  if (agendamento.pontosParada) obsParts.push(`Paradas: ${agendamento.pontosParada}`);
+  if (agendamento.observacoesNavegacao) obsParts.push(agendamento.observacoesNavegacao);
+
+  const nowTime = getCurrentBrasiliaTimeHHMM();
+  let statusReserva = 'agendado';
+  let statusMarina = existingRes?.statusMarina || 'agendado';
+  let horaSaida = existingRes?.horaSaida || null;
+  let horaChegada = existingRes?.horaChegada || null;
+  let horaSubida = existingRes?.horaSubida || null;
+
+  if (agendamento.status === 'cancelado') {
+    statusReserva = 'cancelado';
+  } else if (agendamento.status === 'confirmado') {
+    statusReserva = 'confirmado';
+    if (!horaSaida && !horaChegada && !horaSubida) {
+      statusMarina = 'agendado';
+    }
+  } else if (agendamento.status === 'em_navegacao') {
+    statusReserva = 'confirmado';
+    statusMarina = 'saida';
+    if (!horaSaida) horaSaida = nowTime;
+    horaChegada = null;
+    horaSubida = null;
+  } else if (agendamento.status === 'concluido') {
+    statusReserva = 'confirmado';
+    statusMarina = 'guardada';
+    if (!horaSaida) horaSaida = agendamento.horaInicio || nowTime;
+    if (!horaChegada) horaChegada = agendamento.horaFim || nowTime;
+    if (!horaSubida) horaSubida = nowTime;
+  } else {
+    statusReserva = 'agendado';
+    if (!horaSaida && !horaChegada && !horaSubida) {
+      statusMarina = 'agendado';
+    }
+  }
+
+  const reservaPayload: any = {
+    ...(existingRes ? parseReservationRow(existingRes) : {}),
+    id: reservaId,
+    embarcacaoId: boat?.id || agendamento.embarcacaoId,
+    clienteId: 'cliente_passeios_vale',
+    data: agendamento.data,
+    periodo: agendamento.periodo || 'personalizado',
+    previsaoSaida: agendamento.horaInicio,
+    previsaoChegada: agendamento.horaFim,
+    status: statusReserva,
+    statusMarina,
+    origem: 'passeios_vale',
+    nomeAvulso: agendamento.clienteNome,
+    telefoneAvulso: agendamento.clienteTelefone || null,
+    modeloAvulso: boat?.nome || agendamento.embarcacaoNome,
+    tipoAvulso: boat?.tipo || agendamento.embarcacaoTipo || 'lancha',
+    marinheiroPiloto: agendamento.marinheiroNome || null,
+    destino: agendamento.rotaNome || null,
+    pessoasABordo: String(agendamento.pessoasABordo || 2),
+    observações: obsParts.join(' · '),
+    observacoesDescida: sempreNaAgua ? 'Embarcação sempre na água (sem descida de rampa)' : null,
+    horaSaida,
+    horaChegada,
+    horaSubida,
+    createdAt: existingRes?.createdAt || agendamento.createdAt || new Date().toISOString(),
+  };
+
+  const savedMeta = await upsertReservation(reservaPayload);
+  await pool.query(
+    "UPDATE PasseiosValeAgendamentos SET reservaMarinaId = ? WHERE id = ?",
+    [reservaId, agendamento.id]
+  );
+
+  return {
+    ...reservaPayload,
+    posicaoFila: savedMeta.posicaoFila,
+    statusMarina: savedMeta.statusMarina,
+    origem: savedMeta.origem,
+    embarcacaoNome: reservaPayload.modeloAvulso,
+    embarcacaoTipo: reservaPayload.tipoAvulso,
+    clienteNome: reservaPayload.nomeAvulso,
+    clienteTelefone: reservaPayload.telefoneAvulso,
+  };
+}
+
+export async function syncReservaToPasseiosVale(reserva: any): Promise<any | null> {
+  if (!reserva) return null;
+  const isPv = reserva.origem === 'passeios_vale' || String(reserva.id || '').startsWith('res_pv_');
+  if (!isPv) return null;
+
+  await ensurePasseiosValeTables();
+  const pool = getDbPool();
+  if (!pool) return null;
+
+  const [rows] = await pool.query(
+    "SELECT * FROM PasseiosValeAgendamentos WHERE reservaMarinaId = ? LIMIT 1",
+    [reserva.id]
+  );
+  const existingAg = (rows as any[])[0];
+  if (!existingAg) return null;
+
+  let nextStatus = existingAg.status;
+  if (reserva.status === 'cancelado') {
+    nextStatus = 'cancelado';
+  } else if (reserva.horaSubida || reserva.statusMarina === 'guardada' || reserva.statusOperacional === 'guardado') {
+    nextStatus = 'concluido';
+  } else if (reserva.horaSaida || reserva.statusMarina === 'saida' || reserva.statusOperacional === 'navegando') {
+    nextStatus = 'em_navegacao';
+  } else if (reserva.status === 'confirmado' && existingAg.status === 'agendado') {
+    nextStatus = 'confirmado';
+  }
+
+  if (nextStatus !== existingAg.status) {
+    await pool.query(
+      "UPDATE PasseiosValeAgendamentos SET status = ?, updatedAt = ? WHERE id = ?",
+      [nextStatus, new Date().toISOString(), existingAg.id]
+    );
+  }
+
+  return getPasseiosValeAgendamentoById(existingAg.id);
+}
+
 
 
 

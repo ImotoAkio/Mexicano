@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Camera, X, Search, Ship, Check, ArrowDownCircle, ArrowUpCircle } from 'lucide-react';
 import { getBoatCode, matchesBoatSearch } from '../../utils/boatUtils';
+import { ChecklistDraftSummary, matchDraftSummaryForBoat } from '../../utils/checklistDraftStore';
 
 export interface AvulsoChecklistModalProps {
   isOpen: boolean;
@@ -8,6 +9,8 @@ export interface AvulsoChecklistModalProps {
   data: any; // { boats: any[] }
   getCliente: (id: string) => any;
   onConfirm: (boat: any, mode: 'descida' | 'subida') => void;
+  draftSummaries?: ChecklistDraftSummary[];
+  selectedDate?: string;
 }
 
 export const AvulsoChecklistModal: React.FC<AvulsoChecklistModalProps> = ({
@@ -15,13 +18,23 @@ export const AvulsoChecklistModal: React.FC<AvulsoChecklistModalProps> = ({
   onClose,
   data,
   getCliente,
-  onConfirm
+  onConfirm,
+  draftSummaries,
+  selectedDate
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBoat, setSelectedBoat] = useState<any>(null);
   const [mode, setMode] = useState<'descida' | 'subida'>('descida');
 
   if (!isOpen) return null;
+
+  const selectedBoatDraft = selectedBoat
+    ? matchDraftSummaryForBoat(draftSummaries, {
+        tipo: mode,
+        embarcacaoId: selectedBoat.id,
+        selectedDate,
+      })
+    : undefined;
 
   const handleConfirm = () => {
     if (selectedBoat) {
@@ -80,6 +93,11 @@ export const AvulsoChecklistModal: React.FC<AvulsoChecklistModalProps> = ({
                 .map((b: any) => {
                   const isSelected = selectedBoat?.id === b.id;
                   const client = getCliente(b.clienteId);
+                  const boatDraft = matchDraftSummaryForBoat(draftSummaries, {
+                    tipo: mode,
+                    embarcacaoId: b.id,
+                    selectedDate,
+                  });
                   return (
                     <div
                       key={b.id}
@@ -95,11 +113,16 @@ export const AvulsoChecklistModal: React.FC<AvulsoChecklistModalProps> = ({
                           <Ship className="w-5 h-5" />
                         </div>
                         <div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-extrabold text-xs uppercase text-slate-900">{getBoatCode(b)}</span>
                             {b.numero && (
                               <span className="bg-slate-900 text-white font-mono text-[9px] px-1.5 py-0.5 rounded font-bold">
                                 #{b.numero}
+                              </span>
+                            )}
+                            {boatDraft && (
+                              <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full">
+                                Rascunho {boatDraft.filledCount}/{boatDraft.totalRequired}
                               </span>
                             )}
                           </div>
@@ -159,10 +182,18 @@ export const AvulsoChecklistModal: React.FC<AvulsoChecklistModalProps> = ({
             type="button"
             disabled={!selectedBoat}
             onClick={handleConfirm}
-            className="w-full py-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-black text-sm uppercase tracking-widest transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className={`w-full py-4 text-white rounded-xl font-black text-sm uppercase tracking-widest transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${
+              selectedBoatDraft
+                ? 'bg-amber-600 hover:bg-amber-700'
+                : 'bg-slate-900 hover:bg-slate-800'
+            }`}
           >
             <Camera className="w-4 h-4" />
-            <span>Iniciar Checklist</span>
+            <span>
+              {selectedBoatDraft
+                ? `Continuar Checklist (${selectedBoatDraft.filledCount}/${selectedBoatDraft.totalRequired} fotos)`
+                : 'Iniciar Checklist'}
+            </span>
           </button>
         </div>
 

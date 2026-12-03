@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { getBoatCode, matchesBoatSearch } from '../utils/boatUtils';
-import { LogOut, Ship, Clock, CheckCircle2, Droplets, ArrowRight, Loader2, Save, Camera, Navigation, Anchor, Image as ImageIcon, Check, ChevronLeft, ChevronRight, User as UserIcon, ClipboardList, Zap, Bell, Search, X, SortAsc, Layers, Truck, Shield, Home, Menu, LayoutGrid, Kanban, ArrowUpCircle, ArrowDownCircle, TrendingUp, CalendarDays, Settings, Volume2, VolumeX, LifeBuoy, Flame, Calendar, Banknote, QrCode, CreditCard, Building2, Wrench, Printer, Wallet, Plus, Users, Compass, MapPin } from 'lucide-react';
+import { getBoatCode } from '../utils/boatUtils';
+import { LogOut, Ship, Clock, CheckCircle2, Droplets, ArrowRight, Loader2, Save, Camera, Navigation, Anchor, Image as ImageIcon, Check, ChevronLeft, ChevronRight, User as UserIcon, ClipboardList, Zap, Bell, X, Layers, Truck, Shield, Home, Menu, TrendingUp, CalendarDays, Settings, Volume2, VolumeX, LifeBuoy, Flame, Calendar, Banknote, QrCode, CreditCard, Building2, Wrench, Printer, Wallet, Plus, Users, Compass, MapPin, Package } from 'lucide-react';
+import { analyzeReservaAcessorios, aggregateDayAcessorios } from '../utils/acessoriosUtils';
+import { formatDurationCompact, normalizeHHMM, parseHHMM } from '../utils/pierForecastUtils';
+import MarinaFilaPierView from './MarinaFilaPierView';
 import Logo from './Logo';
 import { io } from 'socket.io-client';
 import { logAction, chamadoDB } from '../db';
@@ -20,6 +23,7 @@ import ControleAtividadesPage from './ControleAtividadesPage';
 import AvisosSaidaPage from './AvisosSaidaPage';
 import SettingsPage from './SettingsPage';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
+import PasseiosValeDashboard from './passeios-vale/PasseiosValeDashboard';
 import { getFuelInventory, consumeFuelForEmbarcacao } from '../utils/fuelInventory';
 import { getFuelPrice } from '../utils/constants';
 import { uploadPhotoToStorage } from '../utils/checklistStorage';
@@ -137,11 +141,11 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
   };
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  type MarinaTabType = 'home' | 'operacao' | 'chamados' | 'embarcacoes-clientes' | 'clientes' | 'embarcacoes' | 'checklists' | 'agendamentos' | 'folgas' | 'atividades' | 'aviso-saida' | 'combustivel' | 'tanques' | 'configuracoes' | 'caixa';
+  type MarinaTabType = 'home' | 'operacao' | 'chamados' | 'embarcacoes-clientes' | 'clientes' | 'embarcacoes' | 'checklists' | 'agendamentos' | 'folgas' | 'atividades' | 'aviso-saida' | 'combustivel' | 'tanques' | 'configuracoes' | 'caixa' | 'passeios-vale';
   const [activeTab, setActiveTab] = useState<MarinaTabType>(() => {
     try {
       const saved = localStorage.getItem('marina_active_tab') as MarinaTabType;
-      const validTabs: MarinaTabType[] = ['home', 'operacao', 'chamados', 'embarcacoes-clientes', 'clientes', 'embarcacoes', 'checklists', 'agendamentos', 'folgas', 'atividades', 'aviso-saida', 'combustivel', 'tanques', 'configuracoes', 'caixa'];
+      const validTabs: MarinaTabType[] = ['home', 'operacao', 'chamados', 'embarcacoes-clientes', 'clientes', 'embarcacoes', 'checklists', 'agendamentos', 'folgas', 'atividades', 'aviso-saida', 'combustivel', 'tanques', 'configuracoes', 'caixa', 'passeios-vale'];
       return saved && validTabs.includes(saved) ? saved : 'home';
     } catch {
       return 'home';
@@ -153,10 +157,6 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       localStorage.setItem('marina_active_tab', activeTab);
     } catch {}
   }, [activeTab]);
-  const [viewMode, setViewMode] = useState<'kanban' | 'lista'>('kanban');
-  const [filterType, setFilterType] = useState<string>('todas');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [sortBy, setSortBy] = useState<'horario' | 'alfabetica' | 'hora_saida'>('horario');
   const [selectedReserva, setSelectedReserva] = useState<any>(null);
   const [checklistMode, setChecklistMode] = useState<'descida' | 'subida'>('descida');
   const [checklistFotos, setChecklistFotos] = useState<Record<string, string[]>>({});
@@ -172,6 +172,10 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [detailsReserva, setDetailsReserva] = useState<any>(null);
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+  const [editingDetailsTimes, setEditingDetailsTimes] = useState(false);
+  const [detailsEditSaida, setDetailsEditSaida] = useState('');
+  const [detailsEditChegada, setDetailsEditChegada] = useState('');
+  const [isSavingDetailsTimes, setIsSavingDetailsTimes] = useState(false);
   const [planoNavegacaoReserva, setPlanoNavegacaoReserva] = useState<any>(null);
   const [isAddFilaOpen, setIsAddFilaOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ urls: string[]; currentIndex: number; title: string } | null>(null);
@@ -183,12 +187,20 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       if (Array.isArray(val)) {
         result = val;
       } else if (typeof val === 'object') {
-        result = Object.values(val);
+        Object.values(val).forEach((entry) => {
+          if (Array.isArray(entry)) result.push(...entry);
+          else result.push(entry);
+        });
       } else if (typeof val === 'string') {
         try {
           const parsed = JSON.parse(val);
           if (Array.isArray(parsed)) result = parsed;
-          else if (parsed && typeof parsed === 'object') result = Object.values(parsed);
+          else if (parsed && typeof parsed === 'object') {
+            Object.values(parsed).forEach((entry) => {
+              if (Array.isArray(entry)) result.push(...entry);
+              else result.push(entry);
+            });
+          }
         } catch {
           result = val.split(',').map((s: string) => s.trim()).filter(Boolean);
         }
@@ -221,8 +233,13 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       reconnectionDelay: 1000
     });
 
+    let isInitialSocketConnect = true;
     socket.on('connect', () => {
       setIsSocketConnected(true);
+      if (!isInitialSocketConnect || dataRef.current) {
+        void fetchData(false, true);
+      }
+      isInitialSocketConnect = false;
     });
 
     socket.on('disconnect', () => {
@@ -261,6 +278,27 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       }
 
       // 2. Atualização otimista imediata na memória para renderização fluida sem recarregar
+      if (action === 'reorder' && Array.isArray(payload?.ordenacao)) {
+        const orderMap = new Map<string, number>();
+        for (const item of payload.ordenacao) {
+          if (item?.id && typeof item.posicaoFila === 'number') {
+            orderMap.set(item.id, item.posicaoFila);
+          }
+        }
+        if (orderMap.size > 0) {
+          setData((prev: any) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              reservations: (prev.reservations || []).map((r: any) =>
+                orderMap.has(r.id) ? { ...r, posicaoFila: orderMap.get(r.id) } : r
+              )
+            };
+          });
+        }
+        return;
+      }
+
       if (reservationData && reservationData.id) {
         const reservation = reservationData;
         setData((prev: any) => {
@@ -292,9 +330,17 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
         const clientLabel = reservation.clienteNome || reservation.nomeAvulso || '';
         const clientSuffix = clientLabel ? ` (${clientLabel})` : '';
 
+        const acToastInfo = analyzeReservaAcessorios(reservation, undefined, boat);
+        const checkinSuffix =
+          acToastInfo.status === 'com_acessorios'
+            ? ` • Acessórios: ${acToastInfo.textSummary}`
+            : acToastInfo.status === 'sem_acessorios_confirmado'
+              ? ' • Sem acessórios'
+              : '';
+
         const messages: Record<string, { msg: string; type: 'info' | 'success' | 'warning' }> = {
           new:     { msg: `Nova reserva na fila: ${boatLabel}${clientSuffix}`, type: 'info' },
-          checkin: { msg: `Check-in confirmado: ${boatLabel}${clientSuffix}`, type: 'success' },
+          checkin: { msg: `Check-in confirmado: ${boatLabel}${clientSuffix}${checkinSuffix}`, type: 'success' },
           cancel:  { msg: `Reserva cancelada: ${boatLabel}${clientSuffix}`, type: 'warning' },
           upsert:  { msg: `Reserva atualizada: ${boatLabel}${clientSuffix}`, type: 'info' },
           status:  { msg: `Status atualizado: ${boatLabel}`, type: 'info' },
@@ -314,17 +360,24 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     socket.on('fuel_inventory_updated', () => fetchData());
     socket.on('marina_caixa_update', () => fetchData());
 
-    // Sincronização ao alternar abas do navegador (sync silencioso em background apenas se ficou inativo por mais de 10 min)
+    // Sincronização ao alternar abas do navegador (sync silencioso após >15s) + backstop a cada 30s
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        if (Date.now() - lastFetchTimeRef.current > 10 * 60 * 1000) {
-          fetchData(false, true);
+        if (Date.now() - lastFetchTimeRef.current > 15 * 1000) {
+          void fetchData(false, true);
         }
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    const syncInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchData(false, true);
+      }
+    }, 30000);
+
     return () => {
+      clearInterval(syncInterval);
       window.removeEventListener('dragover', handleGlobalDragOver);
       window.removeEventListener('drop', handleGlobalDrop);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -385,7 +438,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
   // Cálculo dinâmico de Eficiência Operacional (descidas antes ou no horário de previsão de saída)
   const operationalEfficiency = useMemo(() => {
     const dayReservations = (data?.reservations || []).filter(
-      (r: any) => r.data === selectedDate && r.status !== 'cancelado'
+      (r: any) => r.data === selectedDate && r.status !== 'cancelado' && r.origem !== 'passeios_vale'
     );
 
     const totalAgendados = dayReservations.length;
@@ -423,11 +476,13 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     };
   }, [data?.reservations, selectedDate]);
 
-  const fetchData = async (isInitial = false, isSilent = false) => {
+  const fetchData = async (isInitial = false, isSilent = false, forceRefresh = false) => {
     if (isInitial && !dataRef.current && !isSilent) setLoading(true);
     try {
-      const res = await fetch('/api/db/pull', {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` }
+      const url = (forceRefresh || isInitial) ? '/api/db/pull?forceRefresh=true' : '/api/db/pull';
+      const res = await fetch(url, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
+        cache: 'no-store'
       });
       if (!res.ok) throw new Error('Falha ao obter dados.');
       const json = await res.json();
@@ -441,18 +496,6 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     } finally {
       setLoading(false);
     }
-  };
-
-  const handlePrevDay = () => {
-    const d = new Date(selectedDate + 'T12:00:00');
-    d.setDate(d.getDate() - 1);
-    setSelectedDate(getFormattedDate(d));
-  };
-
-  const handleNextDay = () => {
-    const d = new Date(selectedDate + 'T12:00:00');
-    d.setDate(d.getDate() + 1);
-    setSelectedDate(getFormattedDate(d));
   };
 
   const openChecklistForDescida = (reserva: any) => {
@@ -529,7 +572,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     const fotosArray = Object.values(checklistFotos).flat();
 
     if (checklistMode === 'descida') {
-      executeRegistrarDescida(fotosArray);
+      executeSalvarChecklistDescida(fotosArray);
     } else if (checklistMode === 'subida') {
       executeRegistrarSubida(fotosArray);
     }
@@ -559,7 +602,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     let updatedReserva = { ...reserva };
 
     if (targetCol === 'agendados') {
-      updatedReserva.statusMarina = '';
+      updatedReserva.statusMarina = 'agendado';
       updatedReserva.horaDescida = null;
       updatedReserva.operadorDescida = null;
       updatedReserva.horaSaida = null;
@@ -634,6 +677,42 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       }
     } catch (err) {
       console.error('Erro no drag and drop', err);
+    }
+  };
+
+  const executeSalvarChecklistDescida = async (fotosChecklistDescida: string[], reservaTarget?: any) => {
+    const alvo = reservaTarget || selectedReserva;
+    if (!alvo) return;
+
+    const currentOperator = operadorNome || 'Gerente';
+    const updatedReserva = {
+      ...alvo,
+      fotosChecklistDescida: fotosChecklistDescida.length > 0 ? fotosChecklistDescida : alvo.fotosChecklistDescida,
+      observacoesChecklistDescida: checklistObservacoes || alvo.observacoesChecklistDescida,
+      operadorDescida: alvo.operadorDescida || currentOperator,
+    };
+
+    recentLocalUpdates.current.set(alvo.id, Date.now());
+
+    try {
+      await fetch('/api/db/save', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
+        },
+        body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
+      });
+
+      setData((prev: any) => ({
+        ...prev,
+        reservations: prev.reservations.map((r: any) => r.id === alvo.id ? updatedReserva : r)
+      }));
+      await logAction('Checklist', 'Registrou checklist da embarcação (descida)', alvo.embarcacaoId, currentOperator);
+      setChecklistOpen(false);
+      showToast('Checklist salvo com sucesso!', 'success');
+    } catch (err) {
+      alert('Erro ao salvar checklist.');
     }
   };
 
@@ -820,7 +899,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       await logAction('Subida', 'Registrou subida da embarcação (guardada)', alvo.embarcacaoId, currentOperator);
 
       setChecklistOpen(false);
-      showToast('Embarcação subida e guardada com sucesso!', 'success');
+      showToast(alvo.origem === 'passeios_vale' ? 'Passeio finalizado (embarcação atracada na água).' : 'Embarcação subida e guardada com sucesso!', 'success');
     } catch (err) {
       alert('Erro ao salvar subida.');
     } finally {
@@ -828,74 +907,166 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     }
   };
 
+  const executeConfirmarReserva = async (
+    reserva: any,
+    confirmData: {
+      previsaoSaida: string;
+      previsaoChegada: string;
+      destino: string;
+      pessoasABordo: number;
+    }
+  ) => {
+    const currentOperator = operadorNome || 'Gerente';
+    const updatedReserva = {
+      ...reserva,
+      status: 'confirmado',
+      statusMarina: reserva.statusMarina || 'agendado',
+      previsaoSaida: confirmData.previsaoSaida || reserva.previsaoSaida || '09:00',
+      previsaoChegada: confirmData.previsaoChegada || reserva.previsaoChegada || '17:00',
+      destino: confirmData.destino || reserva.destino || 'Ilha do Rodeadouro',
+      pessoasABordo: confirmData.pessoasABordo || reserva.pessoasABordo || 2
+    };
+
+    recentLocalUpdates.current.set(reserva.id, Date.now());
+
+    try {
+      const res = await fetch('/api/db/save', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
+        },
+        body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
+      });
+      const json = await res.json().catch(() => null);
+      const syncedReserva = json?.reservation ? { ...updatedReserva, ...json.reservation } : updatedReserva;
+
+      setData((prev: any) => ({
+        ...prev,
+        reservations: prev.reservations.map((r: any) => (r.id === reserva.id ? syncedReserva : r))
+      }));
+      if (detailsReserva?.id === reserva.id) {
+        setDetailsReserva(syncedReserva);
+      }
+
+      await logAction('Confirmação', `Confirmou saída da reserva (${confirmData.destino})`, reserva.embarcacaoId, currentOperator);
+      showToast('Saída da reserva confirmada com sucesso!', 'success');
+    } catch (err) {
+      alert('Erro ao confirmar reserva.');
+    }
+  };
+
+  const executeUpdatePrevisao = async (
+    reserva: any,
+    patch: { previsaoSaida?: string | null; previsaoChegada?: string | null }
+  ) => {
+    const currentOperator = operadorNome || 'Gerente';
+    const updatedReserva = {
+      ...reserva,
+      previsaoSaida:
+        patch.previsaoSaida !== undefined
+          ? patch.previsaoSaida || null
+          : reserva.previsaoSaida,
+      previsaoChegada:
+        patch.previsaoChegada !== undefined
+          ? patch.previsaoChegada || null
+          : reserva.previsaoChegada
+    };
+
+    recentLocalUpdates.current.set(reserva.id, Date.now());
+
+    try {
+      const res = await fetch('/api/db/save', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
+        },
+        body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
+      });
+      if (!res.ok) throw new Error('Falha ao atualizar previsão.');
+      const json = await res.json().catch(() => null);
+      const syncedReserva = json?.reservation ? { ...updatedReserva, ...json.reservation } : updatedReserva;
+
+      setData((prev: any) => ({
+        ...prev,
+        reservations: prev.reservations.map((r: any) => (r.id === reserva.id ? syncedReserva : r))
+      }));
+      if (detailsReserva?.id === reserva.id) {
+        setDetailsReserva(syncedReserva);
+      }
+
+      await logAction(
+        'Previsão Atualizada',
+        `Previsão ajustada (Saída: ${syncedReserva.previsaoSaida || 'N/I'}, Retorno: ${syncedReserva.previsaoChegada || 'N/I'})`,
+        reserva.embarcacaoId,
+        currentOperator
+      );
+      showToast('Previsão de saída atualizada!', 'success');
+    } catch (err) {
+      showToast('Erro ao salvar previsão de saída.', 'warning');
+      throw err;
+    }
+  };
+
+  const executeReorderFila = async (
+    ordenacao: Array<{ id: string; posicaoFila: number }>,
+    toastMessage = 'Sequência da fila atualizada!'
+  ) => {
+    if (!ordenacao.length) return;
+    const currentOperator = operadorNome || 'Gerente';
+    const orderMap = new Map<string, number>();
+    for (const item of ordenacao) {
+      orderMap.set(item.id, item.posicaoFila);
+    }
+
+    setData((prev: any) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        reservations: (prev.reservations || []).map((r: any) =>
+          orderMap.has(r.id) ? { ...r, posicaoFila: orderMap.get(r.id) } : r
+        )
+      };
+    });
+
+    try {
+      const res = await fetch('/api/marina/fila/reordenar', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
+        },
+        body: JSON.stringify({ ordenacao })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.message || 'Erro ao reordenar fila.');
+      }
+
+      await logAction('Fila Reordenada', toastMessage, 'fila_pier', currentOperator);
+      showToast(toastMessage, 'success');
+    } catch (err) {
+      await fetchData(false, true);
+      showToast('Não foi possível salvar a nova ordem da fila.', 'warning');
+    }
+  };
+
   const getEmbarcacao = (id: string) => data?.boats?.find((b: any) => b.id === id);
   const getCliente = (id: string) => data?.clients?.find((c: any) => c.id === id);
 
-  const filterBySearch = (list: any[]) => {
-    if (!searchTerm.trim()) return list;
-    return list.filter((r: any) => {
-      const boat = getEmbarcacao(r.embarcacaoId);
-      const client = getCliente(r.clienteId);
-      return matchesBoatSearch(searchTerm, boat, client, r);
-    });
-  };
-
-  const getSortTime = (reserva: any): string => {
-    const raw = reserva.previsaoSaida || reserva.horaSaida || reserva.horaDescida;
-    if (raw && typeof raw === 'string') {
-      const trimmed = raw.trim();
-      if (trimmed && trimmed !== 'Não informada' && trimmed !== 'Sem previsão' && trimmed !== '--:--') {
-        const match = trimmed.match(/^(\d{1,2}):(\d{2})/);
-        if (match) {
-          const hh = match[1].padStart(2, '0');
-          const mm = match[2];
-          return `${hh}:${mm}`;
-        }
-        return trimmed;
-      }
-    }
-    return '99:99';
-  };
-
-  const sortReservations = (list: any[]) => {
-    return [...list].sort((a: any, b: any) => {
-      if (sortBy === 'alfabetica') {
-        const boatA = getEmbarcacao(a.embarcacaoId);
-        const boatB = getEmbarcacao(b.embarcacaoId);
-        const nameA = boatA?.nome || a.barcoNome || '';
-        const nameB = boatB?.nome || b.barcoNome || '';
-        return nameA.localeCompare(nameB, 'pt-BR', { numeric: true });
-      } else {
-        const timeA = getSortTime(a);
-        const timeB = getSortTime(b);
-        const timeCompare = timeA.localeCompare(timeB);
-        if (timeCompare !== 0) return timeCompare;
-
-        const boatA = getEmbarcacao(a.embarcacaoId);
-        const boatB = getEmbarcacao(b.embarcacaoId);
-        const nameA = (boatA?.nome || a.barcoNome || '').toString();
-        const nameB = (boatB?.nome || b.barcoNome || '').toString();
-        return nameA.localeCompare(nameB, 'pt-BR', { numeric: true });
-      }
-    });
-  };
-
   const totalDayReservations = data?.reservations?.filter((r: any) => r.data === selectedDate) || [];
-  const searchedDayReservations = sortReservations(filterBySearch(totalDayReservations));
-
-  const kanbanAgendados = searchedDayReservations.filter((r: any) => !r.horaDescida && !r.horaSaida && !r.horaChegada && !r.horaSubida && r.status !== 'cancelado');
-  const kanbanNoPier = searchedDayReservations.filter((r: any) => r.horaDescida && !r.horaSaida && r.statusMarina !== 'saida' && r.statusOperacional !== 'navegando' && !r.horaChegada && r.statusMarina !== 'chegada' && !r.horaSubida && r.statusMarina !== 'guardada' && r.status !== 'cancelado');
-  const kanbanNavegando = searchedDayReservations.filter((r: any) => (r.horaSaida || r.statusMarina === 'saida' || r.statusOperacional === 'navegando') && !r.horaChegada && r.statusMarina !== 'chegada' && !r.horaSubida && r.statusMarina !== 'guardada' && r.status !== 'cancelado');
-  const kanbanRetornaram = searchedDayReservations.filter((r: any) => (r.horaChegada || r.statusMarina === 'chegada' || r.statusOperacional === 'retornou') && !r.horaSubida && r.statusMarina !== 'guardada' && r.status !== 'cancelado');
 
   const countTotalAgendamentos = totalDayReservations.filter((r: any) => r.status !== 'cancelado').length;
   const countConfirmados = totalDayReservations.filter((r: any) => !r.horaDescida && !r.horaSaida && !r.horaChegada && !r.horaSubida && r.status !== 'cancelado' && (r.status === 'confirmado' || r.statusMarina === 'confirmada')).length;
   const countApenasAgendados = totalDayReservations.filter((r: any) => !r.horaDescida && !r.horaSaida && !r.horaChegada && !r.horaSubida && r.status !== 'cancelado' && r.status !== 'confirmado' && r.statusMarina !== 'confirmada').length;
-  const countAgendadosConfirmados = totalDayReservations.filter((r: any) => !r.horaDescida && !r.horaSaida && !r.horaChegada && !r.horaSubida && r.status !== 'cancelado').length;
   const countNoPier = totalDayReservations.filter((r: any) => r.horaDescida && !r.horaSaida && r.statusMarina !== 'saida' && r.statusOperacional !== 'navegando' && !r.horaChegada && r.statusMarina !== 'chegada' && !r.horaSubida && r.statusMarina !== 'guardada' && r.status !== 'cancelado').length;
   const countNavegando = totalDayReservations.filter((r: any) => (r.horaSaida || r.statusMarina === 'saida' || r.statusOperacional === 'navegando') && !r.horaChegada && r.statusMarina !== 'chegada' && !r.horaSubida && r.statusMarina !== 'guardada' && r.status !== 'cancelado').length;
-  const countRetornaram = totalDayReservations.filter((r: any) => (r.horaChegada || r.statusMarina === 'chegada' || r.statusOperacional === 'retornou') && !r.horaSubida && r.statusMarina !== 'guardada' && r.status !== 'cancelado').length;
-  const countTodas = totalDayReservations.length;
+  const countTodas = totalDayReservations.filter((r: any) => r.status !== 'cancelado').length;
+  const homeDayAcessorios = useMemo(
+    () => aggregateDayAcessorios(totalDayReservations, getCliente, getEmbarcacao),
+    [totalDayReservations, data?.clients, data?.boats]
+  );
   const countPendingChamados = useMemo(() => {
     try {
       const allChm = chamadoDB.getAll();
@@ -905,54 +1076,6 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
     }
   }, [data, activeTab]);
 
-  // Auto-navegação para a aba com correspondência no modo Lista ao pesquisar
-  useEffect(() => {
-    const query = searchTerm.trim();
-    if (!query || searchedDayReservations.length === 0) return;
-
-    const inAgendados = kanbanAgendados.length > 0;
-    const inNoPier = kanbanNoPier.length > 0;
-    const inNavegando = kanbanNavegando.length > 0;
-    const inRetornaram = kanbanRetornaram.length > 0;
-
-    // Se a aba atual já contém resultados da busca, mantém nela
-    const currentHasResults = 
-      (filterType === 'agendadas' || filterType === 'agendados') ? inAgendados :
-      (filterType === 'nopier' || filterType === 'prontas') ? inNoPier :
-      (filterType === 'navegando') ? inNavegando :
-      (filterType === 'retornaram') ? inRetornaram :
-      (filterType === 'todas') ? true : false;
-
-    if (currentHasResults) return;
-
-    // Caso a aba atual não tenha resultados, navega automaticamente para a aba correspondente
-    const matchingTabs: Array<'agendadas' | 'nopier' | 'navegando' | 'retornaram'> = [];
-    if (inAgendados) matchingTabs.push('agendadas');
-    if (inNoPier) matchingTabs.push('nopier');
-    if (inNavegando) matchingTabs.push('navegando');
-    if (inRetornaram) matchingTabs.push('retornaram');
-
-    if (matchingTabs.length === 1) {
-      setFilterType(matchingTabs[0]);
-    } else if (matchingTabs.length > 1) {
-      setFilterType('todas');
-    }
-  }, [searchTerm, kanbanAgendados.length, kanbanNoPier.length, kanbanNavegando.length, kanbanRetornaram.length]);
-
-  const getFilteredReservations = () => {
-    if (filterType === 'agendadas' || filterType === 'agendados') {
-      return kanbanAgendados;
-    } else if (filterType === 'nopier' || filterType === 'prontas') {
-      return kanbanNoPier;
-    } else if (filterType === 'navegando') {
-      return kanbanNavegando;
-    } else if (filterType === 'retornaram') {
-      return kanbanRetornaram;
-    }
-    return searchedDayReservations;
-  };
-
-  const reservasDoDia = getFilteredReservations();
   const displayDateStr = new Date(selectedDate + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
 
   // Dados reais de estoque do módulo de tanques (fuelInventory)
@@ -1087,6 +1210,21 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
             </nav>
           </div>
 
+          {/* Parceiros */}
+          <div>
+            {isSidebarOpen && <p className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Parceiros</p>}
+            <nav className="space-y-1">
+              <button
+                onClick={() => setActiveTab('passeios-vale')}
+                className={`w-full flex items-center px-3 py-2.5 rounded-xl transition-all text-xs font-bold cursor-pointer ${isSidebarOpen ? 'space-x-3' : 'justify-center'} ${activeTab === 'passeios-vale' ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-teal-50 hover:text-teal-800'}`}
+                title="Passeios do Vale"
+              >
+                <Compass className="w-4 h-4 shrink-0" />
+                {isSidebarOpen && <span>Passeios do Vale</span>}
+              </button>
+            </nav>
+          </div>
+
           {/* Serviços & Manutenção */}
           <div>
             {isSidebarOpen && <p className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Serviços & Manutenção</p>}
@@ -1191,6 +1329,19 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
             )}
             
             <div className="flex items-center gap-1">
+              <button 
+                type="button"
+                onClick={handleToggleSound}
+                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                  isSoundActive
+                    ? 'text-blue-600 hover:bg-blue-50'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+                }`}
+                title={isSoundActive ? 'Alertas sonoros ativados (clique para silenciar)' : 'Alertas sonoros silenciados (clique para ativar)'}
+              >
+                {isSoundActive ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              </button>
+
               <button 
                 onClick={() => setActiveTab('configuracoes')}
                 className={`p-2 rounded-lg transition-colors cursor-pointer ${
@@ -1338,6 +1489,18 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
                         ? `${countConfirmados} confirmada(s) • ${countApenasAgendados} aguardando check-in` 
                         : 'Total de descidas agendadas no dia'}
                     </p>
+                    {homeDayAcessorios.totalReservasComAcessorios > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('operacao')}
+                        className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 text-[10px] font-bold transition-colors cursor-pointer"
+                      >
+                        <Package className="w-3 h-3 text-amber-700" />
+                        <span>
+                          {homeDayAcessorios.totalReservasComAcessorios} com acessórios
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1691,6 +1854,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
                           <th className="pb-2">Embarcação</th>
                           <th className="pb-2">Cliente</th>
                           <th className="pb-2">Estágio Atual</th>
+                          <th className="pb-2">Acessórios</th>
                           <th className="pb-2">Prev. Saída</th>
                           <th className="pb-2 text-right">Ação</th>
                         </tr>
@@ -1699,6 +1863,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
                         {(totalDayReservations.slice(0, 5) || []).map((r: any) => {
                           const boat = getEmbarcacao(r.embarcacaoId);
                           const client = getCliente(r.clienteId);
+                          const acInfo = analyzeReservaAcessorios(r, client, boat);
                           const isSaida = !!r.horaSaida;
                           const isChegada = !!r.horaChegada;
                           const isSubida = !!r.horaSubida;
@@ -1724,6 +1889,26 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
                                 }`}>
                                   {isSubida ? 'Guardada' : isChegada ? 'Retornou' : isSaida ? 'Navegando' : isDescida ? 'No Píer' : isConfirmado ? 'Confirmado' : 'Agendado'}
                                 </span>
+                              </td>
+                              <td className="py-2.5">
+                                {acInfo.status === 'com_acessorios' ? (
+                                  <div className="flex items-center gap-1 flex-wrap">
+                                    {acInfo.items.map((item) => (
+                                      <span
+                                        key={item.key}
+                                        className="px-1.5 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded text-[10px] font-bold"
+                                      >
+                                        {item.shortLabel}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : acInfo.status === 'sem_acessorios_confirmado' ? (
+                                  <span className="text-[11px] text-slate-500">Não levará</span>
+                                ) : acInfo.status === 'aguardando_confirmacao' ? (
+                                  <span className="text-[11px] text-amber-600">A definir</span>
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
                               </td>
                               <td className="py-2.5 font-mono text-slate-500">
                                 {r.previsaoSaida || '--:--'}
@@ -1757,807 +1942,32 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
             </div>
           )}
         {activeTab === 'operacao' && (
-          <div className="w-full p-2 space-y-3 pb-24">
-            {/* Date Navigator */}
-            <div className="flex items-center justify-between bg-white rounded-xl p-1 shadow-sm mb-2 border border-slate-200">
-              <button onClick={handlePrevDay} className="p-2 text-slate-400 active:text-white active:bg-slate-800 rounded-lg transition-colors cursor-pointer">
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <div className="flex flex-col items-center justify-center font-medium">
-                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Operações</span>
-                <span className="text-sm font-bold text-slate-700 capitalize">{displayDateStr}</span>
-              </div>
-              <button onClick={handleNextDay} className="p-2 text-slate-400 active:text-white active:bg-slate-800 rounded-lg transition-colors cursor-pointer">
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Search & Sort Controls */}
-            <div className="flex flex-col sm:flex-row gap-2 mb-3">
-              {/* Search Bar */}
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input 
-                  type="text"
-                  placeholder="Pesquisar por barco, vaga ou cliente..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-800 placeholder-slate-400 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm transition-all"
-                />
-                {searchTerm && (
-                  <button 
-                    onClick={() => setSearchTerm('')} 
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full hover:bg-slate-100 transition-colors"
-                    title="Limpar busca"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Add to Queue Button */}
-              <button
-                onClick={() => setIsAddFilaOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Adicionar à Fila</span>
-              </button>
-
-              {/* View Mode Switcher: Kanban vs Lista */}
-              <div className="flex bg-white border border-slate-200 rounded-xl p-1 shadow-sm shrink-0 items-center gap-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 hidden sm:inline">Visão:</span>
-                <button
-                  onClick={() => setViewMode('kanban')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${viewMode === 'kanban' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}`}
-                  title="Quadro Kanban (Estágios Lado a Lado)"
-                >
-                  <Kanban className="w-3.5 h-3.5" />
-                  <span>Kanban</span>
-                </button>
-                <button
-                  onClick={() => setViewMode('lista')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${viewMode === 'lista' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}`}
-                  title="Lista em Fila"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>Lista</span>
-                </button>
-              </div>
-
-              {/* Sort selector buttons */}
-              <div className="flex bg-white border border-slate-200 rounded-xl p-1 shadow-sm shrink-0 items-center justify-between sm:justify-start gap-1">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 hidden xs:inline">Ordenar:</span>
-                <button
-                  onClick={() => setSortBy('hora_saida')}
-                  className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${sortBy === 'hora_saida' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 active:bg-slate-100'}`}
-                  title="Ordenar por Hora Prevista de Saída"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Hora Saída</span>
-                </button>
-                <button
-                  onClick={() => setSortBy('alfabetica')}
-                  className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${sortBy === 'alfabetica' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 active:bg-slate-100'}`}
-                  title="Ordenar Alfabeticamente"
-                >
-                  <SortAsc className="w-3.5 h-3.5" />
-                  <span>Alfabética</span>
-                </button>
-              </div>
-
-              {/* Status Socket Real-time & Controle de Som */}
-              <div className="flex items-center gap-1.5 shrink-0 ml-auto sm:ml-0">
-                <button
-                  type="button"
-                  onClick={() => fetchData()}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-xs ${
-                    isSocketConnected 
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 active:scale-95' 
-                      : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 active:scale-95'
-                  }`}
-                  title={isSocketConnected ? 'Socket em tempo real conectado. Clique para forçar sincronização imediata.' : 'Socket desconectado. Clique para sincronizar e tentar reconectar.'}
-                >
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-                  <span className="hidden md:inline">{isSocketConnected ? 'Ao Vivo' : 'Reconectar'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleSound}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-xs active:scale-95 ${
-                    isSoundActive 
-                      ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100' 
-                      : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                  }`}
-                  title={isSoundActive ? 'Alertas sonoros ativados. Clique para silenciar ou testar o som.' : 'Alertas sonoros desligados. Clique para ativar som.'}
-                >
-                  {isSoundActive ? <Volume2 className="w-3.5 h-3.5 text-blue-600" /> : <VolumeX className="w-3.5 h-3.5 text-slate-400" />}
-                  <span className="hidden md:inline">{isSoundActive ? 'Som Ativo' : 'Mudo'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Status Filter Tabs with Badge Counts (Only visible in Lista view) */}
-            {viewMode === 'lista' && (
-              <div className="flex bg-white shadow-sm border border-slate-200 rounded-xl p-1 gap-1 overflow-x-auto subtle-scrollbar mb-4">
-                {[
-                  { id: 'agendadas', label: 'Agendados / Confirmados', count: searchTerm ? kanbanAgendados.length : countAgendadosConfirmados, hasResults: kanbanAgendados.length > 0 },
-                  { id: 'nopier', label: 'No Píer', count: searchTerm ? kanbanNoPier.length : countNoPier, hasResults: kanbanNoPier.length > 0 },
-                  { id: 'navegando', label: 'Navegando', count: searchTerm ? kanbanNavegando.length : countNavegando, hasResults: kanbanNavegando.length > 0 },
-                  { id: 'retornaram', label: 'Retornaram', count: searchTerm ? kanbanRetornaram.length : countRetornaram, hasResults: kanbanRetornaram.length > 0 },
-                  { id: 'todas', label: 'Todas', count: searchTerm ? searchedDayReservations.length : countTodas, hasResults: searchedDayReservations.length > 0 }
-                ].map(t => (
-                  <button 
-                    key={t.id}
-                    onClick={() => setFilterType(t.id as any)}
-                    className={`flex-1 min-w-[75px] py-2 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5 ${
-                      filterType === t.id 
-                        ? 'bg-blue-600 text-white shadow-sm' 
-                        : searchTerm && t.hasResults
-                          ? 'text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200'
-                          : 'text-slate-500 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{t.label}</span>
-                    <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                      filterType === t.id 
-                        ? 'bg-white/25 text-white' 
-                        : searchTerm && t.hasResults
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 text-slate-600'
-                    }`}>
-                      {t.count}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* VISÃO KANBAN: QUADRO POR ESTÁGIOS */}
-            {viewMode === 'kanban' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                
-                {/* Coluna 1: Agendados / Confirmados */}
-                <div
-                  className="bg-amber-50/40 rounded-2xl p-3 border border-amber-200/60 space-y-3 flex flex-col min-h-[400px]"
-                  onDragOver={handleDragOver}
-                  onDrop={(e) => handleDrop(e, 'agendados')}
-                >
-                  <div className="flex items-center justify-between px-1">
-                    <span className="font-extrabold text-xs text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                      <span>Agendados / Confirmados</span>
-                    </span>
-                    <span className="px-2 py-0.5 bg-amber-100 text-amber-800 font-extrabold rounded-full text-[10px]">
-                      {kanbanAgendados.length}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2.5 flex-1">
-                    {kanbanAgendados.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400">
-                        <p className="text-xs">{searchTerm ? 'Nenhum resultado' : 'Nenhum agendamento'}</p>
-                      </div>
-                    ) : (
-                      kanbanAgendados.map((reserva: any) => {
-                        const barco = getEmbarcacao(reserva.embarcacaoId);
-                        const cliente = getCliente(reserva.clienteId);
-                        const isConfirmado = reserva.status === 'confirmado' || reserva.statusMarina === 'confirmada';
-                        const boatTitle = barco ? getBoatCode(barco) : (reserva.modeloAvulso || reserva.barcoNome || reserva.embarcacaoNome || 'Embarcação');
-                        const clientTitle = cliente?.nome || reserva.nomeAvulso || reserva.clienteNome || 'Cliente';
-
-                        return (
-                          <div
-                            key={reserva.id}
-                            draggable
-                            onDragStart={(e) => handleDragStart(e, reserva, 'agendados')}
-                            className={`bg-white p-3.5 rounded-xl border shadow-xs hover:shadow-md transition-all space-y-2 cursor-grab active:cursor-grabbing ${isConfirmado ? 'border-emerald-200 hover:border-emerald-300' : 'border-amber-100'}`}
-                          >
-                            <div className="flex items-start justify-between gap-1">
-                              <div>
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-extrabold text-sm text-slate-900 block leading-tight">{boatTitle}</span>
-                                  {reserva.posicaoFila ? (
-                                    <span className="text-[10px] font-mono font-black bg-slate-900 text-white px-1.5 py-0.2 rounded">
-                                      #{reserva.posicaoFila}
-                                    </span>
-                                  ) : null}
-                                  {reserva.origem === 'avulso' && (
-                                    <span className="text-[9px] font-black bg-amber-100 text-amber-800 px-1 py-0.2 rounded uppercase">
-                                      Avulso
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="mt-1 flex items-center gap-1.5">
-                                  <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border inline-flex items-center gap-1 ${
-                                    isConfirmado
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
-                                      : 'bg-amber-50 text-amber-800 border-amber-200/80'
-                                  }`}>
-                                    <span className={`w-1.5 h-1.5 rounded-full ${isConfirmado ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                                    {isConfirmado ? 'Confirmado' : 'Agendado'}
-                                  </span>
-                                </div>
-                              </div>
-                              {reserva.previsaoSaida ? (
-                                <span className="text-[10px] font-bold font-mono px-2 py-0.5 bg-amber-50 text-amber-700 rounded-md shrink-0">
-                                  {reserva.previsaoSaida}
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-bold font-mono px-2 py-0.5 bg-slate-100 text-slate-400 rounded-md shrink-0" title="Horário não informado">
-                                  --:--
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-slate-500 font-medium truncate">Cliente: {clientTitle}</p>
-
-                            {reserva.destino && (
-                              <p className="text-[11px] font-medium text-slate-700 flex items-center gap-1 truncate mt-0.5">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">{reserva.destino}</span>
-                                {reserva.pessoasABordo && (
-                                  <span className="text-slate-400 font-normal text-[10px]">({reserva.pessoasABordo} pess.)</span>
-                                )}
-                              </p>
-                            )}
-
-                            {(reserva.combustivelInicial === 'tanque_cheio' || (reserva.litrosAbastecerPrevio && Number(reserva.litrosAbastecerPrevio) > 0)) && !reserva.abastecimentoLitros && (
-                              <div className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 flex items-center gap-1">
-                                <Droplets className="w-3 h-3 text-amber-600 shrink-0" />
-                                <span>Abastecer {reserva.combustivelInicial === 'tanque_cheio' ? 'Tanque Cheio' : `${reserva.litrosAbastecerPrevio}L`}</span>
-                              </div>
-                            )}
-
-                            <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-slate-400 font-medium">Vaga: {barco?.vaga || reserva.embarcacaoVaga || 'N/A'}</span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setPlanoNavegacaoReserva(reserva);
-                                  }}
-                                  title="Ver Plano de Navegação / Confirmação do Cliente"
-                                  className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors cursor-pointer"
-                                >
-                                  <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                                </button>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  executeRegistrarDescida([], reserva);
-                                }}
-                                className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[10px] transition-colors cursor-pointer shadow-2xs"
-                              >
-                                Baixar Barco
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* Coluna 2: No Píer */}
-                <div
-                  className="bg-blue-50/50 rounded-2xl p-3 border border-blue-200/60 space-y-3 flex flex-col min-h-[400px]"
-                  onDragOver={handleDragOver}
-                  onDrop={(e) => handleDrop(e, 'nopier')}
-                >
-                  <div className="flex items-center justify-between px-1">
-                    <span className="font-extrabold text-xs text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
-                      <span>No Píer</span>
-                    </span>
-                    <span className="px-2 py-0.5 bg-blue-100 text-blue-800 font-extrabold rounded-full text-[10px]">
-                      {kanbanNoPier.length}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2.5 flex-1">
-                    {kanbanNoPier.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400">
-                        <p className="text-xs">{searchTerm ? 'Nenhum resultado' : 'Nenhuma embarcação no píer'}</p>
-                      </div>
-                    ) : (
-                      kanbanNoPier.map((reserva: any) => {
-                        const barco = getEmbarcacao(reserva.embarcacaoId);
-                        const cliente = getCliente(reserva.clienteId);
-                        return (
-                          <div
-                            key={reserva.id}
-                            draggable
-                            onDragStart={(e) => handleDragStart(e, reserva, 'nopier')}
-                            className="bg-white p-3.5 rounded-xl border border-blue-100 shadow-xs hover:shadow-md transition-all space-y-2 cursor-grab active:cursor-grabbing"
-                          >
-                            <div className="flex items-start justify-between">
-                              <span className="font-extrabold text-sm text-slate-900">{barco ? getBoatCode(barco) : (reserva.barcoNome || 'Embarcação')}</span>
-                              <span className="text-[10px] font-bold font-mono px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md">
-                                {reserva.horaDescida}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <p className="text-xs text-slate-500 font-medium truncate">Cliente: {cliente?.nome || reserva.clienteNome || 'Cliente'}</p>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setPlanoNavegacaoReserva(reserva);
-                                }}
-                                title="Ver Plano de Navegação / Confirmação do Cliente"
-                                className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors cursor-pointer"
-                              >
-                                <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                              </button>
-                            </div>
-                            {reserva.destino && (
-                              <p className="text-[11px] font-medium text-slate-700 flex items-center gap-1 truncate mt-0.5">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">{reserva.destino}</span>
-                              </p>
-                            )}
-                            <div className="flex items-center justify-between gap-1 text-[11px] pt-1 border-t border-slate-100">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  executeMarcarSaida(reserva);
-                                }}
-                                className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[10px] transition-colors cursor-pointer"
-                              >
-                                Saída / Navegar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openFuelForChegada(reserva);
-                                }}
-                                className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] transition-colors cursor-pointer"
-                              >
-                                Abastecer / Chegada
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* Coluna 3: Navegando */}
-                <div
-                  className="bg-sky-50/50 rounded-2xl p-3 border border-sky-200/60 space-y-3 flex flex-col min-h-[400px]"
-                  onDragOver={handleDragOver}
-                  onDrop={(e) => handleDrop(e, 'navegando')}
-                >
-                  <div className="flex items-center justify-between px-1">
-                    <span className="font-extrabold text-xs text-sky-900 uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-500"></span>
-                      <span>Navegando</span>
-                    </span>
-                    <span className="px-2 py-0.5 bg-sky-100 text-sky-800 font-extrabold rounded-full text-[10px]">
-                      {kanbanNavegando.length}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2.5 flex-1">
-                    {kanbanNavegando.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400">
-                        <p className="text-xs">{searchTerm ? 'Nenhum resultado' : 'Nenhuma embarcação navegando'}</p>
-                      </div>
-                    ) : (
-                      kanbanNavegando.map((reserva: any) => {
-                        const barco = getEmbarcacao(reserva.embarcacaoId);
-                        const cliente = getCliente(reserva.clienteId);
-                        return (
-                          <div
-                            key={reserva.id}
-                            draggable
-                            onDragStart={(e) => handleDragStart(e, reserva, 'navegando')}
-                            className="bg-white p-3.5 rounded-xl border border-sky-100 shadow-xs hover:shadow-md transition-all space-y-2 cursor-grab active:cursor-grabbing"
-                          >
-                            <div className="flex items-start justify-between">
-                              <span className="font-extrabold text-sm text-slate-900">{barco ? getBoatCode(barco) : (reserva.barcoNome || 'Embarcação')}</span>
-                              <span className={`text-[10px] font-bold font-mono px-2 py-0.5 rounded-md ${reserva.horaSaida ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-400'}`}>
-                                {reserva.horaSaida || '--:--'}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <p className="text-xs text-slate-500 font-medium truncate">Cliente: {cliente?.nome || reserva.clienteNome || 'Cliente'}</p>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setPlanoNavegacaoReserva(reserva);
-                                }}
-                                title="Ver Plano de Navegação / Confirmação do Cliente"
-                                className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors cursor-pointer"
-                              >
-                                <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                              </button>
-                            </div>
-                            {reserva.destino && (
-                              <p className="text-[11px] font-medium text-slate-700 flex items-center gap-1 truncate mt-0.5">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">{reserva.destino}</span>
-                              </p>
-                            )}
-                            <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
-                              <span className="text-sky-700 font-bold">Em Navegação</span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openFuelForChegada(reserva);
-                                }}
-                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[10px] transition-colors cursor-pointer"
-                              >
-                                Abastecer / Chegada
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* Coluna 4: Retornaram */}
-                <div
-                  className="bg-emerald-50/50 rounded-2xl p-3 border border-emerald-200/60 space-y-3 flex flex-col min-h-[400px]"
-                  onDragOver={handleDragOver}
-                  onDrop={(e) => handleDrop(e, 'retornaram')}
-                >
-                  <div className="flex items-center justify-between px-1">
-                    <span className="font-extrabold text-xs text-emerald-900 uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                      <span>Retornaram</span>
-                    </span>
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-extrabold rounded-full text-[10px]">
-                      {kanbanRetornaram.length}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2.5 flex-1">
-                    {kanbanRetornaram.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400">
-                        <p className="text-xs">{searchTerm ? 'Nenhum resultado' : 'Nenhuma embarcação retornada'}</p>
-                      </div>
-                    ) : (
-                      kanbanRetornaram.map((reserva: any) => {
-                        const barco = getEmbarcacao(reserva.embarcacaoId);
-                        const cliente = getCliente(reserva.clienteId);
-                        const litros = reserva.abastecimentoLitros;
-                        return (
-                          <div
-                            key={reserva.id}
-                            draggable
-                            onDragStart={(e) => handleDragStart(e, reserva, 'retornaram')}
-                            className="bg-white p-3.5 rounded-xl border border-emerald-100 shadow-xs hover:shadow-md transition-all space-y-2 cursor-grab active:cursor-grabbing"
-                          >
-                            <div className="flex items-start justify-between">
-                              <span className="font-extrabold text-sm text-slate-900">{barco ? getBoatCode(barco) : (reserva.barcoNome || 'Embarcação')}</span>
-                              <span className="text-[10px] font-bold font-mono px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md">
-                                {reserva.horaChegada || 'Chegou'}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <p className="text-xs text-slate-500 font-medium truncate">Cliente: {cliente?.nome || reserva.clienteNome || 'Cliente'}</p>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setPlanoNavegacaoReserva(reserva);
-                                }}
-                                title="Ver Plano de Navegação / Confirmação do Cliente"
-                                className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors cursor-pointer"
-                              >
-                                <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                              </button>
-                            </div>
-                            {reserva.destino && (
-                              <p className="text-[11px] font-medium text-slate-700 flex items-center gap-1 truncate mt-0.5">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">{reserva.destino}</span>
-                              </p>
-                            )}
-                            <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
-                              <span className="text-emerald-700 font-bold">{litros ? `${litros}L Abastecido` : 'Retornado'}</span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  executeRegistrarSubida([], reserva);
-                                }}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] transition-colors cursor-pointer"
-                              >
-                                Subir Barco
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-              </div>
-            )}
-
-            {/* VISÃO LISTA (Apenas exibida no modo 'lista') */}
-            {viewMode === 'lista' && (
-              <>
-                {reservasDoDia.length === 0 ? (
-                  <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8 text-center flex flex-col items-center mt-4 mx-2">
-                    <Ship className="w-12 h-12 text-slate-300 mb-3" />
-                    <h3 className="text-base font-bold text-slate-500">Nenhum agendamento encontrado</h3>
-                    <p className="text-slate-400 text-xs mt-1">
-                      {searchTerm ? `Nenhum resultado para "${searchTerm}".` : 'Não há registros nesta categoria.'}
-                    </p>
-                    {searchTerm && (
-                      <button 
-                        onClick={() => setSearchTerm('')}
-                        className="mt-3 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-colors"
-                      >
-                        Limpar busca
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden divide-y divide-slate-100 mb-6">
-                    {/* Table Header - Visible on Desktop/Tablet */}
-                    <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-3 bg-slate-50/90 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 items-center">
-                      <div className="col-span-4 lg:col-span-3">Embarcação & Cliente</div>
-                      <div className="col-span-3 lg:col-span-3">Horários Previstos</div>
-                      <div className="col-span-2 lg:col-span-3">Estágio & Horários Reais</div>
-                      <div className="col-span-3 lg:col-span-3 text-right">Operações & Ações</div>
-                    </div>
-
-                    {/* List Rows */}
-                    {reservasDoDia.map((reserva: any) => {
-                      const boat = getEmbarcacao(reserva.embarcacaoId);
-                      const client = getCliente(reserva.clienteId);
-                      const isSaida = !!reserva.horaSaida;
-                      const isChegada = !!reserva.horaChegada;
-                      const isSubida = !!reserva.horaSubida;
-                      const isConfirmado = reserva.status === 'confirmado' || reserva.statusMarina === 'confirmada';
-                      const boatTitle = boat?.nome || reserva.modeloAvulso || reserva.barcoNome || reserva.embarcacaoNome || 'Embarcação';
-                      const clientTitle = client?.nome || reserva.nomeAvulso || reserva.clienteNome || 'Cliente';
-                      const vaga = boat?.vaga || reserva.embarcacaoVaga;
-
-                      return (
-                        <div
-                          key={reserva.id}
-                          className="p-3 sm:p-4 hover:bg-slate-50/80 transition-colors flex flex-col md:grid md:grid-cols-12 gap-3 items-start md:items-center relative group cursor-pointer"
-                          onClick={() => {
-                            setDetailsReserva(reserva);
-                            setDetailsModalOpen(true);
-                          }}
-                        >
-                          {/* Left accent bar */}
-                          <div className={`absolute top-0 left-0 bottom-0 w-1 ${
-                            isSubida ? 'bg-emerald-500' :
-                            isChegada ? 'bg-teal-500' :
-                            isSaida ? 'bg-sky-500' :
-                            reserva.horaDescida ? 'bg-blue-500' :
-                            isConfirmado ? 'bg-emerald-500' :
-                            'bg-amber-500'
-                          }`} />
-
-                          {/* Col 1: Embarcação & Cliente */}
-                          <div className="md:col-span-4 lg:col-span-3 min-w-0 pl-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-extrabold text-sm sm:text-base text-slate-900 truncate">
-                                {boatTitle}
-                              </span>
-                              {reserva.posicaoFila ? (
-                                <span className="bg-slate-900 text-white px-1.5 py-0.5 rounded text-[10px] font-black font-mono">
-                                  #{reserva.posicaoFila}
-                                </span>
-                              ) : null}
-                              {boat?.numero && (
-                                <span className="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded text-[10px] font-bold font-mono">
-                                  {boat.numero}
-                                </span>
-                              )}
-                              {vaga ? (
-                                <span className="bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded text-[10px] font-bold">
-                                  Vaga {vaga}
-                                </span>
-                              ) : null}
-                              {reserva.origem === 'avulso' && (
-                                <span className="bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded text-[9px] font-black uppercase">
-                                  Avulso
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-slate-500 font-medium flex items-center gap-1 mt-0.5">
-                              <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span className="truncate max-w-[200px]">{clientTitle}</span>
-                            </div>
-                          </div>
-
-                          {/* Col 2: Horários Previstos */}
-                          <div className="md:col-span-3 lg:col-span-3">
-                            <div className="flex items-center gap-2 text-xs flex-wrap">
-                              <div className="flex items-center gap-1 bg-slate-50 border border-slate-100 px-2 py-1 rounded-lg text-slate-700">
-                                <span className="text-[10px] font-bold text-slate-400 uppercase">Saída:</span>
-                                <span className={`font-mono font-bold ${reserva.previsaoSaida ? 'text-slate-700' : 'text-slate-400'}`}>{reserva.previsaoSaida || '--:--'}</span>
-                              </div>
-                              <div className="flex items-center gap-1 bg-slate-50 border border-slate-100 px-2 py-1 rounded-lg text-slate-700">
-                                <span className="text-[10px] font-bold text-slate-400 uppercase">Chegada:</span>
-                                <span className={`font-mono font-bold ${reserva.previsaoChegada ? 'text-slate-700' : 'text-slate-400'}`}>{reserva.previsaoChegada || '--:--'}</span>
-                              </div>
-                            </div>
-                            {reserva.destino && (
-                              <div className="flex items-center gap-1 text-[11px] font-bold text-rose-800 truncate mt-1">
-                                <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
-                                <span className="truncate">{reserva.destino}</span>
-                                {reserva.pessoasABordo && (
-                                  <span className="text-slate-400 font-normal text-[10px]">({reserva.pessoasABordo} pess.)</span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Col 3: Estágio & Horários Reais */}
-                          <div className="md:col-span-2 lg:col-span-3">
-                            <div className="flex flex-col gap-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
-                                  isSubida ? 'bg-emerald-100 text-emerald-800' :
-                                  isChegada ? 'bg-teal-100 text-teal-800' :
-                                  isSaida ? 'bg-sky-100 text-sky-800' :
-                                  reserva.horaDescida ? 'bg-blue-100 text-blue-800' :
-                                  reserva.status === 'cancelado' ? 'bg-red-100 text-red-700' :
-                                  isConfirmado ? 'bg-emerald-100 text-emerald-800' :
-                                  'bg-amber-100 text-amber-800'
-                                }`}>
-                                  <span className={`w-1.5 h-1.5 rounded-full ${
-                                    isSubida ? 'bg-emerald-500' :
-                                    isChegada ? 'bg-teal-500' :
-                                    isSaida ? 'bg-sky-500' :
-                                    reserva.horaDescida ? 'bg-blue-500' :
-                                    reserva.status === 'cancelado' ? 'bg-red-500' :
-                                    isConfirmado ? 'bg-emerald-500' :
-                                    'bg-amber-500'
-                                  }`} />
-                                  {isSubida ? 'Guardada' :
-                                   isChegada ? 'Retornou' :
-                                   isSaida ? 'Navegando' :
-                                   reserva.horaDescida ? 'No Píer' :
-                                   reserva.status === 'cancelado' ? 'Cancelado' :
-                                   isConfirmado ? 'Confirmado' :
-                                   'Agendado'}
-                                </span>
-                              </div>
-
-                              {(reserva.horaDescida || reserva.horaSaida || reserva.horaChegada || reserva.horaSubida) && (
-                                <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1.5 flex-wrap">
-                                  {reserva.horaDescida && <span>Píer: <b>{reserva.horaDescida}</b></span>}
-                                  {reserva.horaSaida && <span>• Saída: <b>{reserva.horaSaida}</b></span>}
-                                  {reserva.horaChegada && <span>• Chegou: <b>{reserva.horaChegada}</b></span>}
-                                  {reserva.horaSubida && <span>• Subiu: <b>{reserva.horaSubida}</b></span>}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Col 4: Operações & Ações */}
-                          <div 
-                            className="md:col-span-3 lg:col-span-3 w-full md:w-auto flex items-center justify-start md:justify-end gap-1.5 flex-wrap pt-2 md:pt-0 border-t md:border-t-0 border-slate-100"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {/* Agendado / Não Desceu */}
-                            {reserva.status !== 'cancelado' && !reserva.horaDescida && (
-                              <button 
-                                onClick={(e) => { 
-                                  e.stopPropagation(); 
-                                  executeRegistrarDescida([], reserva);
-                                }}
-                                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                              >
-                                <ArrowDownCircle className="w-3.5 h-3.5" />
-                                <span>Baixar Barco</span>
-                              </button>
-                            )}
-
-                            {/* No Píer */}
-                            {reserva.status !== 'cancelado' && reserva.horaDescida && !reserva.horaSaida && (
-                              <>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); executeMarcarSaida(reserva); }}
-                                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                                >
-                                  <Navigation className="w-3.5 h-3.5" />
-                                  <span>Marcar Saída</span>
-                                </button>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); openFuelForChegada(reserva); }}
-                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                                >
-                                  <Droplets className="w-3.5 h-3.5" />
-                                  <span>Abastecer</span>
-                                </button>
-                              </>
-                            )}
-
-                            {/* Navegando */}
-                            {reserva.status !== 'cancelado' && reserva.horaSaida && !reserva.horaChegada && (
-                              <button 
-                                onClick={(e) => { e.stopPropagation(); openFuelForChegada(reserva); }}
-                                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                              >
-                                <Droplets className="w-3.5 h-3.5" />
-                                <span>Registrar Chegada</span>
-                              </button>
-                            )}
-
-                            {/* Retornaram */}
-                            {reserva.status !== 'cancelado' && (reserva.horaChegada || reserva.statusMarina === 'chegada') && !reserva.horaSubida && (
-                              <>
-                                {Number(reserva.abastecimentoLitros) > 0 && (
-                                  <span className="px-2 py-1 bg-amber-50 text-amber-800 border border-amber-200/80 rounded-lg text-xs font-bold flex items-center gap-1">
-                                    <Droplets className="w-3 h-3 text-amber-600" />
-                                    <span>{reserva.abastecimentoLitros}L</span>
-                                  </span>
-                                )}
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); executeRegistrarSubida([], reserva); }}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-                                >
-                                  <ArrowUpCircle className="w-3.5 h-3.5" />
-                                  <span>Subir Barco</span>
-                                </button>
-                              </>
-                            )}
-
-                            {/* Subiu / Guardada */}
-                            {reserva.status !== 'cancelado' && reserva.horaSubida && (
-                              <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold flex items-center gap-1">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>Guardada</span>
-                              </span>
-                            )}
-
-                            {/* Plano de Navegação Trigger */}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPlanoNavegacaoReserva(reserva);
-                              }}
-                              title="Ver Plano de Navegação / Confirmação do Cliente"
-                              className="p-1.5 hover:bg-amber-50 text-slate-400 hover:text-amber-800 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Compass className="w-4 h-4 text-[#B69D74]" />
-                            </button>
-
-                            {/* Details Modal Trigger Arrow */}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDetailsReserva(reserva);
-                                setDetailsModalOpen(true);
-                              }}
-                              title="Ver Detalhes"
-                              className="p-1.5 hover:bg-slate-200/60 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer ml-1"
-                            >
-                              <ArrowRight className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+          <MarinaFilaPierView
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            allReservations={data?.reservations || []}
+            getEmbarcacao={getEmbarcacao}
+            getCliente={getCliente}
+            isSocketConnected={isSocketConnected}
+            onRefresh={() => fetchData(false, false, true)}
+            onOpenAddFila={() => setIsAddFilaOpen(true)}
+            onOpenDetails={(reserva) => {
+              setDetailsReserva(reserva);
+              setEditingDetailsTimes(false);
+              setDetailsModalOpen(true);
+            }}
+            onOpenPlano={(reserva) => setPlanoNavegacaoReserva(reserva)}
+            onBaixarBarco={(reserva) => executeRegistrarDescida([], reserva)}
+            onMarcarSaida={(reserva) => executeMarcarSaida(reserva)}
+            onOpenChegadaFuel={(reserva) => openFuelForChegada(reserva)}
+            onSubirBarco={(reserva) => executeRegistrarSubida([], reserva)}
+            onConfirmarReserva={executeConfirmarReserva}
+            onUpdatePrevisao={executeUpdatePrevisao}
+            onReorderFila={executeReorderFila}
+            onDropCard={handleDrop}
+            onDragStartCard={handleDragStart}
+            onDragOverCol={handleDragOver}
+          />
         )}
 
         {activeTab === 'chamados' && (
@@ -2621,6 +2031,12 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
         {activeTab === 'agendamentos' && (
           <div className="max-w-7xl mx-auto">
             <MarinaAgendamentosView />
+          </div>
+        )}
+
+        {activeTab === 'passeios-vale' && (
+          <div className="max-w-7xl mx-auto">
+            <PasseiosValeDashboard embedded operadorNome={operadorNome} />
           </div>
         )}
 
@@ -3101,19 +2517,36 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
             
             <div className="p-5 max-h-[70vh] overflow-y-auto space-y-6 subtle-scrollbar">
               <div className="mb-2">
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="font-black text-2xl text-slate-900 leading-none">
-                    {data?.boats?.find((b: any) => b.id === detailsReserva.embarcacaoId)?.nome || 'Embarcação'}
-                  </h3>
-                  {data?.boats?.find((b: any) => b.id === detailsReserva.embarcacaoId)?.numero && (
-                    <span className="bg-slate-900 text-white px-2 py-0.5 rounded-md text-xs font-bold font-mono">
-                      {data?.boats?.find((b: any) => b.id === detailsReserva.embarcacaoId)?.numero}
-                    </span>
-                  )}
-                </div>
-                <p className="text-slate-500 text-sm font-medium">
-                  {data?.clients?.find((c: any) => c.id === detailsReserva.clienteId)?.nome || 'Cliente'}
-                </p>
+                {(() => {
+                  const detailBoat = data?.boats?.find((b: any) => b.id === detailsReserva.embarcacaoId);
+                  const detailClient = data?.clients?.find((c: any) => c.id === detailsReserva.clienteId);
+                  const detailBoatTitle = detailBoat?.nome || detailsReserva.modeloAvulso || detailsReserva.barcoNome || detailsReserva.embarcacaoNome || 'Embarcação';
+                  const detailClientTitle = detailClient?.nome || detailsReserva.nomeAvulso || detailsReserva.clienteNome || 'Cliente';
+                  const posFila = Number(detailsReserva.posicaoFila) || 0;
+
+                  return (
+                    <>
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        {posFila > 0 && (
+                          <span className="bg-slate-900 text-white px-2 py-0.5 rounded-md text-xs font-bold font-mono tabular-nums">
+                            #{posFila}
+                          </span>
+                        )}
+                        <h3 className="font-black text-2xl text-slate-900 leading-none">
+                          {detailBoatTitle}
+                        </h3>
+                        {detailBoat?.numero && (
+                          <span className="bg-slate-100 text-slate-800 border border-slate-200 px-2 py-0.5 rounded-md text-xs font-bold font-mono">
+                            {detailBoat.numero}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-slate-500 text-sm font-medium">
+                        {detailClientTitle}
+                      </p>
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -3168,33 +2601,52 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
                     </div>
                   </div>
 
-                  {/* Acessórios Solicitados */}
+                  {/* Acessórios do Passeio */}
                   {(() => {
-                    let ac: any = detailsReserva.acessoriosSolicitados;
-                    if (typeof ac === 'string') {
-                      try { ac = JSON.parse(ac); } catch {}
-                    }
-                    if (ac && (ac.tenda || ac.mesa || ac.churrasqueira || ac.bancos || ac.gelo)) {
-                      const items: string[] = [];
-                      if (ac.tenda) items.push('Tenda');
-                      if (ac.mesa) items.push('Mesa');
-                      if (ac.churrasqueira) items.push('Churrasqueira');
-                      if (ac.bancos > 0) items.push(`${ac.bancos} Cadeiras`);
-                      if (ac.gelo) items.push('Gelo');
+                    const acInfo = analyzeReservaAcessorios(
+                      detailsReserva,
+                      getCliente(detailsReserva.clienteId),
+                      getEmbarcacao(detailsReserva.embarcacaoId)
+                    );
+                    if (acInfo.status === 'nao_aplicavel') return null;
+
+                    if (acInfo.status === 'com_acessorios') {
                       return (
                         <div className="pt-1">
                           <span className="text-[10px] font-medium text-slate-400 block mb-1">Acessórios Solicitados</span>
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            {items.map((it, i) => (
-                              <span key={i} className="px-2 py-0.5 bg-white border border-slate-200/80 text-slate-700 rounded text-xs font-medium">
-                                {it}
+                            {acInfo.items.map((it) => (
+                              <span key={it.key} className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-950 rounded text-xs font-semibold">
+                                <Package className="w-3 h-3 text-amber-700" />
+                                <span>{it.label}</span>
                               </span>
                             ))}
                           </div>
                         </div>
                       );
                     }
-                    return null;
+
+                    if (acInfo.status === 'sem_acessorios_confirmado') {
+                      return (
+                        <div className="pt-1">
+                          <span className="text-[10px] font-medium text-slate-400 block mb-1">Acessórios</span>
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 border border-slate-200/80 text-slate-600 rounded-lg text-xs font-medium">
+                            <Package className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Cliente optou por não levar acessórios</span>
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="pt-1">
+                        <span className="text-[10px] font-medium text-slate-400 block mb-1">Acessórios</span>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50/50 border border-dashed border-amber-200 text-amber-800 rounded-lg text-xs font-medium">
+                          <Package className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Aguardando definição no check-in</span>
+                        </span>
+                      </div>
+                    );
                   })()}
                 </div>
 
@@ -3211,29 +2663,112 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
               </div>
 
               <div>
-                <h4 className="text-xs font-bold text-slate-400 uppercase mb-2">Horários</h4>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-xs font-bold text-slate-400 uppercase">Horários</h4>
+                  {!editingDetailsTimes && detailsReserva.status !== 'cancelado' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailsEditSaida(normalizeHHMM(detailsReserva.previsaoSaida) || '');
+                        setDetailsEditChegada(normalizeHHMM(detailsReserva.previsaoChegada) || '');
+                        setEditingDetailsTimes(true);
+                      }}
+                      className="text-xs font-semibold text-[#8f774e] hover:text-slate-900 cursor-pointer"
+                    >
+                      Ajustar previsões
+                    </button>
+                  )}
+                </div>
                 <div className="space-y-2">
-                  <div className="flex justify-between items-center p-3 border border-slate-100 rounded-lg">
-                    <span className="text-sm font-medium text-slate-600">Prev. Saída</span>
-                    <span className={`font-mono font-bold ${detailsReserva.previsaoSaida ? 'text-slate-800' : 'text-slate-400 text-xs'}`}>
-                      {detailsReserva.previsaoSaida || 'Não informada'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center p-3 border border-slate-100 rounded-lg">
-                    <span className="text-sm font-medium text-slate-600">Prev. Chegada</span>
-                    <span className={`font-mono font-bold ${detailsReserva.previsaoChegada ? 'text-slate-800' : 'text-slate-400 text-xs'}`}>
-                      {detailsReserva.previsaoChegada || 'Não informada'}
-                    </span>
-                  </div>
-                  {detailsReserva.horaDescida && (
-                    <div className="flex justify-between items-center p-3 border border-amber-100 bg-amber-50 rounded-lg">
-                      <span className="text-sm font-medium text-amber-700">Descida (Pier)</span>
-                      <div className="text-right">
-                        <span className="font-mono font-bold text-amber-800 block">{detailsReserva.horaDescida}</span>
-                        {detailsReserva.operadorDescida && <span className="text-[10px] text-amber-600/70 font-bold uppercase">{detailsReserva.operadorDescida}</span>}
+                  {editingDetailsTimes ? (
+                    <div className="p-3 border border-slate-200 bg-slate-50/70 rounded-xl space-y-3">
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Prev. Saída</label>
+                          <input
+                            type="time"
+                            value={detailsEditSaida}
+                            onChange={(e) => setDetailsEditSaida(e.target.value)}
+                            className="w-full h-9 bg-white border border-slate-200 rounded-lg px-2.5 font-mono font-semibold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Prev. Chegada</label>
+                          <input
+                            type="time"
+                            value={detailsEditChegada}
+                            onChange={(e) => setDetailsEditChegada(e.target.value)}
+                            className="w-full h-9 bg-white border border-slate-200 rounded-lg px-2.5 font-mono font-semibold text-slate-900"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingDetailsTimes(false)}
+                          disabled={isSavingDetailsTimes}
+                          className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingDetailsTimes}
+                          onClick={async () => {
+                            setIsSavingDetailsTimes(true);
+                            try {
+                              await executeUpdatePrevisao(detailsReserva, {
+                                previsaoSaida: normalizeHHMM(detailsEditSaida),
+                                previsaoChegada: normalizeHHMM(detailsEditChegada)
+                              });
+                              setEditingDetailsTimes(false);
+                            } finally {
+                              setIsSavingDetailsTimes(false);
+                            }
+                          }}
+                          className="h-8 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {isSavingDetailsTimes ? 'Salvando...' : 'Salvar previsões'}
+                        </button>
                       </div>
                     </div>
+                  ) : (
+                    <>
+                      <div className="flex justify-between items-center p-3 border border-slate-100 rounded-lg">
+                        <span className="text-sm font-medium text-slate-600">Prev. Saída</span>
+                        <span className={`font-mono font-bold ${detailsReserva.previsaoSaida ? 'text-slate-800' : 'text-slate-400 text-xs'}`}>
+                          {detailsReserva.previsaoSaida || 'Não informada'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center p-3 border border-slate-100 rounded-lg">
+                        <span className="text-sm font-medium text-slate-600">Prev. Chegada</span>
+                        <span className={`font-mono font-bold ${detailsReserva.previsaoChegada ? 'text-slate-800' : 'text-slate-400 text-xs'}`}>
+                          {detailsReserva.previsaoChegada || 'Não informada'}
+                        </span>
+                      </div>
+                    </>
                   )}
+                  {detailsReserva.horaDescida && (() => {
+                    const descMin = parseHHMM(detailsReserva.horaDescida);
+                    const prevMin = parseHHMM(detailsReserva.previsaoSaida);
+                    const delta = descMin !== null && prevMin !== null ? descMin - prevMin : null;
+                    return (
+                      <div className="flex justify-between items-center p-3 border border-amber-100 bg-amber-50 rounded-lg">
+                        <div>
+                          <span className="text-sm font-medium text-amber-800 block">Descida (Pier)</span>
+                          {delta !== null && (
+                            <span className={`text-[11px] font-semibold ${delta <= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {delta <= 0 ? 'No prazo' : `+${formatDurationCompact(delta)} atraso`}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-right">
+                          <span className="font-mono font-bold text-amber-900 block">{detailsReserva.horaDescida}</span>
+                          {detailsReserva.operadorDescida && <span className="text-[10px] text-amber-700 font-bold uppercase">{detailsReserva.operadorDescida}</span>}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {detailsReserva.horaSaida && (
                     <div className="flex justify-between items-center p-3 border border-blue-100 bg-blue-50 rounded-lg">
                       <span className="text-sm font-medium text-blue-700">Saída Efetiva</span>
@@ -3243,15 +2778,27 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
                       </div>
                     </div>
                   )}
-                  {detailsReserva.horaChegada && (
-                    <div className="flex justify-between items-center p-3 border border-green-100 bg-green-50 rounded-lg">
-                      <span className="text-sm font-medium text-green-700">Chegada Efetiva</span>
-                      <div className="text-right">
-                        <span className="font-mono font-bold text-green-800 block">{detailsReserva.horaChegada}</span>
-                        {detailsReserva.operadorChegada && <span className="text-[10px] text-green-600/70 font-bold uppercase">{detailsReserva.operadorChegada}</span>}
+                  {detailsReserva.horaChegada && (() => {
+                    const chegMin = parseHHMM(detailsReserva.horaChegada);
+                    const prevChegMin = parseHHMM(detailsReserva.previsaoChegada);
+                    const deltaCheg = chegMin !== null && prevChegMin !== null ? chegMin - prevChegMin : null;
+                    return (
+                      <div className="flex justify-between items-center p-3 border border-green-100 bg-green-50 rounded-lg">
+                        <div>
+                          <span className="text-sm font-medium text-green-800 block">Chegada Efetiva</span>
+                          {deltaCheg !== null && (
+                            <span className={`text-[11px] font-semibold ${deltaCheg <= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {deltaCheg <= 0 ? 'Retornou no prazo' : `+${formatDurationCompact(deltaCheg)} atraso`}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-right">
+                          <span className="font-mono font-bold text-green-900 block">{detailsReserva.horaChegada}</span>
+                          {detailsReserva.operadorChegada && <span className="text-[10px] text-green-700 font-bold uppercase">{detailsReserva.operadorChegada}</span>}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -3373,10 +2920,29 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
               })()}
             </div>
             
-            <div className="p-5 border-t border-slate-100">
+            <div className="p-5 border-t border-slate-100 flex items-center gap-2">
+              {detailsReserva.status !== 'confirmado' &&
+                detailsReserva.statusMarina !== 'confirmada' &&
+                detailsReserva.status !== 'cancelado' &&
+                !detailsReserva.horaDescida && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      executeConfirmarReserva(detailsReserva, {
+                        previsaoSaida: detailsReserva.previsaoSaida || '09:00',
+                        previsaoChegada: detailsReserva.previsaoChegada || '17:00',
+                        destino: detailsReserva.destino || 'Ilha do Rodeadouro',
+                        pessoasABordo: Number(detailsReserva.pessoasABordo) || 2
+                      })
+                    }
+                    className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm transition-colors cursor-pointer"
+                  >
+                    Confirmar Saída
+                  </button>
+                )}
               <button 
                 onClick={() => setDetailsModalOpen(false)}
-                className="w-full py-3 bg-slate-900 text-white rounded-xl font-bold text-sm transition-colors active:bg-slate-800"
+                className="flex-1 py-3 bg-slate-900 text-white rounded-xl font-bold text-sm transition-colors active:bg-slate-800 cursor-pointer"
               >
                 Fechar
               </button>
@@ -3434,6 +3000,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
       <AdicionarFilaModal
         isOpen={isAddFilaOpen}
         onClose={() => setIsAddFilaOpen(false)}
+        targetDate={selectedDate}
         onSuccess={() => {
           fetchData();
           showToast('Embarcação colocada na fila de descida com sucesso!', 'success');

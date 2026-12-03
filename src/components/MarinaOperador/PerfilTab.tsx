@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  User as UserIcon, 
-  LogOut, 
-  Key, 
-  Loader2, 
-  ShieldCheck, 
+import {
+  LogOut,
+  Key,
+  Loader2,
+  ShieldCheck,
   UserCircle,
   Bell,
   Smartphone,
@@ -12,34 +11,47 @@ import {
   VolumeX,
   Vibrate,
   CheckCircle2,
-  AlertCircle
+  Download
 } from 'lucide-react';
 import {
   isSoundEnabled,
   setSoundEnabled,
   isVibrationEnabled,
   setVibrationEnabled,
-  getNotificationPermissionStatus,
-  requestNotificationPermission,
-  testMobileAlert,
-  getStoredNotifications,
-  getUnreadNotificationsCount
+  playNotificationSound,
+  triggerMobileVibration
 } from '../../utils/marinaNotifications';
+import type { StaffPushState } from '../../lib/staffPush';
 
 export interface PerfilTabProps {
   operadorNome: string;
   isSocketConnected?: boolean;
   onLogout: () => void;
-  showToast: (msg: string, type: 'info'|'success'|'warning') => void;
+  showToast: (msg: string, type: 'info' | 'success' | 'warning') => void;
   onOpenNotifications?: () => void;
+  pushState?: StaffPushState;
+  isActivatingPush?: boolean;
+  onEnablePush?: () => Promise<void> | void;
+  onTestPush?: () => Promise<{ ok: boolean; delivered: number; message?: string }>;
+  canOfferInstall?: boolean;
+  onOpenInstallSheet?: () => void;
+  unreadCount?: number;
+  totalTodayCount?: number;
 }
 
-export const PerfilTab: React.FC<PerfilTabProps> = ({ 
-  operadorNome, 
-  isSocketConnected, 
-  onLogout, 
+export const PerfilTab: React.FC<PerfilTabProps> = ({
+  operadorNome,
+  isSocketConnected,
+  onLogout,
   showToast,
-  onOpenNotifications 
+  onOpenNotifications,
+  pushState = 'unsupported',
+  isActivatingPush = false,
+  onEnablePush,
+  onTestPush,
+  canOfferInstall = false,
+  onOpenInstallSheet,
+  unreadCount = 0,
 }) => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -47,43 +59,24 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
   const [loading, setLoading] = useState(false);
   const [showPwdForm, setShowPwdForm] = useState(false);
 
-  // Estados de Notificação
+  // Estados locais de Som & Vibração
   const [soundActive, setSoundActive] = useState(isSoundEnabled());
   const [vibrationActive, setVibrationActive] = useState(isVibrationEnabled());
-  const [permissionStatus, setPermissionStatus] = useState<NotificationPermission | 'unsupported'>(
-    getNotificationPermissionStatus()
-  );
   const [isTestingAlert, setIsTestingAlert] = useState(false);
   const [testAlertMessage, setTestAlertMessage] = useState<string | null>(null);
-  const [notifCount, setNotifCount] = useState({ total: 0, unread: 0 });
 
   const username = localStorage.getItem('admin_username') || 'Usuário';
   const role = localStorage.getItem('admin_role') || 'Operador';
 
-  const refreshNotificationState = () => {
-    setSoundActive(isSoundEnabled());
-    setVibrationActive(isVibrationEnabled());
-    setPermissionStatus(getNotificationPermissionStatus());
-    const stored = getStoredNotifications();
-    setNotifCount({
-      total: stored.length,
-      unread: stored.filter((n) => !n.read).length
-    });
-  };
-
   useEffect(() => {
-    refreshNotificationState();
-
-    const handleUpdate = () => {
-      refreshNotificationState();
+    const syncLocal = () => {
+      setSoundActive(isSoundEnabled());
+      setVibrationActive(isVibrationEnabled());
     };
-
-    window.addEventListener('marina:notifications_updated', handleUpdate);
-    window.addEventListener('marina:notification_settings_changed', handleUpdate);
-
+    syncLocal();
+    window.addEventListener('marina:notification_settings_changed', syncLocal);
     return () => {
-      window.removeEventListener('marina:notifications_updated', handleUpdate);
-      window.removeEventListener('marina:notification_settings_changed', handleUpdate);
+      window.removeEventListener('marina:notification_settings_changed', syncLocal);
     };
   }, []);
 
@@ -101,32 +94,30 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
     showToast(next ? 'Vibração do celular ativada' : 'Vibração desativada', 'info');
   };
 
-  const handleRequestPermission = async () => {
-    const res = await requestNotificationPermission();
-    setPermissionStatus(res);
-    if (res === 'granted') {
-      showToast('Notificações no celular ativadas com sucesso!', 'success');
-    } else if (res === 'denied') {
-      showToast('Permissão de notificações bloqueada no navegador.', 'warning');
-    }
-  };
-
   const handleTestAlert = async () => {
     setIsTestingAlert(true);
     setTestAlertMessage(null);
     try {
-      const res = await testMobileAlert();
-      let msg = 'Alerta emitido!';
-      if (res.vibrated && res.soundPlayed) {
-        msg = 'Celular vibrou e tocou com sucesso!';
-      } else if (res.vibrated) {
-        msg = 'Celular vibrou com sucesso!';
-      } else if (res.soundPlayed) {
-        msg = 'Sinal sonoro reproduzido!';
+      const res = onTestPush
+        ? await onTestPush()
+        : (() => {
+            playNotificationSound('warning');
+            triggerMobileVibration([300, 150, 300, 150, 450]);
+            return { ok: true, delivered: 0, message: undefined };
+          })();
+      let msg = 'Alerta disparado!';
+      if (res.ok && res.delivered > 0) {
+        msg = `Notificação Push enviada (${res.delivered} dispositivo${res.delivered > 1 ? 's' : ''})!`;
+      } else if (res.ok) {
+        msg = onTestPush
+          ? 'Som e vibração disparados! Ative o Push acima para receber com o app fechado.'
+          : 'Som e vibração disparados!';
+      } else if (res.message) {
+        msg = res.message;
       }
       setTestAlertMessage(msg);
-      showToast(msg, 'success');
-      setTimeout(() => setTestAlertMessage(null), 4000);
+      showToast(msg, res.ok && res.delivered > 0 ? 'success' : 'info');
+      setTimeout(() => setTestAlertMessage(null), 4500);
     } catch {
       showToast('Erro ao testar alerta.', 'warning');
     } finally {
@@ -178,7 +169,7 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
   };
 
   return (
-    <main className="flex-1 p-4 max-w-lg mx-auto w-full space-y-5 pb-24">
+    <main className="flex-1 p-4 max-w-lg mx-auto w-full space-y-5 pb-8">
       {/* Profile Header */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden text-center p-6 relative">
         <div className="absolute top-0 left-0 w-full h-24 bg-gradient-to-r from-blue-600 to-indigo-600 z-0" />
@@ -222,9 +213,9 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
               <Bell className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-800 text-sm">Alertas no Celular</h3>
+              <h3 className="font-bold text-slate-800 text-sm">Alertas em 2º Plano</h3>
               <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                Vibração, Som e Notificações Push
+                Push no aparelho, Vibração e Som
               </p>
             </div>
           </div>
@@ -233,51 +224,78 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1"
+              className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
             >
-              <span>Histórico</span>
-              {notifCount.unread > 0 && (
+              <span>Hoje</span>
+              {unreadCount > 0 && (
                 <span className="bg-blue-600 text-white text-[10px] px-1.5 py-0.2 rounded-full font-black">
-                  {notifCount.unread}
+                  {unreadCount}
                 </span>
               )}
             </button>
           )}
         </div>
 
-        {/* Permissão de Notificações do Navegador */}
+        {/* Status real de Web Push em segundo plano */}
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <Smartphone className="w-4 h-4 text-slate-500 shrink-0" />
             <div className="min-w-0">
-              <span className="text-xs font-bold text-slate-700 block truncate">Notificação Nativa</span>
-              <span className="text-[10px] text-slate-500 block truncate">
-                {permissionStatus === 'granted'
-                  ? 'Ativada no aparelho'
-                  : permissionStatus === 'denied'
-                  ? 'Bloqueada no navegador'
-                  : 'Necessita permissão'}
+              <span className="text-xs font-bold text-slate-700 block truncate">Notificação com App Fechado</span>
+              <span className="text-[10px] text-slate-500 block">
+                {pushState === 'granted'
+                  ? 'Ativo em 2º plano neste aparelho'
+                  : pushState === 'needs-install'
+                  ? 'No iPhone, instale o app na Tela de Início'
+                  : pushState === 'denied'
+                  ? 'Bloqueado nas configurações do aparelho'
+                  : pushState === 'unsupported'
+                  ? 'Não suportado neste navegador'
+                  : 'Necessita ativação'}
               </span>
             </div>
           </div>
 
-          {permissionStatus === 'granted' ? (
-            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+          {pushState === 'granted' ? (
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0">
               <CheckCircle2 className="w-3 h-3" />
               Ativo
             </span>
-          ) : permissionStatus === 'unsupported' ? (
-            <span className="text-[10px] text-slate-400 font-semibold">Não suportado</span>
+          ) : pushState === 'needs-install' && onOpenInstallSheet ? (
+            <button
+              type="button"
+              onClick={onOpenInstallSheet}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-sm active:scale-95 shrink-0 cursor-pointer"
+            >
+              Instalar
+            </button>
+          ) : pushState === 'unsupported' || pushState === 'denied' ? (
+            <span className="text-[10px] text-slate-400 font-semibold shrink-0">
+              {pushState === 'denied' ? 'Bloqueado' : 'Indisponível'}
+            </span>
           ) : (
             <button
               type="button"
-              onClick={handleRequestPermission}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-sm active:scale-95"
+              onClick={() => { if (onEnablePush) void onEnablePush(); }}
+              disabled={isActivatingPush || !onEnablePush}
+              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-sm active:scale-95 shrink-0 cursor-pointer"
             >
-              Ativar
+              {isActivatingPush ? 'Ativando...' : 'Ativar'}
             </button>
           )}
         </div>
+
+        {/* Botão para instalar o App da Operação (Android / iPhone) */}
+        {canOfferInstall && onOpenInstallSheet && (
+          <button
+            type="button"
+            onClick={onOpenInstallSheet}
+            className="w-full py-2.5 px-3 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Instalar App da Operação na Tela de Início</span>
+          </button>
+        )}
 
         {/* Toggles: Som e Vibração */}
         <div className="grid grid-cols-2 gap-2 pt-1">
@@ -285,7 +303,7 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
           <button
             type="button"
             onClick={handleToggleSound}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
+            className={`p-3 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${
               soundActive
                 ? 'bg-blue-50 border-blue-200 text-blue-900 shadow-sm'
                 : 'bg-slate-50 border-slate-200 text-slate-500'
@@ -304,7 +322,7 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
           <button
             type="button"
             onClick={handleToggleVibration}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
+            className={`p-3 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${
               vibrationActive
                 ? 'bg-blue-50 border-blue-200 text-blue-900 shadow-sm'
                 : 'bg-slate-50 border-slate-200 text-slate-500'
@@ -328,11 +346,11 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
           className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm cursor-pointer"
         >
           <Vibrate className="w-4 h-4 text-blue-400 animate-pulse" />
-          <span>{isTestingAlert ? 'Testando Dispositivo...' : 'Testar Vibração e Som no Celular'}</span>
+          <span>{isTestingAlert ? 'Enviando Push...' : 'Testar Push, Vibração e Som'}</span>
         </button>
 
         {testAlertMessage && (
-          <p className="text-xs font-bold text-center text-emerald-600 bg-emerald-50 py-1.5 rounded-lg border border-emerald-200 animate-in fade-in">
+          <p className="text-xs font-bold text-center text-emerald-700 bg-emerald-50 py-1.5 px-2 rounded-lg border border-emerald-200 animate-in fade-in">
             {testAlertMessage}
           </p>
         )}
@@ -341,7 +359,7 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
       {/* Change Password Block */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
         <button
-          className="w-full flex items-center justify-between py-2 text-left"
+          className="w-full flex items-center justify-between py-2 text-left cursor-pointer"
           onClick={() => setShowPwdForm(!showPwdForm)}
         >
           <div className="flex items-center gap-3">
@@ -394,7 +412,7 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 py-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-70"
+              className="w-full mt-2 py-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-70 cursor-pointer"
             >
               {loading ? (
                 <>
@@ -416,7 +434,7 @@ export const PerfilTab: React.FC<PerfilTabProps> = ({
             onLogout();
           }
         }}
-        className="w-full py-4 bg-red-50 hover:bg-red-100 text-red-600 font-bold uppercase tracking-wider rounded-xl border border-red-200 flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm"
+        className="w-full py-4 bg-red-50 hover:bg-red-100 text-red-600 font-bold uppercase tracking-wider rounded-xl border border-red-200 flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm cursor-pointer"
       >
         <LogOut className="w-5 h-5" />
         Sair da Conta

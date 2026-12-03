@@ -3,12 +3,18 @@ import {
   X, Ship, Anchor, Gauge, Trash2, Upload, User, Phone, 
   Image as ImageIcon, Lock, Calendar, FileText, Check, Shield, 
   UserPlus, Users, Clock, ShieldAlert, AlertCircle, AlertTriangle, MapPin, Flame,
-  Search, Building2
+  Search, Building2, ClipboardList
 } from 'lucide-react';
 import { Embarcacao, Cliente } from '../types';
 import { boatDB } from '../db';
 import { isInternalMexicano } from '../utils/constants';
 import { getBoatCode } from '../utils/boatUtils';
+import BoatChecklistConfigEditor from './shared/BoatChecklistConfigEditor';
+import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
+import {
+  BoatChecklistConfig,
+  getBoatChecklistEditorValue,
+} from '../utils/checklistConfig';
 import defaultJetImg from '../assets/images/jet.webp';
 import defaultLanchaImg from '../assets/images/lancha.webp';
 
@@ -71,12 +77,20 @@ export default function MarinaBoatModal({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Abas e Configuração de Checklist
+  const { config: globalChecklistConfig } = useChecklistGlobalConfig();
+  const [activeTab, setActiveTab] = useState<'dados' | 'checklist'>('dados');
+  const [checklistConfig, setChecklistConfig] = useState<BoatChecklistConfig>(() =>
+    getBoatChecklistEditorValue(null, false, globalChecklistConfig)
+  );
+
   // Determina se a embarcação é da Vale Administradora (somente leitura para o Gerente da Marina)
   const isValeOnly = isReadOnly || (editingBoat?.empresas && editingBoat.empresas.includes('VALE') && !editingBoat.empresas.includes('MARINA'));
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMessage(null);
+    setActiveTab('dados');
     setClientToAddId('');
     setClientSourceFilter('marina');
     setClientSearchTerm('');
@@ -127,6 +141,13 @@ export default function MarinaBoatModal({
       });
 
       setSelectedDonoIds(initialDonos);
+      setChecklistConfig(
+        getBoatChecklistEditorValue(
+          editingBoat,
+          (editingBoat.tipo || 'lancha') === 'jet',
+          globalChecklistConfig
+        )
+      );
     } else {
       // Criar nova embarcação da Marina
       setNome('');
@@ -148,6 +169,7 @@ export default function MarinaBoatModal({
       setSelectedDonoIds([]);
       setImagemUrl('');
       setObservacoes('');
+      setChecklistConfig(getBoatChecklistEditorValue(null, false, globalChecklistConfig));
     }
   }, [isOpen, editingBoat, clients]);
 
@@ -244,7 +266,38 @@ export default function MarinaBoatModal({
         imagemUrl: imagemUrl.trim() || undefined,
         observacoes: observacoes.trim() || undefined,
         empresas: ['MARINA'], // Garantido: pertence à frota da Marina Club
-        donos: finalDonos
+        donos: finalDonos,
+        acessorios: (() => {
+          const baseAcc = { ...(editingBoat?.acessorios || {}) };
+          if (checklistConfig.mode === 'custom') {
+            const accIds = new Set(checklistConfig.acessorios.map((a) => a.id));
+            return {
+              ...baseAcc,
+              tenda: accIds.has('tenda'),
+              mesa: accIds.has('mesa'),
+              bancosCadeiras: accIds.has('cadeiras'),
+              churrasqueira: accIds.has('churrasqueira'),
+              som: accIds.has('som') || baseAcc.som,
+              ducha: accIds.has('ducha'),
+              solario: accIds.has('solario'),
+              extintores: checklistConfig.itensSeguranca.some((s) => s.id === 'extintor'),
+              checklistConfig: {
+                ...checklistConfig,
+                mode: 'custom' as const,
+                configured: true,
+              },
+            };
+          }
+          return {
+            ...baseAcc,
+            checklistConfig: {
+              mode: 'global' as const,
+              configured: false,
+              itensSeguranca: [],
+              acessorios: [],
+            },
+          };
+        })(),
       };
 
       let saved: Embarcacao;
@@ -420,6 +473,44 @@ export default function MarinaBoatModal({
           </div>
         )}
 
+        {/* Abas do Formulário */}
+        <div className="px-6 border-b border-slate-200 bg-white shrink-0 flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('dados')}
+            className={`py-3 px-3 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              activeTab === 'dados'
+                ? 'border-blue-600 text-blue-700'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Ship className="w-3.5 h-3.5" />
+            <span>1. Dados da Embarcação</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('checklist')}
+            className={`py-3 px-3 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              activeTab === 'checklist'
+                ? 'border-blue-600 text-blue-700'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>2. Checklist & Acessórios</span>
+            <span
+              className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
+                checklistConfig.mode === 'custom'
+                  ? 'bg-violet-100 text-violet-700'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {checklistConfig.mode === 'custom' ? 'Personalizado' : 'Global'}
+            </span>
+          </button>
+        </div>
+
         {/* ─── CORPO DO FORMULÁRIO (HIERARQUIA NATURAL E CORRETA) ─── */}
         <form onSubmit={handleSave} className="overflow-y-auto p-6 space-y-6 subtle-scrollbar flex-1">
           {errorMessage && (
@@ -429,6 +520,19 @@ export default function MarinaBoatModal({
             </div>
           )}
 
+          {activeTab === 'checklist' ? (
+            <BoatChecklistConfigEditor
+              value={checklistConfig}
+              onChange={(next) => {
+                if (!isValeOnly) {
+                  setChecklistConfig(next);
+                }
+              }}
+              isJetSki={tipo === 'jet'}
+              disabled={isValeOnly}
+            />
+          ) : (
+          <>
           {/* ─── 1. IDENTIFICAÇÃO PRINCIPAL DA EMBARCAÇÃO ─── */}
           <div className="p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-xs">
             <span className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
@@ -1055,6 +1159,8 @@ export default function MarinaBoatModal({
               className="w-full p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 resize-none font-medium"
             />
           </div>
+          </>
+          )}
         </form>
 
         {/* ─── FOOTER DO MODAL ─── */}

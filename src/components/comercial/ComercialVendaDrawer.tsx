@@ -10,6 +10,7 @@ import {
   Sparkles,
   ShieldCheck,
   AlertCircle,
+  AlertTriangle,
   Loader2,
   Trash2,
   ExternalLink,
@@ -29,7 +30,9 @@ import { isInternalMexicano } from '../../utils/constants';
 import {
   getBoatCotaOccupancyMap,
   getBoatCotasList,
-  getBoatTotalCotas,
+  getConfiguredTotalCotas,
+  getBoatCotaDiagnostics,
+  isSlotOccupiedByRealClient,
   getFirstAvailableCota,
   normalizeCotaCode,
   getClientCotasForBoat,
@@ -517,24 +520,28 @@ export default function ComercialVendaDrawer({
   const selectedClient = useMemo(() => clients.find(c => c.id === clienteId), [clients, clienteId]);
   const selectedBoat = useMemo(() => boats.find(b => b.id === embarcacaoId), [boats, embarcacaoId]);
 
-  // Mapa de ocupação de cotas na embarcação selecionada
+  // Mapa de ocupação e diagnóstico de cotas na embarcação selecionada
   const cotasOcupadasMap = useMemo(() => {
     return getBoatCotaOccupancyMap(embarcacaoId, clients, selectedBoat);
   }, [embarcacaoId, clients, selectedBoat]);
 
-  // Contagem de cotas ocupadas por cotistas reais (ignora estoque próprio Mexicano)
-  const realOccupiedCount = useMemo(() => {
-    let count = 0;
-    cotasOcupadasMap.forEach(occ => {
-      if (!occ.isMexicano) count++;
-    });
-    return count;
-  }, [cotasOcupadasMap]);
+  const boatDiagnostics = useMemo(() => {
+    if (!embarcacaoId) return null;
+    return getBoatCotaDiagnostics(embarcacaoId, clients, selectedBoat);
+  }, [embarcacaoId, clients, selectedBoat]);
 
-  // Lista sequencial padronizada de cotas (C1..CN) conforme a capacidade real configurada
+  const configuredTotal = useMemo(() => {
+    return getConfiguredTotalCotas(selectedBoat);
+  }, [selectedBoat]);
+
+  // Contagem de cotas ocupadas por cotistas reais (ignora estoque próprio Mexicano)
+  const realOccupiedCount = boatDiagnostics ? boatDiagnostics.realOccupiedCount : 0;
+  const isBoatFullOrOver = Boolean(boatDiagnostics && realOccupiedCount >= configuredTotal);
+
+  // Lista sequencial padronizada de cotas (C1..CN) conforme o limite configurado
   const boatCotasList = useMemo(() => {
-    return getBoatCotasList(selectedBoat, realOccupiedCount);
-  }, [selectedBoat, realOccupiedCount]);
+    return getBoatCotasList(selectedBoat, configuredTotal);
+  }, [selectedBoat, configuredTotal]);
 
   // Cotas que o cliente selecionado já possui nesta embarcação
   const clientExistingCotas = useMemo(() => {
@@ -698,10 +705,25 @@ export default function ComercialVendaDrawer({
       return;
     }
 
+    if (isBoatFullOrOver) {
+      setErrorMsg(
+        `Capacidade esgotada na embarcação ${selectedBoat?.nome || ''}: ${realOccupiedCount}/${configuredTotal} cotas já ocupadas por titulares reais.`
+      );
+      setActiveTab('cotista');
+      return;
+    }
+
     const normCota = normalizeCotaCode(cota, 1);
-    const occupant = cotasOcupadasMap.get(normCota);
-    if (occupant && !occupant.isMexicano) {
-      setErrorMsg(`A cota ${normCota} já está ocupada por ${occupant.clienteNome} nesta embarcação. Por favor selecione uma cota disponível.`);
+    const slotNum = parseInt(normCota.replace(/\D/g, ''), 10) || 0;
+    if (slotNum < 1 || slotNum > configuredTotal) {
+      setErrorMsg(`A cota ${normCota} excede o limite de ${configuredTotal} cotas desta embarcação.`);
+      setActiveTab('cotista');
+      return;
+    }
+
+    if (isSlotOccupiedByRealClient(cotasOcupadasMap, normCota)) {
+      const occupant = cotasOcupadasMap.get(normCota);
+      setErrorMsg(`A cota ${normCota} já está ocupada por ${occupant?.clienteNome} nesta embarcação. Por favor selecione uma cota disponível.`);
       setActiveTab('cotista');
       return;
     }
@@ -1071,6 +1093,22 @@ export default function ComercialVendaDrawer({
                         Selecione a cota disponível na embarcação ({realOccupiedCount}/{boatCotasList.length} ocupadas • {Math.max(0, boatCotasList.length - realOccupiedCount)} {Math.max(0, boatCotasList.length - realOccupiedCount) === 1 ? 'livre' : 'livres'})
                       </span>
                     </div>
+
+                    {isBoatFullOrOver && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold block">
+                            Embarcação sem cotas disponíveis ({realOccupiedCount}/{configuredTotal} ocupadas)
+                          </span>
+                          <span className="text-[11px] text-rose-800">
+                            {boatDiagnostics?.isOverCapacity
+                              ? 'Atenção: esta embarcação já possui mais clientes associados do que sua capacidade. Regularize na ficha da embarcação antes de vender.'
+                              : 'Todas as cotas desta embarcação já pertencem a titulares reais.'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     {clientExistingCotas.length > 0 && (
                       <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-200 text-blue-900 text-xs flex items-center gap-2">
@@ -1706,8 +1744,8 @@ export default function ComercialVendaDrawer({
                   <button
                     type="button"
                     onClick={() => handleSubmit()}
-                    disabled={isSubmitting}
-                    className="h-9 px-5 rounded-xl bg-mx-ink hover:bg-mx-ink-700 text-white text-xs font-semibold shadow-[0_4px_12px_-4px_rgba(43,17,32,0.6)] transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50"
+                    disabled={isSubmitting || isBoatFullOrOver}
+                    className="h-9 px-5 rounded-xl bg-mx-ink hover:bg-mx-ink-700 text-white text-xs font-semibold shadow-[0_4px_12px_-4px_rgba(43,17,32,0.6)] transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSubmitting ? (
                       <>

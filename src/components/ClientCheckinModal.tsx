@@ -29,6 +29,7 @@ import {
   isBlockingReservationTransaction,
   getTransactionBaseAmount
 } from '../utils/financeOverdue';
+import { getClientBoatAvailableAcessorios } from '../utils/acessoriosUtils';
 
 interface ClientCheckinModalProps {
   isOpen: boolean;
@@ -121,6 +122,7 @@ export default function ClientCheckinModal({
   const [isCancelingReserva, setIsCancelingReserva] = useState(false);
 
   // Acessórios selecionados para a saída
+  const [acessoriosChoice, setAcessoriosChoice] = useState<'undecided' | 'sim' | 'nao'>('undecided');
   const [takeTenda, setTakeTenda] = useState(false);
   const [takeMesa, setTakeMesa] = useState(false);
   const [takeChurrasqueira, setTakeChurrasqueira] = useState(false);
@@ -129,12 +131,9 @@ export default function ClientCheckinModal({
   const resolvedBoat = boat || boats.find((b: any) => b.id === reservation?.embarcacaoId);
   const isCurrentJet = resolvedBoat?.tipo === 'jet' || (resolvedBoat?.nome || '').toLowerCase().includes('jet');
 
-  const embarcacaoReserva = client?.embarcacoes?.find((e: any) => e.embarcacaoId === reservation?.embarcacaoId);
-  const hasAcessorios =
-    embarcacaoReserva?.acessorios?.tenda ||
-    embarcacaoReserva?.acessorios?.mesa ||
-    embarcacaoReserva?.acessorios?.churrasqueira ||
-    embarcacaoReserva?.acessorios?.bancosCadeiras;
+  const availableAcessorios = getClientBoatAvailableAcessorios(client, reservation?.embarcacaoId, resolvedBoat);
+  const hasAcessorios = Boolean(availableAcessorios);
+  const hasSelectedAnyAcessorio = takeTenda || takeMesa || takeChurrasqueira || qtdBancos > 0;
   const maxSteps = hasAcessorios ? 4 : 3;
 
   const todayBrasiliaStr = getTodayBrasiliaStr();
@@ -188,6 +187,7 @@ export default function ClientCheckinModal({
       setInlinePixItems([]);
       setInlinePixError(null);
       setShowCancelConfirm(false);
+      setAcessoriosChoice('undecided');
       setTakeTenda(false);
       setTakeMesa(false);
       setTakeChurrasqueira(false);
@@ -478,6 +478,27 @@ export default function ClientCheckinModal({
       return;
     }
 
+    if (hasAcessorios && step === 4) {
+      if (acessoriosChoice === 'undecided') {
+        setErrorMsg('Informe se deseja levar acessórios ou não para concluir.');
+        return;
+      }
+      if (acessoriosChoice === 'sim' && !hasSelectedAnyAcessorio) {
+        setErrorMsg('Selecione pelo menos um acessório ou marque que não levará acessórios hoje.');
+        return;
+      }
+    }
+
+    const acessoriosPayload = hasAcessorios
+      ? {
+          levarAcessorios: acessoriosChoice === 'sim',
+          tenda: acessoriosChoice === 'sim' ? takeTenda : false,
+          mesa: acessoriosChoice === 'sim' ? takeMesa : false,
+          churrasqueira: acessoriosChoice === 'sim' ? takeChurrasqueira : false,
+          bancos: acessoriosChoice === 'sim' && qtdBancos > 0 ? qtdBancos : 0,
+        }
+      : undefined;
+
     setIsSubmitting(true);
     try {
       const token = clientToken || localStorage.getItem('client_token') || (window as any).__CLIENT_TOKEN__;
@@ -493,12 +514,7 @@ export default function ClientCheckinModal({
           previsaoChegada,
           pessoasABordo: pessoasABordo.toString(),
           destino,
-          acessoriosSolicitados: hasAcessorios ? {
-            tenda: takeTenda,
-            mesa: takeMesa,
-            churrasqueira: takeChurrasqueira,
-            bancos: qtdBancos > 0 ? qtdBancos : 0
-          } : undefined
+          acessoriosSolicitados: acessoriosPayload
         })
       });
 
@@ -517,12 +533,7 @@ export default function ClientCheckinModal({
         previsaoChegada,
         pessoasABordo: pessoasABordo.toString(),
         destino,
-        acessoriosSolicitados: hasAcessorios ? {
-          tenda: takeTenda,
-          mesa: takeMesa,
-          churrasqueira: takeChurrasqueira,
-          bancos: qtdBancos > 0 ? qtdBancos : 0
-        } : undefined
+        acessoriosSolicitados: acessoriosPayload
       });
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -1068,85 +1079,184 @@ export default function ClientCheckinModal({
                 </div>
               )}
 
-              {step === 4 && hasAcessorios && (
-                <div className="space-y-6 animate-in slide-in-from-right-4 fade-in duration-300">
-                  <div className="text-center mb-8">
+              {step === 4 && hasAcessorios && availableAcessorios && (
+                <div className="space-y-5 animate-in slide-in-from-right-4 fade-in duration-300">
+                  <div className="text-center mb-2">
                     <div className="w-16 h-16 rounded-full bg-[#B69D74]/10 border border-[#B69D74]/20 flex items-center justify-center mx-auto mb-4">
                       <Package className="w-8 h-8 text-[#B69D74]" />
                     </div>
-                    <h3 className="text-xl font-light text-white mb-2">Quais acessórios levar?</h3>
+                    <h3 className="text-xl font-light text-white mb-2">Vai levar acessórios hoje?</h3>
                     <p className="text-sm text-white/40">
-                      Selecione os itens que você deseja embarcar.
-                      {resolvedBoat?.capacidadePassageiros && <><br/><span className="text-emerald-400/80 font-medium">Capacidade máxima de cadeiras/bancos: {resolvedBoat.capacidadePassageiros}.</span></>}
+                      Confirme para que os marinheiros já deixem tudo separado no píer.
                     </p>
                   </div>
 
-                  <div className="space-y-3">
-                    {embarcacaoReserva?.acessorios?.tenda && (
-                      <label className="flex items-center justify-between p-4 bg-white/5 border border-white/10 rounded-2xl cursor-pointer hover:bg-white/10 transition-colors">
-                        <span className="text-white">Tenda</span>
-                        <input
-                          type="checkbox"
-                          checked={takeTenda}
-                          onChange={(e) => setTakeTenda(e.target.checked)}
-                          className="w-5 h-5 rounded border-white/20 bg-white/5 text-[#B69D74] focus:ring-[#B69D74]/50 focus:ring-offset-0"
-                        />
-                      </label>
-                    )}
-
-                    {embarcacaoReserva?.acessorios?.mesa && (
-                      <label className="flex items-center justify-between p-4 bg-white/5 border border-white/10 rounded-2xl cursor-pointer hover:bg-white/10 transition-colors">
-                        <span className="text-white">Mesa</span>
-                        <input
-                          type="checkbox"
-                          checked={takeMesa}
-                          onChange={(e) => setTakeMesa(e.target.checked)}
-                          className="w-5 h-5 rounded border-white/20 bg-white/5 text-[#B69D74] focus:ring-[#B69D74]/50 focus:ring-offset-0"
-                        />
-                      </label>
-                    )}
-
-                    {embarcacaoReserva?.acessorios?.churrasqueira && (
-                      <label className="flex items-center justify-between p-4 bg-white/5 border border-white/10 rounded-2xl cursor-pointer hover:bg-white/10 transition-colors">
-                        <span className="text-white">Churrasqueira</span>
-                        <input
-                          type="checkbox"
-                          checked={takeChurrasqueira}
-                          onChange={(e) => setTakeChurrasqueira(e.target.checked)}
-                          className="w-5 h-5 rounded border-white/20 bg-white/5 text-[#B69D74] focus:ring-[#B69D74]/50 focus:ring-offset-0"
-                        />
-                      </label>
-                    )}
-
-                    {embarcacaoReserva?.acessorios?.bancosCadeiras && (
-                      <div className="flex items-center justify-between p-4 bg-white/5 border border-white/10 rounded-2xl">
-                        <span className="text-white">Bancos/Cadeiras</span>
-                        <div className="flex items-center gap-4">
-                          <button
-                            onClick={() => {
-                              setErrorMsg(null);
-                              setQtdBancos(prev => (prev > 0 ? prev - 1 : 0));
-                            }}
-                            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="text-white font-medium w-4 text-center">{qtdBancos}</span>
-                          <button
-                            onClick={incrementBancos}
-                            className="w-8 h-8 rounded-full bg-[#B69D74]/20 hover:bg-[#B69D74]/30 flex items-center justify-center text-[#B69D74] transition-colors"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
+                  {/* Decisão explícita */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg(null);
+                        setAcessoriosChoice('sim');
+                      }}
+                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                        acessoriosChoice === 'sim'
+                          ? 'bg-[#B69D74]/20 border-[#B69D74] text-white shadow-[0_0_20px_rgba(182,157,116,0.18)]'
+                          : 'bg-white/[0.04] border-white/10 text-white/75 hover:border-white/25 hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-white">Sim, vou levar acessórios</p>
+                        <p className="text-[11px] text-white/50 mt-0.5">Escolher itens abaixo</p>
                       </div>
-                    )}
+                      <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                        acessoriosChoice === 'sim' ? 'bg-[#B69D74] text-slate-950' : 'bg-white/10 text-transparent'
+                      }`}>
+                        <Check className="w-3.5 h-3.5" />
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg(null);
+                        setAcessoriosChoice('nao');
+                        setTakeTenda(false);
+                        setTakeMesa(false);
+                        setTakeChurrasqueira(false);
+                        setQtdBancos(0);
+                      }}
+                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                        acessoriosChoice === 'nao'
+                          ? 'bg-emerald-500/15 border-emerald-400/70 text-white shadow-[0_0_20px_rgba(16,185,129,0.12)]'
+                          : 'bg-white/[0.04] border-white/10 text-white/75 hover:border-white/25 hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-white">Não vou levar acessórios hoje</p>
+                        <p className="text-[11px] text-white/50 mt-0.5">Sair sem itens extras</p>
+                      </div>
+                      <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                        acessoriosChoice === 'nao' ? 'bg-emerald-400 text-slate-950' : 'bg-white/10 text-transparent'
+                      }`}>
+                        <Check className="w-3.5 h-3.5" />
+                      </div>
+                    </button>
                   </div>
+
+                  {acessoriosChoice === 'nao' && (
+                    <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-3 text-emerald-200 text-xs animate-in fade-in duration-200">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                      <span>Perfeito! Avisaremos a marinharia que você sairá sem acessórios hoje.</span>
+                    </div>
+                  )}
+
+                  {acessoriosChoice === 'sim' && (
+                    <div className="space-y-3 animate-in fade-in duration-200">
+                      {!hasSelectedAnyAcessorio && (
+                        <p className="text-xs text-[#B69D74] text-center font-medium">
+                          Selecione pelo menos 1 acessório abaixo
+                          {resolvedBoat?.capacidadePassageiros ? ` · Máx. ${resolvedBoat.capacidadePassageiros} cadeiras` : ''}
+                        </p>
+                      )}
+
+                      {availableAcessorios.tenda && (
+                        <label className={`flex items-center justify-between p-4 border rounded-2xl cursor-pointer transition-colors ${
+                          takeTenda ? 'bg-[#B69D74]/15 border-[#B69D74]/60' : 'bg-white/5 border-white/10 hover:bg-white/10'
+                        }`}>
+                          <span className="text-white">Tenda</span>
+                          <input
+                            type="checkbox"
+                            checked={takeTenda}
+                            onChange={(e) => {
+                              setErrorMsg(null);
+                              setTakeTenda(e.target.checked);
+                            }}
+                            className="w-5 h-5 rounded border-white/20 bg-white/5 text-[#B69D74] focus:ring-[#B69D74]/50 focus:ring-offset-0"
+                          />
+                        </label>
+                      )}
+
+                      {availableAcessorios.mesa && (
+                        <label className={`flex items-center justify-between p-4 border rounded-2xl cursor-pointer transition-colors ${
+                          takeMesa ? 'bg-[#B69D74]/15 border-[#B69D74]/60' : 'bg-white/5 border-white/10 hover:bg-white/10'
+                        }`}>
+                          <span className="text-white">Mesa</span>
+                          <input
+                            type="checkbox"
+                            checked={takeMesa}
+                            onChange={(e) => {
+                              setErrorMsg(null);
+                              setTakeMesa(e.target.checked);
+                            }}
+                            className="w-5 h-5 rounded border-white/20 bg-white/5 text-[#B69D74] focus:ring-[#B69D74]/50 focus:ring-offset-0"
+                          />
+                        </label>
+                      )}
+
+                      {availableAcessorios.churrasqueira && (
+                        <label className={`flex items-center justify-between p-4 border rounded-2xl cursor-pointer transition-colors ${
+                          takeChurrasqueira ? 'bg-[#B69D74]/15 border-[#B69D74]/60' : 'bg-white/5 border-white/10 hover:bg-white/10'
+                        }`}>
+                          <span className="text-white">Churrasqueira</span>
+                          <input
+                            type="checkbox"
+                            checked={takeChurrasqueira}
+                            onChange={(e) => {
+                              setErrorMsg(null);
+                              setTakeChurrasqueira(e.target.checked);
+                            }}
+                            className="w-5 h-5 rounded border-white/20 bg-white/5 text-[#B69D74] focus:ring-[#B69D74]/50 focus:ring-offset-0"
+                          />
+                        </label>
+                      )}
+
+                      {availableAcessorios.bancosCadeiras && (
+                        <div className={`flex items-center justify-between p-4 border rounded-2xl transition-colors ${
+                          qtdBancos > 0 ? 'bg-[#B69D74]/15 border-[#B69D74]/60' : 'bg-white/5 border-white/10'
+                        }`}>
+                          <div>
+                            <span className="text-white block">Bancos/Cadeiras</span>
+                            {resolvedBoat?.capacidadePassageiros && (
+                              <span className="text-[11px] text-white/40">Máximo: {resolvedBoat.capacidadePassageiros}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-4">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg(null);
+                                setQtdBancos(prev => (prev > 0 ? prev - 1 : 0));
+                              }}
+                              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+                            >
+                              <Minus className="w-4 h-4" />
+                            </button>
+                            <span className="text-white font-medium w-4 text-center">{qtdBancos}</span>
+                            <button
+                              type="button"
+                              onClick={incrementBancos}
+                              className="w-8 h-8 rounded-full bg-[#B69D74]/20 hover:bg-[#B69D74]/30 flex items-center justify-center text-[#B69D74] transition-colors cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             <div className="p-6 pt-4 border-t border-white/5 shrink-0 space-y-3">
+              {step === 4 && hasAcessorios && (acessoriosChoice === 'undecided' || (acessoriosChoice === 'sim' && !hasSelectedAnyAcessorio)) && (
+                <p className="text-[11px] text-center text-[#B69D74]/90">
+                  {acessoriosChoice === 'undecided'
+                    ? 'Escolha acima se deseja levar acessórios ou sair sem acessórios.'
+                    : 'Selecione pelo menos um acessório para liberar a confirmação.'}
+                </p>
+              )}
               <div className="flex gap-3">
                 {step > 1 && (
                   <button
@@ -1169,7 +1279,11 @@ export default function ClientCheckinModal({
                 ) : (
                   <button
                     onClick={() => handleSubmit()}
-                    disabled={isSubmitting || !destino.trim()}
+                    disabled={
+                      isSubmitting ||
+                      !destino.trim() ||
+                      (hasAcessorios && step === 4 && (acessoriosChoice === 'undecided' || (acessoriosChoice === 'sim' && !hasSelectedAnyAcessorio)))
+                    }
                     className="flex-1 flex items-center justify-center gap-2 py-4 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-900 rounded-xl font-bold uppercase tracking-widest transition-all active:scale-[0.98] cursor-pointer"
                   >
                     {isSubmitting ? (

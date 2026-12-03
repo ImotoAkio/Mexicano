@@ -1,5 +1,14 @@
 import { Cliente, Embarcacao, Reserva, Manutencao, Chamado, TipoManutencao, Funcionario, Folga, Mecanico, EpiEntrega, CatalogoEpi, HistoricoEPIMensal, RegistroHoras, RegistroAcessorios, Fornecedor } from './types';
-import { normalizeCotaCode, getFirstAvailableCota, normalizeClientsCotasInPlace, DEFAULT_TOTAL_COTAS, parseExplicitCotaCode } from './utils/cotaUtils';
+import {
+  normalizeCotaCode,
+  normalizeClientsCotasInPlace,
+  DEFAULT_TOTAL_COTAS,
+  parseExplicitCotaCode,
+  getConfiguredTotalCotas,
+  getFirstAvailableCotaStrict,
+  isBoatVale
+} from './utils/cotaUtils';
+import { MEXICANO_INTERNAL_CLIENT_ID, isInternalMexicano } from './utils/constants';
 import { doesOSBlockBoat } from './utils/boatUtils';
 
 // In-Memory Database Arrays (No LocalStorage)
@@ -78,6 +87,19 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
         console.warn(`[Remote DB Sync Error] Failed to ${action} ${type} on server.`);
         return false;
       }
+      const json = await res.json().catch(() => null);
+      if (type === 'reservations' && action !== 'delete' && json?.reservation?.id) {
+        const idx = memoryReservations.findIndex(r => r.id === json.reservation.id);
+        if (idx !== -1) {
+          memoryReservations[idx] = {
+            ...memoryReservations[idx],
+            posicaoFila: json.reservation.posicaoFila ?? memoryReservations[idx].posicaoFila,
+            statusMarina: json.reservation.statusMarina ?? memoryReservations[idx].statusMarina,
+            origem: json.reservation.origem ?? memoryReservations[idx].origem
+          };
+          notifyDbUpdate('reservation_synced');
+        }
+      }
       return true;
     } catch (err) {
       console.warn(`[Remote DB Connection Error] Could not reach server to ${action} ${type}:`, err);
@@ -92,6 +114,77 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
     const idx = pendingSaves.indexOf(p);
     if (idx !== -1) pendingSaves.splice(idx, 1);
   }
+}
+
+/**
+ * Reconcilia em memória os proprietários (`boat.donos`) e o estoque de cotas
+ * da entidade interna El Mexicano (`cli_112`) para uma embarcação específica.
+ */
+function reconcileBoatInMemory(boatId: string): void {
+  const boat = memoryBoats.find(b => b.id === boatId);
+  if (!boat) return;
+
+  const isVale = isBoatVale(boat);
+  const totalCotas = getConfiguredTotalCotas(boat);
+  const occupiedRealSlots = new Set<string>();
+  const realOwnerIds: string[] = [];
+  let realEntryCount = 0;
+
+  memoryClients.forEach(c => {
+    if (c.status === 'inativo' || isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return;
+    const ebs = Array.isArray(c.embarcacoes) ? c.embarcacoes.filter(eb => eb && eb.embarcacaoId === boatId) : [];
+    if (ebs.length > 0) {
+      if (!realOwnerIds.includes(c.id)) realOwnerIds.push(c.id);
+      ebs.forEach(eb => {
+        realEntryCount++;
+        const code = parseExplicitCotaCode(eb.cota);
+        if (code) occupiedRealSlots.add(code);
+      });
+    } else if (c.embarcacaoId === boatId) {
+      if (!realOwnerIds.includes(c.id)) realOwnerIds.push(c.id);
+      realEntryCount++;
+      const code = parseExplicitCotaCode(c.cota);
+      if (code) occupiedRealSlots.add(code);
+    }
+  });
+
+  const mexClient = memoryClients.find(
+    c => c.id === MEXICANO_INTERNAL_CLIENT_ID || isInternalMexicano(c.id) || isInternalMexicano(c.nome)
+  );
+
+  if (!isVale) {
+    if (mexClient && Array.isArray(mexClient.embarcacoes)) {
+      mexClient.embarcacoes = mexClient.embarcacoes.filter(eb => eb.embarcacaoId !== boatId);
+    }
+    boat.donos = realOwnerIds;
+    return;
+  }
+
+  const mexicanoAllowance = Math.max(0, totalCotas - realEntryCount);
+  const stockCotas: string[] = [];
+  for (let i = 1; i <= totalCotas; i++) {
+    if (stockCotas.length >= mexicanoAllowance) break;
+    const code = `C${i}`;
+    if (!occupiedRealSlots.has(code)) {
+      stockCotas.push(code);
+    }
+  }
+
+  if (mexClient) {
+    const otherEntries = Array.isArray(mexClient.embarcacoes)
+      ? mexClient.embarcacoes.filter(eb => eb.embarcacaoId !== boatId)
+      : [];
+    mexClient.embarcacoes = [
+      ...otherEntries,
+      ...stockCotas.map(cCode => ({ embarcacaoId: boatId, cota: cCode }))
+    ];
+  }
+
+  const nextDonos = [...realOwnerIds];
+  if (stockCotas.length > 0) {
+    nextDonos.push(mexClient?.id || MEXICANO_INTERNAL_CLIENT_ID);
+  }
+  boat.donos = nextDonos;
 }
 
 // Client DB Operations
@@ -123,32 +216,17 @@ export const clientDB = {
     };
     memoryClients.push(newClient);
 
-    // Also link the owner to the boats
+    // Reconciliar donos e estoque Mexicano em memória para as embarcações vinculadas
     const targetBoatsList = newClient.embarcacoes && newClient.embarcacoes.length > 0
       ? Array.from(new Set(newClient.embarcacoes.map(eb => eb.embarcacaoId).filter(Boolean)))
       : (newClient.embarcacaoId ? [newClient.embarcacaoId] : []);
 
-    let boatsChanged = false;
-    memoryBoats.forEach(b => {
-      if (targetBoatsList.includes(b.id)) {
-        if (!b.donos.includes(newClient.id)) {
-          b.donos.push(newClient.id);
-          boatsChanged = true;
-        }
-      }
-    });
-
-    // Save client record to VPS remote database
-    saveToRemoteDB('clients', 'create', newClient);
-    
-    // Also save ownership links to boats in VPS database
-    if (boatsChanged) {
-      memoryBoats.forEach(b => {
-        if (targetBoatsList.includes(b.id)) {
-          saveToRemoteDB('boats', 'update', b);
-        }
-      });
+    if (!isInternalMexicano(newClient.id) && !isInternalMexicano(newClient.nome)) {
+      targetBoatsList.forEach(bId => reconcileBoatInMemory(bId));
     }
+
+    // Salva o cliente no backend (upsertClient já reconcilia donos e cli_112 no MySQL)
+    saveToRemoteDB('clients', 'create', newClient);
 
     notifyDbUpdate('client_created');
     return newClient;
@@ -177,36 +255,17 @@ export const clientDB = {
     const updatedClient = merged;
     memoryClients[idx] = updatedClient;
 
-    // Update boat ownerships
     const newBoatsList = updatedClient.embarcacoes && updatedClient.embarcacoes.length > 0
       ? Array.from(new Set(updatedClient.embarcacoes.map(eb => eb.embarcacaoId).filter(Boolean)))
-      : [updatedClient.embarcacaoId].filter(id => id);
+      : [updatedClient.embarcacaoId].filter(Boolean);
 
-    // Clean up from old boats if they are not in the new list, and add to new ones
-    memoryBoats.forEach(b => {
-      const wasOwner = oldBoatsList.includes(b.id);
-      const isOwnerNow = newBoatsList.includes(b.id);
+    const affectedBoats = Array.from(new Set([...oldBoatsList, ...newBoatsList]));
+    if (!isInternalMexicano(id) && !isInternalMexicano(updatedClient.nome)) {
+      affectedBoats.forEach(bId => reconcileBoatInMemory(bId));
+    }
 
-      if (wasOwner && !isOwnerNow) {
-        b.donos = b.donos.filter(d => d !== id);
-      } else if (!wasOwner && isOwnerNow) {
-        if (!b.donos.includes(id)) {
-          b.donos.push(id);
-        }
-      }
-    });
-
-    // Save client record to VPS remote database
+    // Salva o cliente no backend (upsertClient já reconcilia donos e cli_112 no MySQL)
     saveToRemoteDB('clients', 'update', updatedClient);
-
-    // Save modified owners on VPS database or update linked boats
-    memoryBoats.forEach(b => {
-      const wasOwner = oldBoatsList.includes(b.id);
-      const isOwnerNow = newBoatsList.includes(b.id);
-      if (wasOwner !== isOwnerNow) {
-        saveToRemoteDB('boats', 'update', b);
-      }
-    });
 
     notifyDbUpdate('client_updated');
     return updatedClient;
@@ -270,42 +329,59 @@ export const boatDB = {
     return boatDB.getAll().find(b => b.id === id);
   },
   create: (boat: (Omit<Embarcacao, 'id'> & { id?: string }) | Embarcacao): Embarcacao => {
+    const cleanedDonos = Array.isArray(boat.donos)
+      ? boat.donos.filter(dId => !isInternalMexicano(dId))
+      : [];
     const newBoat: Embarcacao = {
       ...boat,
+      donos: cleanedDonos,
       totalCotas: boat.totalCotas && Number(boat.totalCotas) > 0 ? Number(boat.totalCotas) : DEFAULT_TOTAL_COTAS,
       id: (boat as any).id || `boat_${Date.now()}`
     };
+
+    const configuredTotal = getConfiguredTotalCotas(newBoat);
+    if (cleanedDonos.length > configuredTotal) {
+      throw new Error(
+        `Limite de cotas excedido: a embarcação possui ${configuredTotal} cotas, mas ${cleanedDonos.length} cotistas foram selecionados.`
+      );
+    }
+
     memoryBoats.push(newBoat);
-    saveToRemoteDB('boats', 'create', newBoat);
 
     // Sync client records of their ownerships
-    let clientsChanged = false;
-    if (newBoat.donos && newBoat.donos.length > 0) {
+    const modifiedClientIds: string[] = [];
+    if (cleanedDonos.length > 0) {
       memoryClients.forEach(c => {
-        if (newBoat.donos.includes(c.id)) {
+        if (cleanedDonos.includes(c.id) && !isInternalMexicano(c.id) && !isInternalMexicano(c.nome)) {
           if (!c.embarcacoes) {
             c.embarcacoes = [];
           }
           if (!c.embarcacoes.some(eb => eb.embarcacaoId === newBoat.id)) {
-            const nextCota = getFirstAvailableCota(newBoat.id, memoryClients, newBoat);
+            const nextCota = getFirstAvailableCotaStrict(newBoat.id, memoryClients, newBoat);
+            if (!nextCota) {
+              throw new Error(`Limite de cotas (${configuredTotal}) atingido ao vincular ${c.nome}.`);
+            }
             c.embarcacoes.push({ embarcacaoId: newBoat.id, cota: nextCota });
             if (!c.embarcacaoId) {
               c.embarcacaoId = newBoat.id;
               c.cota = nextCota;
             }
-            clientsChanged = true;
+            modifiedClientIds.push(c.id);
           }
         }
       });
     }
-    
-    if (clientsChanged) {
+
+    reconcileBoatInMemory(newBoat.id);
+
+    if (modifiedClientIds.length > 0) {
       memoryClients.forEach(c => {
-        if (newBoat.donos && newBoat.donos.includes(c.id)) {
+        if (modifiedClientIds.includes(c.id)) {
           saveToRemoteDB('clients', 'update', c);
         }
       });
     }
+    saveToRemoteDB('boats', 'create', newBoat);
 
     notifyDbUpdate('boat_created');
     return newBoat;
@@ -314,7 +390,7 @@ export const boatDB = {
     const idx = memoryBoats.findIndex(b => b.id === id);
     if (idx === -1) throw new Error('Embarcação não encontrada.');
     const oldBoat = memoryBoats[idx];
-    const updatedBoat = {
+    const updatedBoat: Embarcacao = {
       ...oldBoat,
       ...updatedFields,
       totalCotas:
@@ -324,14 +400,45 @@ export const boatDB = {
           ? Number(oldBoat.totalCotas)
           : DEFAULT_TOTAL_COTAS
     };
-    memoryBoats[idx] = updatedBoat;
 
-    // Sync client records of their ownerships
+    const configuredTotal = getConfiguredTotalCotas(updatedBoat);
+
+    // Sync client records of their ownerships (ignorando entidade interna Mexicano)
     const modifiedClientIds = new Set<string>();
     if (updatedFields.donos !== undefined) {
-      const newDonos = Array.isArray(updatedFields.donos) ? updatedFields.donos : [];
+      const newDonos = (Array.isArray(updatedFields.donos) ? updatedFields.donos : []).filter(
+        dId => !isInternalMexicano(dId)
+      );
+      updatedBoat.donos = newDonos;
+
+      // Validar antes de mutar se estamos tentando adicionar novos cotistas além do limite
+      const clientsToAdd: Cliente[] = [];
+      let currentRealEntriesCount = 0;
 
       memoryClients.forEach(c => {
+        if (c.status === 'inativo' || isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return;
+        const currentEmbarcacoes = Array.isArray(c.embarcacoes) ? c.embarcacoes : [];
+        const entriesForBoat = currentEmbarcacoes.filter(eb => eb && eb.embarcacaoId === id);
+        const ownsThisBoat = entriesForBoat.length > 0 || c.embarcacaoId === id;
+        const shouldOwnThisBoat = newDonos.includes(c.id);
+
+        if (ownsThisBoat && shouldOwnThisBoat) {
+          currentRealEntriesCount += entriesForBoat.length > 0 ? entriesForBoat.length : 1;
+        } else if (!ownsThisBoat && shouldOwnThisBoat) {
+          clientsToAdd.push(c);
+        }
+      });
+
+      if (clientsToAdd.length > 0 && currentRealEntriesCount + clientsToAdd.length > configuredTotal) {
+        throw new Error(
+          `Limite de cotas excedido na embarcação ${updatedBoat.nome}: máximo de ${configuredTotal} cotas.`
+        );
+      }
+
+      memoryBoats[idx] = updatedBoat;
+
+      memoryClients.forEach(c => {
+        if (isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return;
         let currentEmbarcacoes = Array.isArray(c.embarcacoes) ? [...c.embarcacoes] : [];
         if (c.embarcacaoId && !currentEmbarcacoes.some(eb => eb.embarcacaoId === c.embarcacaoId)) {
           currentEmbarcacoes.push({ embarcacaoId: c.embarcacaoId, cota: normalizeCotaCode(c.cota, 1) });
@@ -341,7 +448,10 @@ export const boatDB = {
         const shouldOwnThisBoat = newDonos.includes(c.id);
 
         if (!ownsThisBoat && shouldOwnThisBoat) {
-          const nextCota = getFirstAvailableCota(id, memoryClients, updatedBoat);
+          const nextCota = getFirstAvailableCotaStrict(id, memoryClients, updatedBoat);
+          if (!nextCota) {
+            throw new Error(`Não há cotas livres na embarcação ${updatedBoat.nome} (limite: ${configuredTotal}).`);
+          }
           currentEmbarcacoes.push({ embarcacaoId: id, cota: nextCota });
           c.embarcacoes = currentEmbarcacoes;
           if (!c.embarcacaoId) {
@@ -363,53 +473,12 @@ export const boatDB = {
           modifiedClientIds.add(c.id);
         }
       });
+    } else {
+      memoryBoats[idx] = updatedBoat;
     }
 
-    // Reconciliar cotas do Mexicano em memória caso totalCotas tenha mudado
-    // Apenas para embarcações da Vale Administradora. Barcos da Marina são isolados.
-    const isValeBoat = (updatedBoat.empresas && updatedBoat.empresas.length > 0)
-      ? updatedBoat.empresas.includes('VALE')
-      : true;
+    reconcileBoatInMemory(id);
 
-    const mexClient = memoryClients.find(c => c.id === 'cli_112' || c.nome === 'MEXICANO LANCHAS LTDA');
-    if (!isValeBoat) {
-      if (mexClient && Array.isArray(mexClient.embarcacoes)) {
-        mexClient.embarcacoes = mexClient.embarcacoes.filter(eb => eb.embarcacaoId !== id);
-      }
-      if (Array.isArray(updatedBoat.donos) && updatedBoat.donos.includes('cli_112')) {
-        updatedBoat.donos = updatedBoat.donos.filter(d => d !== 'cli_112');
-      }
-    } else if (mexClient && Array.isArray(mexClient.embarcacoes)) {
-      const realOccupied = new Set<string>();
-      memoryClients.forEach(c => {
-        if (c.id !== mexClient.id && c.status !== 'inativo') {
-          (c.embarcacoes || []).forEach(eb => {
-            if (eb && eb.embarcacaoId === id && eb.cota) {
-              const code = parseExplicitCotaCode(eb.cota);
-              if (code) realOccupied.add(code);
-            }
-          });
-          if (c.embarcacaoId === id && c.cota) {
-            const code = parseExplicitCotaCode(c.cota);
-            if (code) realOccupied.add(code);
-          }
-        }
-      });
-
-      const otherBoatEntries = mexClient.embarcacoes.filter(eb => eb.embarcacaoId !== id);
-      const newBoatEntries: Array<{ embarcacaoId: string; cota: string }> = [];
-
-      for (let i = 1; i <= updatedBoat.totalCotas; i++) {
-        const code = `C${i}`;
-        if (!realOccupied.has(code)) {
-          newBoatEntries.push({ embarcacaoId: id, cota: code });
-        }
-      }
-
-      mexClient.embarcacoes = [...otherBoatEntries, ...newBoatEntries];
-    }
-
-    saveToRemoteDB('boats', 'update', updatedBoat);
     if (modifiedClientIds.size > 0) {
       memoryClients.forEach(c => {
         if (modifiedClientIds.has(c.id)) {
@@ -417,6 +486,7 @@ export const boatDB = {
         }
       });
     }
+    saveToRemoteDB('boats', 'update', updatedBoat);
 
     notifyDbUpdate('boat_updated');
     return updatedBoat;
@@ -595,7 +665,8 @@ export const reservationDB = {
   create: (reservation: Omit<Reserva, 'id' | 'createdAt'>): Reserva => {
     const newReservation: Reserva = {
       ...reservation,
-      id: `res_${Date.now()}`,
+      statusMarina: reservation.statusMarina || 'agendado',
+      id: `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       createdAt: new Date().toISOString()
     };
     memoryReservations.push(newReservation);

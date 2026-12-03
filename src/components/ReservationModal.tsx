@@ -8,9 +8,10 @@ import {
   evaluateAdminReservationWarnings,
   formatBoatRulesSummaryBadges
 } from '../utils/boatRules';
-import { X, Calendar, User, Clock, Check, FileText, CheckCircle2, Copy, Search, Wrench, AlertTriangle, ShieldAlert } from 'lucide-react';
+import { X, Calendar, CalendarOff, User, Clock, Check, FileText, CheckCircle2, Copy, Search, Wrench, AlertTriangle, ShieldAlert } from 'lucide-react';
 import MonthlyCalendarGenerator from './MonthlyCalendarGenerator';
 import SearchableSelect, { SelectOption } from './shared/SearchableSelect';
+import { useMarinaClosedDates, MarinaClosedDate, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
 
 interface ReservationModalProps {
   onClose: () => void;
@@ -124,6 +125,13 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
     return raw.filter(d => d && !isNaN(new Date(d + 'T12:00:00').getTime()));
   }, [bookingType, startDate, endDate, distinctDates, data]);
 
+  const { closedDates: marinaDatasFechadas, getClosedDate } = useMarinaClosedDates();
+
+  const selectedClosedDates = useMemo(
+    () => targetDates.map(d => getClosedDate(d)).filter((x): x is MarinaClosedDate => Boolean(x)),
+    [targetDates, getClosedDate]
+  );
+
   const activeBookings = (() => {
     if (!selectedClientId) return [];
     return reservationDB.getAll().filter(
@@ -147,6 +155,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
       todayStr: todayStrBrasilia
     });
   }, [selectedBoatId, selectedClientId, selectedBoatObj, targetDates, todayStrBrasilia, boatRules]);
+
+  const hasAnyAdminWarning = adminRuleEvaluation.hasWarnings || selectedClosedDates.length > 0;
 
   useEffect(() => {
     setConfirmAdminException(false);
@@ -212,8 +222,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
       return;
     }
 
-    // Exige ciência explícita do Administrador quando a reserva violar regras operacionais da embarcação
-    if (adminRuleEvaluation.hasWarnings && !confirmAdminException && !bypassExceptionCheck) {
+    // Exige ciência explícita do Administrador quando a reserva violar regras operacionais ou cair em data com marina fechada
+    if (hasAnyAdminWarning && !confirmAdminException && !bypassExceptionCheck) {
       setShowExceptionConfirmPrompt(true);
       return;
     }
@@ -241,6 +251,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
         });
 
         // 2. Persist to local database
+        const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
         reservationDB.create({
           embarcacaoId: selectedBoatId,
           clienteId: selectedClientId,
@@ -249,6 +260,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
           observações,
           googleEventId: result.eventId,
           status: 'agendado',
+          statusMarina: 'agendado',
+          origem: isMarinaOnlyBoat ? 'marina' : 'cota',
           somRetirado: false,
           somTesteSaida: 'nao_realizado',
           somTesteRetorno: 'nao_realizado'
@@ -537,6 +550,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                 initialBoatId={selectedBoatId} 
                 initialDate={data} 
                 autoExport={false}
+                marinaDatasFechadas={marinaDatasFechadas}
               />
             </div>
 
@@ -1015,6 +1029,28 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
             />
           </div>
 
+          {/* Alerta de Marina Fechada na(s) data(s) selecionada(s) */}
+          {selectedClosedDates.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1.5 animate-in fade-in duration-150">
+              <div className="flex items-start gap-2">
+                <CalendarOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-rose-900 block">
+                    Marina Fechada na(s) Data(s) Selecionada(s)
+                  </span>
+                  <ul className="space-y-0.5 text-[11px] text-rose-800 list-disc pl-4">
+                    {selectedClosedDates.map(item => (
+                      <li key={item.data}>
+                        <strong>{formatClosedDateBR(item.data)}</strong>
+                        {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Alerta de Regras Operacionais (Exceção Administrativa) */}
           {adminRuleEvaluation.hasWarnings && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-2 animate-in fade-in duration-150">
@@ -1044,7 +1080,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
           </div>
         </div>
 
-        {showExceptionConfirmPrompt && adminRuleEvaluation.hasWarnings ? (
+        {showExceptionConfirmPrompt && hasAnyAdminWarning ? (
           <div className="p-5 pt-4 border-t border-rose-200 bg-rose-50/90 space-y-3 shrink-0 animate-in fade-in duration-150">
             <div className="flex items-start gap-2.5 text-rose-900">
               <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
@@ -1053,7 +1089,11 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                   Confirmar Agendamento em Exceção?
                 </h4>
                 <p className="text-[11px] text-rose-800 mt-0.5 leading-relaxed">
-                  Você está prestes a criar uma reserva que excede as regras configuradas para esta embarcação. Confirme que está ciente para prosseguir.
+                  {selectedClosedDates.length > 0 && !adminRuleEvaluation.hasWarnings
+                    ? 'A marina está programada para estar fechada na(s) data(s) selecionada(s). Confirme que está ciente para prosseguir.'
+                    : selectedClosedDates.length > 0 && adminRuleEvaluation.hasWarnings
+                      ? 'Esta reserva excede as regras da embarcação e cai em data(s) de marina fechada. Confirme que está ciente para prosseguir.'
+                      : 'Você está prestes a criar uma reserva que excede as regras configuradas para esta embarcação. Confirme que está ciente para prosseguir.'}
                 </p>
               </div>
             </div>
@@ -1094,7 +1134,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
               type="submit"
               disabled={isSubmitting}
               className={`flex-1 inline-flex items-center justify-center px-4 py-2 text-sm font-bold text-white rounded-lg transition-colors cursor-pointer shadow-xs ${
-                adminRuleEvaluation.hasWarnings
+                hasAnyAdminWarning
                   ? 'bg-amber-600 hover:bg-amber-700 disabled:bg-amber-400'
                   : 'bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400'
               }`}
@@ -1102,7 +1142,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
               {isSubmitting ? 'Reservando...' : (
                 <>
                   <Check className="w-4 h-4 mr-1.5" />
-                  {adminRuleEvaluation.hasWarnings ? 'Solicitar Exceção e Salvar' : 'Salvar Reserva'}
+                  {hasAnyAdminWarning ? 'Solicitar Exceção e Salvar' : 'Salvar Reserva'}
                 </>
               )}
             </button>

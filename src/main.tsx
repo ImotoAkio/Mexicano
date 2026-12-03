@@ -7,6 +7,11 @@ import { initPWAInstallCapture } from './lib/pwaInstall';
 // Capture PWA install prompt globally as early as possible
 initPWAInstallCapture();
 
+if (typeof document !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+  document.querySelector('link[rel="manifest"]')?.setAttribute('href', '/manifest-admin.webmanifest');
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', 'Marina Op.');
+}
+
 // Suppress benign sandboxed Vite WebSocket warning events so they do not trigger unhandled rejection overlays
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (event) => {
@@ -26,28 +31,10 @@ if (typeof window !== 'undefined') {
     }
   });
 
-  // Prevent pinch-zoom gestures and double-tap zoom for PWA native feel
+  // Prevent iOS Safari pinch-zoom gesture events without blocking vertical scroll or rapid taps
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('gestureend', (e) => e.preventDefault(), { passive: false });
-
-  document.addEventListener('touchstart', (e) => {
-    if (e.touches.length > 1) {
-      e.preventDefault();
-    }
-  }, { passive: false });
-
-  let lastTouchEnd = 0;
-  document.addEventListener('touchend', (e) => {
-    const now = Date.now();
-    if (now - lastTouchEnd <= 300) {
-      const target = e.target as HTMLElement;
-      if (target && !['INPUT', 'TEXTAREA', 'SELECT', 'A', 'BUTTON'].includes(target.tagName)) {
-        e.preventDefault();
-      }
-    }
-    lastTouchEnd = now;
-  }, { passive: false });
 
   // Global fetch interceptor to automatically attach authorization header
   const { fetch: originalFetch } = window;

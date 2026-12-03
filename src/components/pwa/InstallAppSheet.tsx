@@ -14,14 +14,17 @@ interface InstallAppSheetProps {
   platform: PWAPlatform;
   onNativeInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   /** On the dashboard (iOS) we remind that the installed app asks for login once */
-  context: 'login' | 'dashboard';
+  context: 'login' | 'dashboard' | 'operador';
+  appPath?: string;
+  appName?: string;
 }
 
 const GOLD = '#B69D74';
-const PORTAL_PATH = '/portal';
+const DEFAULT_APP_PATH = '/portal';
 
-function portalUrl() {
-  return `${window.location.origin}${PORTAL_PATH}`;
+function resolveAppUrl(appPath = DEFAULT_APP_PATH) {
+  const normalizedPath = appPath.startsWith('/') ? appPath : `/${appPath}`;
+  return `${window.location.origin}${normalizedPath}`;
 }
 
 /* ───────────────────────── Browser chrome mocks ─────────────────────────
@@ -190,13 +193,23 @@ function iosSafariSteps(platform: PWAPlatform): Step[] {
 
 /* ───────────────────────── Sheet ───────────────────────── */
 
-export default function InstallAppSheet({ open, onClose, method, platform, onNativeInstall, context }: InstallAppSheetProps) {
+export default function InstallAppSheet({
+  open,
+  onClose,
+  method,
+  platform,
+  onNativeInstall,
+  context,
+  appPath = DEFAULT_APP_PATH,
+  appName = 'Vila Náutica',
+}: InstallAppSheetProps) {
   const titleId = useId();
   const reduce = useReducedMotion();
   const primaryRef = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [nativeFailed, setNativeFailed] = useState(false);
+  const normalizedPath = appPath.startsWith('/') ? appPath : `/${appPath}`;
 
   useEffect(() => {
     if (!open) return;
@@ -209,7 +222,7 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
   }, [open, onClose]);
 
   const copyLink = async () => {
-    const url = portalUrl();
+    const url = resolveAppUrl(normalizedPath);
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -229,10 +242,10 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
   const openInSystemBrowser = () => {
     const { host } = window.location;
     if (platform.os === 'android') {
-      window.location.href = `intent://${host}${PORTAL_PATH}#Intent;scheme=https;package=com.android.chrome;end`;
+      window.location.href = `intent://${host}${normalizedPath}#Intent;scheme=https;package=com.android.chrome;end`;
     } else if (platform.os === 'ios') {
       // Opens Safari from embedded browsers on recent iOS versions; "Copiar link" is the fallback.
-      window.location.href = `x-safari-https://${host}${PORTAL_PATH}`;
+      window.location.href = `x-safari-https://${host}${normalizedPath}`;
     }
   };
 
@@ -245,7 +258,9 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
   };
 
   /* ── Content per method ── */
-  let subtitle = 'Abra com um toque, em tela cheia, sem procurar o link.';
+  let subtitle = context === 'operador'
+    ? 'Instale na tela de início para receber alertas operacionais mesmo com o app fechado.'
+    : 'Abra com um toque, em tela cheia, sem procurar o link.';
   let body: React.ReactNode = null;
   let primary: { label: string; icon: React.ReactNode; onClick: () => void; busy?: boolean } | null = null;
   let secondaryCopy = false;
@@ -255,7 +270,9 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
 
   switch (method) {
     case 'native':
-      subtitle = 'Instale em segundos. Não ocupa espaço como um app de loja.';
+      subtitle = context === 'operador'
+        ? 'Instale o app da operação para receber alertas push em tempo real no celular.'
+        : 'Instale em segundos. Não ocupa espaço como um app de loja.';
       body = nativeFailed ? (
         <p className="text-[13px] text-white/70 leading-relaxed">
           Não foi possível abrir a instalação automática. Toque em <strong className="text-white">⋮</strong> no navegador
@@ -368,7 +385,7 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
       secondaryCopy = true;
   }
 
-  const iosLoginNote = context === 'dashboard' && platform.os === 'ios' && method !== 'inapp' && method !== 'ios-other';
+  const iosLoginNote = (context === 'dashboard' || context === 'operador') && platform.os === 'ios' && method !== 'inapp' && method !== 'ios-other';
 
   return (
     <AnimatePresence>
@@ -409,7 +426,7 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
               />
               <div className="flex-1 min-w-0 pt-0.5">
                 <h2 id={titleId} className="text-[17px] font-medium tracking-[-0.01em] text-white leading-snug [text-wrap:balance]">
-                  Vila Náutica na sua tela de início
+                  {appName} na sua tela de início
                 </h2>
                 <p className="mt-1 text-[13px] leading-relaxed text-white/60">{subtitle}</p>
               </div>
@@ -429,7 +446,9 @@ export default function InstallAppSheet({ open, onClose, method, platform, onNat
 
               {iosLoginNote && (
                 <p className="mt-5 text-[12px] leading-relaxed text-[#D9C29B]/90 bg-[#B69D74]/[0.08] rounded-xl px-3.5 py-3">
-                  Ao abrir pelo ícone, entre de novo com seu CPF. É só na primeira vez.
+                  {context === 'operador'
+                    ? 'Ao abrir pelo ícone na Tela de Início, entre com seu usuário e ative as notificações na aba Perfil para receber alertas com a tela bloqueada.'
+                    : 'Ao abrir pelo ícone, entre de novo com seu CPF. É só na primeira vez.'}
                 </p>
               )}
 

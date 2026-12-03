@@ -15,6 +15,7 @@ interface AdicionarFilaModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (reserva: any) => void;
+  targetDate?: string;
 }
 
 const DESTINO_SUGESTOES = [
@@ -27,7 +28,8 @@ const DESTINO_SUGESTOES = [
 export default function AdicionarFilaModal({
   isOpen,
   onClose,
-  onSuccess
+  onSuccess,
+  targetDate
 }: AdicionarFilaModalProps) {
   const [tipo, setTipo] = useState<'marina' | 'avulso'>('marina');
 
@@ -189,6 +191,7 @@ export default function AdicionarFilaModal({
       embarcacaoId: tipo === 'marina' ? selectedBoatId : 'embarcacao_avulsa',
       clienteId: tipo === 'marina' ? (selectedClienteId || (selectedBoat?.donos?.find(id => !isInternalMexicano(id))) || (!isInternalMexicano(selectedBoat?.clienteId) ? selectedBoat?.clienteId : null) || 'cliente_marina') : 'cliente_avulso',
       origem: tipo,
+      data: targetDate || undefined,
       nomeAvulso: tipo === 'avulso' ? nomeAvulso.trim() : null,
       telefoneAvulso: tipo === 'avulso' ? telefoneAvulso.trim() : null,
       modeloAvulso: tipo === 'avulso' ? modeloAvulso.trim() : null,
@@ -221,10 +224,10 @@ export default function AdicionarFilaModal({
       // If user chose to print the navigation plan immediately
       if (action === 'print') {
         try {
-          const now = new Date();
-          const day = String(now.getDate()).padStart(2, '0');
-          const month = String(now.getMonth() + 1).padStart(2, '0');
-          const year = now.getFullYear();
+          const effectiveDateStr = targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)
+            ? targetDate
+            : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+          const [year, month, day] = effectiveDateStr.split('-');
           const formattedDate = `${day} / ${month} / ${year}`;
 
           const effectiveClientName = tipo === 'marina' 
@@ -301,6 +304,17 @@ export default function AdicionarFilaModal({
               <p className="text-xs text-slate-500">
                 Inclusão imediata no trator com Plano de Navegação (NORMAM-211)
               </p>
+              {(() => {
+                const todayBr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+                if (targetDate && targetDate !== todayBr) {
+                  return (
+                    <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                      Data selecionada: {targetDate.split('-').reverse().join('/')}
+                    </span>
+                  );
+                }
+                return null;
+              })()}
             </div>
           </div>
           <button

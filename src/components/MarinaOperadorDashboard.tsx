@@ -50,6 +50,8 @@ import { consumeFuelForEmbarcacao, restoreFuelForEmbarcacao, getFuelInventory } 
 import { getFuelPrice } from '../utils/constants';
 import { OperationsTab } from './MarinaOperador/OperationsTab';
 import { ChecklistsTab } from './MarinaOperador/ChecklistsTab';
+import { useMarinaClosedDates, setCachedMarinaClosedDates } from '../hooks/useMarinaClosedDates';
+import { useChecklistGlobalConfig, setCachedChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
 import { FuelRecordsTab } from './MarinaOperador/FuelRecordsTab';
 import { ChecklistCaptureModal } from './MarinaOperador/ChecklistCaptureModal';
 import { FuelRegistrationModal } from './MarinaOperador/FuelRegistrationModal';
@@ -60,15 +62,37 @@ import { PerfilTab } from './MarinaOperador/PerfilTab';
 import { AtividadesOperacionaisTab } from './MarinaOperador/AtividadesOperacionaisTab';
 import { NotificationDrawer } from './MarinaOperador/NotificationDrawer';
 import { NotificationBanner } from './MarinaOperador/NotificationBanner';
+import InstallAppSheet from './pwa/InstallAppSheet';
+import { usePWAInstall } from '../lib/pwaInstall';
+import {
+  StaffPushState,
+  getStaffPushState,
+  enableStaffPush,
+  syncStaffPushSubscription,
+  unsubscribeStaffPush,
+  sendStaffTestPush,
+} from '../lib/staffPush';
 import logoMarinaSrc from '../../logos/logo_marina.svg';
 import {
   MarinaNotificationItem,
-  addStoredNotification,
-  getStoredNotifications,
-  getUnreadNotificationsCount,
+  playNotificationSound,
+  triggerMobileVibration,
   initAudioUnlock,
   getStrictBoatCode
 } from '../utils/marinaNotifications';
+import {
+  ChecklistDraftSummary,
+  CHECKLIST_DRAFTS_CHANGED_EVENT,
+  buildChecklistDraftKey,
+  requestPersistentStorage,
+  listChecklistDraftSummaries,
+  findChecklistDraftWithServer,
+  deleteChecklistDraftEverywhere,
+  isDraftNonEmpty,
+  getActiveChecklistSession,
+  setActiveChecklistSession,
+} from '../utils/checklistDraftStore';
+import { mergeChecklistEquipamentosByStage } from '../utils/checklistConfig';
 import AdicionarFilaModal from './AdicionarFilaModal';
 
 // Jet Ski Reference Images
@@ -91,6 +115,14 @@ const getFormattedDate = (date: Date) => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
+const getTodayBrasiliaClient = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
 const formatDisplayDate = (dateStr: string) => {
   if (!dateStr) return '';
   const parts = dateStr.split('-');
@@ -111,6 +143,8 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
 
   const [selectedDate, setSelectedDate] = useState<string>(getFormattedDate(new Date()));
   const todayStr = getFormattedDate(new Date());
+  const { getClosedDate } = useMarinaClosedDates();
+  useChecklistGlobalConfig();
 
   const handlePrevDay = () => {
     const d = new Date(selectedDate + 'T12:00:00');
@@ -174,6 +208,11 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
   const [captureModalTipo, setCaptureModalTipo] = useState<'descida' | 'subida' | 'saida' | 'retorno' | 'avulso'>('descida');
   const [captureReservaTarget, setCaptureReservaTarget] = useState<any>(null);
   const [captureEmbarcacaoTarget, setCaptureEmbarcacaoTarget] = useState<any>(null);
+  const [captureDateTarget, setCaptureDateTarget] = useState<string | undefined>(undefined);
+  const [restoredFromCrash, setRestoredFromCrash] = useState(false);
+  const [draftSummaries, setDraftSummaries] = useState<ChecklistDraftSummary[]>([]);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const hasCheckedAutoRestoreRef = useRef(false);
 
   const [isAvulsoModalOpen, setIsAvulsoModalOpen] = useState(false);
   const [selectedViewReserva, setSelectedViewReserva] = useState<any>(null);
@@ -184,17 +223,26 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
     description: string;
     boatCode?: string;
     boatName?: string;
-    icon?: 'anchor' | 'navigation' | 'check';
+    icon?: 'anchor' | 'navigation' | 'check' | 'down';
     confirmLabel: string;
     confirmColor: 'amber' | 'blue' | 'emerald';
     onConfirm: () => Promise<void> | void;
   } | null>(null);
 
   const [isSocketConnected, setIsSocketConnected] = useState(false);
-  const [unreadUpdateMessage, setUnreadUpdateMessage] = useState<string | null>(null);
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
   const [activeBannerNotification, setActiveBannerNotification] = useState<MarinaNotificationItem | null>(null);
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(() => getUnreadNotificationsCount());
+  const [notifications, setNotifications] = useState<MarinaNotificationItem[]>([]);
+  const [pushState, setPushState] = useState<StaffPushState>(() => getStaffPushState());
+  const [isActivatingPush, setIsActivatingPush] = useState(false);
+  const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
+  const currentAdminUserIdRef = useRef<string>('');
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const notificationsRef = useRef<MarinaNotificationItem[]>([]);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+  const pwa = usePWAInstall({ autoShow: false });
   const currentUser = { 
     nome: operadorNome || localStorage.getItem('admin_name') || localStorage.getItem('admin_username') || 'Operador' 
   };
@@ -213,190 +261,244 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     dataRef.current = data;
   }, [data]);
 
+  const onLogoutRef = useRef(onLogout);
+  useEffect(() => {
+    onLogoutRef.current = onLogout;
+  }, [onLogout]);
+
+  const refreshDraftSummaries = useCallback(async (includeServer = false) => {
+    const list = await listChecklistDraftSummaries({ includeServer });
+    setDraftSummaries(list);
+  }, []);
+
+  useEffect(() => {
+    void requestPersistentStorage();
+    void refreshDraftSummaries(true);
+
+    let lastHiddenAt = 0;
+    const handleDraftsChanged = () => {
+      void refreshDraftSummaries(false);
+    };
+    const handleOnline = () => {
+      void refreshDraftSummaries(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAt = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        if (lastHiddenAt === 0 || Date.now() - lastHiddenAt > 5000) {
+          void refreshDraftSummaries(true);
+        }
+      }
+    };
+
+    window.addEventListener(CHECKLIST_DRAFTS_CHANGED_EVENT, handleDraftsChanged);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener(CHECKLIST_DRAFTS_CHANGED_EVENT, handleDraftsChanged);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [refreshDraftSummaries]);
+
+  useEffect(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
+
   useEffect(() => {
     initAudioUnlock();
-    const handleNotifUpdate = () => {
-      setUnreadNotificationsCount(getUnreadNotificationsCount());
-    };
-    window.addEventListener('marina:notifications_updated', handleNotifUpdate);
-    return () => {
-      window.removeEventListener('marina:notifications_updated', handleNotifUpdate);
-    };
   }, []);
 
   const getEmbarcacao = (id: string) => data?.boats?.find((b: any) => b.id === id);
   const getCliente = (id: string) => data?.clients?.find((c: any) => c.id === id);
 
-  /**
-   * Reconcilia alterações que ocorreram enquanto o operador estava com o celular
-   * bloqueado, fora da página ou com o navegador suspenso em segundo plano.
-   */
-  const reconcileOfflineChanges = (freshData: any, isInitial: boolean) => {
-    if (!freshData || !Array.isArray(freshData.reservations)) return;
-
-    const STORAGE_KEY_KNOWN_RES = 'marina_last_known_res_state_v1';
-    let knownMap: { [id: string]: any } = {};
+  const fetchOperadorNotifications = useCallback(async () => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_KNOWN_RES);
-      if (raw) knownMap = JSON.parse(raw);
-    } catch {}
-
-    const hasPreviousMap = Object.keys(knownMap).length > 0;
-    const newOfflineEvents: any[] = [];
-    const existingNotifs = getStoredNotifications();
-
-    if (hasPreviousMap) {
-      freshData.reservations.forEach((r: any) => {
-        const prevResState = knownMap[r.id];
-        const boat = freshData.boats?.find((b: any) => b.id === r.embarcacaoId);
-        const client = freshData.clients?.find((c: any) => c.id === r.clienteId);
-        const boatCode = getStrictBoatCode(boat, r);
-        const clientName = client?.nome || r.clienteNome || r.nomeAvulso || 'Não informado';
-        const previsaoSaida = r.previsaoSaida || r.horaSaida || r.horaDescida || 'Não informada';
-
-        let operacao: string | null = null;
-        let notifType: 'agendamento' | 'confirmacao' | 'cancelamento' | 'descida' | 'abastecimento' | 'saida' | 'chegada' | 'subida' | 'update' | 'info' = 'info';
-        let severity: 'info' | 'success' | 'warning' | 'alert' = 'info';
-
-        // 1. Nova reserva adicionada enquanto estava ausente
-        if (!prevResState && r.status !== 'cancelado') {
-          operacao = 'Nova Reserva';
-          notifType = 'agendamento';
-          severity = 'info';
-        }
-        // 2. Reserva cancelada enquanto estava ausente
-        else if (prevResState && prevResState.status !== 'cancelado' && (r.status === 'cancelado' || r.statusMarina === 'cancelada')) {
-          operacao = 'Cancelamento';
-          notifType = 'cancelamento';
-          severity = 'warning';
-        }
-        // 3. Descida pro píer realizada enquanto estava ausente
-        else if (prevResState && !prevResState.horaDescida && r.horaDescida) {
-          operacao = 'Descida pro Píer';
-          notifType = 'descida';
-          severity = 'success';
-        }
-        // 4. Saída para navegação enquanto estava ausente
-        else if (prevResState && !prevResState.horaSaida && r.horaSaida) {
-          operacao = 'Saída Registrada';
-          notifType = 'saida';
-          severity = 'info';
-        }
-        // 5. Retorno ao píer enquanto estava ausente
-        else if (prevResState && !prevResState.horaRetorno && r.horaRetorno) {
-          operacao = 'Retorno ao Píer';
-          notifType = 'chegada';
-          severity = 'info';
-        }
-        // 6. Subida/Guardada enquanto estava ausente
-        else if (prevResState && !prevResState.horaSubida && r.horaSubida) {
-          operacao = 'Embarcação Guardada';
-          notifType = 'subida';
-          severity = 'success';
-        }
-        // 7. Abastecimento realizado enquanto estava ausente
-        else if (prevResState && Number(r.abastecimentoLitros) > 0 && Number(r.abastecimentoLitros) !== Number(prevResState.abastecimentoLitros)) {
-          operacao = 'Abastecimento';
-          notifType = 'abastecimento';
-          severity = 'info';
-        }
-
-        if (operacao) {
-          // Evita duplicar se já foi adicionado recentemente pelo socket
-          const alreadyRecorded = existingNotifs.some(n => 
-            n.reservationId === r.id && 
-            n.type === notifType && 
-            Math.abs(Date.now() - n.timestamp) < 2 * 60 * 60 * 1000
-          );
-
-          if (!alreadyRecorded) {
-            const added = addStoredNotification({
-              title: `${operacao} • ${boatCode}`,
-              message: `Cliente: ${clientName} | Previsão: ${previsaoSaida}`,
-              type: notifType,
-              severity,
-              operacao,
-              boatCode,
-              boatName: boatCode,
-              clientName,
-              previsaoSaida,
-              vaga: boat?.vaga || r.embarcacaoVaga,
-              reservationId: r.id
-            });
-            newOfflineEvents.push(added);
-          }
-        }
+      const token = localStorage.getItem('admin_token');
+      if (!token || token === 'null' || token === 'undefined') return;
+      const res = await fetch('/api/marina/operador/notifications', {
+        headers: { Authorization: `Bearer ${token}` },
       });
-
-      // Se houver novidades acumuladas enquanto o celular esteve fora, alerta o operador
-      if (newOfflineEvents.length > 0) {
-        if (newOfflineEvents.length === 1) {
-          setActiveBannerNotification(newOfflineEvents[0]);
-        } else {
-          const summary = addStoredNotification({
-            title: `${newOfflineEvents.length} Atualizações enquanto esteve ausente`,
-            message: newOfflineEvents.map(e => `${e.operacao} • ${e.boatCode}`).slice(0, 3).join(' | '),
-            type: 'update',
-            severity: 'info'
-          });
-          setActiveBannerNotification(summary);
-        }
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.currentUserId) {
+        currentAdminUserIdRef.current = String(json.currentUserId);
       }
-    }
-
-    // Atualiza o snapshot no localStorage para a próxima checagem
-    const freshMap: any = {};
-    freshData.reservations.forEach((r: any) => {
-      freshMap[r.id] = {
-        status: r.status,
-        statusMarina: r.statusMarina,
-        horaDescida: r.horaDescida,
-        horaSaida: r.horaSaida,
-        horaRetorno: r.horaRetorno,
-        horaSubida: r.horaSubida,
-        abastecimentoLitros: Number(r.abastecimentoLitros || 0),
-        date: r.date,
-        embarcacaoId: r.embarcacaoId
-      };
-    });
-    try {
-      localStorage.setItem(STORAGE_KEY_KNOWN_RES, JSON.stringify(freshMap));
+      if (Array.isArray(json?.notifications)) {
+        const list = json.notifications as MarinaNotificationItem[];
+        list.forEach((n) => seenNotificationIdsRef.current.add(n.id));
+        setNotifications(list);
+      }
     } catch {}
-  };
+  }, []);
 
-  const fetchData = async (isInitial = false) => {
-    if (isInitial || !data) setLoading(true);
+  const fetchOperadorNotificationsRef = useRef(fetchOperadorNotifications);
+  useEffect(() => {
+    fetchOperadorNotificationsRef.current = fetchOperadorNotifications;
+  }, [fetchOperadorNotifications]);
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    if (!id) return;
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token || token === 'null' || token === 'undefined') return;
+      await fetch('/api/marina/operador/notifications/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ id }),
+      });
+    } catch {}
+  }, []);
+
+  const markReservationNotificationsRead = useCallback(async (reservationId?: string) => {
+    if (!reservationId) return;
+    const hasUnread = notificationsRef.current.some(
+      (n) => !n.read && n.reservationId === reservationId
+    );
+    if (!hasUnread) return;
+    setNotifications((prev) =>
+      prev.map((n) => (n.reservationId === reservationId ? { ...n, read: true } : n))
+    );
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token || token === 'null' || token === 'undefined') return;
+      await fetch('/api/marina/operador/notifications/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reservationId }),
+      });
+    } catch {}
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token || token === 'null' || token === 'undefined') return;
+      await fetch('/api/marina/operador/notifications/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ all: true }),
+      });
+    } catch {}
+  }, []);
+
+  const handleEnablePush = useCallback(async () => {
+    setIsActivatingPush(true);
+    const res = await enableStaffPush();
+    setIsActivatingPush(false);
+    setPushState(getStaffPushState());
+    if (res.ok) {
+      showToast('Notificações em 2º plano ativadas!', 'success');
+    } else if (res.message) {
+      showToast(res.message, 'warning');
+    }
+  }, [showToast]);
+
+  const handleTestPush = useCallback(async () => {
+    playNotificationSound('warning');
+    triggerMobileVibration([300, 150, 300, 150, 450]);
+    if (getStaffPushState() === 'granted') {
+      return sendStaffTestPush();
+    }
+    return { ok: true, delivered: 0 };
+  }, []);
+
+  const fetchData = useCallback(async (isInitial = false, forceRefresh = false) => {
+    if (isInitial && !dataRef.current) setLoading(true);
     try {
       const token = localStorage.getItem('admin_token');
       if (!token) {
-        onLogout();
+        onLogoutRef.current();
         return;
       }
-      const res = await fetch('/api/db/pull', {
-        headers: { 'Authorization': `Bearer ${token}` }
+      const url = (forceRefresh || isInitial) ? '/api/db/pull?forceRefresh=true' : '/api/db/pull';
+      const res = await fetch(url, {
+        headers: { 'Authorization': `Bearer ${token}` },
+        cache: 'no-store'
       });
       if (res.status === 401 || res.status === 403) {
         showToast("Sessão expirada ou sem acesso. Faça login novamente.", "warning");
-        onLogout();
+        onLogoutRef.current();
         return;
       }
       if (!res.ok) throw new Error('Falha ao obter dados operacionais.');
       const json = await res.json();
-      reconcileOfflineChanges(json, isInitial);
       setData(json);
     } catch (err: any) {
-      if (isInitial || !data) setError(err.message);
+      if (isInitial && !dataRef.current) setError(err.message);
       showToast("Erro ao conectar ao servidor.", "warning");
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
+
+  const fetchDataRef = useRef(fetchData);
+  useEffect(() => {
+    fetchDataRef.current = fetchData;
+  }, [fetchData]);
 
   useEffect(() => {
-    fetchData(true);
+    try {
+      localStorage.removeItem('marina_last_known_res_state_v1');
+    } catch {}
+
+    void fetchDataRef.current(true);
+    void fetchOperadorNotificationsRef.current();
+    void syncStaffPushSubscription().then(() => {
+      setPushState(getStaffPushState());
+    });
+
+    // Trata abertura direta via clique em notificação Push (cold start)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const notifParam = params.get('notif');
+      const boatParam = params.get('boat');
+      const reservaParam = params.get('reserva');
+      if (notifParam || boatParam || reservaParam) {
+        setSelectedDate(getTodayBrasiliaClient());
+        setActiveTab('operacao');
+        if (boatParam && boatParam !== 'M--') {
+          setSearchTerm(boatParam);
+        }
+        if (notifParam) {
+          void markNotificationRead(notifParam);
+        }
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } catch {}
+
+    const handleSwMessage = (event: MessageEvent) => {
+      const payload = event.data;
+      if (!payload || payload.type !== 'MARINA_NOTIFICATION_CLICK') return;
+      if (payload.notificationId) {
+        void markNotificationRead(String(payload.notificationId));
+      } else if (payload.reservationId) {
+        void markReservationNotificationsRead(String(payload.reservationId));
+      }
+      setSelectedDate(getTodayBrasiliaClient());
+      setActiveTab('operacao');
+      if (payload.boatCode && payload.boatCode !== 'M--') {
+        setSearchTerm(String(payload.boatCode));
+      }
+      void fetchDataRef.current(false);
+      void fetchOperadorNotificationsRef.current();
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
 
     const token = localStorage.getItem('admin_token');
-    if (!token || token === 'null' || token === 'undefined') return;
+    if (!token || token === 'null' || token === 'undefined') {
+      return () => {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+        }
+      };
+    }
 
     const socket = io(window.location.origin, {
       auth: { token },
@@ -408,7 +510,8 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     socket.on('connect', () => {
       setIsSocketConnected(true);
       if (!isInitialConnect) {
-        fetchData();
+        void fetchDataRef.current(false);
+        void fetchOperadorNotificationsRef.current();
       }
       isInitialConnect = false;
     });
@@ -417,29 +520,21 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       setIsSocketConnected(false);
     });
 
+    // Sincronização silenciosa do estado operacional em tempo real (sem flood de alertas)
     socket.on('marina_update', (payload: any) => {
       const reservationData = payload?.reservation || payload?.data;
       if (!reservationData || (payload.type && payload.type !== 'reservations')) {
-        setUnreadUpdateMessage('Atualização recebida no sistema!');
-        fetchData();
+        void fetchDataRef.current(false);
         return;
       }
 
       const reservation = reservationData;
       const { action } = payload;
 
-      console.log('--- Socket Update Received ---');
-      console.log('Action:', action);
-      console.log('Incoming Payload:', payload);
-
       setData((prev: any) => {
-        if (!prev) {
-          console.log('No previous data in state, skipping update');
-          return prev;
-        }
+        if (!prev) return prev;
         let updatedReservations = [...(prev.reservations || [])];
 
-        let preUpdateTarget = null;
         if (action === 'delete') {
           updatedReservations = updatedReservations.filter((r: any) => r.id !== reservation.id);
         } else if (action === 'new') {
@@ -448,202 +543,292 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         } else {
           const idx = updatedReservations.findIndex((r: any) => r.id === reservation.id);
           if (idx >= 0) {
-            preUpdateTarget = { ...updatedReservations[idx] };
             updatedReservations[idx] = { ...updatedReservations[idx], ...reservation };
           } else {
             updatedReservations.push(reservation);
           }
         }
 
-        console.log('Target Content BEFORE update:', preUpdateTarget);
-        console.log('Target Content AFTER update:', updatedReservations.find((r:any) => r.id === reservation.id));
-        console.log('------------------------------');
-
         return { ...prev, reservations: updatedReservations };
       });
+    });
 
-      const previousRes = dataRef.current?.reservations?.find((r: any) => r.id === reservation.id);
-      const boat = dataRef.current?.boats?.find((b: any) => b.id === reservation.embarcacaoId);
-      const client = dataRef.current?.clients?.find((c: any) => c.id === reservation.clienteId);
+    socket.on('marina_caixa_update', () => {
+      void fetchDataRef.current(false);
+    });
 
-      // Usar apenas o código da embarcação (ex: M99)
-      const boatCode = getStrictBoatCode(boat, reservation);
-      const clientName = client?.nome || reservation.clienteNome || reservation.nomeAvulso || 'Não informado';
-      const previsaoSaida = reservation.previsaoSaida || reservation.horaSaida || reservation.horaDescida || 'Não informada';
-      const vagaLabel = boat?.vaga || reservation.embarcacaoVaga;
+    socket.on('chamado_update', () => {
+      void fetchDataRef.current(false);
+    });
 
-      let operacao = 'Atualização';
-      let notifType: 'agendamento' | 'confirmacao' | 'cancelamento' | 'descida' | 'abastecimento' | 'saida' | 'chegada' | 'subida' | 'update' | 'info' = 'info';
-      let severity: 'info' | 'success' | 'warning' | 'alert' = 'info';
+    socket.on('config_updated', (payload: any) => {
+      if (payload && payload.marina_datas_fechadas !== undefined) {
+        setCachedMarinaClosedDates(payload.marina_datas_fechadas);
+      }
+      if (payload && payload.checklist_global_config !== undefined) {
+        setCachedChecklistGlobalConfig(payload.checklist_global_config);
+      }
+    });
 
-      // 1. ABASTECIMENTO
+    // Notificações operacionais reais: apenas de hoje, não visualizadas, e nunca para a própria ação
+    socket.on('marina_operador_notification', (notif: MarinaNotificationItem) => {
+      if (!notif || !notif.id) return;
+      const todayBrasilia = getTodayBrasiliaClient();
+      if (notif.eventDate && notif.eventDate !== todayBrasilia) return;
       if (
-        payload.action === 'abastecimento' ||
-        action === 'fuel' ||
-        (Number(reservation.abastecimentoLitros) > 0 &&
-          Number(reservation.abastecimentoLitros) !== Number(previousRes?.abastecimentoLitros))
+        notif.actorUserId &&
+        currentAdminUserIdRef.current &&
+        String(notif.actorUserId) === String(currentAdminUserIdRef.current)
       ) {
-        operacao = 'Abastecimento';
-        notifType = 'abastecimento';
-        severity = 'info';
+        return;
       }
-      // 2. CANCELAMENTO
-      else if (
-        action === 'cancel' ||
-        action === 'delete' ||
-        reservation.status === 'cancelado' ||
-        reservation.statusMarina === 'cancelada'
-      ) {
-        operacao = 'Cancelamento';
-        notifType = 'cancelamento';
-        severity = 'warning';
-      }
-      // 3. DESCIDA PRO PÍER
-      else if (
-        (reservation.horaDescida && !previousRes?.horaDescida) ||
-        reservation.statusMarina === 'descida' ||
-        reservation.statusMarina === 'pier' ||
-        (reservation.statusMarina === 'pronta' && previousRes?.statusMarina !== 'pronta') ||
-        (reservation.statusOperacional === 'pronto_na_agua' && previousRes?.statusOperacional !== 'pronto_na_agua') ||
-        (reservation.fotosChecklistDescida && !previousRes?.fotosChecklistDescida)
-      ) {
-        operacao = 'Descida pro Píer';
-        notifType = 'descida';
-        severity = 'success';
-      }
-      // 4. CONFIRMAÇÃO
-      else if (
-        action === 'checkin' ||
-        action === 'confirm' ||
-        (reservation.status === 'confirmado' && previousRes?.status !== 'confirmado') ||
-        (reservation.statusMarina === 'confirmada' && previousRes?.statusMarina !== 'confirmada')
-      ) {
-        operacao = 'Confirmação';
-        notifType = 'confirmacao';
-        severity = 'success';
-      }
-      // 5. AGENDAMENTO
-      else if (action === 'new' || !previousRes || action === 'create') {
-        operacao = 'Agendamento';
-        notifType = 'agendamento';
-        severity = 'info';
-      }
-      // 6. OUTRAS TRANSIÇÕES OPERACIONAIS (Saída, Retorno, Subida)
-      else if (
-        (reservation.horaSaida && !previousRes?.horaSaida) ||
-        reservation.statusMarina === 'saida' ||
-        reservation.statusMarina === 'navegando' ||
-        reservation.statusOperacional === 'navegando'
-      ) {
-        operacao = 'Saída p/ Água';
-        notifType = 'saida';
-        severity = 'info';
-      } else if (
-        (reservation.horaChegada && !previousRes?.horaChegada) ||
-        reservation.statusMarina === 'chegada' ||
-        reservation.statusOperacional === 'retornou'
-      ) {
-        operacao = 'Retorno ao Píer';
-        notifType = 'chegada';
-        severity = 'info';
-      } else if (
-        (reservation.horaSubida && !previousRes?.horaSubida) ||
-        reservation.statusMarina === 'guardada' ||
-        reservation.statusOperacional === 'guardado'
-      ) {
-        operacao = 'Embarcação Guardada';
-        notifType = 'subida';
-        severity = 'success';
-      } else {
-        operacao = 'Atualização';
-        notifType = 'update';
-        severity = 'info';
-      }
+      if (seenNotificationIdsRef.current.has(notif.id)) return;
+      seenNotificationIdsRef.current.add(notif.id);
 
-      const title = `${operacao} • ${boatCode}`;
-      const message = `Cliente: ${clientName} | Previsão: ${previsaoSaida}`;
-
-      // Dispara registro no sistema: salva no localStorage, vibra o celular, toca som e emite push se concedido
-      const newNotif = addStoredNotification({
-        title,
-        message,
-        type: notifType,
-        severity,
-        operacao,
-        boatCode,
-        boatName: boatCode,
-        clientName,
-        previsaoSaida,
-        vaga: vagaLabel,
-        reservationId: reservation.id
+      const incoming: MarinaNotificationItem = { ...notif, read: false };
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === incoming.id)) return prev;
+        return [incoming, ...prev];
       });
-
-      setActiveBannerNotification(newNotif);
-      setUnreadUpdateMessage(`${operacao} • ${boatCode}`);
-      showToast(`${operacao} • ${boatCode} | ${clientName} (${previsaoSaida})`, severity);
-    });
-
-    socket.on('marina_caixa_update', (payload: any) => {
-      fetchData();
-      if (payload?.action === 'devolver_coletes') {
-        const notif = addStoredNotification({
-          title: 'Devolução de Coletes',
-          message: 'Coletes salva-vidas foram devolvidos no caixa.',
-          type: 'info',
-          severity: 'info'
-        });
-        setActiveBannerNotification(notif);
-        showToast('Devolução de coletes registrada', 'info');
-      }
-    });
-
-    socket.on('chamado_update', (payload: any) => {
-      fetchData();
-      if (payload?.chamado) {
-        const ch = payload.chamado;
-        const notif = addStoredNotification({
-          title: 'Chamado da Marina',
-          message: `${ch.titulo || 'Novo chamado'}: ${ch.descricao || ''}`,
-          type: 'info',
-          severity: 'warning'
-        });
-        setActiveBannerNotification(notif);
-        showToast(`Chamado: ${ch.titulo || 'Novo chamado'}`, 'warning');
-      }
+      setActiveBannerNotification(incoming);
+      playNotificationSound(incoming.severity);
+      triggerMobileVibration();
     });
     
-    // Reconciliação inteligente: só executa se o operador esteve fora ou com a tela bloqueada por mais de 20s
+    // Reconciliação silenciosa quando retorna após mais de 15s em segundo plano
     let lastHiddenAt = 0;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAt = Date.now();
       } else if (document.visibilityState === 'visible') {
-        if (Date.now() - lastHiddenAt > 20000) {
-          fetchData();
+        setPushState(getStaffPushState());
+        if (lastHiddenAt > 0 && Date.now() - lastHiddenAt > 15000) {
+          void fetchDataRef.current(false);
+          void fetchOperadorNotificationsRef.current();
         }
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    // Backstop periódico a cada 30s para garantir sincronia mesmo se eventos Socket forem perdidos ou originados em outra instância
+    const syncInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchDataRef.current(false);
+        void fetchOperadorNotificationsRef.current();
+      }
+    }, 30000);
     
     return () => {
+      clearInterval(syncInterval);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       socket.disconnect();
     };
-  }, []);
+  }, [markNotificationRead, markReservationNotificationsRead]);
 
-    const handleOpenChecklistDescida = (reserva: any) => {
+  // Auto-restauração caso o celular/navegador tenha recarregado ou descartado a aba durante um checklist
+  useEffect(() => {
+    if (loading || hasCheckedAutoRestoreRef.current) return;
+    hasCheckedAutoRestoreRef.current = true;
+
+    void (async () => {
+      const session = getActiveChecklistSession();
+      if (!session) return;
+
+      const draft = await findChecklistDraftWithServer(session);
+      if (!draft) {
+        setActiveChecklistSession(null);
+        return;
+      }
+
+      if (!isDraftNonEmpty(draft)) {
+        setActiveChecklistSession(null);
+        await deleteChecklistDraftEverywhere({
+          draftKey: draft.draftKey,
+          tipo: draft.tipo,
+          reservaId: draft.reservaId,
+          embarcacaoId: draft.embarcacaoId,
+          selectedDate: draft.selectedDate,
+        });
+        return;
+      }
+
+      const matchedReserva =
+        (draft.reservaId && dataRef.current?.reservations?.find((r: any) => r.id === draft.reservaId)) ||
+        draft.reservaSnapshot ||
+        null;
+      const matchedBoat =
+        (draft.embarcacaoId && dataRef.current?.boats?.find((b: any) => b.id === draft.embarcacaoId)) ||
+        draft.embarcacaoSnapshot ||
+        (matchedReserva?.embarcacaoId
+          ? dataRef.current?.boats?.find((b: any) => b.id === matchedReserva.embarcacaoId)
+          : null) ||
+        null;
+
+      if (!matchedReserva && !matchedBoat) {
+        setActiveChecklistSession(null);
+        return;
+      }
+
+      setCaptureReservaTarget(matchedReserva);
+      setCaptureEmbarcacaoTarget(matchedBoat);
+      setCaptureModalTipo(draft.tipo);
+      setCaptureDateTarget(draft.selectedDate || undefined);
+      setRestoredFromCrash(true);
+      setIsCaptureModalOpen(true);
+      showToast(`Checklist de ${draft.boatCode} retomado de onde você parou!`, 'info');
+    })();
+  }, [loading, data, showToast]);
+
+  const openChecklistModal = (
+    tipo: 'descida' | 'subida' | 'saida' | 'retorno' | 'avulso',
+    reserva: any | null,
+    boat: any | null,
+    isCrashRestore = false,
+    overrideDate?: string
+  ) => {
+    const effectiveDate = overrideDate || reserva?.data || reserva?.date || selectedDate;
+    const draftKey = buildChecklistDraftKey(
+      tipo,
+      reserva?.id,
+      boat?.id || reserva?.embarcacaoId,
+      effectiveDate
+    );
+    setActiveChecklistSession({
+      draftKey,
+      tipo,
+      reservaId: reserva?.id ?? null,
+      embarcacaoId: boat?.id || reserva?.embarcacaoId || null,
+      selectedDate: effectiveDate,
+      openedAt: Date.now(),
+    });
     setCaptureReservaTarget(reserva);
-    setCaptureEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
-    setCaptureModalTipo('descida');
+    setCaptureEmbarcacaoTarget(boat);
+    setCaptureModalTipo(tipo);
+    setCaptureDateTarget(effectiveDate);
+    setRestoredFromCrash(isCrashRestore);
     setIsCaptureModalOpen(true);
   };
 
+  const handleOpenChecklistDescida = (reserva: any) => {
+    openChecklistModal('descida', reserva, getEmbarcacao(reserva.embarcacaoId));
+  };
+
   const handleOpenChecklistSubida = (reserva: any) => {
-    setCaptureReservaTarget(reserva);
-    setCaptureEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
-    setCaptureModalTipo('subida');
-    setIsCaptureModalOpen(true);
+    openChecklistModal('subida', reserva, getEmbarcacao(reserva.embarcacaoId));
+  };
+
+  const handleResumeDraft = async (draftKey: string) => {
+    const summary = draftSummaries.find((d) => d.draftKey === draftKey);
+    const draft = await findChecklistDraftWithServer({
+      draftKey,
+      tipo: summary?.tipo,
+      reservaId: summary?.reservaId,
+      embarcacaoId: summary?.embarcacaoId,
+      selectedDate: summary?.selectedDate,
+    });
+    if (!draft || !isDraftNonEmpty(draft)) {
+      await deleteChecklistDraftEverywhere({
+        draftKey,
+        tipo: summary?.tipo,
+        reservaId: summary?.reservaId,
+        embarcacaoId: summary?.embarcacaoId,
+        selectedDate: summary?.selectedDate,
+      });
+      await refreshDraftSummaries(false);
+      showToast('Rascunho não encontrado ou expirado.', 'warning');
+      return;
+    }
+
+    const matchedReserva =
+      (draft.reservaId && dataRef.current?.reservations?.find((r: any) => r.id === draft.reservaId)) ||
+      draft.reservaSnapshot ||
+      null;
+    const matchedBoat =
+      (draft.embarcacaoId && dataRef.current?.boats?.find((b: any) => b.id === draft.embarcacaoId)) ||
+      draft.embarcacaoSnapshot ||
+      (matchedReserva?.embarcacaoId
+        ? dataRef.current?.boats?.find((b: any) => b.id === matchedReserva.embarcacaoId)
+        : null) ||
+      null;
+
+    if (!matchedReserva && !matchedBoat) {
+      showToast('Não foi possível localizar a embarcação deste rascunho.', 'warning');
+      return;
+    }
+
+    openChecklistModal(draft.tipo, matchedReserva, matchedBoat, false, draft.selectedDate);
+  };
+
+  const handleDiscardDraft = async (draftKey: string) => {
+    const summary = draftSummaries.find((d) => d.draftKey === draftKey);
+    await deleteChecklistDraftEverywhere({
+      draftKey,
+      tipo: summary?.tipo,
+      reservaId: summary?.reservaId,
+      embarcacaoId: summary?.embarcacaoId,
+      selectedDate: summary?.selectedDate,
+    });
+    const session = getActiveChecklistSession();
+    if (session?.draftKey === draftKey) {
+      setActiveChecklistSession(null);
+    }
+    await refreshDraftSummaries(false);
+    showToast('Rascunho descartado.', 'info');
+  };
+
+  const handleMarcarDescida = (reserva: any) => {
+    const boat = getEmbarcacao(reserva.embarcacaoId);
+    const code = getStrictBoatCode(boat, reserva);
+
+    setConfirmModal({
+      isOpen: true,
+      title: 'Marcar Descida para o Píer',
+      description: `Confirmar que a embarcação ${code} foi descida para a água / píer?`,
+      boatCode: code,
+      boatName: boat?.nome || reserva.barcoNome,
+      icon: 'down',
+      confirmLabel: 'Confirmar Descida',
+      confirmColor: 'blue',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        const updatedReserva = {
+          ...reserva,
+          horaDescida: horaAtual,
+          statusMarina: 'pronta',
+          statusOperacional: 'pronto_na_agua',
+          operadorDescida: currentUser.nome,
+        };
+
+        setData((prev: any) => {
+          if (!prev) return prev;
+          const reservations = (prev.reservations || []).map((r: any) =>
+            r.id === reserva.id ? { ...r, ...updatedReserva } : r
+          );
+          return { ...prev, reservations };
+        });
+
+        showToast(`Descida de ${code} para o píer registrada com sucesso!`, 'success');
+        void markReservationNotificationsRead(reserva.id);
+
+        try {
+          await fetch('/api/db/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
+            body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
+          });
+          if (boat) {
+            await logAction(currentUser.nome, 'MARCAR_DESCIDA', `Embarcação ${code} desceu para o píer às ${horaAtual}`);
+          }
+        } catch (err) {
+          showToast('Erro ao sincronizar descida com o servidor.', 'warning');
+        }
+      }
+    });
   };
 
   const handleMarcarSaida = (reserva: any) => {
@@ -679,6 +864,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         });
 
         showToast(`Saída de ${code} registrada com sucesso!`, 'success');
+        void markReservationNotificationsRead(reserva.id);
 
         // 2. Salva no banco de dados em segundo plano silencioso
         try {
@@ -730,6 +916,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         });
 
         showToast(`Chegada de ${code} registrada! Pronta para abastecer/subir.`, 'success');
+        void markReservationNotificationsRead(reserva.id);
 
         // 2. Salva no banco de dados em segundo plano silencioso
         try {
@@ -740,6 +927,56 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           });
         } catch (err) {
           showToast('Erro ao sincronizar chegada com o servidor.', 'warning');
+        }
+      }
+    });
+  };
+
+  const handleFinalizarNaAgua = (reserva: any) => {
+    const boat = getEmbarcacao(reserva.embarcacaoId);
+    const code = getStrictBoatCode(boat, reserva);
+
+    setConfirmModal({
+      isOpen: true,
+      title: 'Finalizar Passeio (Na Água)',
+      description: `Confirmar que ${code} encerrou o passeio e permanece atracada na água?`,
+      boatCode: code,
+      boatName: boat?.nome || reserva.modeloAvulso || reserva.barcoNome,
+      icon: 'check',
+      confirmLabel: 'Finalizar Passeio',
+      confirmColor: 'emerald',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        const updatedReserva = {
+          ...reserva,
+          horaSubida: horaAtual,
+          operadorSubida: currentUser.nome,
+          observacoesSubida: 'Embarcação atracada na água (Passeios do Vale)',
+          statusMarina: 'guardada',
+          statusOperacional: 'guardado',
+        };
+
+        setData((prev: any) => {
+          if (!prev) return prev;
+          const reservations = (prev.reservations || []).map((r: any) =>
+            r.id === reserva.id ? { ...r, ...updatedReserva } : r
+          );
+          return { ...prev, reservations };
+        });
+
+        showToast(`Passeio de ${code} finalizado!`, 'success');
+        void markReservationNotificationsRead(reserva.id);
+
+        try {
+          await fetch('/api/db/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
+            body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
+          });
+          await logAction(currentUser.nome, 'FINALIZAR_NA_AGUA', `Passeio ${code} finalizado na água às ${horaAtual}`);
+        } catch (err) {
+          showToast('Erro ao sincronizar finalização com o servidor.', 'warning');
         }
       }
     });
@@ -768,15 +1005,17 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
     if (captureModalTipo === 'descida') {
-      updatedReserva.horaDescida = horaAtual;
-      updatedReserva.statusMarina = 'pronta'; // na água pronta para sair
       updatedReserva.fotosChecklistDescida = checklistData.fotos; // Mapeado por ângulo
       updatedReserva.fotosExtrasDescida = checklistData.fotosExtras; // Array normal
       if (checklistData.itensSeguranca !== undefined) {
-        updatedReserva.checklistEquipamentos = checklistData.itensSeguranca;
+        updatedReserva.checklistEquipamentos = mergeChecklistEquipamentosByStage(
+          updatedReserva.checklistEquipamentos,
+          'descida',
+          checklistData.itensSeguranca
+        );
       }
       updatedReserva.checklistObservacoes = checklistData.observacoes;
-      updatedReserva.operadorDescida = currentUser.nome;
+      updatedReserva.operadorDescida = updatedReserva.operadorDescida || currentUser.nome;
     } else if (captureModalTipo === 'subida') {
       updatedReserva.horaSubida = horaAtual;
       updatedReserva.statusMarina = 'guardada';
@@ -786,54 +1025,100 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       updatedReserva.operadorSubida = currentUser.nome;
       updatedReserva.observacoesSubida = checklistData.observacoes;
       if (checklistData.itensSeguranca !== undefined) {
-        updatedReserva.checklistEquipamentos = checklistData.itensSeguranca;
+        updatedReserva.checklistEquipamentos = mergeChecklistEquipamentosByStage(
+          updatedReserva.checklistEquipamentos,
+          'subida',
+          checklistData.itensSeguranca
+        );
       }
     } else {
       // Para avulsos ou outros modos que não exigem lógica prévia
       updatedReserva.horaManual = horaAtual;
       updatedReserva.fotosAvulsas = checklistData.fotos;
       updatedReserva.fotosExtrasAvulsas = checklistData.fotosExtras;
+      if (checklistData.itensSeguranca !== undefined) {
+        updatedReserva.checklistEquipamentos = mergeChecklistEquipamentosByStage(
+          updatedReserva.checklistEquipamentos,
+          captureModalTipo,
+          checklistData.itensSeguranca
+        );
+      }
     }
 
-    // 1. Atualiza na memória do operador imediatamente (sem tela de carregamento)
+    const retryDelays = [1000, 2000];
+    let savedOk = false;
+    let lastError: any = null;
+
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        const res = await fetch('/api/db/save', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
+          },
+          body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
+        });
+        if (res.ok) {
+          savedOk = true;
+          break;
+        }
+        const errBody = await res.json().catch(() => null);
+        const err: any = new Error(errBody?.message || `Falha ao gravar no banco (${res.status})`);
+        err.status = res.status;
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          throw err;
+        }
+        lastError = err;
+      } catch (err: any) {
+        if (err?.status && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+          throw err;
+        }
+        lastError = err;
+      }
+
+      if (attempt < retryDelays.length) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      }
+    }
+
+    if (!savedOk) {
+      throw new Error(
+        lastError?.message && /401|403|400/.test(String(lastError?.status || ''))
+          ? lastError.message
+          : 'Não foi possível sincronizar o checklist com o servidor. Suas fotos continuam salvas neste aparelho — toque em Concluir para tentar novamente.'
+      );
+    }
+
+    // Atualiza na memória do operador após confirmação no servidor
     setData((prev: any) => {
-      if (!prev) return prev;
-      const currentReservations = prev.reservations || [];
+      const base = prev || { boats: boat ? [boat] : [], clients: [], reservations: [] };
+      const currentReservations = base.reservations || [];
       const exists = currentReservations.some((r: any) => r.id === updatedReserva.id);
       const reservations = exists
         ? currentReservations.map((r: any) =>
             r.id === updatedReserva.id ? { ...r, ...updatedReserva } : r
           )
         : [updatedReserva, ...currentReservations];
-      return { ...prev, reservations };
+      return { ...base, reservations };
     });
 
-    setIsCaptureModalOpen(false);
-    setCaptureReservaTarget(null);
-    setCaptureEmbarcacaoTarget(null);
+    setActiveChecklistSession(null);
+    void markReservationNotificationsRead(updatedReserva.id);
     showToast(`Checklist de ${captureModalTipo} salvo com sucesso!`, 'success');
-
-    // 2. Salva no banco de dados em segundo plano silencioso
-    try {
-      const res = await fetch('/api/db/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
-        body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
-      });
-      if (!res.ok) {
-        throw new Error('Falha ao gravar no banco');
-      }
-    } catch (err) {
-      showToast('Erro ao sincronizar checklist com o servidor.', 'warning');
-    }
   };
 
   const handleFuelConfirm = async (fuelData: any) => {
     const isAvulso = fuelTargetMode === 'avulso';
+    const isSemCobranca = !isAvulso && fuelData.statusCobranca === 'sem_cobranca';
     const finalStatusCobranca = fuelData.statusCobranca === 'pago' ? 'pago' : 'pendente';
     const isPendente = finalStatusCobranca === 'pendente';
     
-    const finalPaymentType = (!isAvulso && isPendente) ? 'faturado' : (fuelData.paymentType || 'pix');
+    const finalPaymentType = isSemCobranca
+      ? 'sem_cobranca'
+      : (!isAvulso && isPendente)
+        ? 'faturado'
+        : (fuelData.paymentType || 'pix');
     const price = getFuelPrice(finalPaymentType);
 
     try {
@@ -846,7 +1131,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           abastecimentoLitros: fuelData.liters,
           abastecimentoFormaPagamento: finalPaymentType || null,
           abastecimentoStatusCobranca: finalStatusCobranca,
-          abastecimentoValorTotal: (fuelData.liters * price).toString(),
+          abastecimentoValorTotal: isSemCobranca ? null : (fuelData.liters * price).toString(),
           abastecimentoComprovanteUrl: fuelData.comprovanteUrl || null,
           abastecimentoOperador: currentUser.nome
         };
@@ -864,7 +1149,13 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         });
 
         setIsFuelModalOpen(false);
-        showToast('Abastecimento salvo com sucesso!', 'success');
+        void markReservationNotificationsRead(updatedReserva.id);
+        showToast(
+          isSemCobranca
+            ? 'Abastecimento registrado para conferência do gerente!'
+            : 'Abastecimento salvo com sucesso!',
+          'success'
+        );
 
         await fetch('/api/db/save', {
           method: 'POST',
@@ -935,9 +1226,11 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               valor: fuelData.liters * price,
               dataVencimento: new Date().toISOString().split('T')[0],
               dataPagamento: isPaid ? new Date().toISOString().split('T')[0] : null,
-              status: isPaid ? 'pago' : (finalStatusCobranca === 'pendente' ? 'pendente' : 'lancado'),
+              status: isPaid ? 'pago' : (isSemCobranca ? 'pendente' : (finalStatusCobranca === 'pendente' ? 'pendente' : 'lancado')),
               metodoPagamento: finalPaymentType || null,
-              descricao: `Abastecimento Standalone: ${fuelData.liters}L a R$${price.toFixed(2)}/L - ${targetName}`,
+              descricao: isSemCobranca
+                ? `Abastecimento Registrado (Conferência Gerente): ${fuelData.liters}L - ${targetName}`
+                : `Abastecimento Standalone: ${fuelData.liters}L a R$${price.toFixed(2)}/L - ${targetName}`,
               clienteId: client ? client.id : (boat ? boat.clienteId : 'cliente_avulso'),
               embarcacaoId: boat ? boat.id : 'embarcacao_avulsa',
               operador: currentUser.nome,
@@ -1146,8 +1439,12 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
 
     const handleSelectNotification = (notif: MarinaNotificationItem) => {
       setIsNotificationDrawerOpen(false);
+      if (!notif.read) {
+        void markNotificationRead(notif.id);
+      }
       const code = notif.boatCode || notif.boatName;
       if (code && code !== 'M--') {
+        setSelectedDate(getTodayBrasiliaClient());
         setActiveTab('operacao');
         setSearchTerm(code);
         showToast(`Filtrando embarcação: ${code}`, 'info');
@@ -1155,10 +1452,10 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     };
 
     return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col font-sans pb-20 relative">
+    <div className="h-[100dvh] w-full bg-slate-100 text-slate-800 flex flex-col font-sans overflow-hidden relative">
 
-      {/* Sticky Ultra-Compact Top Bar: Navegação de Datas + Notificações */}
-      <header className="sticky top-0 z-30 bg-slate-900 text-white border-b border-slate-800 shadow-sm pt-safe">
+      {/* Ultra-Compact Top Bar fixa no app-shell: Navegação de Datas + Notificações */}
+      <header className="shrink-0 z-30 bg-slate-900 text-white border-b border-slate-800 shadow-sm pt-safe">
         <div className="max-w-7xl mx-auto px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2">
           {/* Navegação Entre Dias (<, Data + Calendário, >) */}
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
@@ -1174,16 +1471,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
 
             {/* Seletor Central de Data com Calendário */}
             <div
-              onClick={() => {
-                if (dateInputRef.current) {
-                  if (typeof (dateInputRef.current as any).showPicker === 'function') {
-                    (dateInputRef.current as any).showPicker();
-                  } else {
-                    dateInputRef.current.click();
-                  }
-                }
-              }}
-              className={`flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border transition cursor-pointer select-none min-w-0 ${
+              className={`relative overflow-hidden flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border transition cursor-pointer select-none min-w-0 ${
                 isToday
                   ? 'bg-slate-800/90 hover:bg-slate-800 border-slate-700 text-white shadow-2xs'
                   : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-200'
@@ -1195,7 +1483,13 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
                 ref={dateInputRef}
                 value={selectedDate}
                 onChange={(e) => handleSelectDate(e.target.value)}
-                className="sr-only"
+                onClick={(e) => {
+                  try {
+                    (e.currentTarget as any).showPicker?.();
+                  } catch {}
+                }}
+                aria-label="Selecionar data"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
               />
               <Calendar className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${isToday ? 'text-blue-400' : 'text-amber-400'}`} />
               
@@ -1270,110 +1564,141 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       {/* Real-time Floating Notification Banner */}
       <NotificationBanner
         notification={activeBannerNotification}
-        onDismiss={() => setActiveBannerNotification(null)}
-        onOpenHistory={() => setIsNotificationDrawerOpen(true)}
+        onDismiss={() => {
+          if (activeBannerNotification?.id) {
+            void markNotificationRead(activeBannerNotification.id);
+          }
+          setActiveBannerNotification(null);
+        }}
+        onOpenHistory={() => {
+          if (activeBannerNotification?.id) {
+            void markNotificationRead(activeBannerNotification.id);
+          }
+          setIsNotificationDrawerOpen(true);
+        }}
       />
 
-      {/* Conteúdo da Aba Selecionada */}
-      {activeTab === 'operacao' && (
-        <OperationsTab
-          reservasDoDia={reservasDoDia}
-          getEmbarcacao={getEmbarcacao}
-          getCliente={getCliente}
-          selectedDate={selectedDate}
-          formatDisplayDate={formatDisplayDate}
-          onPrevDay={handlePrevDay}
-          onNextDay={handleNextDay}
-          onSetToday={handleSetToday}
-          onSelectDate={handleSelectDate}
-          totalDayReservationsCount={totalDayReservations.length}
-          onChecklistDescida={handleOpenChecklistDescida}
-          onMarcarSaida={handleMarcarSaida}
-          onChegadaEAbastecimento={handleChegadaEAbastecimento}
-          onChecklistSubida={handleOpenChecklistSubida}
-          onAbastecer={(reserva) => {
-            setFuelTargetMode('reserva');
-            setFuelReservaTarget(reserva);
-            setFuelEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
-            setIsFuelModalOpen(true);
-          }}
-          showOnlyConfirmed={showOnlyConfirmed}
-          setShowOnlyConfirmed={setShowOnlyConfirmed}
-          sortOrder={sortOrder}
-          setSortOrder={setSortOrder}
-          searchTerm={searchTerm}
-          setSearchTerm={setSearchTerm}
-          onAdicionarFila={() => setIsAddFilaModalOpen(true)}
-        />
-      )}
-
-      {activeTab === 'checklists' && (
-        <ChecklistsTab
-          totalDayReservations={reservasDoDia}
-          getEmbarcacao={getEmbarcacao}
-          getCliente={getCliente}
-          selectedDate={selectedDate}
-          formatDisplayDate={formatDisplayDate}
-          onOpenAvulsoModal={() => setIsAvulsoModalOpen(true)}
-          onViewChecklist={(reserva) => setSelectedViewReserva(reserva)}
-        />
-      )}
-
-      {activeTab === 'abastecimentos' && (
-        <FuelRecordsTab
-          totalDayReservations={[...reservasDoDia, ...standaloneFuelData]}
-          getEmbarcacao={getEmbarcacao}
-          getCliente={getCliente}
-          selectedDate={selectedDate}
-          formatDisplayDate={formatDisplayDate}
-          handleOpenFuelModal={(reserva) => {
-            if (reserva.isStandalone) {
-              setFuelTargetMode(reserva.embarcacaoId === 'embarcacao_avulsa' ? 'avulso' : 'embarcacao');
-              setFuelAvulsoName(reserva.barcoNome);
-              setFuelSelectedClient(getCliente(reserva.clienteId));
-              setFuelReservaTarget(reserva); // We can still pass the mock reserva target
-            } else {
+      {/* Conteúdo da Aba Selecionada em Container de Rolagem Dedicado PWA */}
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden ios-scroll"
+      >
+        {activeTab === 'operacao' && (
+          <OperationsTab
+            reservasDoDia={reservasDoDia}
+            getEmbarcacao={getEmbarcacao}
+            getCliente={getCliente}
+            selectedDate={selectedDate}
+            formatDisplayDate={formatDisplayDate}
+            onPrevDay={handlePrevDay}
+            onNextDay={handleNextDay}
+            onSetToday={handleSetToday}
+            onSelectDate={handleSelectDate}
+            totalDayReservationsCount={totalDayReservations.length}
+            onMarcarDescida={handleMarcarDescida}
+            onChecklistDescida={handleOpenChecklistDescida}
+            onMarcarSaida={handleMarcarSaida}
+            onChegadaEAbastecimento={handleChegadaEAbastecimento}
+            onChecklistSubida={handleOpenChecklistSubida}
+            onFinalizarNaAgua={handleFinalizarNaAgua}
+            onAbastecer={(reserva) => {
               setFuelTargetMode('reserva');
               setFuelReservaTarget(reserva);
-            }
-            setFuelEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
-            setIsFuelModalOpen(true);
-          }}
-          onOpenAvulsoFuel={() => {
-            setIsAvulsoFuelSelectorOpen(true);
-          }}
-        />
-      )}
-
-      {activeTab === 'atividades' && (
-        <main className="max-w-4xl mx-auto p-3 sm:p-4">
-          <AtividadesOperacionaisTab
-            classeDestino="marinheiro"
-            operadorNome={currentUser.nome}
-            selectedDate={selectedDate}
-            onDateChange={handleSelectDate}
+              setFuelEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
+              setIsFuelModalOpen(true);
+            }}
+            showOnlyConfirmed={showOnlyConfirmed}
+            setShowOnlyConfirmed={setShowOnlyConfirmed}
+            sortOrder={sortOrder}
+            setSortOrder={setSortOrder}
+            searchTerm={searchTerm}
+            setSearchTerm={setSearchTerm}
+            onAdicionarFila={() => setIsAddFilaModalOpen(true)}
+            draftSummaries={draftSummaries}
+            onResumeDraft={handleResumeDraft}
+            onDiscardDraft={handleDiscardDraft}
+            closedDateInfo={getClosedDate(selectedDate) || null}
           />
-        </main>
-      )}
+        )}
 
-      {activeTab === 'perfil' && (
-        <PerfilTab
-          operadorNome={currentUser.nome}
-          isSocketConnected={isSocketConnected}
-          onLogout={() => {
-            localStorage.removeItem('admin_token');
-            localStorage.removeItem('admin_username');
-            localStorage.removeItem('admin_role');
-            localStorage.removeItem('admin_name');
-            onLogout();
-          }}
-          showToast={showToast}
-          onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
-        />
-      )}
+        {activeTab === 'checklists' && (
+          <ChecklistsTab
+            totalDayReservations={reservasDoDia}
+            getEmbarcacao={getEmbarcacao}
+            getCliente={getCliente}
+            selectedDate={selectedDate}
+            formatDisplayDate={formatDisplayDate}
+            onOpenAvulsoModal={() => setIsAvulsoModalOpen(true)}
+            onViewChecklist={(reserva) => setSelectedViewReserva(reserva)}
+            draftSummaries={draftSummaries}
+          />
+        )}
+
+        {activeTab === 'abastecimentos' && (
+          <FuelRecordsTab
+            totalDayReservations={[...reservasDoDia, ...standaloneFuelData]}
+            getEmbarcacao={getEmbarcacao}
+            getCliente={getCliente}
+            selectedDate={selectedDate}
+            formatDisplayDate={formatDisplayDate}
+            handleOpenFuelModal={(reserva) => {
+              if (reserva.isStandalone) {
+                setFuelTargetMode(reserva.embarcacaoId === 'embarcacao_avulsa' ? 'avulso' : 'embarcacao');
+                setFuelAvulsoName(reserva.barcoNome);
+                setFuelSelectedClient(getCliente(reserva.clienteId));
+                setFuelReservaTarget(reserva); // We can still pass the mock reserva target
+              } else {
+                setFuelTargetMode('reserva');
+                setFuelReservaTarget(reserva);
+              }
+              setFuelEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
+              setIsFuelModalOpen(true);
+            }}
+            onOpenAvulsoFuel={() => {
+              setIsAvulsoFuelSelectorOpen(true);
+            }}
+          />
+        )}
+
+        {activeTab === 'atividades' && (
+          <main className="max-w-4xl mx-auto p-3 sm:p-4 pb-8">
+            <AtividadesOperacionaisTab
+              classeDestino="marinheiro"
+              operadorNome={currentUser.nome}
+              selectedDate={selectedDate}
+              onDateChange={handleSelectDate}
+            />
+          </main>
+        )}
+
+        {activeTab === 'perfil' && (
+          <PerfilTab
+            operadorNome={currentUser.nome}
+            isSocketConnected={isSocketConnected}
+            onLogout={() => {
+              void unsubscribeStaffPush();
+              localStorage.removeItem('admin_token');
+              localStorage.removeItem('admin_username');
+              localStorage.removeItem('admin_role');
+              localStorage.removeItem('admin_name');
+              onLogout();
+            }}
+            showToast={showToast}
+            onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
+            pushState={pushState}
+            isActivatingPush={isActivatingPush}
+            onEnablePush={handleEnablePush}
+            onTestPush={handleTestPush}
+            canOfferInstall={pwa.canOfferInstall}
+            onOpenInstallSheet={pwa.open}
+            unreadCount={unreadNotificationsCount}
+            totalTodayCount={notifications.length}
+          />
+        )}
+      </div>
 
       {/* Navegação por Abas Principais (Bottom Bar) */}
-      <div className="bg-white border-t border-slate-200 px-2 py-2 flex items-center justify-around fixed bottom-0 w-full z-40 shadow-[0_-4px_10px_-4px_rgba(0,0,0,0.1)] pb-safe">
+      <nav className="shrink-0 bg-white border-t border-slate-200 px-2 pt-1.5 pb-safe flex items-center justify-around w-full z-40 shadow-[0_-4px_10px_-4px_rgba(0,0,0,0.08)]">
         <button
           onClick={() => setActiveTab('operacao')}
           className={`flex-1 pt-2 pb-1 px-1 flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
@@ -1443,11 +1768,11 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           <UserIcon className="w-6 h-6" />
           <span className="text-[10px] font-bold uppercase tracking-wider mt-1">Perfil</span>
         </button>
-      </div>
+      </nav>
 
       {/* Toast Feedback flutuante na parte inferior */}
       {toast && (
-        <div className="fixed bottom-20 left-4 right-4 sm:left-auto sm:right-6 sm:w-80 z-[9990] animate-in fade-in slide-in-from-bottom-4 duration-200">
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] left-4 right-4 sm:left-auto sm:right-6 sm:w-80 z-[9990] animate-in fade-in slide-in-from-bottom-4 duration-200">
           <div className={`px-4 py-3 rounded-2xl shadow-xl flex items-center justify-between gap-3 text-sm font-semibold border backdrop-blur-md ${
             toast.type === 'success' 
               ? 'bg-slate-900/95 text-emerald-400 border-emerald-500/30 shadow-emerald-950/30' 
@@ -1475,10 +1800,17 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             setIsCaptureModalOpen(false);
             setCaptureReservaTarget(null);
             setCaptureEmbarcacaoTarget(null);
+            setCaptureDateTarget(undefined);
+            setRestoredFromCrash(false);
+            setActiveChecklistSession(null);
+            void refreshDraftSummaries(false);
           }}
           tipo={captureModalTipo}
           reservaTarget={captureReservaTarget}
           embarcacaoTarget={captureEmbarcacaoTarget}
+          selectedDate={captureDateTarget || selectedDate}
+          restoredFromCrash={restoredFromCrash}
+          onDraftChange={() => void refreshDraftSummaries(false)}
           onSuccess={handleCaptureModalSuccess}
         />
       )}
@@ -1532,6 +1864,8 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         onClose={() => setIsAvulsoModalOpen(false)}
         data={data}
         getCliente={getCliente}
+        draftSummaries={draftSummaries}
+        selectedDate={selectedDate}
         onConfirm={(boat, mode) => {
           setIsAvulsoModalOpen(false);
           const existingReserva = (data?.reservations || []).find((r: any) =>
@@ -1540,10 +1874,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             r.status !== 'cancelado' &&
             r.statusMarina !== 'cancelada'
           ) || null;
-          setCaptureEmbarcacaoTarget(boat);
-          setCaptureReservaTarget(existingReserva);
-          setCaptureModalTipo(mode);
-          setIsCaptureModalOpen(true);
+          openChecklistModal(mode, existingReserva, boat);
         }}
       />
 
@@ -1552,6 +1883,8 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         reserva={selectedViewReserva}
         getEmbarcacao={getEmbarcacao}
         getCliente={getCliente}
+        draftSummaries={draftSummaries}
+        selectedDate={selectedDate}
         onClose={() => setSelectedViewReserva(null)}
         onOpenChecklistForDescida={(reserva) => {
           setSelectedViewReserva(null);
@@ -1589,7 +1922,27 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       <NotificationDrawer
         isOpen={isNotificationDrawerOpen}
         onClose={() => setIsNotificationDrawerOpen(false)}
+        notifications={notifications}
+        onMarkRead={(id) => void markNotificationRead(id)}
+        onMarkAllRead={() => void markAllNotificationsRead()}
         onSelectNotification={handleSelectNotification}
+        pushState={pushState}
+        isActivatingPush={isActivatingPush}
+        onEnablePush={handleEnablePush}
+        onOpenInstallSheet={pwa.open}
+        onTestPush={handleTestPush}
+      />
+
+      {/* PWA Install Sheet para Operação (Android / iPhone) */}
+      <InstallAppSheet
+        open={pwa.isOpen}
+        onClose={pwa.dismiss}
+        method={pwa.method}
+        platform={pwa.platform}
+        onNativeInstall={pwa.promptNativeInstall}
+        context="operador"
+        appPath="/admin"
+        appName="Marina Op."
       />
 
       {/* Modal de Confirmação Rápida In-App (Substitui window.confirm nativo sem travar a tela) */}
@@ -1615,6 +1968,8 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
                   <Anchor className="w-6 h-6 stroke-[2.2]" />
                 ) : confirmModal.icon === 'navigation' ? (
                   <Navigation className="w-6 h-6 stroke-[2.2]" />
+                ) : confirmModal.icon === 'down' ? (
+                  <ArrowDownCircle className="w-6 h-6 stroke-[2.2]" />
                 ) : (
                   <Check className="w-6 h-6 stroke-[2.5]" />
                 )}

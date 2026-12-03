@@ -1,6 +1,18 @@
 import { Router } from "express";
-import { getDbPool, pullDatabase, upsertReservation, invalidateDbCache } from "../server-db";
-import { requireAdminAuth, writeAuditLog } from "./middlewares";
+import { getDbPool, pullDatabase, upsertReservation, invalidateDbCache, syncReservaToPasseiosVale } from "../server-db";
+import { requireAdminAuth, requireMarinaStaffOrAdminAuth, writeAuditLog } from "./middlewares";
+import {
+  getVapidKeys,
+  saveStaffPushSubscription,
+  removeStaffPushSubscription,
+  sendPushToStaffRoles
+} from "../server-push";
+import {
+  getTodayBrasilia,
+  notifyReservationChangeForOperador,
+  listTodayOperadorNotifications,
+  markOperadorNotificationsRead
+} from "../server-marina-notifications";
 
 const router = Router();
 
@@ -177,6 +189,15 @@ router.post("/agendamentos", requireAdminAuth, async (req, res) => {
 
     req.app.locals.io?.emit("marina_update", { action: "new", reservation: enrichedRes });
     writeAuditLog((req as any).user?.nome || "Admin", "admin", "CREATE_MARINA_AGENDAMENTO", req.ip, `Agendamento Marina: ${data} - ${enrichedRes.embarcacaoNome}`);
+    const actorUser = (req as any).user;
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "new",
+      previous: null,
+      next: enrichedRes,
+      actorUserId: String(actorUser?.id || actorUser?.username || ""),
+      actorName: actorUser?.nome || actorUser?.username,
+    }).catch(() => {});
 
     res.json({ success: true, reservation: enrichedRes });
   } catch (err: any) {
@@ -250,6 +271,19 @@ router.put("/agendamentos/:id", requireAdminAuth, async (req, res) => {
     };
 
     req.app.locals.io?.emit("marina_update", { action: "upsert", reservation: enrichedRes });
+    const syncedPv = await syncReservaToPasseiosVale(enrichedRes).catch(() => null);
+    if (syncedPv) {
+      req.app.locals.io?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
+    }
+    const actorUser = (req as any).user;
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "upsert",
+      previous: existing,
+      next: enrichedRes,
+      actorUserId: String(actorUser?.id || actorUser?.username || ""),
+      actorName: actorUser?.nome || actorUser?.username,
+    }).catch(() => {});
     res.json({ success: true, reservation: enrichedRes });
   } catch (err: any) {
     console.error("[MARINA AGENDAMENTOS PUT ERROR]", err);
@@ -264,11 +298,30 @@ router.delete("/agendamentos/:id", requireAdminAuth, async (req, res) => {
     if (!pool) return res.status(500).json({ error: true, message: "Banco de dados indisponível." });
 
     const { id } = req.params;
+    const [existingRows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [id]);
+    const existing = (existingRows as any[])[0] || null;
     await pool.query("UPDATE Reservas SET status = 'cancelado' WHERE id = ?", [id]);
     invalidateDbCache();
 
     req.app.locals.io?.emit("marina_update", { action: "cancel", reservation: { id, status: "cancelado" } });
+    if (existing) {
+      const syncedPv = await syncReservaToPasseiosVale({ ...existing, status: "cancelado" }).catch(() => null);
+      if (syncedPv) {
+        req.app.locals.io?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
+      }
+    }
     writeAuditLog((req as any).user?.nome || "Admin", "admin", "CANCEL_MARINA_AGENDAMENTO", req.ip, `Cancelou agendamento: ${id}`);
+    const actorUser = (req as any).user;
+    if (existing) {
+      void notifyReservationChangeForOperador({
+        io: req.app.locals.io,
+        action: "cancel",
+        previous: existing,
+        next: { ...existing, status: "cancelado" },
+        actorUserId: String(actorUser?.id || actorUser?.username || ""),
+        actorName: actorUser?.nome || actorUser?.username,
+      }).catch(() => {});
+    }
 
     res.json({ success: true });
   } catch (err: any) {
@@ -287,6 +340,7 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
       embarcacaoId,
       clienteId,
       origem = "marina",
+      data: requestedData,
       nomeAvulso,
       telefoneAvulso,
       modeloAvulso,
@@ -303,7 +357,10 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
       observacoes
     } = req.body;
 
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayBrasilia = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+    const targetDate = typeof requestedData === "string" && /^\d{4}-\d{2}-\d{2}$/.test(requestedData)
+      ? requestedData
+      : todayBrasilia;
     const isAvulso = origem === "avulso";
 
     if (isAvulso) {
@@ -316,10 +373,10 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
       }
     }
 
-    // Calcula próxima posição na fila de hoje
+    // Calcula próxima posição na fila para a data selecionada
     const [maxRows] = await pool.query(
       "SELECT MAX(posicaoFila) as maxPos FROM Reservas WHERE data = ? AND status != 'cancelado'",
-      [todayStr]
+      [targetDate]
     );
     const nextPos = ((maxRows as any[])[0]?.maxPos || 0) + 1;
 
@@ -331,7 +388,7 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
       id,
       embarcacaoId: finalEmbarcacaoId,
       clienteId: finalClienteId,
-      data: todayStr,
+      data: targetDate,
       periodo: "dia_inteiro",
       previsaoSaida: previsaoSaida || new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
       previsaoChegada: previsaoChegada || null,
@@ -374,6 +431,15 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
 
     req.app.locals.io?.emit("marina_update", { action: "new", reservation: enrichedRes });
     writeAuditLog((req as any).user?.nome || "Admin", "admin", "ADD_FILA_DESCIDA", req.ip, `Adicionou na fila: ${enrichedRes.embarcacaoNome} (#${nextPos})`);
+    const actorUser = (req as any).user;
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "fila",
+      previous: null,
+      next: enrichedRes,
+      actorUserId: String(actorUser?.id || actorUser?.username || ""),
+      actorName: actorUser?.nome || actorUser?.username,
+    }).catch(() => {});
 
     res.json({ success: true, reservation: enrichedRes });
   } catch (err: any) {
@@ -454,6 +520,9 @@ router.patch("/fila/status", requireAdminAuth, async (req, res) => {
       }
     }
 
+    const [prevRows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [id]);
+    const previousRes = (prevRows as any[])[0] || null;
+
     params.push(id);
     await pool.query(`UPDATE Reservas SET ${updates.join(", ")} WHERE id = ?`, params);
     invalidateDbCache();
@@ -462,10 +531,128 @@ router.patch("/fila/status", requireAdminAuth, async (req, res) => {
     const updated = (rows as any[])[0];
 
     req.app.locals.io?.emit("marina_update", { action: "status", reservation: updated });
+    const actorUser = (req as any).user;
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "status",
+      previous: previousRes,
+      next: updated,
+      actorUserId: String(actorUser?.id || actorUser?.username || ""),
+      actorName: actorUser?.nome || actorUser?.username,
+    }).catch(() => {});
     res.json({ success: true, reservation: updated });
   } catch (err: any) {
     console.error("[MARINA FILA STATUS ERROR]", err);
     res.status(500).json({ error: true, message: "Erro ao atualizar status na fila." });
+  }
+});
+
+// 8. Notificações Push & Histórico do Operador (Marinheiro) — apenas do dia e não lidas
+router.get("/operador/push/public-key", requireMarinaStaffOrAdminAuth, async (_req, res) => {
+  const keys = await getVapidKeys();
+  if (!keys) {
+    return res.status(503).json({ error: true, message: "Notificações Push indisponíveis no momento." });
+  }
+  res.json({ success: true, publicKey: keys.publicKey });
+});
+
+router.post("/operador/push/subscribe", requireMarinaStaffOrAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const subscription = req.body?.subscription;
+    if (
+      !subscription ||
+      typeof subscription.endpoint !== "string" ||
+      !subscription.endpoint.startsWith("https://") ||
+      typeof subscription.keys?.p256dh !== "string" ||
+      typeof subscription.keys?.auth !== "string"
+    ) {
+      return res.status(400).json({ error: true, message: "Inscrição de notificação inválida." });
+    }
+    const adminUserId = String(user?.id || user?.username || "");
+    await saveStaffPushSubscription(
+      { id: adminUserId, username: user?.username, role: user?.role || "marina_operador" },
+      subscription,
+      req.headers["user-agent"] as string
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error("[OPERADOR PUSH SUBSCRIBE ERROR]", err);
+    res.status(500).json({ error: true, message: "Erro ao ativar notificações Push." });
+  }
+});
+
+router.post("/operador/push/unsubscribe", requireMarinaStaffOrAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const endpoint = req.body?.endpoint;
+    const adminUserId = String(user?.id || user?.username || "");
+    if (typeof endpoint === "string" && endpoint) {
+      await removeStaffPushSubscription(endpoint, adminUserId);
+    }
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error("[OPERADOR PUSH UNSUBSCRIBE ERROR]", err);
+    res.status(500).json({ error: true, message: "Erro ao desativar notificações Push." });
+  }
+});
+
+router.post("/operador/push/test", requireMarinaStaffOrAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const adminUserId = String(user?.id || user?.username || "");
+    const delivered = await sendPushToStaffRoles(
+      [user?.role || "marina_operador"],
+      {
+        title: "Teste de Alerta • Marina Op.",
+        body: "Notificações em segundo plano ativas neste aparelho!",
+        url: "/admin",
+        tag: `marina-op-test-${Date.now()}`,
+        suppressIfFocused: false,
+        renotify: true,
+      },
+      { onlyUserId: adminUserId }
+    );
+    res.json({ success: true, delivered });
+  } catch (err: any) {
+    console.error("[OPERADOR PUSH TEST ERROR]", err);
+    res.status(500).json({ error: true, message: "Erro ao disparar notificação Push de teste." });
+  }
+});
+
+router.get("/operador/notifications", requireMarinaStaffOrAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const adminUserId = String(user?.id || user?.username || "");
+    const onlyUnread = req.query.onlyUnread === "1" || req.query.onlyUnread === "true";
+    const result = await listTodayOperadorNotifications(adminUserId, onlyUnread);
+    res.json({
+      success: true,
+      date: result.date,
+      currentUserId: adminUserId,
+      notifications: result.notifications,
+      unreadCount: result.unreadCount,
+    });
+  } catch (err: any) {
+    console.error("[OPERADOR NOTIFICATIONS GET ERROR]", err);
+    res.status(500).json({ error: true, message: "Erro ao carregar notificações de hoje." });
+  }
+});
+
+router.post("/operador/notifications/read", requireMarinaStaffOrAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const adminUserId = String(user?.id || user?.username || "");
+    const { id, reservationId, all } = req.body || {};
+    const result = await markOperadorNotificationsRead(adminUserId, {
+      id: typeof id === "string" ? id : undefined,
+      reservationId: typeof reservationId === "string" ? reservationId : undefined,
+      all: Boolean(all),
+    });
+    res.json({ success: true, unreadCount: result.unreadCount });
+  } catch (err: any) {
+    console.error("[OPERADOR NOTIFICATIONS READ ERROR]", err);
+    res.status(500).json({ error: true, message: "Erro ao marcar notificações como lidas." });
   }
 });
 

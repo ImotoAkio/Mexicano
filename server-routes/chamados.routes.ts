@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { requireAnyAuth } from "./middlewares";
 import {
-  getNextChamadoCode, upsertChamado, deleteChamado, getClientPortalData
+  getDbPool, getNextChamadoCode, upsertChamado, deleteChamado, getClientPortalData
 } from "../server-db";
+import { dispatchMarinaOperadorEvent, getTodayBrasilia, formatStrictBoatCode } from "../server-marina-notifications";
 
 const router = Router();
 
@@ -60,18 +61,62 @@ router.post("/save", requireAnyAuth, async (req, res) => {
         fotos: safeFotos && safeFotos.length > 0 ? safeFotos : undefined,
       };
 
+      let isNewChamado = true;
+      const pool = getDbPool();
+      if (pool && sanitizedData.id) {
+        const [exRows] = await pool.query("SELECT id FROM Chamados WHERE id = ? LIMIT 1", [sanitizedData.id]);
+        isNewChamado = (exRows as any[]).length === 0;
+      }
+
       await upsertChamado(sanitizedData);
       if (req.app.locals.io) {
         req.app.locals.io.emit("chamado_update", { action: "upsert", chamado: sanitizedData });
+      }
+      if (isNewChamado) {
+        const boatCode = formatStrictBoatCode(null, { embarcacaoId: sanitizedData.embarcacaoId });
+        void dispatchMarinaOperadorEvent({
+          io: req.app.locals.io,
+          eventDate: getTodayBrasilia(),
+          type: "info",
+          severity: "warning",
+          operacao: "Novo Chamado",
+          boatCode,
+          clientName: sanitizedData.solicitanteNome,
+          customTitle: `Novo Chamado • ${boatCode}`,
+          customMessage: `${sanitizedData.titulo || "Solicitação"} (${sanitizedData.solicitanteNome || "Cliente"})`,
+          dedupeKey: `chamado:${sanitizedData.id}`,
+        }).catch(() => {});
       }
       return res.json({ success: true });
     }
 
     if (action === "upsert") {
+      let isNewChamado = true;
+      const pool = getDbPool();
+      if (pool && data?.id) {
+        const [exRows] = await pool.query("SELECT id FROM Chamados WHERE id = ? LIMIT 1", [data.id]);
+        isNewChamado = (exRows as any[]).length === 0;
+      }
       await upsertChamado(data);
       // broadcast change
       if (req.app.locals.io) {
         req.app.locals.io.emit("chamado_update", { action: "upsert", chamado: data });
+      }
+      if (isNewChamado) {
+        const boatCode = data?.embarcacaoId ? formatStrictBoatCode(null, { embarcacaoId: data.embarcacaoId }) : undefined;
+        void dispatchMarinaOperadorEvent({
+          io: req.app.locals.io,
+          eventDate: getTodayBrasilia(),
+          type: "info",
+          severity: "warning",
+          operacao: "Novo Chamado",
+          boatCode,
+          customTitle: boatCode ? `Novo Chamado • ${boatCode}` : "Novo Chamado da Marina",
+          customMessage: `${data?.titulo || "Chamado"}: ${data?.descricao || ""}`.slice(0, 200),
+          actorUserId: String(user?.id || user?.username || ""),
+          actorName: user?.nome || user?.username,
+          dedupeKey: data?.id ? `chamado:${data.id}` : undefined,
+        }).catch(() => {});
       }
       res.json({ success: true });
     } else if (action === "delete") {
