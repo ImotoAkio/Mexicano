@@ -152,6 +152,7 @@ router.get("/config", requireAdminAuth, async (req, res) => {
     const whatsapp_conf_template2 = await getConfigValue("whatsapp_conf_template2");
     const whatsapp_cal_template = await getConfigValue("whatsapp_cal_template");
     const whatsapp_client_reserva_template = await getConfigValue("whatsapp_client_reserva_template");
+    const whatsapp_admin_reserva_template = await getConfigValue("whatsapp_admin_reserva_template");
     const finance_whatsapp_instance = await getConfigValue("finance_whatsapp_instance");
     const finance_whatsapp_custom_templates_str = await getConfigValue("finance_whatsapp_custom_templates");
     let finance_whatsapp_custom_templates = null;
@@ -213,6 +214,7 @@ router.get("/config", requireAdminAuth, async (req, res) => {
       whatsapp_conf_template2,
       whatsapp_cal_template,
       whatsapp_client_reserva_template,
+      whatsapp_admin_reserva_template,
       finance_whatsapp_instance,
       finance_whatsapp_custom_templates,
       nautical_csv_mapping,
@@ -231,7 +233,7 @@ router.post("/config", requireAdminAuth, sensitiveLimiter, async (req, res) => {
   try {
     const { google_client_id, calendar_mappings, google_service_account_json,
             whatsapp_conf_template1, whatsapp_conf_template2, whatsapp_cal_template,
-            whatsapp_client_reserva_template,
+            whatsapp_client_reserva_template, whatsapp_admin_reserva_template,
             finance_whatsapp_instance, finance_whatsapp_custom_templates,
             nautical_csv_mapping, asaas_api_key, asaas_api_url, asaas_webhook_token,
             marina_checkin_saida, marina_checkin_chegada, marina_checkin_antecedencia,
@@ -271,6 +273,9 @@ router.post("/config", requireAdminAuth, sensitiveLimiter, async (req, res) => {
     }
     if (whatsapp_client_reserva_template !== undefined) {
       await setConfigValue("whatsapp_client_reserva_template", whatsapp_client_reserva_template);
+    }
+    if (whatsapp_admin_reserva_template !== undefined) {
+      await setConfigValue("whatsapp_admin_reserva_template", whatsapp_admin_reserva_template);
     }
 
     // Finance WhatsApp instance

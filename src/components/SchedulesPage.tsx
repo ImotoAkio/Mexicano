@@ -1886,6 +1886,11 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
                   autoExport={false}
                   providedBoats={boats}
                   marinaDatasFechadas={marinaDatasFechadas}
+                  clientName={client.nome}
+                  reservationDates={dates.map(d => {
+                    const p = new Date(d + 'T12:00:00');
+                    return isNaN(p.getTime()) ? d : p.toLocaleDateString('pt-BR');
+                  }).join(', ')}
                 />
               </div>
             </div>

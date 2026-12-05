@@ -42,6 +42,8 @@ interface MonthlyCalendarGeneratorProps {
   providedReservations?: any[];
   providedClients?: Cliente[];
   marinaDatasFechadas?: Array<{ data: string; motivo: string }>;
+  clientName?: string;
+  reservationDates?: string;
 }
 
 type DayStatus = {
@@ -138,7 +140,7 @@ const MONTH_NAMES = [
 ];
 
 export default function MonthlyCalendarGenerator({
-  marinaDatasFechadas = [], initialBoatId, initialDate, onClose, autoExport, onExport, providedBoats, providedReservations, providedClients }: MonthlyCalendarGeneratorProps) {
+  marinaDatasFechadas = [], initialBoatId, initialDate, onClose, autoExport, onExport, providedBoats, providedReservations, providedClients, clientName, reservationDates }: MonthlyCalendarGeneratorProps) {
   const { closedDates: storeClosedDates, isLoaded: isClosedDatesLoaded, refresh: refreshClosedDates } = useMarinaClosedDates(marinaDatasFechadas);
 
   const normalizedPropClosedDates = useMemo<MarinaClosedDate[]>(
@@ -228,6 +230,10 @@ export default function MonthlyCalendarGenerator({
       setToastMsg('Enviando para o WhatsApp...');
       
       const token = localStorage.getItem('admin_token') || localStorage.getItem('client_token');
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const portalUrl = (!origin || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.includes('tunnelmole'))
+        ? 'https://mexicano.echo.dev.br/portal'
+        : `${origin.replace(/\/$/, '')}/portal`;
       
       const response = await fetch('/api/whatsapp/send-calendar', {
         method: 'POST',
@@ -238,7 +244,10 @@ export default function MonthlyCalendarGenerator({
         body: JSON.stringify({
           base64Image: dataUrl,
           groupId: activeBoat.whatsappGroupId,
-          boatName: activeBoat.nome
+          boatName: activeBoat.nome,
+          ...(clientName ? { clientName } : {}),
+          ...(reservationDates ? { dates: reservationDates } : {}),
+          portalUrl
         })
       });
       
@@ -456,8 +465,12 @@ export default function MonthlyCalendarGenerator({
 
     const W = 1080;
     const H = 1080;
-    canvas.width = W;
-    canvas.height = H;
+    const SCALE = 2;
+    canvas.width = W * SCALE;
+    canvas.height = H * SCALE;
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     // Fill background
     ctx.fillStyle = '#FFFFFF';

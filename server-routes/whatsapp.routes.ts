@@ -1,5 +1,6 @@
 import { Router, Request, Response as ExpressResponse } from "express";
 import { requireAdminAuth, requireAnyAuth, whatsappLimiter } from "./middlewares";
+import { getConfigValue } from "../server-db";
 import https from "https";
 import http from "http";
 
@@ -846,10 +847,34 @@ router.post("/whatsapp/finance/send-message", requireAdminAuth, whatsappLimiter,
   }
 });
 
+function isLocalOrTunnelUrl(url: string): boolean {
+  return url.includes("localhost") || url.includes("127.0.0.1") || url.includes("tunnelmole");
+}
+
+async function resolveClientPortalUrl(customPortalUrl?: string): Promise<string> {
+  let rawAppUrl = typeof customPortalUrl === "string" ? customPortalUrl.trim() : "";
+  if (!rawAppUrl || isLocalOrTunnelUrl(rawAppUrl)) {
+    rawAppUrl = "";
+    try {
+      const dbUrl = await getConfigValue("app_url");
+      if (dbUrl && !isLocalOrTunnelUrl(dbUrl)) {
+        rawAppUrl = dbUrl.trim();
+      } else if (process.env.APP_URL && !isLocalOrTunnelUrl(process.env.APP_URL)) {
+        rawAppUrl = process.env.APP_URL.trim();
+      }
+    } catch {}
+  }
+  if (!rawAppUrl || isLocalOrTunnelUrl(rawAppUrl)) {
+    rawAppUrl = "https://mexicano.echo.dev.br";
+  }
+  const cleanBaseUrl = rawAppUrl.replace(/\/+$/, "");
+  return cleanBaseUrl.endsWith("/portal") ? cleanBaseUrl : `${cleanBaseUrl}/portal`;
+}
+
 // Endpoint para gerar a foto e notificar no grupo de whatsapp da lancha/jet
 router.post("/whatsapp/send-calendar", requireAdminAuth, whatsappLimiter, async (req, res) => {
   try {
-    const { base64Image, groupId, boatName, clientName, dates, caption } = req.body;
+    const { base64Image, groupId, boatName, clientName, dates, caption, portalUrl: customPortalUrl } = req.body;
     
     if (!base64Image || !groupId) {
       return res.status(400).json({ error: true, message: "Missing base64Image or groupId" });
@@ -863,13 +888,38 @@ router.post("/whatsapp/send-calendar", requireAdminAuth, whatsappLimiter, async 
       return res.status(500).json({ error: true, message: "Evolution API not configured on VPS" });
     }
 
+    let finalCaption = typeof caption === "string" && caption.trim() ? caption : "";
+    if (!finalCaption) {
+      const portalUrl = await resolveClientPortalUrl(customPortalUrl);
+      let template = "";
+      try {
+        template = (await getConfigValue("whatsapp_admin_reserva_template")) || "";
+      } catch {}
+
+      if (!template || !template.trim()) {
+        template = [
+          "📅 *Calendário atualizado!* ✅",
+          "",
+          "📲 Lembrete: suas reservas também podem ser realizadas diretamente pelo nosso aplicativo, de forma rápida e prática!",
+          "",
+          "👉 Acesse o app: {link}"
+        ].join("\n");
+      }
+
+      finalCaption = template
+        .replace(/{barco}/g, boatName || "Embarcação")
+        .replace(/{cliente}/g, clientName || "")
+        .replace(/{data}/g, dates || "")
+        .replace(/{link}/g, portalUrl);
+    }
+
     const base64Data = base64Image.replace(/^data:image\/(png|jpeg|jpg);base64,/, "");
 
     const payload = {
       number: groupId,
       mediatype: "image",
       mimetype: "image/png",
-      caption: caption || `📅 ✅`,
+      caption: finalCaption,
       media: base64Data
     };
 

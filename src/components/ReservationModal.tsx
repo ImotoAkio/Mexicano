@@ -330,6 +330,11 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
         ? datesToBook.map(d => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
         : 'Data Desconhecida';
 
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const portalUrl = (!origin || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.includes('tunnelmole'))
+        ? 'https://mexicano.echo.dev.br/portal'
+        : `${origin.replace(/\/$/, '')}/portal`;
+
       const res = await fetch('/api/whatsapp/send-calendar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -338,7 +343,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
           groupId: boat.whatsappGroupId,
           boatName: boat.nome,
           clientName: clientName,
-          dates: datesFormatted
+          dates: datesFormatted,
+          portalUrl
         })
       });
       if (res.ok) {
@@ -417,6 +423,16 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
   // If succeeded, show the specialized success screen with calendar copiers
   if (isSuccessState) {
     const b = boats.find(b => b.id === selectedBoatId);
+    const c = availableOwners.find(owner => owner.id === selectedClientId);
+    const modalClientName = c ? getFirstTwoNames(c.nome) : undefined;
+    const modalDatesToBook = (
+      (bookingType as string) === 'range' ? getDatesInRange(startDate, endDate) :
+      bookingType === 'distinct' ? distinctDates :
+      [data]
+    ).filter(d => d && !isNaN(new Date(d + 'T12:00:00').getTime()));
+    const modalDatesFormatted = modalDatesToBook.length > 0
+      ? modalDatesToBook.map(d => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
+      : undefined;
     return (
       <div id="new-reservation-success-overlay" className="fixed inset-0 z-50 grid place-items-center py-8 px-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
         <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 my-auto">
@@ -551,6 +567,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                 initialDate={data} 
                 autoExport={false}
                 marinaDatasFechadas={marinaDatasFechadas}
+                clientName={modalClientName}
+                reservationDates={modalDatesFormatted}
               />
             </div>
 

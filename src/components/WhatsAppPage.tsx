@@ -126,7 +126,8 @@ export default function WhatsAppPage() {
       'whatsapp_bloqueio_template_dia',
       'whatsapp_bloqueio_counter',
       'whatsapp_cal_template',
-      'whatsapp_client_reserva_template'
+      'whatsapp_client_reserva_template',
+      'whatsapp_admin_reserva_template'
     ].join(',');
 
     fetch(`/api/config?chaves=${keys}`, { headers })
@@ -166,6 +167,10 @@ export default function WhatsAppPage() {
           if (data.configs.whatsapp_client_reserva_template) {
             setClientReservaTemplate(data.configs.whatsapp_client_reserva_template);
             localStorage.setItem('whatsapp_client_reserva_template', data.configs.whatsapp_client_reserva_template);
+          }
+          if (data.configs.whatsapp_admin_reserva_template) {
+            setAdminReservaTemplate(data.configs.whatsapp_admin_reserva_template);
+            localStorage.setItem('whatsapp_admin_reserva_template', data.configs.whatsapp_admin_reserva_template);
           }
         }
       })
@@ -216,6 +221,25 @@ export default function WhatsAppPage() {
     localStorage.setItem('whatsapp_client_reserva_template', val);
     const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
     fetch('/api/config', { method: 'POST', headers, body: JSON.stringify({ whatsapp_client_reserva_template: val }) }).catch(console.warn);
+  };
+
+  const defaultAdminReservaTemplate = [
+    "📅 *Calendário atualizado!* ✅",
+    "",
+    "📲 Lembrete: suas reservas também podem ser realizadas diretamente pelo nosso aplicativo, de forma rápida e prática!",
+    "",
+    "👉 Acesse o app: {link}"
+  ].join("\n");
+
+  const [adminReservaTemplate, setAdminReservaTemplate] = useState(() => {
+    return localStorage.getItem('whatsapp_admin_reserva_template') || defaultAdminReservaTemplate;
+  });
+
+  const handleSaveAdminReservaTemplate = (val: string) => {
+    setAdminReservaTemplate(val);
+    localStorage.setItem('whatsapp_admin_reserva_template', val);
+    const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
+    fetch('/api/config', { method: 'POST', headers, body: JSON.stringify({ whatsapp_admin_reserva_template: val }) }).catch(console.warn);
   };
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -1381,11 +1405,17 @@ const handleToggleSelectClient = (id: string) => {
       ];
       const monthName = monthsPt[parseInt(month, 10) - 1] || month;
       
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const portalUrl = (!origin || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.includes('tunnelmole'))
+        ? 'https://mexicano.echo.dev.br/portal'
+        : `${origin.replace(/\/$/, '')}/portal`;
+
       const caption = calMessageTemplate
         .replace(/{barco}/g, boat.nome)
         .replace(/{grupo}/g, groupName)
         .replace(/{mes}/g, `${monthName} de ${year}`)
-        .replace(/{ano}/g, year);
+        .replace(/{ano}/g, year)
+        .replace(/{link}/g, portalUrl);
 
       const response = await fetch('/api/whatsapp/send-calendar', {
         method: 'POST',
@@ -1584,6 +1614,28 @@ const handleToggleSelectClient = (id: string) => {
                     rows={5}
                     className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none font-sans"
                     placeholder="Mensagem com o link do app para convidar cotistas..."
+                  />
+                  <div className="text-[10px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
+                    <span className="font-bold text-slate-700">Variáveis:</span>
+                    <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Nome/Código do barco)</span>
+                    <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{cliente}'}</code> (Nome do cotista)</span>
+                    <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{data}'}</code> (Data agendada)</span>
+                    <span><code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{link}'}</code> (Link do Portal do Cliente)</span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-2 flex flex-col space-y-1.5 pt-3 border-t border-slate-200">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                      <span>📅 Modelo: Envio de Calendário pelo Administrador (Enviada ao Grupo do Barco)</span>
+                    </label>
+                  </div>
+                  <textarea
+                    value={adminReservaTemplate}
+                    onChange={e => handleSaveAdminReservaTemplate(e.target.value)}
+                    rows={5}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none font-sans"
+                    placeholder="Mensagem com aviso e link do app enviada ao compartilhar o calendário como administrador..."
                   />
                   <div className="text-[10px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
                     <span className="font-bold text-slate-700">Variáveis:</span>
@@ -2000,7 +2052,7 @@ const handleToggleSelectClient = (id: string) => {
                  placeholder="Digite a mensagem padrão que será enviada junto com a foto do calendário..."
                />
                <p className="text-[10px] text-slate-500 mt-1">
-                 Variáveis disponíveis: <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Nome da embarcação), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{grupo}'}</code> (Nome do grupo), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{mes}'}</code> (Mês por extenso, ex: Julho de 2026), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{ano}'}</code> (Ano, ex: 2026).
+                 Variáveis disponíveis: <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{barco}'}</code> (Nome da embarcação), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{grupo}'}</code> (Nome do grupo), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{mes}'}</code> (Mês por extenso, ex: Julho de 2026), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{ano}'}</code> (Ano, ex: 2026), <code className="bg-slate-200 px-1 py-0.5 rounded font-mono font-bold">{'{link}'}</code> (Link do Portal do Cliente).
                </p>
             </div>
 
