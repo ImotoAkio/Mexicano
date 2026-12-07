@@ -205,10 +205,10 @@ export default function ControleFolgasPage() {
   };
 
   return (
-    <div className="h-full flex flex-col p-6 space-y-6">
+    <div className="min-h-full flex flex-col p-3 sm:p-6 space-y-4 sm:space-y-6">
       
       {/* Header */}
-      <div className="flex justify-between items-center bg-white p-6 rounded-2xl border border-slate-100 shadow-xs">
+      <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 sm:p-6 rounded-2xl border border-slate-100 shadow-xs">
         <div>
           <h1 className="text-xl font-black tracking-tight text-slate-900 flex items-center gap-2">
             <Calendar className="w-6 h-6 text-emerald-600" /> Controle de Folgas
@@ -220,7 +220,7 @@ export default function ControleFolgasPage() {
       </div>
 
       {toast && (
-        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 z-50 animate-in slide-in-from-bottom-5 ${
+        <div className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 z-50 animate-in slide-in-from-bottom-5 ${
           toast.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-700' : 
           toast.type === 'warning' ? 'bg-amber-50 border-amber-200 text-amber-700' :
           'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -356,13 +356,13 @@ export default function ControleFolgasPage() {
         {/* ================= MODAL DE FOLGA ================= */}
       {isFolgaModalOpen && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-lg flex flex-col shadow-xl">
-            <div className="p-4 border-b flex justify-between items-center bg-slate-50/50 rounded-t-2xl">
+          <div className="bg-white rounded-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden shadow-xl">
+            <div className="p-4 border-b flex justify-between items-center bg-slate-50/50 rounded-t-2xl shrink-0">
               <h2 className="font-bold text-slate-800">{folgaId ? 'Editar Folga' : 'Lançar Folga'}</h2>
               <button onClick={() => setIsFolgaModalOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5"/></button>
             </div>
             
-            <form onSubmit={handleSaveFolga} className="p-6 space-y-4">
+            <form onSubmit={handleSaveFolga} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
               
               {folgaWarning && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl flex items-start gap-2 text-xs font-semibold mb-4">
@@ -381,7 +381,7 @@ export default function ControleFolgasPage() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Data da Folga</label>
                   <input type="date" required value={folgaData} onChange={e => setFolgaData(e.target.value)} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none" />
@@ -496,7 +496,7 @@ function CalendarView({
           <span className={`text-xs font-bold w-max ${isToday ? 'bg-emerald-600 text-white px-2 py-0.5 rounded-md' : 'text-slate-500 group-hover:text-emerald-700'}`}>
             {d}
           </span>
-          <span className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded bg-emerald-100 text-emerald-700" title="Adicionar folga nesta data">
+          <span className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-0.5 rounded bg-emerald-100 text-emerald-700" title="Adicionar folga nesta data">
             <Plus className="w-3.5 h-3.5" />
           </span>
         </div>
@@ -522,7 +522,7 @@ function CalendarView({
                     e.stopPropagation();
                     onDeleteFolga(f.id);
                   }}
-                  className="opacity-0 group-hover/badge:opacity-100 p-0.5 hover:bg-rose-200 text-rose-600 rounded transition-opacity shrink-0"
+                  className="opacity-100 sm:opacity-0 sm:group-hover/badge:opacity-100 p-0.5 hover:bg-rose-200 text-rose-600 rounded transition-opacity shrink-0"
                   title="Remover folga"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -545,6 +545,8 @@ function CalendarView({
           <button onClick={nextMonth} className="p-1.5 bg-white border border-slate-200 shadow-xs rounded-lg hover:bg-slate-50 transition-colors"><ChevronRight className="w-4 h-4 text-slate-600" /></button>
         </div>
       </div>
+      <div className="overflow-x-auto subtle-scrollbar flex-1 flex flex-col">
+        <div className="min-w-[600px] flex-1 flex flex-col">
       <div className="grid grid-cols-7 bg-slate-100 border-b border-slate-200">
         {dayNames.map(name => (
           <div key={name} className="py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider">{name}</div>
@@ -553,6 +555,8 @@ function CalendarView({
       <div className="grid grid-cols-7 flex-1 auto-rows-fr">
         {blanks}
         {days}
+      </div>
+        </div>
       </div>
     </div>
   );

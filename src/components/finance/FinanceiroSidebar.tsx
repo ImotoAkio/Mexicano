@@ -16,7 +16,8 @@ import {
   ClipboardList,
   Database,
   MessageSquare,
-  Users
+  Users,
+  ArrowLeftRight
 } from 'lucide-react';
 import logoMexicano from '../../assets/images/logo_mexicano_trim.png';
 import { TransacaoFinanceira } from '../../types';
@@ -51,6 +52,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'parcelas', label: 'Gestão de Parcelas', icon: CalendarClock },
       { id: 'boletos', label: 'Boletos & Cobrança', icon: Receipt },
+      { id: 'repasses_asaas', label: 'Repasses Asaas', icon: ArrowLeftRight },
       { id: 'clientes', label: 'Clientes & Cotistas', icon: Users },
       { id: 'whatsapp', label: 'WhatsApp Cobrança', icon: MessageSquare },
     ],

@@ -434,8 +434,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
       ? modalDatesToBook.map(d => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
       : undefined;
     return (
-      <div id="new-reservation-success-overlay" className="fixed inset-0 z-50 grid place-items-center py-8 px-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-        <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 my-auto">
+      <div id="new-reservation-success-overlay" className="fixed inset-0 z-50 grid place-items-center py-4 sm:py-8 px-2.5 sm:px-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+        <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-4xl w-full max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95 my-auto">
           {/* Header */}
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/50 animate-in fade-in duration-200">
             <div className="flex items-center space-x-2.5">
@@ -589,8 +589,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
   }
 
   return (
-    <div id="new-reservation-modal" className="fixed inset-0 z-50 grid place-items-center py-8 px-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
-      <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-md w-full max-h-[85vh] overflow-hidden flex flex-col my-auto">
+    <div id="new-reservation-modal" className="fixed inset-0 z-50 grid place-items-center py-4 sm:py-8 px-2.5 sm:px-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
+      <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-md w-full max-h-[90dvh] overflow-hidden flex flex-col my-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
           <h3 className="text-lg font-medium text-slate-900">Agendar Nova Reserva</h3>
           <button
@@ -905,7 +905,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                 />
               </div>
             ) : bookingType === 'range' ? (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1 font-sans">Data de Início *</label>
                   <input
@@ -935,12 +935,12 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
             ) : (
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1 font-sans">Adicionar Datas Específicas *</label>
-                <div className="flex space-x-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     type="date"
                     value={distinctInput}
                     onChange={(e) => setDistinctInput(e.target.value)}
-                    className="flex-1 h-10 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white text-slate-800"
+                    className="flex-1 min-w-[160px] h-10 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white text-slate-800"
                   />
                   <button
                     type="button"
@@ -950,7 +950,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                         setData(distinctInput); // keep data synced to last added
                       }
                     }}
-                    className="px-4 h-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                    className="w-full sm:w-auto px-4 h-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0"
                   >
                     Adicionar
                   </button>
@@ -1115,7 +1115,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                 </p>
               </div>
             </div>
-            <div className="flex space-x-2.5">
+            <div className="flex flex-col-reverse sm:flex-row gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setShowExceptionConfirmPrompt(false)}
@@ -1138,7 +1138,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
             </div>
           </div>
         ) : (
-          <div className="flex space-x-3 p-6 pt-4 border-t border-slate-100 bg-slate-50/50 shrink-0">
+          <div className="flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 p-4 sm:p-6 pt-3 sm:pt-4 border-t border-slate-100 bg-slate-50/50 shrink-0">
             <button
               id="btn-cancel-res"
               type="button"

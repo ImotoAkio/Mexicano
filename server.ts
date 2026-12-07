@@ -1,7 +1,8 @@
 // El Mexicano - Marina Club Velho Chico
 import express from "express";
 import path from "path";
-import { uploadToR2, generatePresignedUrl } from "./server-r2";
+import { uploadToR2, generatePresignedUrl, isR2Configured } from "./server-r2";
+import { createStartupUI } from "./server-terminal-ui";
 import sharp from "sharp";
 import { createServer as createViteServer } from "vite";
 import { Server as SocketIOServer } from "socket.io";
@@ -79,7 +80,7 @@ import {
 import { getOrRegisterAsaasCustomer, createAsaasCharge, getPixQrCode, createAsaasBulkCharge } from "./server-asaas";
 
 // Load environment variables early
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const cleanEnvStr = (val?: string) => val ? val.replace(/^['"]|['"]$/g, '').trim() : '';
 if (process.env.EVOLUTION_API_URL) process.env.EVOLUTION_API_URL = cleanEnvStr(process.env.EVOLUTION_API_URL);
@@ -277,6 +278,39 @@ app.use('/uploads', async (req, res) => {
 });
 
 
+function setNoCacheHeaders(res: express.Response) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
+function loadServerVersionInfo(): { buildId: string; builtAt: string } {
+  const isProdEnv = process.env.NODE_ENV === 'production';
+  if (isProdEnv) {
+    try {
+      const versionPath = path.join(process.cwd(), 'dist', 'version.json');
+      if (fs.existsSync(versionPath)) {
+        const parsed = JSON.parse(fs.readFileSync(versionPath, 'utf-8'));
+        if (parsed && typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
+          return {
+            buildId: parsed.buildId,
+            builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : new Date().toISOString(),
+          };
+        }
+      }
+    } catch {}
+    return { buildId: String(Date.now()), builtAt: new Date().toISOString() };
+  }
+  return { buildId: 'dev', builtAt: new Date().toISOString() };
+}
+
+const serverVersionInfo = loadServerVersionInfo();
+
+app.get(['/version.json', '/api/version'], (_req, res) => {
+  setNoCacheHeaders(res);
+  res.json(serverVersionInfo);
+});
+
 app.use('/api/', apiLimiter);
 
 // Cache loaded client
@@ -442,6 +476,7 @@ io.use(async (socket, next) => {
 });
 
 io.on("connection", async (socket) => {
+  socket.emit('app_version', serverVersionInfo);
   const user = (socket as any).user;
   const username = user?.nome || user?.username || 'Usuário';
   const role = (user?.role || '').toLowerCase();
@@ -515,33 +550,73 @@ io.on("connection", async (socket) => {
 // ---------------- Vite Middleware Routing ----------------
 
 async function setupViteAndListen() {
+  const isProd = process.env.NODE_ENV === "production";
+  const dbName = cleanEnvStr(process.env.DB_NAME) || "não configurado";
+  const ui = createStartupUI({
+    port: PORT,
+    mode: isProd ? "production" : "development",
+    dbName,
+  });
+
+  ui.start();
+  ui.setStep("env", "done", `JWT · CORS · ${isR2Configured() ? "R2 ativo" : "R2 local"}`);
+
+  let dbConnected = false;
+
+  // Inicia o servidor Vite em paralelo com o banco em modo dev para acelerar o boot
+  const vitePromise = !isProd
+    ? createViteServer({
+        clearScreen: false,
+        server: {
+          middlewareMode: true,
+          hmr: { server: httpServer }
+        },
+        appType: "spa"
+      }).then(
+        (server) => ({ server, error: null as any }),
+        (error) => ({ server: null as Awaited<ReturnType<typeof createViteServer>> | null, error })
+      )
+    : null;
+
   // Initialize Database Pool & ensure DB tables exist in MySQL/MariaDB
   try {
-    await initializeDatabase();
-    try {
-      startNotificationScheduler();
-    } catch (schedErr) {
-      console.warn("Could not start notification scheduler:", schedErr);
-    }
-  } catch (e) {
-    console.warn("Could not auto-initialize tables:", e);
+    dbConnected = Boolean(
+      await initializeDatabase({
+        silent: true,
+        onStep: (stepId, status, detail) => ui.setStep(stepId, status, detail),
+        onActivity: (stepId, fraction, activity) => ui.setActivity(stepId, fraction, activity),
+        onNotice: (message) => ui.addNotice(message),
+      })
+    );
+  } catch (e: any) {
+    ui.setStep("db_connect", "error", e?.message || "Falha ao inicializar banco");
+    ui.addNotice(`Erro ao inicializar banco de dados: ${e?.message || e}`);
   }
 
-  if (process.env.NODE_ENV !== "production") {
+  ui.setStep("scheduler", "running", "Iniciando agendador inteligente...");
+  try {
+    startNotificationScheduler({ silent: true });
+    ui.setStep("scheduler", "done", "WhatsApp & GEMP prontos");
+  } catch (schedErr: any) {
+    ui.setStep("scheduler", "warn", "Agendador indisponível");
+    ui.addNotice(`Não foi possível iniciar o agendador: ${schedErr?.message || schedErr}`);
+  }
+
+  ui.setStep("http", "running", isProd ? "Carregando build estático (dist)..." : "Integrando middleware Vite HMR...");
+
+  if (!isProd && vitePromise) {
     // Development mode uses Vite Dev Middleware for HMR/Asset bundle
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: { server: httpServer }
-      },
-      appType: "spa"
-    });
-    
+    ui.setActivity("http", 0.35, "Integrando middleware Vite HMR...");
+    const { server: vite, error: viteError } = await vitePromise;
+    if (viteError || !vite) {
+      throw viteError || new Error("Falha ao inicializar Vite Dev Server.");
+    }
+
     app.use(vite.middlewares);
-    
-    console.log("Vite dev server middleware integrated.");
+    ui.setActivity("http", 0.8, "Abrindo listener HTTP + Socket.IO...");
   } else {
     // Production mode serves the compiled final static package
+    ui.setActivity("http", 0.4, "Carregando build estático (dist)...");
     const distPath = path.join(process.cwd(), "dist");
     
     // Global JSON error handler for API routes
@@ -556,7 +631,24 @@ async function setupViteAndListen() {
       next(err);
     });
 
-    app.use(express.static(distPath));
+    const NO_CACHE_EXT = /\.(html|webmanifest)$/i;
+    const NO_CACHE_BASENAMES = new Set(['sw.js', 'registerSW.js', 'push-sw.js', 'version.json']);
+
+    app.use(express.static(distPath, {
+      etag: true,
+      lastModified: true,
+      setHeaders: (res, filePath) => {
+        const base = path.basename(filePath);
+        const normalized = filePath.replace(/\\/g, '/');
+        if (NO_CACHE_EXT.test(base) || NO_CACHE_BASENAMES.has(base)) {
+          setNoCacheHeaders(res);
+        } else if (normalized.includes('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+        }
+      },
+    }));
 
     const indexPath = path.join(distPath, "index.html");
     let cachedIndexHtml: string | null = null;
@@ -572,6 +664,16 @@ async function setupViteAndListen() {
     } catch {}
 
     app.get("*", (req, res) => {
+      if (
+        req.path.startsWith('/assets/') ||
+        req.path === '/sw.js' ||
+        req.path === '/registerSW.js' ||
+        /^\/workbox-[^/]+\.js$/i.test(req.path)
+      ) {
+        setNoCacheHeaders(res);
+        return res.status(404).end();
+      }
+      setNoCacheHeaders(res);
       if (req.path.startsWith("/admin") && cachedAdminHtml) {
         return res.type("text/html; charset=utf-8").send(cachedAdminHtml);
       }
@@ -580,13 +682,21 @@ async function setupViteAndListen() {
       }
       res.sendFile(indexPath);
     });
-    
-    console.log("Serving production build from dist.");
+    ui.setActivity("http", 0.8, "Abrindo listener HTTP + Socket.IO...");
   }
 
   // Bind server listener
   httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server is running internally on http://0.0.0.0:${PORT}`);
+    ui.setStep("http", "done", isProd ? `Dist estático · porta ${PORT}` : `Vite HMR · porta ${PORT}`);
+    ui.finish({ dbConnected });
+    ui.startInteractiveSelector({
+      openUrl: `http://localhost:${PORT}`,
+      getDbStatus,
+      onShutdown: () => {
+        httpServer.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 1000).unref();
+      },
+    });
   });
 }
 

@@ -404,7 +404,7 @@ export default function SchedulesReportPage() {
       )}
 
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold text-slate-800">Relatórios de Agendamentos</h2>
           <p className="text-sm text-slate-500 mt-1">
@@ -469,7 +469,7 @@ export default function SchedulesReportPage() {
 
       {/* Filters Card */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div className="flex items-center gap-2 text-slate-800 font-semibold">
             <Filter className="w-5 h-5 text-indigo-600" />
             Filtros de Pesquisa
@@ -791,7 +791,7 @@ export default function SchedulesReportPage() {
 
       {/* Results Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
           <h3 className="font-semibold text-slate-800 flex items-center gap-2">
             <FileText className="w-5 h-5 text-indigo-600" />
             Resultados da Pesquisa
@@ -809,103 +809,170 @@ export default function SchedulesReportPage() {
             <p className="text-slate-500 font-medium">Nenhum agendamento encontrado para os filtros selecionados.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[800px]">
-              <thead>
-                <tr className="bg-slate-50/50 border-b border-slate-100">
-                  <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Data</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Embarcação</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Cliente</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Período</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right print:hidden">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {results.map(res => {
-                  const boat = boats.find(b => b.id === res.embarcacaoId);
-                  const client = clients.find(c => c.id === res.clienteId);
-                  const isCanceled = res.status === 'cancelado';
-                  
-                  const dt = new Date(res.data + 'T12:00:00');
-                  const formattedDate = isNaN(dt.getTime()) ? res.data : dt.toLocaleDateString('pt-BR');
-                  
-                  const periodMap = {
-                    'dia_inteiro': 'Dia Inteiro',
-                    'manha': 'Manhã',
-                    'tarde': 'Tarde'
-                  };
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[800px]">
+                <thead>
+                  <tr className="bg-slate-50/50 border-b border-slate-100">
+                    <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Data</th>
+                    <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Embarcação</th>
+                    <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Cliente</th>
+                    <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Período</th>
+                    <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</th>
+                    <th className="px-6 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right print:hidden">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {results.map(res => {
+                    const boat = boats.find(b => b.id === res.embarcacaoId);
+                    const client = clients.find(c => c.id === res.clienteId);
+                    const isCanceled = res.status === 'cancelado';
+                    
+                    const dt = new Date(res.data + 'T12:00:00');
+                    const formattedDate = isNaN(dt.getTime()) ? res.data : dt.toLocaleDateString('pt-BR');
+                    
+                    const periodMap = {
+                      'dia_inteiro': 'Dia Inteiro',
+                      'manha': 'Manhã',
+                      'tarde': 'Tarde'
+                    };
 
-                  return (
-                    <tr key={res.id} className={`hover:bg-slate-50 transition-colors ${isCanceled ? 'opacity-60 bg-slate-50/50' : ''}`}>
-                      <td className="px-6 py-3 whitespace-nowrap">
-                        <span className="text-sm font-medium text-slate-700">{formattedDate}</span>
-                      </td>
-                      <td className="px-6 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
+                    return (
+                      <tr key={res.id} className={`hover:bg-slate-50 transition-colors ${isCanceled ? 'opacity-60 bg-slate-50/50' : ''}`}>
+                        <td className="px-6 py-3 whitespace-nowrap">
+                          <span className="text-sm font-medium text-slate-700">{formattedDate}</span>
+                        </td>
+                        <td className="px-6 py-3 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 text-[11px] font-mono rounded border border-indigo-100 font-bold">
+                              {getBoatCode(boat)}
+                            </span>
+                            <span className="text-sm text-slate-600 truncate max-w-[150px]">
+                              {boat ? boat.nome : 'Desconhecida'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-3 whitespace-nowrap">
+                          <span className="text-sm font-medium text-slate-700">{getOwnerName(res, client)}</span>
+                        </td>
+
+                        <td className="px-6 py-3 whitespace-nowrap">
+                          <span className={`px-2 py-1 text-xs font-semibold rounded border ${
+                            res.periodo === 'dia_inteiro' ? 'bg-blue-50 text-blue-700 border-blue-100' :
+                            res.periodo === 'manha' ? 'bg-orange-50 text-orange-700 border-orange-100' :
+                            'bg-purple-50 text-purple-700 border-purple-100'
+                          }`}>
+                            {periodMap[res.periodo] || res.periodo}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-3 whitespace-nowrap">
+                          {isCanceled ? (
+                            <span className="px-2 py-1 bg-red-50 text-red-700 text-xs font-semibold rounded border border-red-100">Cancelado</span>
+                          ) : res.status === 'confirmado' ? (
+                            <span className="px-2 py-1 bg-emerald-50 text-emerald-700 text-xs font-semibold rounded border border-emerald-100">Confirmado</span>
+                          ) : (
+                            <span className="px-2 py-1 bg-amber-50 text-amber-700 text-xs font-semibold rounded border border-amber-100">Agendado</span>
+                          )}
+                        </td>
+                        <td className="px-6 py-3 whitespace-nowrap text-right print:hidden">
+                          <div className="flex justify-end gap-2">
+                            <button 
+                              onClick={() => handleEditClick(res)} 
+                              className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" 
+                              title="Editar Agendamento"
+                            >
+                              <Wrench className="w-4 h-4" />
+                            </button>
+                            <button 
+                              onClick={() => openStatusModal(res)} 
+                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" 
+                              title="Status / Detalhes"
+                            >
+                              <ShieldAlert className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Operational Cards */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {results.map(res => {
+                const boat = boats.find(b => b.id === res.embarcacaoId);
+                const client = clients.find(c => c.id === res.clienteId);
+                const isCanceled = res.status === 'cancelado';
+                const dt = new Date(res.data + 'T12:00:00');
+                const formattedDate = isNaN(dt.getTime()) ? res.data : dt.toLocaleDateString('pt-BR');
+                const periodMap = {
+                  dia_inteiro: 'Dia Inteiro',
+                  manha: 'Manhã',
+                  tarde: 'Tarde'
+                };
+
+                return (
+                  <div key={res.id} className={`p-3.5 space-y-2.5 ${isCanceled ? 'opacity-65 bg-slate-50/50' : ''}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 text-[11px] font-mono rounded border border-indigo-100 font-bold">
                             {getBoatCode(boat)}
                           </span>
-                          <span className="text-sm text-slate-600 truncate max-w-[150px]">
-                            {boat ? boat.nome : 'Desconhecida'}
+                          <span className="text-xs font-bold text-slate-800">{formattedDate}</span>
+                          <span className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                            res.periodo === 'dia_inteiro' ? 'bg-blue-50 text-blue-700 border-blue-100' :
+                            res.periodo === 'manha' ? 'bg-orange-50 text-orange-700 border-orange-100' :
+                            'bg-purple-50 text-purple-700 border-purple-100'
+                          }`}>
+                            {periodMap[res.periodo] || res.periodo}
                           </span>
                         </div>
-                      </td>
-                      <td className="px-6 py-3 whitespace-nowrap">
-                        <span className="text-sm font-medium text-slate-700">{getOwnerName(res, client)}</span>
-                      </td>
+                        <p className="text-sm font-semibold text-slate-900 mt-1 truncate">{getOwnerName(res, client)}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{boat ? boat.nome : 'Desconhecida'}</p>
+                      </div>
 
-                      <td className="px-6 py-3 whitespace-nowrap">
-                        <span className={`px-2 py-1 text-xs font-semibold rounded border ${
-                          res.periodo === 'dia_inteiro' ? 'bg-blue-50 text-blue-700 border-blue-100' :
-                          res.periodo === 'manha' ? 'bg-orange-50 text-orange-700 border-orange-100' :
-                          'bg-purple-50 text-purple-700 border-purple-100'
-                        }`}>
-                          {periodMap[res.periodo] || res.periodo}
-                        </span>
-                      </td>
+                      {isCanceled ? (
+                        <span className="shrink-0 px-2 py-0.5 bg-red-50 text-red-700 text-[10px] font-bold rounded border border-red-100">Cancelado</span>
+                      ) : res.status === 'confirmado' ? (
+                        <span className="shrink-0 px-2 py-0.5 bg-emerald-50 text-emerald-700 text-[10px] font-bold rounded border border-emerald-100">Confirmado</span>
+                      ) : (
+                        <span className="shrink-0 px-2 py-0.5 bg-amber-50 text-amber-700 text-[10px] font-bold rounded border border-amber-100">Agendado</span>
+                      )}
+                    </div>
 
-                      <td className="px-6 py-3 whitespace-nowrap">
-                        {isCanceled ? (
-                          <span className="px-2 py-1 bg-red-50 text-red-700 text-xs font-semibold rounded border border-red-100">Cancelado</span>
-                        ) : res.status === 'confirmado' ? (
-                          <span className="px-2 py-1 bg-emerald-50 text-emerald-700 text-xs font-semibold rounded border border-emerald-100">Confirmado</span>
-                        ) : (
-                          <span className="px-2 py-1 bg-amber-50 text-amber-700 text-xs font-semibold rounded border border-amber-100">Agendado</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-3 whitespace-nowrap text-right print:hidden">
-                        <div className="flex justify-end gap-2">
-                          <button 
-                            onClick={() => handleEditClick(res)} 
-                            className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" 
-                            title="Editar Agendamento"
-                          >
-                            <Wrench className="w-4 h-4" />
-                          </button>
-                          <button 
-                            onClick={() => openStatusModal(res)} 
-                            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" 
-                            title="Status / Detalhes"
-                          >
-                            <ShieldAlert className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                    <div className="flex items-center justify-end gap-2 pt-1 print:hidden">
+                      <button
+                        onClick={() => handleEditClick(res)}
+                        className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Wrench className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+                      <button
+                        onClick={() => openStatusModal(res)}
+                        className="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        <span>Status / Detalhes</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
 
       {/* Edit Modal */}
       {editModalEvent && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[80] p-4">
-          <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl border border-slate-100 flex flex-col max-h-[90vh]">
-            <div className="flex items-center justify-between mb-6">
+          <div className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-md shadow-xl border border-slate-100 flex flex-col max-h-[92dvh]">
+            <div className="flex items-center justify-between mb-4 sm:mb-6 shrink-0">
               <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-indigo-600" />
                 Editar Agendamento
@@ -992,8 +1059,8 @@ export default function SchedulesReportPage() {
 
         return (
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[90] p-4">
-            <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl flex flex-col max-h-[90vh]">
-              <div className="flex items-center justify-between p-6 border-b border-slate-100">
+            <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl flex flex-col max-h-[92dvh]">
+              <div className="flex items-center justify-between p-4 sm:p-6 border-b border-slate-100 shrink-0">
                 <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
                   <ShieldAlert className="w-6 h-6 text-indigo-600" />
                   Detalhes / Status da Reserva
@@ -1023,7 +1090,7 @@ export default function SchedulesReportPage() {
                 {/* Confirm Fields */}
                 {statusVal === 'Confirmado' && (
                   <div className="space-y-4 animate-in fade-in slide-in-from-top-4 duration-300">
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Destino *</label>
                         <input type="text" value={destino} onChange={e => setDestino(e.target.value)} className="w-full px-3 py-2 border rounded-lg" placeholder="Ex: Iate Club" />
@@ -1033,7 +1100,7 @@ export default function SchedulesReportPage() {
                         <input type="number" value={pessoasABordo} onChange={e => setPessoasABordo(e.target.value)} className="w-full px-3 py-2 border rounded-lg" />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Hora Saída *</label>
                         <input type="time" value={horaSaida} onChange={e => setHoraSaida(e.target.value)} className="w-full px-3 py-2 border rounded-lg" />
@@ -1055,7 +1122,7 @@ export default function SchedulesReportPage() {
                             <span className="text-sm font-medium text-slate-700">Equipamento de Som Removido?</span>
                           </label>
                         </div>
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div>
                             <label className="block text-xs font-semibold text-slate-500 mb-1">Teste na Saída</label>
                             <select value={somTesteSaida} onChange={e => setSomTesteSaida(e.target.value)} className="w-full text-sm border rounded-lg px-2 py-1.5">
@@ -1084,7 +1151,7 @@ export default function SchedulesReportPage() {
                 </div>
               </div>
 
-              <div className="p-6 border-t border-slate-100 bg-slate-50 rounded-b-2xl flex items-center justify-between">
+              <div className="p-4 sm:p-6 border-t border-slate-100 bg-slate-50 rounded-b-2xl flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <button
                   onClick={() => handleDeleteReservation(statusModalEvent.id, statusModalEvent.googleEventId, statusModalEvent.embarcacaoId)}
                   disabled={isLoading}

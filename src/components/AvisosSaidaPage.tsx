@@ -353,7 +353,7 @@ export default function AvisosSaidaPage({
       {/* Refined Executive Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-5 border-b border-slate-200/80 gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Compass className="w-5 h-5 text-[#B69D74]" />
             <h1 className="text-xl font-bold tracking-tight text-slate-900">
               Planos de Navegação
@@ -368,7 +368,7 @@ export default function AvisosSaidaPage({
         </div>
 
         {/* Minimalist Tab Navigation */}
-        <div className="flex items-center p-1 bg-slate-100 rounded-xl self-start sm:self-auto border border-slate-200/60">
+        <div className="flex items-center p-1 bg-slate-100 rounded-xl self-start sm:self-auto border border-slate-200/60 max-w-full overflow-x-auto hide-scrollbar">
           <button
             type="button"
             onClick={() => setActiveSection('clientes')}
@@ -802,7 +802,7 @@ export default function AvisosSaidaPage({
         <div className="space-y-6">
           
           {/* Quick bar */}
-          <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-slate-200/70 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200/70 text-xs">
             <span className="text-slate-500 font-medium">
               Gere formulários personalizados ou imprima modelos em branco.
             </span>
@@ -965,7 +965,7 @@ export default function AvisosSaidaPage({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="text-[11px] text-slate-500 block mb-0.5">A Bordo</label>
                     <input

@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle, Navigation, Clock, CheckCircle2, CalendarOf
 import { getBoatCode } from '../../utils/boatUtils';
 import { motion, AnimatePresence } from 'motion/react';
 import { io } from 'socket.io-client';
+import { notifyServerBuildId } from '../../lib/appUpdater';
 import Logo from '../../components/Logo';
 import { useMarinaClosedDates, setCachedMarinaClosedDates } from '../../hooks/useMarinaClosedDates';
 
@@ -61,6 +62,12 @@ export default function PierTvDisplay() {
       reconnectionAttempts: 10
     });
 
+    const handleAppVersion = (payload: any) => {
+      notifyServerBuildId(payload?.buildId);
+    };
+
+    socket.on('app_version', handleAppVersion);
+
     socket.on('connect', () => {
       console.log('[TVPier] Socket conectado:', socket.id);
     });
@@ -82,6 +89,7 @@ export default function PierTvDisplay() {
 
     return () => {
       clearInterval(interval);
+      socket.off('app_version', handleAppVersion);
       socket.disconnect();
     };
   }, []);

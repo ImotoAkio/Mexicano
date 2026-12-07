@@ -476,7 +476,7 @@ export default function AccessoriesControl({ embarcacoes, onRefresh }: Accessori
   };
 
   return (
-    <div className="p-3 sm:p-4 lg:p-6 h-full flex flex-col space-y-4 overflow-hidden font-sans">
+    <div className="p-3 sm:p-4 lg:p-6 min-h-full flex flex-col space-y-4 font-sans">
       
       {/* 1. Info Banner */}
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3 text-xs text-slate-700">

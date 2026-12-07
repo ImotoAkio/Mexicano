@@ -3,9 +3,13 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { initPWAInstallCapture } from './lib/pwaInstall';
+import { initAppUpdater } from './lib/appUpdater';
+import AppUpdateBanner from './components/shared/AppUpdateBanner';
 
 // Capture PWA install prompt globally as early as possible
 initPWAInstallCapture();
+// Initialize hybrid app update detector & Service Worker lifecycle
+initAppUpdater();
 
 if (typeof document !== 'undefined' && window.location.pathname.startsWith('/admin')) {
   document.querySelector('link[rel="manifest"]')?.setAttribute('href', '/manifest-admin.webmanifest');
@@ -110,6 +114,7 @@ if (typeof window !== 'undefined') {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <AppUpdateBanner />
     <App />
   </StrictMode>,
 );

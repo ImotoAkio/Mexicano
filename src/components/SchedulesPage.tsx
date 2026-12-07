@@ -156,7 +156,21 @@ export default function SchedulesPage() {
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
   const [calendarBoatFilter, setCalendarBoatFilter] = useState<string>('all');
-  const [activeTab, setActiveTab] = useState<'table' | 'calendar' | 'cards'>('table');
+  const [activeTab, setActiveTab] = useState<'table' | 'calendar' | 'cards' | 'month'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'month' : 'table'
+  );
+
+  const stepCalendarMonth = (offset: number) => {
+    setCalendarMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + offset, 1));
+  };
+
+  const handleSelectDateSynced = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    const parsed = new Date(dateStr + 'T12:00:00');
+    if (!isNaN(parsed.getTime())) {
+      setCalendarMonth(new Date(parsed.getFullYear(), parsed.getMonth(), 1));
+    }
+  };
 
   const [reservations, setReservations] = useState<Reserva[]>([]);
   const [boats, setBoats] = useState<Embarcacao[]>([]);
@@ -444,47 +458,47 @@ export default function SchedulesPage() {
       )}
 
       {/* 1. TailGrids Application Header */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div className="bg-white border border-[#E5E7EB] rounded-lg p-4 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-medium text-[#6B7280]">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-medium text-[#6B7280]">
             <span className="px-2.5 py-0.5 rounded-full bg-[#EEF2FF] text-[#3758F9] font-medium text-xs">
               Módulo Náutico
             </span>
-            <span>/</span>
-            <span>Administração</span>
+            <span className="hidden sm:inline">/</span>
+            <span className="hidden sm:inline">Administração</span>
             <span>/</span>
             <span className="text-[#111827] font-semibold">Agendamentos de Cotas</span>
           </div>
-          <h1 className="text-2xl font-bold text-[#111827] tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#111827] tracking-tight">
             Calendário e Agendamentos de Cotas
           </h1>
-          <p className="text-sm text-[#6B7280]">
+          <p className="text-xs sm:text-sm text-[#6B7280]">
             Controle de reservas em tempo real, visualização mensal da grade de embarcações e emissão de saídas.
           </p>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
           <button
             onClick={() => loadData(false, true)}
             disabled={isLoading}
-            className="inline-flex items-center justify-center px-4 py-2.5 text-sm font-medium rounded-lg text-[#374151] bg-white hover:bg-[#F3F4F6] border border-[#E5E7EB] transition-colors cursor-pointer disabled:opacity-40"
+            className="inline-flex items-center justify-center px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-lg text-[#374151] bg-white hover:bg-[#F3F4F6] border border-[#E5E7EB] transition-colors cursor-pointer disabled:opacity-40"
             title="Recarregar dados"
           >
-            <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 mr-1.5 sm:mr-2 ${isLoading ? 'animate-spin' : ''}`} />
             Atualizar
           </button>
 
           <button
             onClick={jumpToToday}
-            className="inline-flex items-center justify-center px-4 py-2.5 text-sm font-medium rounded-lg text-[#3758F9] hover:bg-[#EEF2FF] border border-[#3758F9] bg-transparent transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-lg text-[#3758F9] hover:bg-[#EEF2FF] border border-[#3758F9] bg-transparent transition-colors cursor-pointer"
           >
             Ir para Hoje
           </button>
 
           <button
             onClick={() => setIsNewBookingModalOpen(true)}
-            className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium rounded-lg bg-[#3758F9] hover:bg-[#1B44C8] text-white shadow-xs transition-colors cursor-pointer"
+            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center px-4 sm:px-6 py-2.5 text-sm font-medium rounded-lg bg-[#3758F9] hover:bg-[#1B44C8] text-white shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4 mr-2" />
             Nova Reserva
@@ -493,108 +507,123 @@ export default function SchedulesPage() {
       </div>
 
       {/* 2. TailGrids Bento Metric Widgets (4 Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         {/* Card 1: Reservas no Mês */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs font-semibold text-[#6B7280] uppercase tracking-wider block">
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
+          <div className="space-y-0.5 sm:space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
               Reservas no Mês
             </span>
-            <h3 className="text-2xl font-bold text-[#111827]">
+            <h3 className="text-lg sm:text-2xl font-bold text-[#111827]">
               {metrics.monthTotal}
             </h3>
-            <p className="text-xs text-[#6B7280] capitalize">
+            <p className="text-[11px] sm:text-xs text-[#6B7280] capitalize truncate">
               {calendarMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
             </p>
           </div>
-          <div className="w-12 h-12 rounded-lg bg-[#EEF2FF] flex items-center justify-center text-[#3758F9]">
-            <CalendarIcon className="w-6 h-6" />
+          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-lg bg-[#EEF2FF] flex items-center justify-center text-[#3758F9] shrink-0">
+            <CalendarIcon className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
         </div>
 
         {/* Card 2: Saídas da Data Selecionada */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs font-semibold text-[#6B7280] uppercase tracking-wider block">
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
+          <div className="space-y-0.5 sm:space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
               Saídas em {parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
             </span>
-            <h3 className="text-2xl font-bold text-[#111827]">
-              {metrics.dayTotal} agendamentos
+            <h3 className="text-lg sm:text-2xl font-bold text-[#111827] truncate">
+              {metrics.dayTotal} <span className="text-xs sm:text-base font-semibold text-[#6B7280]">agend.</span>
             </h3>
-            <p className="text-xs text-[#6B7280]">
-              {metrics.dayLanchas} lancha(s) • {metrics.dayJets} jet(s)
+            <p className="text-[11px] sm:text-xs text-[#6B7280] truncate">
+              {metrics.dayLanchas} lancha • {metrics.dayJets} jet
             </p>
           </div>
-          <div className="w-12 h-12 rounded-lg bg-[#F0F9FF] flex items-center justify-center text-[#0EA5E9]">
-            <Anchor className="w-6 h-6" />
+          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-lg bg-[#F0F9FF] flex items-center justify-center text-[#0EA5E9] shrink-0">
+            <Anchor className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
         </div>
 
         {/* Card 3: Confirmadas / Na Água */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs font-semibold text-[#6B7280] uppercase tracking-wider block">
-              Confirmadas Hoje
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
+          <div className="space-y-0.5 sm:space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
+              Confirmadas
             </span>
-            <h3 className="text-2xl font-bold text-[#16A34A]">
+            <h3 className="text-lg sm:text-2xl font-bold text-[#16A34A]">
               {metrics.dayConfirmed}
             </h3>
-            <p className="text-xs text-[#6B7280]">
-              {metrics.dayTotal - metrics.dayConfirmed} pendente(s) de liberação
+            <p className="text-[11px] sm:text-xs text-[#6B7280] truncate">
+              {metrics.dayTotal - metrics.dayConfirmed} pendente(s)
             </p>
           </div>
-          <div className="w-12 h-12 rounded-lg bg-[#F0FDF4] flex items-center justify-center text-[#22C55E]">
-            <CheckCircle className="w-6 h-6" />
+          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-lg bg-[#F0FDF4] flex items-center justify-center text-[#22C55E] shrink-0">
+            <CheckCircle className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
         </div>
 
         {/* Card 4: Alertas Financeiros */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs font-semibold text-[#6B7280] uppercase tracking-wider block">
-              Inadimplência na Data
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
+          <div className="space-y-0.5 sm:space-y-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
+              Inadimplência
             </span>
-            <h3 className={`text-2xl font-bold ${metrics.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
-              {metrics.overdueCount > 0 ? `${metrics.overdueCount} cotista(s)` : 'Tudo em dia'}
+            <h3 className={`text-base sm:text-2xl font-bold truncate ${metrics.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
+              {metrics.overdueCount > 0 ? `${metrics.overdueCount} cotista(s)` : 'Em dia'}
             </h3>
-            <p className="text-xs text-[#6B7280]">
-              {metrics.overdueCount > 0 ? 'Possuem valores em atraso' : 'Sem débitos identificados'}
+            <p className="text-[11px] sm:text-xs text-[#6B7280] truncate">
+              {metrics.overdueCount > 0 ? 'Valores em atraso' : 'Sem débitos na data'}
             </p>
           </div>
-          <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${
+          <div className={`w-9 h-9 sm:w-12 sm:h-12 rounded-lg flex items-center justify-center shrink-0 ${
             metrics.overdueCount > 0 ? 'bg-[#FEF2F2] text-[#EF4444]' : 'bg-[#F0FDF4] text-[#22C55E]'
           }`}>
-            {metrics.overdueCount > 0 ? <AlertTriangle className="w-6 h-6 animate-pulse" /> : <ShieldAlert className="w-6 h-6" />}
+            {metrics.overdueCount > 0 ? <AlertTriangle className="w-4 h-4 sm:w-6 sm:h-6 animate-pulse" /> : <ShieldAlert className="w-4 h-4 sm:w-6 sm:h-6" />}
           </div>
         </div>
       </div>
 
-      {/* 3. Navigation Tabs: Tabela do Dia (Padrão) vs Calendário Mensal vs Cards */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* 3. Navigation Tabs: Tabela do Dia vs Calendário Mensal vs Escala WhatsApp vs Cards */}
+      <div className="bg-white border border-[#E5E7EB] rounded-lg p-3 sm:p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
         {/* Main View Tabs */}
-        <div className="inline-flex bg-[#F3F4F6] p-1 rounded-lg border border-[#E5E7EB]">
+        <div className="flex w-full md:w-auto overflow-x-auto hide-scrollbar bg-[#F3F4F6] p-1 rounded-lg border border-[#E5E7EB] gap-1">
+          <button
+            onClick={() => setActiveTab('month')}
+            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'month'
+                ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
+                : 'text-[#6B7280] hover:text-[#111827]'
+            }`}
+          >
+            <CalendarDays className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">Calendário</span>
+            <span className="hidden sm:inline">Calendário Mensal</span>
+          </button>
+
           <button
             onClick={() => setActiveTab('table')}
-            className={`px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'table'
                 ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
                 : 'text-[#6B7280] hover:text-[#111827]'
             }`}
           >
-            <List className="w-4 h-4" />
-            <span>Tabela do Dia ({dailyReservations.length})</span>
+            <List className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">Agenda ({dailyReservations.length})</span>
+            <span className="hidden sm:inline">Tabela do Dia ({dailyReservations.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('calendar')}
-            className={`px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'calendar'
                 ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
                 : 'text-[#6B7280] hover:text-[#111827]'
             }`}
           >
-            <CalendarIcon className="w-4 h-4" />
-            <span>Calendário & WhatsApp</span>
+            <CalendarIcon className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">Escala</span>
+            <span className="hidden sm:inline">Calendário & WhatsApp</span>
             <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
               activeTab === 'calendar' ? 'bg-white/20 text-white' : 'bg-[#25D366] text-white'
             }`}>
@@ -604,40 +633,87 @@ export default function SchedulesPage() {
 
           <button
             onClick={() => setActiveTab('cards')}
-            className={`px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'cards'
                 ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
                 : 'text-[#6B7280] hover:text-[#111827]'
             }`}
           >
-            <LayoutGrid className="w-4 h-4" />
-            <span>Cards do Dia</span>
+            <LayoutGrid className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">Cards</span>
+            <span className="hidden sm:inline">Cards do Dia</span>
           </button>
         </div>
 
         {/* Selected Date Indicator */}
-        <div className="flex items-center gap-2 text-sm text-[#374151]">
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 text-sm text-[#374151]">
           <span className="text-xs text-[#6B7280] uppercase font-bold">Data Ativa:</span>
-          <span className="px-3 py-1 bg-[#EEF2FF] text-[#3758F9] font-semibold rounded-md border border-[#3758F9]/20">
+          <span className="px-3 py-1 bg-[#EEF2FF] text-[#3758F9] font-semibold rounded-md border border-[#3758F9]/20 text-xs sm:text-sm">
             {parsedSelectedDate.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}
           </span>
         </div>
       </div>
 
       {/* 4. MAIN CONTENT AREA */}
-      {activeTab === 'calendar' ? (
+      {activeTab === 'month' ? (
+        /* ========================================================================= */
+        /* INTERACTIVE MONTHLY CALENDAR + SYNCHRONIZED DAY AGENDA                    */
+        /* ========================================================================= */
+        <div className="space-y-4 sm:space-y-6">
+          <InteractiveMonthCalendarView
+            calendarMonth={calendarMonth}
+            selectedDate={selectedDate}
+            onStepMonth={stepCalendarMonth}
+            onSelectDate={handleSelectDateSynced}
+            reservations={reservations}
+            boats={boats}
+            clients={clients}
+            boatFilter={calendarBoatFilter}
+            setBoatFilter={setCalendarBoatFilter}
+            marinaDatasFechadas={marinaDatasFechadas}
+          />
+
+          <DayAgendaSection
+            selectedDate={selectedDate}
+            parsedSelectedDate={parsedSelectedDate}
+            dailyReservations={dailyReservations}
+            reservations={filteredDailyReservations}
+            allReservationsCount={dailyReservations.length}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            pierStatusFilter={pierStatusFilter}
+            setPierStatusFilter={setPierStatusFilter}
+            typeFilter={typeFilter}
+            setTypeFilter={setTypeFilter}
+            onlyOverdue={onlyOverdue}
+            setOnlyOverdue={setOnlyOverdue}
+            onOpenNewModal={() => setIsNewBookingModalOpen(true)}
+            onOpenStatusModal={(res) => setStatusModalEvent(res)}
+            onGeneratePDF={handleGeneratePDF}
+            onDelete={handleDeleteReservation}
+            onStepDate={stepDate}
+            onSetToday={jumpToToday}
+            onSelectDate={handleSelectDateSynced}
+            daysRibbon={getSubsequentDays()}
+            isLoading={isLoading}
+            allSystemReservations={reservations}
+            marinaDatasFechadas={marinaDatasFechadas}
+            hideDateRibbon={true}
+          />
+        </div>
+      ) : activeTab === 'calendar' ? (
         /* ========================================================================= */
         /* GERADOR DE CALENDÁRIO MENSAL & DISPARO PARA O WHATSAPP                    */
         /* ========================================================================= */
         <div className="space-y-6">
           {/* TailGrids Explanatory Banner for WhatsApp Dispatch */}
-          <div className="bg-[#F0FDF4] border border-[#22C55E]/30 rounded-lg p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-[#F0FDF4] border border-[#22C55E]/30 rounded-lg p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
               <div className="w-10 h-10 rounded-lg bg-[#DCFCE7] border border-[#22C55E]/40 flex items-center justify-center text-[#16A34A] shrink-0">
                 <Send className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-[#15803D] flex items-center gap-2">
+                <h3 className="text-sm font-bold text-[#15803D] flex flex-wrap items-center gap-2">
                   <span>Escala Mensal e Envio para Grupos de WhatsApp</span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#25D366] text-white uppercase">
                     Disparo Direto
@@ -691,7 +767,7 @@ export default function SchedulesPage() {
             onDelete={handleDeleteReservation}
             onStepDate={stepDate}
             onSetToday={jumpToToday}
-            onSelectDate={setSelectedDate}
+            onSelectDate={handleSelectDateSynced}
             daysRibbon={getSubsequentDays()}
             isLoading={isLoading}
             allSystemReservations={reservations}
@@ -724,7 +800,7 @@ export default function SchedulesPage() {
             onDelete={handleDeleteReservation}
             onStepDate={stepDate}
             onSetToday={jumpToToday}
-            onSelectDate={setSelectedDate}
+            onSelectDate={handleSelectDateSynced}
             daysRibbon={getSubsequentDays()}
             isLoading={isLoading}
             allSystemReservations={reservations}
@@ -767,6 +843,246 @@ export default function SchedulesPage() {
 }
 
 /* ========================================================================= */
+/* INTERACTIVE MONTH CALENDAR VIEW (MOBILE-FIRST + DESKTOP GRID)             */
+/* ========================================================================= */
+interface InteractiveMonthCalendarViewProps {
+  calendarMonth: Date;
+  selectedDate: string;
+  onStepMonth: (offset: number) => void;
+  onSelectDate: (dateStr: string) => void;
+  reservations: Reserva[];
+  boats: Embarcacao[];
+  clients: Cliente[];
+  boatFilter: string;
+  setBoatFilter: (id: string) => void;
+  marinaDatasFechadas: MarinaClosedDate[];
+}
+
+function InteractiveMonthCalendarView({
+  calendarMonth,
+  selectedDate,
+  onStepMonth,
+  onSelectDate,
+  reservations,
+  boats,
+  clients,
+  boatFilter,
+  setBoatFilter,
+  marinaDatasFechadas,
+}: InteractiveMonthCalendarViewProps) {
+  const year = calendarMonth.getFullYear();
+  const month = calendarMonth.getMonth();
+
+  const daysMatrix = useMemo(() => {
+    const firstDay = new Date(year, month, 1);
+    const startOffset = firstDay.getDay();
+    const gridStart = new Date(year, month, 1 - startOffset);
+    const cells: Array<{ date: Date; dateStr: string; isCurrentMonth: boolean }> = [];
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(gridStart);
+      d.setDate(gridStart.getDate() + i);
+      const dStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      cells.push({ date: d, dateStr: dStr, isCurrentMonth: d.getMonth() === month });
+    }
+    if (cells.slice(35).every(c => !c.isCurrentMonth)) {
+      return cells.slice(0, 35);
+    }
+    return cells;
+  }, [year, month]);
+
+  const reservationsByDate = useMemo(() => {
+    const map = new Map<string, Reserva[]>();
+    reservations.forEach(r => {
+      if (boatFilter !== 'all' && r.embarcacaoId !== boatFilter) return;
+      const dStr = r.data?.slice(0, 10);
+      if (!dStr) return;
+      const list = map.get(dStr) || [];
+      list.push(r);
+      map.set(dStr, list);
+    });
+    return map;
+  }, [reservations, boatFilter]);
+
+  const closedMap = useMemo(() => {
+    const map = new Map<string, MarinaClosedDate>();
+    marinaDatasFechadas.forEach(d => map.set(d.data, d));
+    return map;
+  }, [marinaDatasFechadas]);
+
+  const boatMap = useMemo(() => new Map(boats.map(b => [b.id, b])), [boats]);
+  const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c])), [clients]);
+
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const monthLabel = calendarMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+
+  return (
+    <div className="bg-white border border-[#E5E7EB] rounded-lg shadow-sm overflow-hidden">
+      {/* Header Controls */}
+      <div className="p-3.5 sm:p-4 border-b border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F9FAFB]">
+        <div className="flex items-center justify-between sm:justify-start gap-2">
+          <button
+            type="button"
+            onClick={() => onStepMonth(-1)}
+            className="p-2 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
+            title="Mês anterior"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <h3 className="text-sm sm:text-base font-bold text-[#111827] capitalize min-w-[145px] text-center">
+            {monthLabel}
+          </h3>
+          <button
+            type="button"
+            onClick={() => onStepMonth(1)}
+            className="p-2 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
+            title="Próximo mês"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <select
+            value={boatFilter}
+            onChange={(e) => setBoatFilter(e.target.value)}
+            className="w-full sm:w-64 px-3 py-2 text-xs font-medium bg-white text-[#111827] border border-[#D1D5DB] rounded-lg focus:border-[#3758F9] outline-none"
+          >
+            <option value="all">Todas as embarcações ({boats.length})</option>
+            {boats.map(b => (
+              <option key={b.id} value={b.id}>
+                {getBoatCode(b)} - {b.nome}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Weekday Header */}
+      <div className="grid grid-cols-7 bg-[#F3F4F6] border-b border-[#E5E7EB] text-center py-2">
+        {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d, i) => (
+          <span key={i} className="md:hidden text-[11px] font-bold text-[#6B7280]">{d}</span>
+        ))}
+        {['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'].map((d) => (
+          <span key={d} className="hidden md:inline text-xs font-bold text-[#6B7280]">{d}</span>
+        ))}
+      </div>
+
+      {/* Calendar Cells */}
+      <div className="grid grid-cols-7 divide-x divide-y divide-[#E5E7EB]">
+        {daysMatrix.map(({ date, dateStr, isCurrentMonth }) => {
+          const dayRes = reservationsByDate.get(dateStr) || [];
+          const activeDayRes = dayRes.filter(r => r.status !== 'cancelado');
+          const confirmedCount = activeDayRes.filter(r => {
+            const st = getPierStatus(r);
+            return st.id === 'confirmado' || st.id === 'no_pier' || st.id === 'navegando' || st.id === 'retornou' || st.id === 'guardada';
+          }).length;
+          const pendingCount = activeDayRes.length - confirmedCount;
+          const closedInfo = closedMap.get(dateStr);
+          const isSelected = selectedDate === dateStr;
+          const isToday = dateStr === todayStr;
+
+          return (
+            <button
+              type="button"
+              key={dateStr}
+              onClick={() => onSelectDate(dateStr)}
+              className={`min-h-[54px] md:min-h-[92px] p-1 md:p-2 flex flex-col justify-between text-left transition-all cursor-pointer relative ${
+                isSelected
+                  ? 'bg-[#EEF2FF] ring-2 ring-inset ring-[#3758F9] z-10'
+                  : closedInfo
+                    ? isCurrentMonth ? 'bg-rose-50/70 hover:bg-rose-50' : 'bg-rose-50/30 text-[#9CA3AF]'
+                    : isCurrentMonth ? 'bg-white hover:bg-[#F9FAFB]' : 'bg-[#F9FAFB]/60 text-[#9CA3AF]'
+              }`}
+            >
+              <div className="flex items-center justify-between w-full">
+                <span className={`text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center ${
+                  isToday
+                    ? 'bg-[#3758F9] text-white'
+                    : isSelected
+                      ? 'bg-[#3758F9]/15 text-[#3758F9]'
+                      : isCurrentMonth ? 'text-[#111827]' : 'text-[#9CA3AF]'
+                }`}>
+                  {date.getDate()}
+                </span>
+
+                {/* Desktop count badge */}
+                {activeDayRes.length > 0 && (
+                  <span className="hidden md:inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EEF2FF] text-[#3758F9]">
+                    {activeDayRes.length}
+                  </span>
+                )}
+              </div>
+
+              {/* Mobile: compact clear indicator (dots + count) */}
+              <div className="md:hidden flex items-center justify-center gap-1 mt-1 w-full">
+                {closedInfo ? (
+                  <span className="px-1 py-0.5 rounded text-[9px] font-extrabold bg-rose-600 text-white leading-none">
+                    FECH
+                  </span>
+                ) : activeDayRes.length > 0 ? (
+                  <div className="flex items-center gap-0.5">
+                    {confirmedCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                    {pendingCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
+                    <span className="text-[10px] font-extrabold text-[#111827] leading-none">
+                      {activeDayRes.length}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Desktop: pills */}
+              <div className="hidden md:flex flex-col gap-1 mt-1 w-full">
+                {closedInfo && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white truncate">
+                    FECHADA
+                  </span>
+                )}
+                {activeDayRes.slice(0, 2).map(r => {
+                  const boat = boatMap.get(r.embarcacaoId);
+                  const client = clientMap.get(r.clienteId);
+                  const code = boat ? getBoatCode(boat) : 'EMB';
+                  const owner = isInternalMexicano(r.clienteId) || r.origem === 'comercial'
+                    ? 'Mexicano'
+                    : (client?.nome?.split(' ')[0] || 'Cotista');
+                  const st = getPierStatus(r);
+                  const isConf = st.id !== 'agendado' && st.id !== 'cancelado';
+                  return (
+                    <span
+                      key={r.id}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold truncate ${
+                        isConf ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
+                      }`}
+                    >
+                      {code} · {owner}
+                    </span>
+                  );
+                })}
+                {activeDayRes.length > 2 && (
+                  <span className="text-[10px] font-bold text-[#3758F9] pl-1">
+                    +{activeDayRes.length - 2} mais
+                  </span>
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Legend */}
+      <div className="px-3.5 py-2.5 bg-[#F9FAFB] border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Confirmadas / Píer</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> Agendadas</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-rose-600" /> Marina Fechada</span>
+        </div>
+        <span className="text-[11px] text-[#3758F9] font-medium">Toque em um dia para ver a agenda abaixo</span>
+      </div>
+    </div>
+  );
+}
+
+/* ========================================================================= */
 /* DAY AGENDA COMPONENT (FILTERS, TABLE & CARDS)                             */
 /* ========================================================================= */
 interface DayAgendaSectionProps {
@@ -795,6 +1111,7 @@ interface DayAgendaSectionProps {
   allSystemReservations?: Reserva[];
   marinaDatasFechadas?: MarinaClosedDate[];
   forceView?: 'table' | 'cards';
+  hideDateRibbon?: boolean;
 }
 
 function DayAgendaSection({
@@ -822,9 +1139,11 @@ function DayAgendaSection({
   isLoading,
   allSystemReservations,
   marinaDatasFechadas = [],
-  forceView = 'table'
+  forceView,
+  hideDateRibbon = false,
 }: DayAgendaSectionProps) {
-  const [internalView, setInternalView] = useState<'table' | 'cards'>(forceView);
+  const [internalView, setInternalView] = useState<'table' | 'cards'>(forceView || 'table');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   const viewMode = forceView || internalView;
 
@@ -876,34 +1195,36 @@ function DayAgendaSection({
   return (
     <div className="space-y-4">
       {/* Date Ribbon & Controls */}
-      {daysRibbon && onStepDate && onSetToday && onSelectDate && (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-4 shadow-sm flex flex-col lg:flex-row items-center justify-between gap-4">
-          <div className="flex items-center space-x-2 shrink-0 w-full lg:w-auto justify-between lg:justify-start">
-            <button
-              onClick={() => onStepDate(-1)}
-              className="p-2 border border-[#D1D5DB] rounded-lg hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
-              title="Dia Anterior"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onSetToday}
-              className="px-4 py-2 border border-[#D1D5DB] hover:bg-[#F3F4F6] text-[#374151] font-medium text-xs rounded-lg transition-colors cursor-pointer uppercase"
-            >
-              Hoje
-            </button>
-            <button
-              onClick={() => onStepDate(1)}
-              className="p-2 border border-[#D1D5DB] rounded-lg hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
-              title="Próximo Dia"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+      {!hideDateRibbon && daysRibbon && onStepDate && onSetToday && onSelectDate && (
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3 sm:p-4 shadow-sm flex flex-col lg:flex-row items-center justify-between gap-3 sm:gap-4">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-between lg:justify-start">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => onStepDate(-1)}
+                className="p-2 border border-[#D1D5DB] rounded-lg hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
+                title="Dia Anterior"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                onClick={onSetToday}
+                className="px-3.5 py-2 border border-[#D1D5DB] hover:bg-[#F3F4F6] text-[#374151] font-medium text-xs rounded-lg transition-colors cursor-pointer uppercase"
+              >
+                Hoje
+              </button>
+              <button
+                onClick={() => onStepDate(1)}
+                className="p-2 border border-[#D1D5DB] rounded-lg hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
+                title="Próximo Dia"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
             <input
               type="date"
               value={selectedDate}
               onChange={(e) => onSelectDate(e.target.value)}
-              className="ml-2 px-3 py-1.5 text-xs bg-white text-[#374151] border border-[#D1D5DB] rounded-lg focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 font-medium outline-none"
+              className="flex-1 sm:flex-none min-w-[140px] px-3 py-2 sm:py-1.5 text-xs bg-white text-[#374151] border border-[#D1D5DB] rounded-lg focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 font-medium outline-none"
             />
           </div>
 
@@ -968,11 +1289,11 @@ function DayAgendaSection({
       )}
 
       {/* Header & Filter Controls Bar */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 shadow-sm space-y-4">
+      <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-5 shadow-sm space-y-3.5 sm:space-y-4">
         {/* Row 1: Section Title & Action Button */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
           <div>
-            <h3 className="text-base font-bold text-[#111827] flex items-center gap-2">
+            <h3 className="text-base font-bold text-[#111827] flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>Saídas Agendadas para</span>
               <span className="text-[#3758F9]">
                 {parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
@@ -986,10 +1307,10 @@ function DayAgendaSection({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* View switcher when embedded */}
+          <div className="flex items-center justify-between md:justify-end gap-2.5">
+            {/* View switcher when embedded (desktop only) */}
             {!forceView && (
-              <div className="inline-flex bg-[#F3F4F6] p-1 rounded-lg border border-[#E5E7EB]">
+              <div className="hidden md:inline-flex bg-[#F3F4F6] p-1 rounded-lg border border-[#E5E7EB]">
                 <button
                   onClick={() => setInternalView('table')}
                   className={`p-1.5 rounded-md transition-colors ${internalView === 'table' ? 'bg-white text-[#3758F9] shadow-xs' : 'text-[#6B7280]'}`}
@@ -1009,7 +1330,7 @@ function DayAgendaSection({
 
             <button
               onClick={onOpenNewModal}
-              className="inline-flex items-center px-4 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer"
+              className="w-full md:w-auto inline-flex items-center justify-center px-4 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4 mr-1.5" />
               Agendar Saída
@@ -1019,30 +1340,46 @@ function DayAgendaSection({
 
         <div className="h-px bg-[#E5E7EB]" />
 
-        {/* Row 2: Search Input, Boat Type Pills & Inadimplentes Toggle */}
+        {/* Row 2: Search Input + Mobile Filters Toggle, Boat Type Pills & Inadimplentes Toggle */}
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-sm">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#9CA3AF]">
-              <Search className="h-4 w-4" />
+          <div className="flex items-center gap-2 flex-1 max-w-full md:max-w-sm">
+            <div className="relative flex-1">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#9CA3AF]">
+                <Search className="h-4 w-4" />
+              </div>
+              <input
+                type="text"
+                placeholder="Buscar por cotista, barco (M19), telefone..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="block w-full pl-9 pr-8 py-2 text-xs bg-white text-[#374151] border border-[#D1D5DB] rounded-lg placeholder-[#9CA3AF] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none transition-all"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#9CA3AF] hover:text-[#374151]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            <input
-              type="text"
-              placeholder="Buscar por cotista, barco (M19), telefone..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="block w-full pl-9 pr-8 py-2 text-xs bg-white text-[#374151] border border-[#D1D5DB] rounded-lg placeholder-[#9CA3AF] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none transition-all"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#9CA3AF] hover:text-[#374151]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+
+            <button
+              type="button"
+              onClick={() => setShowMobileFilters(prev => !prev)}
+              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                showMobileFilters || hasActiveFilters
+                  ? 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
+                  : 'bg-white text-[#374151] border-[#D1D5DB]'
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              <span>Filtros</span>
+              {hasActiveFilters && <span className="w-1.5 h-1.5 rounded-full bg-[#3758F9]" />}
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className={`${showMobileFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-2.5`}>
             {/* Type Pills */}
             <div className="inline-flex bg-[#F3F4F6] p-0.5 rounded-lg border border-[#E5E7EB]">
               {(['Todos', 'Lancha', 'Jetski'] as const).map(tp => (
@@ -1075,7 +1412,7 @@ function DayAgendaSection({
         </div>
 
         {/* Row 3: FILTRO DE STATUS OPERACIONAL DO PÍER (MARINA) */}
-        <div className="pt-2 border-t border-[#F3F4F6]">
+        <div className={`${showMobileFilters ? 'block' : 'hidden md:block'} pt-2 border-t border-[#F3F4F6]`}>
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#6B7280] uppercase tracking-wider flex items-center gap-1.5">
               <Anchor className="w-3.5 h-3.5 text-[#3758F9]" />
@@ -1097,7 +1434,7 @@ function DayAgendaSection({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto subtle-scrollbar pb-1">
+          <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 overflow-x-auto hide-scrollbar pb-1">
             {[
               { id: 'todos', label: 'Todos', count: pierStatusCounts.todos, dot: 'bg-[#111827]' },
               { id: 'agendado', label: 'Agendado', count: pierStatusCounts.agendado, dot: 'bg-[#9CA3AF]' },
@@ -1113,7 +1450,7 @@ function DayAgendaSection({
                 <button
                   key={btn.id}
                   onClick={() => setPierStatusFilter(btn.id as PierStatusKey)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer border ${
+                  className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer border ${
                     isSelected
                       ? 'bg-[#111827] text-white border-[#111827] shadow-xs font-semibold'
                       : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:bg-[#F9FAFB] hover:text-[#111827]'
@@ -1139,15 +1476,15 @@ function DayAgendaSection({
         </div>
       </div>
 
-      {/* Content Rendering: Table or Cards */}
+      {/* Content Rendering: Table (Desktop) + Operational Cards (Mobile & Cards Mode) */}
       {isLoading && allReservationsCount === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-16 text-center text-[#6B7280] space-y-3 shadow-sm">
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-12 sm:p-16 text-center text-[#6B7280] space-y-3 shadow-sm">
           <RefreshCw className="w-8 h-8 text-[#3758F9] animate-spin mx-auto" />
           <h4 className="text-base font-semibold text-[#111827]">Sincronizando agendamentos...</h4>
           <p className="text-xs text-[#6B7280]">Carregando as reservas e embarcações do servidor.</p>
         </div>
       ) : allReservationsCount === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-12 text-center text-[#6B7280] space-y-4 shadow-sm">
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-8 sm:p-12 text-center text-[#6B7280] space-y-4 shadow-sm">
           <CalendarIcon className="w-10 h-10 text-[#9CA3AF] mx-auto" />
           <div className="space-y-1">
             <h4 className="text-base font-semibold text-[#111827]">Nenhum agendamento para esta data</h4>
@@ -1192,7 +1529,7 @@ function DayAgendaSection({
           </div>
         </div>
       ) : reservations.length === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-12 text-center text-[#6B7280] space-y-3 shadow-sm">
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-8 sm:p-12 text-center text-[#6B7280] space-y-3 shadow-sm">
           <Search className="w-10 h-10 text-[#9CA3AF] mx-auto" />
           <h4 className="text-sm font-semibold text-[#111827]">Nenhum agendamento para os filtros selecionados</h4>
           <p className="text-xs text-[#6B7280]">
@@ -1210,282 +1547,328 @@ function DayAgendaSection({
             Redefinir Filtros
           </button>
         </div>
-      ) : viewMode === 'table' ? (
-        /* TABLE VIEW */
-        <div className="bg-white border border-[#E5E7EB] rounded-lg shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#F9FAFB] border-b border-[#E5E7EB] text-[#6B7280] text-xs font-semibold uppercase tracking-wider">
-                  <th className="px-6 py-4">Embarcação</th>
-                  <th className="px-6 py-4">Cotista / Sócio</th>
-                  <th className="px-6 py-4">Status Píer / Marina</th>
-                  <th className="px-6 py-4">Observações</th>
-                  <th className="px-6 py-4 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5E7EB] text-sm text-[#1F2937]">
-                {reservations.map(res => {
-                  const boat = boatDB.getById(res.embarcacaoId);
-                  const client = clientDB.getById(res.clienteId);
-                  const boatCode = boat ? getBoatCode(boat) : 'M00';
-                  const isJet = boat?.tipo === 'jet';
-                  const ownerName = client ? client.nome : 'Desconhecido';
-                  const initials = ownerName.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || 'SO';
-                  const pStatus = getPierStatus(res);
+      ) : (
+        <>
+          {/* DESKTOP TABLE VIEW */}
+          {viewMode === 'table' && (
+            <div className="hidden md:block bg-white border border-[#E5E7EB] rounded-lg shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-[#F9FAFB] border-b border-[#E5E7EB] text-[#6B7280] text-xs font-semibold uppercase tracking-wider">
+                      <th className="px-6 py-4">Embarcação</th>
+                      <th className="px-6 py-4">Cotista / Sócio</th>
+                      <th className="px-6 py-4">Status Píer / Marina</th>
+                      <th className="px-6 py-4">Observações</th>
+                      <th className="px-6 py-4 text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E7EB] text-sm text-[#1F2937]">
+                    {reservations.map(res => {
+                      const boat = boatDB.getById(res.embarcacaoId);
+                      const client = clientDB.getById(res.clienteId);
+                      const boatCode = boat ? getBoatCode(boat) : 'M00';
+                      const isJet = boat?.tipo === 'jet';
+                      const ownerName = client ? client.nome : 'Desconhecido';
+                      const initials = ownerName.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || 'SO';
+                      const pStatus = getPierStatus(res);
 
-                  return (
-                    <tr key={res.id} className="hover:bg-[#F9FAFB] transition-colors">
-                      {/* Embarcação */}
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
-                            isJet ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30' : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
-                          }`}>
-                            {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-1.5 font-mono font-bold text-sm text-[#111827]">
-                              <span>{boatCode}</span>
-                              {boat?.emManutencao && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FEF2F2] text-[#DC2626] font-sans font-medium">
-                                  Manutenção
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-xs text-[#6B7280]">
-                              {boat?.nome || 'Embarcação'} • {isJet ? 'Jet' : 'Lancha'}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Cotista */}
-                      <td className="px-6 py-4">
-                        {(() => {
-                          const isCommercial = isInternalMexicano(res.clienteId) || isInternalMexicano(client?.nome) || res.origem === 'comercial';
-                          if (isCommercial) {
-                            return (
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-bold text-xs flex items-center justify-center shrink-0 border border-amber-300">
-                                  ⚓
-                                </div>
-                                <div>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-semibold text-amber-950 block">El Mexicano</span>
-                                    <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                                      {res.finalidadeComercial === 'sea_trial'
-                                        ? 'Test Drive'
-                                        : res.finalidadeComercial === 'evento'
-                                        ? 'Evento'
-                                        : res.finalidadeComercial === 'midia'
-                                        ? 'Mídia / Foto'
-                                        : 'Comercial'}
-                                    </span>
-                                  </div>
-                                  <span className="text-[11px] text-amber-700/80 font-medium">
-                                    {res.cotaUtilizada ? `Fração ${res.cotaUtilizada} • Estoque` : 'Uso Comercial de Estoque'}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          }
-
-                          return (
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-full bg-[#EEF2FF] text-[#3758F9] font-bold text-xs flex items-center justify-center shrink-0">
-                                {initials}
+                      return (
+                        <tr key={res.id} className="hover:bg-[#F9FAFB] transition-colors">
+                          {/* Embarcação */}
+                          <td className="px-6 py-4">
+                            <div className="flex items-center gap-3">
+                              <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
+                                isJet ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30' : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
+                              }`}>
+                                {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
                               </div>
                               <div>
-                                <span className="font-semibold text-[#1F2937] block">{ownerName}</span>
-                                {client?.telefone && (
-                                  <span className="text-xs text-[#6B7280]">{client.telefone}</span>
-                                )}
-                              </div>
-                              {client?.statusFinanceiro === 'inadimplente' && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#EF4444]/30">
-                                  Inadimplente
+                                <div className="flex items-center gap-1.5 font-mono font-bold text-sm text-[#111827]">
+                                  <span>{boatCode}</span>
+                                  {boat?.emManutencao && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FEF2F2] text-[#DC2626] font-sans font-medium">
+                                      Manutenção
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-xs text-[#6B7280]">
+                                  {boat?.nome || 'Embarcação'} • {isJet ? 'Jet' : 'Lancha'}
                                 </span>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Cotista */}
+                          <td className="px-6 py-4">
+                            {(() => {
+                              const isCommercial = isInternalMexicano(res.clienteId) || isInternalMexicano(client?.nome) || res.origem === 'comercial';
+                              if (isCommercial) {
+                                return (
+                                  <div className="flex items-center gap-2.5">
+                                    <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-bold text-xs flex items-center justify-center shrink-0 border border-amber-300">
+                                      ⚓
+                                    </div>
+                                    <div>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="font-semibold text-amber-950 block">El Mexicano</span>
+                                        <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                          {res.finalidadeComercial === 'sea_trial'
+                                            ? 'Test Drive'
+                                            : res.finalidadeComercial === 'evento'
+                                            ? 'Evento'
+                                            : res.finalidadeComercial === 'midia'
+                                            ? 'Mídia / Foto'
+                                            : 'Comercial'}
+                                        </span>
+                                      </div>
+                                      <span className="text-[11px] text-amber-700/80 font-medium">
+                                        {res.cotaUtilizada ? `Fração ${res.cotaUtilizada} • Estoque` : 'Uso Comercial de Estoque'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div className="flex items-center gap-2.5">
+                                  <div className="w-8 h-8 rounded-full bg-[#EEF2FF] text-[#3758F9] font-bold text-xs flex items-center justify-center shrink-0">
+                                    {initials}
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-[#1F2937] block">{ownerName}</span>
+                                    {client?.telefone && (
+                                      <span className="text-xs text-[#6B7280]">{client.telefone}</span>
+                                    )}
+                                  </div>
+                                  {client?.statusFinanceiro === 'inadimplente' && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#EF4444]/30">
+                                      Inadimplente
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </td>
+
+                          {/* Status Píer / Marina */}
+                          <td className="px-6 py-4">
+                            <div className="space-y-1">
+                              <span className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border border-transparent ${pStatus.bg} ${pStatus.text}`}>
+                                <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
+                                {pStatus.label}
+                              </span>
+                              {pStatus.timeLabel && (
+                                <div className="text-[11px] text-[#6B7280] flex items-center gap-1 font-mono">
+                                  <Clock className="w-3 h-3 text-[#9CA3AF]" />
+                                  <span>{pStatus.timeLabel}</span>
+                                </div>
+                              )}
+                              {res.destino && (
+                                <div className="text-[11px] text-[#6B7280] truncate max-w-[170px]" title={res.destino}>
+                                  📍 {res.destino}
+                                </div>
                               )}
                             </div>
-                          );
-                        })()}
-                      </td>
+                          </td>
 
-                      {/* Status Píer / Marina */}
-                      <td className="px-6 py-4">
-                        <div className="space-y-1">
-                          <span className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border border-transparent ${pStatus.bg} ${pStatus.text}`}>
-                            <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
-                            {pStatus.label}
-                          </span>
-                          {pStatus.timeLabel && (
-                            <div className="text-[11px] text-[#6B7280] flex items-center gap-1 font-mono">
-                              <Clock className="w-3 h-3 text-[#9CA3AF]" />
-                              <span>{pStatus.timeLabel}</span>
+                          {/* Observações */}
+                          <td className="px-6 py-4 text-xs text-[#6B7280] max-w-xs truncate">
+                            {res.observações ? `"${res.observações}"` : '—'}
+                          </td>
+
+                          {/* Ações */}
+                          <td className="px-6 py-4 text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                onClick={() => onGeneratePDF(res)}
+                                className="px-3 py-1.5 border border-[#3758F9] text-[#3758F9] hover:bg-[#EEF2FF] rounded-lg text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1"
+                                title="Aviso de Saída (PDF)"
+                              >
+                                <FileDown className="w-3.5 h-3.5" />
+                                <span>PDF</span>
+                              </button>
+
+                              <button
+                                onClick={() => onOpenStatusModal(res)}
+                                className="px-3 py-1.5 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                                title="Alterar Status"
+                              >
+                                Status
+                              </button>
+
+                              <button
+                                onClick={() => onDelete(res)}
+                                className="p-1.5 text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#FEF2F2] rounded-lg transition-colors cursor-pointer"
+                                title="Excluir"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             </div>
-                          )}
-                          {res.destino && (
-                            <div className="text-[11px] text-[#6B7280] truncate max-w-[170px]" title={res.destino}>
-                              📍 {res.destino}
-                            </div>
-                          )}
-                        </div>
-                      </td>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
-                      {/* Observações */}
-                      <td className="px-6 py-4 text-xs text-[#6B7280] max-w-xs truncate">
-                        {res.observações ? `"${res.observações}"` : '—'}
-                      </td>
+          {/* OPERATIONAL CARDS VIEW (Always on Mobile, or on Desktop when Cards selected) */}
+          <div className={`grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
+            {reservations.map(res => {
+              const boat = boatDB.getById(res.embarcacaoId);
+              const client = clientDB.getById(res.clienteId);
+              const boatCode = boat ? getBoatCode(boat) : 'M00';
+              const isJet = boat?.tipo === 'jet';
+              const ownerName = client ? client.nome : 'Desconhecido';
+              const initials = ownerName.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || 'SO';
+              const pStatus = getPierStatus(res);
+              const isCommercial = isInternalMexicano(res.clienteId) || isInternalMexicano(client?.nome) || res.origem === 'comercial';
+              const cleanPhone = client?.telefone ? client.telefone.replace(/\D/g, '') : '';
 
-                      {/* Ações */}
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => onGeneratePDF(res)}
-                            className="px-3 py-1.5 border border-[#3758F9] text-[#3758F9] hover:bg-[#EEF2FF] rounded-lg text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1"
-                            title="Aviso de Saída (PDF)"
-                          >
-                            <FileDown className="w-3.5 h-3.5" />
-                            <span>PDF</span>
-                          </button>
-
-                          <button
-                            onClick={() => onOpenStatusModal(res)}
-                            className="px-3 py-1.5 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                            title="Alterar Status"
-                          >
-                            Status
-                          </button>
-
-                          <button
-                            onClick={() => onDelete(res)}
-                            className="p-1.5 text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#FEF2F2] rounded-lg transition-colors cursor-pointer"
-                            title="Excluir"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        /* CARDS VIEW */
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {reservations.map(res => {
-            const boat = boatDB.getById(res.embarcacaoId);
-            const client = clientDB.getById(res.clienteId);
-            const boatCode = boat ? getBoatCode(boat) : 'M00';
-            const isJet = boat?.tipo === 'jet';
-            const ownerName = client ? client.nome : 'Desconhecido';
-            const initials = ownerName.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || 'SO';
-            const pStatus = getPierStatus(res);
-
-            return (
-              <div key={res.id} className="bg-white rounded-lg border border-[#E5E7EB] shadow-sm p-5 space-y-4">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
-                      isJet ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30' : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
-                    }`}>
-                      {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-sm text-[#111827] font-mono">{boatCode} - {boat?.nome || 'Embarcação'}</h4>
-                      <p className="text-xs text-[#6B7280]">{isJet ? 'Jet Ski' : 'Lancha'}</p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col items-end gap-1">
-                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 ${pStatus.bg} ${pStatus.text}`}>
-                      <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
-                      {pStatus.label}
-                    </span>
-                    {pStatus.timeLabel && (
-                      <span className="text-[10px] text-[#6B7280] font-mono">{pStatus.timeLabel}</span>
-                    )}
-                  </div>
-                </div>
-
-                {(() => {
-                  const isCommercial = isInternalMexicano(res.clienteId) || isInternalMexicano(client?.nome) || res.origem === 'comercial';
-                  if (isCommercial) {
-                    return (
-                      <div className="bg-amber-50/70 border border-amber-200/60 rounded-lg p-3 text-xs flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-amber-200 text-amber-900 font-bold text-[10px] flex items-center justify-center">
-                            ⚓
-                          </div>
-                          <div>
-                            <span className="font-semibold text-amber-950">El Mexicano (Comercial)</span>
-                            <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-200/80 text-amber-900">
-                              {res.finalidadeComercial === 'sea_trial'
-                                ? 'Test Drive'
-                                : res.finalidadeComercial === 'evento'
-                                ? 'Evento'
-                                : res.finalidadeComercial === 'midia'
-                                ? 'Mídia'
-                                : 'Comercial'}
-                            </span>
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-medium text-amber-800">
-                          {res.cotaUtilizada ? `Cota ${res.cotaUtilizada}` : 'Estoque'}
-                        </span>
+              return (
+                <div key={res.id} className="bg-white rounded-xl border border-[#E5E7EB] shadow-sm p-4 sm:p-5 space-y-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
+                        isJet ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30' : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
+                      }`}>
+                        {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
                       </div>
-                    );
-                  }
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-sm text-[#111827] font-mono truncate">
+                          {boatCode} - {boat?.nome || 'Embarcação'}
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6B7280]">
+                          <span>{isJet ? 'Jet Ski' : 'Lancha'}</span>
+                          {boat?.emManutencao && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FEF2F2] text-[#DC2626] font-medium">
+                              Manutenção
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
 
-                  return (
-                    <div className="bg-[#F9FAFB] rounded-lg p-3 text-xs flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-[#EEF2FF] text-[#3758F9] font-bold text-[10px] flex items-center justify-center">
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 ${pStatus.bg} ${pStatus.text}`}>
+                        <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
+                        {pStatus.label}
+                      </span>
+                      {pStatus.timeLabel && (
+                        <span className="text-[10px] text-[#6B7280] font-mono">{pStatus.timeLabel}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {isCommercial ? (
+                    <div className="bg-amber-50/70 border border-amber-200/60 rounded-lg p-3 text-xs flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-amber-200 text-amber-900 font-bold text-[10px] flex items-center justify-center shrink-0">
+                          ⚓
+                        </div>
+                        <div className="min-w-0 truncate">
+                          <span className="font-semibold text-amber-950">El Mexicano</span>
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-200/80 text-amber-900">
+                            {res.finalidadeComercial === 'sea_trial'
+                              ? 'Test Drive'
+                              : res.finalidadeComercial === 'evento'
+                              ? 'Evento'
+                              : res.finalidadeComercial === 'midia'
+                              ? 'Mídia'
+                              : 'Comercial'}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-medium text-amber-800 shrink-0">
+                        {res.cotaUtilizada ? `Cota ${res.cotaUtilizada}` : 'Estoque'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="bg-[#F9FAFB] rounded-lg p-3 text-xs flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-full bg-[#EEF2FF] text-[#3758F9] font-bold text-[10px] flex items-center justify-center shrink-0">
                           {initials}
                         </div>
-                        <span className="font-semibold text-[#1F2937]">{ownerName}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-[#1F2937] truncate">{ownerName}</span>
+                            {client?.statusFinanceiro === 'inadimplente' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#EF4444]/30">
+                                Inadimplente
+                              </span>
+                            )}
+                          </div>
+                          {client?.telefone && <span className="text-[11px] text-[#6B7280] font-mono">{client.telefone}</span>}
+                        </div>
                       </div>
-                      {client?.telefone && <span className="text-[#6B7280]">{client.telefone}</span>}
+                      {cleanPhone && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <a
+                            href={`tel:${cleanPhone}`}
+                            className="p-2 rounded-lg bg-white border border-[#E5E7EB] text-[#374151] hover:text-[#3758F9]"
+                            title="Ligar"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                          <a
+                            href={`https://wa.me/55${cleanPhone}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700"
+                            title="WhatsApp"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      )}
                     </div>
-                  );
-                })()}
+                  )}
 
-                {res.observações && (
-                  <p className="text-xs text-[#6B7280] italic bg-[#FFFBEB] p-2 rounded border border-[#F59E0B]/20">
-                    "{res.observações}"
-                  </p>
-                )}
+                  {res.destino && (
+                    <div className="text-xs text-[#4B5563] flex items-center gap-1.5">
+                      <span className="text-[#6B7280]">📍 Destino:</span>
+                      <span className="font-medium truncate">{res.destino}</span>
+                    </div>
+                  )}
 
-                <div className="flex items-center justify-end pt-2 border-t border-[#E5E7EB]">
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => onGeneratePDF(res)}
-                      className="px-3 py-1.5 border border-[#3758F9] text-[#3758F9] hover:bg-[#EEF2FF] rounded-lg text-xs font-medium cursor-pointer"
-                    >
-                      PDF
-                    </button>
-                    <button
-                      onClick={() => onOpenStatusModal(res)}
-                      className="px-3 py-1.5 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium cursor-pointer"
-                    >
-                      Status
-                    </button>
+                  {res.observações && (
+                    <p className="text-xs text-[#6B7280] italic bg-[#FFFBEB] p-2.5 rounded-lg border border-[#F59E0B]/20">
+                      "{res.observações}"
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E5E7EB]">
                     <button
                       onClick={() => onDelete(res)}
-                      className="p-1.5 text-[#9CA3AF] hover:text-[#EF4444] rounded-lg cursor-pointer"
+                      className="p-2 text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#FEF2F2] rounded-lg cursor-pointer transition-colors"
+                      title="Excluir"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
+                    <div className="flex items-center gap-2 flex-1 justify-end">
+                      <button
+                        onClick={() => onGeneratePDF(res)}
+                        className="px-3 py-2 border border-[#3758F9] text-[#3758F9] hover:bg-[#EEF2FF] rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </button>
+                      <button
+                        onClick={() => onOpenStatusModal(res)}
+                        className="px-4 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        Status
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );
@@ -1793,10 +2176,10 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     });
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-        <div className="bg-white rounded-xl shadow-2xl border border-[#E5E7EB] w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+        <div className="bg-white rounded-xl shadow-2xl border border-[#E5E7EB] w-full max-w-4xl overflow-hidden flex flex-col max-h-[90dvh] animate-in zoom-in-95">
           {/* Header */}
-          <div className="px-6 py-4 border-b border-[#E5E7EB] bg-slate-50/70 flex items-center justify-between shrink-0">
+          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E5E7EB] bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
@@ -1869,7 +2252,7 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
 
             {/* Calendar Display */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#374151] uppercase tracking-wider flex items-center gap-1.5">
                   <CalendarDays className="w-4 h-4 text-[#3758F9]" />
                   Calendário Mensal da Embarcação
@@ -1913,10 +2296,10 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-lg shadow-xl border border-[#E5E7EB] w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white rounded-xl sm:rounded-lg shadow-xl border border-[#E5E7EB] w-full max-w-lg overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
           <div>
             <h3 className="text-base font-bold text-[#111827]">Nova Reserva / Agendamento</h3>
             <p className="text-xs text-[#6B7280]">Realize o agendamento de saída para embarcação cotizada.</p>
@@ -2217,7 +2600,7 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
           </div>
 
           {/* Footer Actions */}
-          <div className="pt-4 border-t border-[#E5E7EB] flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-end gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onClose}
@@ -2347,21 +2730,21 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-lg shadow-xl border border-[#E5E7EB] w-full max-w-md overflow-hidden flex flex-col">
-        <div className="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
-          <div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white rounded-xl sm:rounded-lg shadow-xl border border-[#E5E7EB] w-full max-w-md overflow-hidden flex flex-col max-h-[90dvh]">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
+          <div className="min-w-0">
             <h3 className="text-base font-bold text-[#111827]">Atualizar Status da Reserva</h3>
-            <p className="text-xs text-[#6B7280]">
+            <p className="text-xs text-[#6B7280] truncate">
               {boat ? getBoatCode(boat) : 'Barco'} • {client ? client.nome : 'Cliente'} ({reserva.data})
             </p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111827] cursor-pointer">
+          <button onClick={onClose} className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111827] cursor-pointer shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-6 space-y-4">
+        <form onSubmit={handleSave} className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto subtle-scrollbar">
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-[#374151] uppercase">Status da Reserva</label>
             <select
@@ -2410,7 +2793,7 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[#374151] uppercase">Previsão Saída</label>
               <input
@@ -2431,7 +2814,7 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[#374151] uppercase">Pessoas a Bordo</label>
               <input
@@ -2463,7 +2846,7 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
             />
           </div>
 
-          <div className="pt-4 border-t border-[#E5E7EB] flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-end gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onClose}

@@ -66,17 +66,17 @@ export default function FinanceDashboardPage({
     <div className="w-full flex flex-col space-y-5">
       {/* Page Header (Alinhado ao padrão Comercial) */}
       {!hideTopHeader && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-stone-900">Visão Geral & Inteligência Financeira</h1>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900">Visão Geral & Inteligência Financeira</h1>
             <p className="text-xs text-stone-500 mt-0.5">
               Dashboard consolidado com KPIs executivos, projeções de fluxo de caixa e demonstrativo resumido (Mini-DRE).
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
             {externalEmpresaFiltro === undefined && (
-              <div className="flex items-center gap-1 p-1 bg-stone-100 border border-stone-200/80 rounded-lg shadow-xs overflow-x-auto max-w-full">
+              <div className="flex items-center gap-1 p-1 bg-stone-100 border border-stone-200/80 rounded-lg shadow-xs overflow-x-auto hide-scrollbar max-w-full">
                 <div className="flex items-center gap-1 px-2 text-[11px] font-semibold text-stone-500">
                   <Building2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Empresa:</span>

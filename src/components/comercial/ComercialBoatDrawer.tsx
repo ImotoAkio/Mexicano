@@ -718,13 +718,13 @@ export default function ComercialBoatDrawer({
         }`}
       >
         {/* Header Sóbrio no Padrão Vila Náutica */}
-        <header className="px-6 py-4 border-b border-stone-200/70 bg-white flex items-center justify-between shrink-0">
+        <header className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-stone-200/70 bg-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200/70 text-stone-700 flex items-center justify-center shrink-0">
               <Ship className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-stone-900 tracking-tight truncate">
                   {nome || 'Nova Embarcação'}
                 </h2>
@@ -763,7 +763,7 @@ export default function ComercialBoatDrawer({
         </header>
 
         {/* Abas do Drawer (Monocromáticas, Linha Única, Sem Ícones Coloridos) */}
-        <div className="px-6 border-b border-stone-200/70 bg-white flex items-center gap-1 overflow-x-auto text-xs shrink-0">
+        <div className="px-4 sm:px-6 border-b border-stone-200/70 bg-white flex items-center gap-1 overflow-x-auto hide-scrollbar text-xs shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('cotas')}

@@ -432,7 +432,7 @@ export default function ComercialCrmPage({
 }: ComercialCrmPageProps) {
   const [leads, setLeads] = useState<LeadComercial[]>([]);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<'kanban' | 'lista'>('kanban');
+  const [viewMode, setViewMode] = useState<'kanban' | 'lista'>(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'lista' : 'kanban'));
 
   // Filtros
   const [search, setSearch] = useState('');
@@ -1128,15 +1128,15 @@ export default function ComercialCrmPage({
         </div>
 
         {/* VGV em Negociação */}
-        <div className="bg-white p-4 rounded-2xl border border-stone-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-semibold text-stone-500 block uppercase tracking-wider">VGV em Pipeline</span>
-            <span className="text-2xl font-bold text-stone-900 tabular-nums mt-0.5 block">
+        <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-stone-200/80 shadow-xs flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-semibold text-stone-500 block uppercase tracking-wider truncate">VGV em Pipeline</span>
+            <span className="text-lg sm:text-2xl font-bold text-stone-900 tabular-nums mt-0.5 block truncate">
               R$ {kpiStats.vgvAtivo.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}
             </span>
             <span className="text-[10px] text-stone-400">Soma de cotas estimadas</span>
           </div>
-          <div className="w-9 h-9 rounded-xl bg-[#2D0A16]/5 text-[#2D0A16] flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-[#2D0A16]/5 text-[#2D0A16] flex items-center justify-center shrink-0">
             <DollarSign className="w-4 h-4" />
           </div>
         </div>
@@ -1180,7 +1180,7 @@ export default function ComercialCrmPage({
       <div className="bg-white p-3.5 rounded-2xl border border-stone-200/80 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Campo de Busca Textual */}
-          <div className="relative flex-1 min-w-[260px]">
+          <div className="relative flex-1 w-full sm:w-auto min-w-0 sm:min-w-[260px]">
             <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -1201,7 +1201,7 @@ export default function ComercialCrmPage({
           </div>
 
           {/* Select de Embarcação do Catálogo */}
-          <div className="min-w-[190px]">
+          <div className="w-full sm:w-auto sm:min-w-[190px]">
             <select
               value={filtroBarco}
               onChange={e => setFiltroBarco(e.target.value)}
@@ -1217,7 +1217,7 @@ export default function ComercialCrmPage({
           </div>
 
           {/* Select de Origem */}
-          <div className="min-w-[160px]">
+          <div className="w-full sm:w-auto sm:min-w-[160px]">
             <select
               value={filtroOrigem}
               onChange={e => setFiltroOrigem(e.target.value)}
@@ -1728,7 +1728,7 @@ export default function ComercialCrmPage({
                   </div>
 
                   {/* Informações Básicas */}
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-[10px] font-bold text-stone-500 uppercase block mb-1">WhatsApp / Telefone</label>
                       <div className="flex items-center gap-1.5">
@@ -1875,7 +1875,7 @@ export default function ComercialCrmPage({
                       <Compass className="w-3.5 h-3.5 text-stone-500" /> Perfil Náutico
                     </h4>
 
-                    <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <label className="flex items-center gap-2 text-stone-700 cursor-pointer">
                         <input
                           type="checkbox"
@@ -2113,7 +2113,7 @@ export default function ComercialCrmPage({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-stone-700 block mb-1">Data da Visita</label>
                   <input
@@ -2341,7 +2341,7 @@ export default function ComercialCrmPage({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-stone-700 block mb-1">Cota a Bloquear</label>
                   <select
@@ -2404,7 +2404,7 @@ export default function ComercialCrmPage({
           onClick={() => setIsNewLeadModalOpen(false)}
         >
           <div 
-            className="bg-white rounded-2xl max-w-xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-stone-200 overflow-hidden animate-in zoom-in-95 duration-150 cursor-default"
+            className="bg-white rounded-2xl max-w-xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-stone-200 overflow-hidden animate-in zoom-in-95 duration-150 cursor-default"
             onClick={e => e.stopPropagation()}
           >
             {/* Header */}

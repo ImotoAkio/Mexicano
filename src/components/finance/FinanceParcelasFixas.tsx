@@ -151,32 +151,44 @@ export default function FinanceParcelasFixas() {
           groupedData.filter(g => g.descricao.toLowerCase().includes(searchTerm.toLowerCase())).map((group) => {
             const pago = group.parcelas.filter(p => p.status === 'pago').length;
             const total = group.parcelas.length;
+            const pct = total > 0 ? Math.round((pago / total) * 100) : 0;
 
             return (
               <ComponentCard
                 key={group.grupoId}
                 title={
-                  <div className="flex flex-col">
-                    <span className="text-slate-900 font-bold text-base">{group.descricao}</span>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-slate-900 font-bold text-sm sm:text-base leading-snug">{group.descricao}</span>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 mt-1">
                       <span>Empresa: <strong className="text-slate-700 font-semibold">{group.empresa}</strong></span>
-                      <span>•</span>
+                      <span className="hidden sm:inline">•</span>
                       <span>Tipo: <strong className="text-slate-700 font-semibold">{group.tipo === 'receita' ? 'Receita' : 'Despesa'}</strong></span>
                     </div>
                   </div>
                 }
                 action={
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
                     <Badge color={pago === total ? "success" : "brand"} size="md">
                       {pago}/{total} pagas
                     </Badge>
-                    <span className="text-lg font-bold text-slate-900">
+                    <span className="text-base sm:text-lg font-bold text-slate-900 tabular-nums">
                       R$ {group.totalValor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                     </span>
                   </div>
                 }
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {/* Progress bar */}
+                <div className="mb-3 flex items-center gap-2.5">
+                  <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${pago === total ? 'bg-emerald-500' : 'bg-blue-600'}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-500 tabular-nums">{pct}%</span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
                   {group.parcelas.map(parcela => {
                     const isPago = parcela.status === 'pago';
                     const isVencido = parcela.status === 'vencido';
@@ -184,7 +196,7 @@ export default function FinanceParcelasFixas() {
                     return (
                       <div
                         key={parcela.id}
-                        className={`p-3.5 rounded-xl border transition-all cursor-pointer hover:shadow-xs ${
+                        className={`p-3 sm:p-3.5 rounded-xl border transition-all cursor-pointer hover:shadow-xs ${
                           isPago
                             ? 'border-emerald-200 bg-emerald-50/50'
                             : isVencido
@@ -196,22 +208,22 @@ export default function FinanceParcelasFixas() {
                           setShowTransactionModal(true);
                         }}
                       >
-                        <div className="flex justify-between items-start mb-2">
-                          <span className="font-semibold text-slate-800 text-xs">
-                            Parcela {parcela.numeroParcela}/{parcela.totalParcelas}
+                        <div className="flex justify-between items-start gap-1 mb-2">
+                          <span className="font-semibold text-slate-800 text-[11px] sm:text-xs">
+                            Parc. {parcela.numeroParcela}/{parcela.totalParcelas}
                           </span>
                           {isPago && <Badge color="success" size="sm">Paga</Badge>}
                           {isVencido && <Badge color="error" size="sm">Vencida</Badge>}
                           {!isPago && !isVencido && <Badge color="light" size="sm">Aberta</Badge>}
                         </div>
 
-                        <div className="text-xs text-slate-500 mb-2">
+                        <div className="text-[11px] sm:text-xs text-slate-500 mb-2">
                           Venc: <strong className="text-slate-700 font-semibold">{new Date(parcela.dataVencimento + 'T12:00:00').toLocaleDateString('pt-BR')}</strong>
                         </div>
 
-                        <div className="flex justify-between items-center pt-2 border-t border-slate-100">
-                          <span className="text-xs text-slate-400">Valor</span>
-                          <span className="font-bold text-slate-900 text-sm">
+                        <div className="flex flex-wrap justify-between items-center gap-1 pt-2 border-t border-slate-100">
+                          <span className="text-[11px] text-slate-400">Valor</span>
+                          <span className="font-bold text-slate-900 text-xs sm:text-sm tabular-nums">
                             R$ {Number(parcela.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                           </span>
                         </div>

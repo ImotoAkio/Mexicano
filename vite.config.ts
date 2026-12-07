@@ -5,14 +5,34 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  const buildId =
+    command === 'build'
+      ? process.env.APP_BUILD_ID ||
+        `${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 8)}`
+      : 'dev';
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'emit-version-json',
+        apply: 'build' as const,
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: JSON.stringify({ buildId, builtAt: new Date().toISOString() }, null, 2),
+          });
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
-        injectRegister: 'auto',
+        injectRegister: false,
         includeAssets: [
           'favicon.png',
           'MEXICANO.png',
@@ -21,13 +41,32 @@ export default defineConfig(() => {
         ],
         manifest: false, // Using our own manifest.webmanifest in /public
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 5000000,
-          navigateFallback: '/index.html',
-          navigateFallbackAllowlist: [/^\/portal/, /^\/feedback/, /^\/admin/, /^\/quiz/, /^\/passeios/],
-          navigateFallbackDenylist: [/^\/m\//, /^\/api\//],
+          globPatterns: ['favicon.png', 'icons/*.png'],
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
+          navigateFallback: null,
           importScripts: ['/push-sw.js'],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname === '/version.json' || url.pathname === '/api/version',
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/m/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'pages-cache',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24,
+                },
+              },
+            },
             {
               // Cache Google Fonts
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -60,7 +99,7 @@ export default defineConfig(() => {
             },
             {
               // API calls — always try network first
-              urlPattern: /^\/api\/.*/i,
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/') && url.pathname !== '/api/version',
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'api-cache',

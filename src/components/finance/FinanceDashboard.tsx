@@ -150,15 +150,15 @@ export default function FinanceDashboard({
   return (
     <div className="space-y-4 lg:space-y-5 w-full">
       {/* 1. Cards de Métricas / KPIs Superiores (Estilo Padrão Comercial) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
         
         {/* Saldo Consolidado */}
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">Saldo Consolidado</span>
-            <div className="flex items-center gap-1.5">
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">Saldo Consolidado</span>
+            <div className="flex items-center gap-1.5 shrink-0">
               <span
-                className={`text-[10px] font-semibold rounded-md px-1.5 py-0.5 ${
+                className={`hidden sm:inline text-[10px] font-semibold rounded-md px-1.5 py-0.5 ${
                   saldo >= 0
                     ? 'text-emerald-700 bg-emerald-50 border border-emerald-200/60'
                     : 'text-rose-700 bg-rose-50 border border-rose-200/60'
@@ -166,86 +166,86 @@ export default function FinanceDashboard({
               >
                 {saldo >= 0 ? 'Positivo' : 'Atenção'}
               </span>
-              <div className="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center text-stone-700">
-                <Wallet className="w-4 h-4" />
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-stone-100 flex items-center justify-center text-stone-700">
+                <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </div>
             </div>
           </div>
-          <div className="mt-2">
-            <div className={`text-xl font-bold tabular-nums ${saldo >= 0 ? 'text-stone-900' : 'text-rose-600'}`}>
+          <div className="mt-1.5 sm:mt-2">
+            <div className={`text-base sm:text-xl font-bold tabular-nums truncate ${saldo >= 0 ? 'text-stone-900' : 'text-rose-600'}`}>
               {formatCurrency(saldo)}
             </div>
-            <div className="text-xs text-stone-400 mt-0.5 truncate">
-              Saldo líquido liquidado das contas
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">
+              Saldo líquido liquidado
             </div>
           </div>
         </div>
 
         {/* A Receber (Mês) */}
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">A Receber (Mês)</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/60">
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">A Receber (Mês)</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="hidden sm:inline text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/60">
                 Entradas
               </span>
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
-                <TrendingUp className="w-4 h-4" />
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
+                <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </div>
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold text-emerald-700 tabular-nums">
+          <div className="mt-1.5 sm:mt-2">
+            <div className="text-base sm:text-xl font-bold text-emerald-700 tabular-nums truncate">
               {formatCurrency(aReceberMes)}
             </div>
-            <div className="text-xs text-stone-400 mt-0.5 truncate">
-              Receitas programadas neste mês
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">
+              Receitas programadas
             </div>
           </div>
         </div>
 
         {/* A Pagar (Mês) */}
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">A Pagar (Mês)</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60">
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">A Pagar (Mês)</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="hidden sm:inline text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60">
                 Saídas
               </span>
-              <div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center text-amber-600">
-                <TrendingDown className="w-4 h-4" />
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-50 flex items-center justify-center text-amber-600">
+                <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </div>
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold text-amber-700 tabular-nums">
+          <div className="mt-1.5 sm:mt-2">
+            <div className="text-base sm:text-xl font-bold text-amber-700 tabular-nums truncate">
               {formatCurrency(aPagarMes)}
             </div>
-            <div className="text-xs text-stone-400 mt-0.5 truncate">
-              Despesas programadas neste mês
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">
+              Despesas programadas
             </div>
           </div>
         </div>
 
         {/* Total Inadimplência */}
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">Total Inadimplência</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-rose-700 bg-rose-50 border border-rose-200/60">
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">Inadimplência</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="hidden sm:inline text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-rose-700 bg-rose-50 border border-rose-200/60">
                 Vencidos
               </span>
-              <div className="w-8 h-8 rounded-lg bg-rose-50 flex items-center justify-center text-rose-600">
-                <AlertCircle className="w-4 h-4" />
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-rose-50 flex items-center justify-center text-rose-600">
+                <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </div>
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold text-rose-600 tabular-nums">
+          <div className="mt-1.5 sm:mt-2">
+            <div className="text-base sm:text-xl font-bold text-rose-600 tabular-nums truncate">
               {formatCurrency(inadimplencia)}
             </div>
-            <div className="text-xs text-stone-400 mt-0.5 truncate">
-              Receitas pendentes em atraso
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">
+              Receitas em atraso
             </div>
           </div>
         </div>
@@ -253,7 +253,7 @@ export default function FinanceDashboard({
       </div>
 
       {/* 2. Gráfico: Projeção de Fluxo de Caixa */}
-      <div className="bg-white rounded-xl border border-stone-200/80 p-5 shadow-xs">
+      <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-5 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-sm font-bold text-stone-900 tracking-tight">Projeção de Fluxo de Caixa</h2>
@@ -282,15 +282,15 @@ export default function FinanceDashboard({
           </div>
         </div>
 
-        <div className="w-full h-80 min-w-0">
+        <div className="w-full h-60 sm:h-80 min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={projectionData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+            <LineChart data={projectionData} margin={{ top: 10, right: 6, left: -12, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="dateLabel" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#78716c' }} dy={10} />
+              <XAxis dataKey="dateLabel" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#78716c' }} dy={10} />
               <YAxis
                 axisLine={false}
                 tickLine={false}
-                tick={{ fontSize: 11, fill: '#78716c' }}
+                tick={{ fontSize: 10, fill: '#78716c' }}
                 tickFormatter={(value) => privacyMode ? '•••' : `R$ ${value >= 1000 ? (value / 1000).toFixed(0) + 'k' : value}`}
               />
               <RechartsTooltip
@@ -405,11 +405,11 @@ export default function FinanceDashboard({
                         >
                           <div className="pt-2 border-t border-stone-200/60 space-y-1.5">
                             {group.transactions.map((t, i) => (
-                              <div key={t.id || i} className="flex justify-between items-center text-[11px] py-1 border-b border-stone-100 last:border-0">
-                                <span className="text-stone-600 truncate max-w-[220px]" title={t.descricao}>
+                              <div key={t.id || i} className="flex flex-wrap justify-between items-center gap-x-2 gap-y-1 text-[11px] py-1.5 border-b border-stone-100 last:border-0">
+                                <span className="text-stone-600 truncate flex-1 min-w-[120px]" title={t.descricao}>
                                   {t.descricao || 'Sem descrição'}
                                 </span>
-                                <div className="flex items-center gap-2.5 shrink-0">
+                                <div className="flex items-center gap-2 shrink-0">
                                   <span
                                     className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                                       t.status === 'pago'
@@ -419,7 +419,7 @@ export default function FinanceDashboard({
                                   >
                                     {t.status}
                                   </span>
-                                  <span className="font-semibold text-stone-900 w-20 text-right tabular-nums">
+                                  <span className="font-semibold text-stone-900 min-w-[68px] text-right tabular-nums">
                                     {formatCurrency(Number(t.valor))}
                                   </span>
                                 </div>
@@ -436,10 +436,10 @@ export default function FinanceDashboard({
           </div>
 
           {/* Coluna Despesas */}
-          <div className="p-4 sm:p-5 space-y-3">
-            <div className="flex justify-between items-center pb-3 border-b border-stone-100">
+          <div className="p-3.5 sm:p-5 space-y-3">
+            <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-stone-100">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-600 border border-rose-100">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-600 border border-rose-100 shrink-0">
                   <TrendingDown className="w-4 h-4" />
                 </div>
                 <div>
@@ -465,7 +465,7 @@ export default function FinanceDashboard({
                       className="w-full flex items-center justify-between p-3 cursor-pointer hover:bg-stone-100/70 transition-colors text-left"
                     >
                       <span className="text-xs font-semibold text-stone-800 truncate pr-2">{group.category}</span>
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                         <div className="text-right">
                           <p className="text-xs font-bold text-stone-900 tabular-nums">{formatCurrency(group.total)}</p>
                           <p className="text-[10px] text-stone-400 tabular-nums">{formatCurrency(group.amountPaid)} realizado</p>
@@ -484,11 +484,11 @@ export default function FinanceDashboard({
                         >
                           <div className="pt-2 border-t border-stone-200/60 space-y-1.5">
                             {group.transactions.map((t, i) => (
-                              <div key={t.id || i} className="flex justify-between items-center text-[11px] py-1 border-b border-stone-100 last:border-0">
-                                <span className="text-stone-600 truncate max-w-[220px]" title={t.descricao}>
+                              <div key={t.id || i} className="flex flex-wrap justify-between items-center gap-x-2 gap-y-1 text-[11px] py-1.5 border-b border-stone-100 last:border-0">
+                                <span className="text-stone-600 truncate flex-1 min-w-[120px]" title={t.descricao}>
                                   {t.descricao || 'Sem descrição'}
                                 </span>
-                                <div className="flex items-center gap-2.5 shrink-0">
+                                <div className="flex items-center gap-2 shrink-0">
                                   <span
                                     className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                                       t.status === 'pago'
@@ -498,7 +498,7 @@ export default function FinanceDashboard({
                                   >
                                     {t.status}
                                   </span>
-                                  <span className="font-semibold text-stone-900 w-20 text-right tabular-nums">
+                                  <span className="font-semibold text-stone-900 min-w-[68px] text-right tabular-nums">
                                     {formatCurrency(Number(t.valor))}
                                   </span>
                                 </div>

@@ -188,19 +188,19 @@ export default function FinanceRelatorios() {
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-slate-400" /> Período
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="date"
                 value={dateStart}
                 onChange={(e) => setDateStart(e.target.value)}
-                className="bg-white border border-slate-200 text-slate-800 text-xs sm:text-sm py-2 px-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                className="w-full sm:w-auto bg-white border border-slate-200 text-slate-800 text-xs sm:text-sm py-2 px-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               />
               <span className="text-xs text-slate-400">até</span>
               <input
                 type="date"
                 value={dateEnd}
                 onChange={(e) => setDateEnd(e.target.value)}
-                className="bg-white border border-slate-200 text-slate-800 text-xs sm:text-sm py-2 px-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                className="w-full sm:w-auto bg-white border border-slate-200 text-slate-800 text-xs sm:text-sm py-2 px-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               />
             </div>
           </div>
@@ -230,7 +230,7 @@ export default function FinanceRelatorios() {
       {/* DRE Area */}
       <div
         ref={dreRef}
-        className="bg-white border border-slate-200/90 shadow-xs rounded-2xl p-6 md:p-8"
+        className="bg-white border border-slate-200/90 shadow-xs rounded-2xl p-4 sm:p-6 md:p-8"
         style={{ backgroundColor: isExporting ? '#ffffff' : '' }}
       >
         <div className="text-center mb-8 border-b border-slate-100 pb-5">
@@ -250,7 +250,7 @@ export default function FinanceRelatorios() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           {/* Receitas */}
           <div className="rounded-xl border border-emerald-100 bg-emerald-50/30 p-5">
-            <h3 className="text-sm font-bold text-emerald-700 mb-4 border-b border-emerald-200 pb-2 flex justify-between items-center">
+            <h3 className="text-sm font-bold text-emerald-700 mb-4 border-b border-emerald-200 pb-2 flex flex-wrap gap-2 justify-between items-center">
               <span>Receitas Operacionais (Entradas)</span>
               <span>{formatCurrency(dreData.totalReceitas)}</span>
             </h3>

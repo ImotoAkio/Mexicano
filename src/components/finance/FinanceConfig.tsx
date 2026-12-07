@@ -641,122 +641,194 @@ export default function FinanceConfig({
           <>
             {/* SUBTAB 1: CONTAS BANCARIAS */}
             {activeSubTab === 'contas_bancarias' && (
-              <div className="overflow-x-auto">
+              <div>
                 {contasBancarias.length === 0 ? (
                   <div className="p-12 text-center text-slate-400 text-xs">
                     Nenhuma conta bancária cadastrada.
                   </div>
                 ) : (
-                  <table className="w-full text-left text-xs whitespace-nowrap">
-                    <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
-                      <tr>
-                        <th className="px-6 py-4">Nome da Conta</th>
-                        <th className="px-6 py-4">Banco</th>
-                        <th className="px-6 py-4">Agência / Conta</th>
-                        <th className="px-6 py-4">Empresa</th>
-                        <th className="px-6 py-4">Integração Asaas / Split</th>
-                        <th className="px-6 py-4 text-right">Saldo Inicial</th>
-                        <th className="px-6 py-4 text-center">Status</th>
-                        <th className="px-6 py-4 text-right">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {contasBancarias.map((conta) => (
-                        <tr key={conta.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-800">{conta.nome}</span>
-                              {conta.tipoConta && (
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                                  conta.tipoConta === 'caixa'
-                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                    : conta.tipoConta === 'asaas'
-                                    ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                    : 'bg-slate-100 text-slate-600'
-                                }`}>
-                                  {conta.tipoConta}
+                  <>
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs whitespace-nowrap">
+                        <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
+                          <tr>
+                            <th className="px-6 py-4">Nome da Conta</th>
+                            <th className="px-6 py-4">Banco</th>
+                            <th className="px-6 py-4">Agência / Conta</th>
+                            <th className="px-6 py-4">Empresa</th>
+                            <th className="px-6 py-4">Integração Asaas / Split</th>
+                            <th className="px-6 py-4 text-right">Saldo Inicial</th>
+                            <th className="px-6 py-4 text-center">Status</th>
+                            <th className="px-6 py-4 text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {contasBancarias.map((conta) => (
+                            <tr key={conta.id} className="hover:bg-slate-50/80 transition-colors">
+                              <td className="px-6 py-4">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-slate-800">{conta.nome}</span>
+                                  {conta.tipoConta && (
+                                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                      conta.tipoConta === 'caixa'
+                                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                        : conta.tipoConta === 'asaas'
+                                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                        : 'bg-slate-100 text-slate-600'
+                                    }`}>
+                                      {conta.tipoConta}
+                                    </span>
+                                  )}
+                                </div>
+                                {conta.titular && (
+                                  <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[240px]">
+                                    Titular: {conta.titular}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-6 py-4 text-slate-600">{conta.banco}</td>
+                              <td className="px-6 py-4 text-slate-600">
+                                {conta.agencia || '—'} / {conta.conta || '—'}
+                              </td>
+                              <td className="px-6 py-4">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                  {conta.empresa}
                                 </span>
+                              </td>
+                              <td className="px-6 py-4">
+                                {conta.isContaPrincipalAsaas ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    Conta Principal Asaas
+                                  </span>
+                                ) : conta.asaasWalletId && conta.asaasSplitAtivo ? (
+                                  <span
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    title={`Wallet: ${conta.asaasWalletId}`}
+                                  >
+                                    Split Ativo ({conta.asaasSplitTipo === 'FIXED' ? `R$ ${Number(conta.asaasSplitValor || 0).toFixed(2)}` : `${conta.asaasSplitValor ?? 100}%`})
+                                  </span>
+                                ) : conta.asaasWalletId ? (
+                                  <span
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
+                                    title={`Wallet: ${conta.asaasWalletId}`}
+                                  >
+                                    Split Desativado
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">Sem vínculo</span>
+                                )}
+                              </td>
+                              <td className="px-6 py-4 text-right font-medium text-slate-800">
+                                R$ {(conta.saldoInicial || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </td>
+                              <td className="px-6 py-4 text-center">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                                    conta.status === 'ativo'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                      : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                  }`}
+                                >
+                                  <div
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      conta.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
+                                    }`}
+                                  />
+                                  {conta.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-right space-x-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditConta(conta)}
+                                  className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Editar"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => conta.id && handleDelete('contas-bancarias', conta.id)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Excluir"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {contasBancarias.map((conta) => (
+                        <div key={`m-${conta.id}`} className="p-3.5 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-900 text-sm">{conta.nome}</span>
+                                {conta.tipoConta && (
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                    conta.tipoConta === 'caixa'
+                                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                      : conta.tipoConta === 'asaas'
+                                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                    {conta.tipoConta}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-600 mt-0.5">
+                                {conta.banco} • Ag {conta.agencia || '—'} / Cc {conta.conta || '—'}
+                              </p>
+                              {conta.titular && (
+                                <p className="text-[11px] text-slate-400 truncate">Titular: {conta.titular}</p>
                               )}
                             </div>
-                            {conta.titular && (
-                              <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[240px]">
-                                Titular: {conta.titular}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-slate-600">{conta.banco}</td>
-                          <td className="px-6 py-4 text-slate-600">
-                            {conta.agencia || '—'} / {conta.conta || '—'}
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                              {conta.empresa}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4">
-                            {conta.isContaPrincipalAsaas ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                Conta Principal Asaas
-                              </span>
-                            ) : conta.asaasWalletId && conta.asaasSplitAtivo ? (
-                              <span
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                title={`Wallet: ${conta.asaasWalletId}`}
-                              >
-                                Split Ativo ({conta.asaasSplitTipo === 'FIXED' ? `R$ ${Number(conta.asaasSplitValor || 0).toFixed(2)}` : `${conta.asaasSplitValor ?? 100}%`})
-                              </span>
-                            ) : conta.asaasWalletId ? (
-                              <span
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
-                                title={`Wallet: ${conta.asaasWalletId}`}
-                              >
-                                Split Desativado
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">Sem vínculo</span>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-right font-medium text-slate-800">
-                            R$ {(conta.saldoInicial || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                                conta.status === 'ativo'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
-                              }`}
-                            >
-                              <div
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  conta.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
-                                }`}
-                              />
+                            <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              conta.status === 'ativo'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}>
                               {conta.status === 'ativo' ? 'Ativo' : 'Inativo'}
                             </span>
-                          </td>
-                          <td className="px-6 py-4 text-right space-x-2">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditConta(conta)}
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
-                              title="Editar"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => conta.id && handleDelete('contas-bancarias', conta.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                              title="Excluir"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 mr-1.5">
+                                {conta.empresa}
+                              </span>
+                              <span className="text-xs font-bold text-slate-900 tabular-nums">
+                                Saldo: R$ {(conta.saldoInicial || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditConta(conta)}
+                                className="p-2 text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg cursor-pointer"
+                                title="Editar"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => conta.id && handleDelete('contas-bancarias', conta.id)}
+                                className="p-2 text-rose-600 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                                title="Excluir"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -816,24 +888,133 @@ export default function FinanceConfig({
                     </button>
                   </div>
 
-                  <div className="overflow-x-auto">
+                  <div>
                     {sortedPlanos.length === 0 ? (
                       <div className="p-12 text-center text-slate-400 text-xs">
                         Nenhum plano de contas encontrado.
                       </div>
                     ) : (
-                      <table className="w-full text-left text-xs whitespace-nowrap">
-                        <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
-                          <tr>
-                            <th className="px-6 py-4">Código / Hierarquia</th>
-                            <th className="px-6 py-4">Descrição / Nível</th>
-                            <th className="px-6 py-4">Tipo</th>
-                            <th className="px-6 py-4">Empresa</th>
-                            <th className="px-6 py-4 text-center">Status</th>
-                            <th className="px-6 py-4 text-right">Ações</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
+                      <>
+                        <div className="hidden md:block overflow-x-auto">
+                          <table className="w-full text-left text-xs whitespace-nowrap">
+                            <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
+                              <tr>
+                                <th className="px-6 py-4">Código / Hierarquia</th>
+                                <th className="px-6 py-4">Descrição / Nível</th>
+                                <th className="px-6 py-4">Tipo</th>
+                                <th className="px-6 py-4">Empresa</th>
+                                <th className="px-6 py-4 text-center">Status</th>
+                                <th className="px-6 py-4 text-right">Ações</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {sortedPlanos.map((plano) => {
+                                const inferredGrau =
+                                  plano.grau ||
+                                  (plano.codigoContabil
+                                    ? Math.min(3, Math.max(1, plano.codigoContabil.split('.').filter(Boolean).length))
+                                    : 3);
+                                const isSintetico = plano.nivel === 'S';
+                                const indentClass =
+                                  inferredGrau <= 1 ? '' : inferredGrau === 2 ? 'pl-6' : 'pl-12';
+
+                                return (
+                                  <tr
+                                    key={plano.id}
+                                    className={`transition-colors ${
+                                      isSintetico || inferredGrau === 1
+                                        ? 'bg-slate-50/90 hover:bg-slate-100/70'
+                                        : 'hover:bg-slate-50/60'
+                                    }`}
+                                  >
+                                    <td className="px-6 py-3.5 font-mono text-slate-800">
+                                      <div className={`flex items-center gap-2 ${indentClass}`}>
+                                        {inferredGrau > 1 && <span className="text-slate-300">└</span>}
+                                        <span className={isSintetico ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-700'}>
+                                          {plano.codigoContabil || '—'}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                            isSintetico
+                                              ? 'bg-slate-200 text-slate-700'
+                                              : 'bg-indigo-50 text-indigo-700'
+                                          }`}
+                                          title={isSintetico ? 'Conta Sintética (Agrupadora)' : 'Conta Analítica (Aceita Lançamentos)'}
+                                        >
+                                          {isSintetico ? 'S' : 'A'}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="px-6 py-3.5">
+                                      <div className={`${indentClass} ${isSintetico ? 'font-extrabold text-slate-900' : 'font-medium text-slate-700'}`}>
+                                        {plano.descricao}
+                                      </div>
+                                    </td>
+                                    <td className="px-6 py-3.5">
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                          plano.tipo === 'receita'
+                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                            : plano.tipo === 'sem_fluxo'
+                                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                            : 'bg-rose-50 text-rose-700 border border-rose-100'
+                                        }`}
+                                      >
+                                        {plano.tipo === 'receita'
+                                          ? 'Receita'
+                                          : plano.tipo === 'sem_fluxo'
+                                          ? 'Sem Fluxo'
+                                          : 'Despesa'}
+                                      </span>
+                                    </td>
+                                    <td className="px-6 py-3.5">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                        {plano.empresa}
+                                      </span>
+                                    </td>
+                                    <td className="px-6 py-3.5 text-center">
+                                      <span
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                                          plano.status === 'ativo'
+                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                        }`}
+                                      >
+                                        <div
+                                          className={`w-1.5 h-1.5 rounded-full ${
+                                            plano.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
+                                          }`}
+                                        />
+                                        {plano.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                                      </span>
+                                    </td>
+                                    <td className="px-6 py-3.5 text-right space-x-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenEditPlano(plano)}
+                                        className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                        title="Editar"
+                                      >
+                                        <Edit2 className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => plano.id && handleDelete('planos-contas', plano.id)}
+                                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                        title="Excluir"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* Mobile Planos de Contas Cards */}
+                        <div className="md:hidden divide-y divide-slate-100">
                           {sortedPlanos.map((plano) => {
                             const inferredGrau =
                               plano.grau ||
@@ -841,102 +1022,66 @@ export default function FinanceConfig({
                                 ? Math.min(3, Math.max(1, plano.codigoContabil.split('.').filter(Boolean).length))
                                 : 3);
                             const isSintetico = plano.nivel === 'S';
-                            const indentClass =
-                              inferredGrau <= 1 ? '' : inferredGrau === 2 ? 'pl-6' : 'pl-12';
-
                             return (
-                              <tr
-                                key={plano.id}
-                                className={`transition-colors ${
-                                  isSintetico || inferredGrau === 1
-                                    ? 'bg-slate-50/90 hover:bg-slate-100/70'
-                                    : 'hover:bg-slate-50/60'
-                                }`}
+                              <div
+                                key={`m-${plano.id}`}
+                                className={`p-3.5 space-y-2 ${isSintetico || inferredGrau === 1 ? 'bg-slate-50/80' : ''}`}
                               >
-                                <td className="px-6 py-3.5 font-mono text-slate-800">
-                                  <div className={`flex items-center gap-2 ${indentClass}`}>
-                                    {inferredGrau > 1 && <span className="text-slate-300">└</span>}
-                                    <span className={isSintetico ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-700'}>
-                                      {plano.codigoContabil || '—'}
-                                    </span>
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                                        isSintetico
-                                          ? 'bg-slate-200 text-slate-700'
-                                          : 'bg-indigo-50 text-indigo-700'
-                                      }`}
-                                      title={isSintetico ? 'Conta Sintética (Agrupadora)' : 'Conta Analítica (Aceita Lançamentos)'}
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-mono text-xs font-bold text-slate-700">
+                                        {plano.codigoContabil || '—'}
+                                      </span>
+                                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                        isSintetico ? 'bg-slate-200 text-slate-700' : 'bg-indigo-50 text-indigo-700'
+                                      }`}>
+                                        {isSintetico ? 'Sintética' : 'Analítica'}
+                                      </span>
+                                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        plano.tipo === 'receita'
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : plano.tipo === 'sem_fluxo'
+                                          ? 'bg-amber-50 text-amber-700'
+                                          : 'bg-rose-50 text-rose-700'
+                                      }`}>
+                                        {plano.tipo === 'receita' ? 'Receita' : plano.tipo === 'sem_fluxo' ? 'Sem Fluxo' : 'Despesa'}
+                                      </span>
+                                    </div>
+                                    <p className={`text-sm mt-1 ${isSintetico ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-800'}`}>
+                                      {plano.descricao}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditPlano(plano)}
+                                      className="p-2 text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg cursor-pointer"
+                                      title="Editar"
                                     >
-                                      {isSintetico ? 'S' : 'A'}
-                                    </span>
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => plano.id && handleDelete('planos-contas', plano.id)}
+                                      className="p-2 text-rose-600 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                                      title="Excluir"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   </div>
-                                </td>
-                                <td className="px-6 py-3.5">
-                                  <div className={`${indentClass} ${isSintetico ? 'font-extrabold text-slate-900' : 'font-medium text-slate-700'}`}>
-                                    {plano.descricao}
-                                  </div>
-                                </td>
-                                <td className="px-6 py-3.5">
-                                  <span
-                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                      plano.tipo === 'receita'
-                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                        : plano.tipo === 'sem_fluxo'
-                                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                        : 'bg-rose-50 text-rose-700 border border-rose-100'
-                                    }`}
-                                  >
-                                    {plano.tipo === 'receita'
-                                      ? 'Receita'
-                                      : plano.tipo === 'sem_fluxo'
-                                      ? 'Sem Fluxo'
-                                      : 'Despesa'}
-                                  </span>
-                                </td>
-                                <td className="px-6 py-3.5">
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                                    {plano.empresa}
-                                  </span>
-                                </td>
-                                <td className="px-6 py-3.5 text-center">
-                                  <span
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                                      plano.status === 'ativo'
-                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                        : 'bg-slate-100 text-slate-600 border border-slate-200'
-                                    }`}
-                                  >
-                                    <div
-                                      className={`w-1.5 h-1.5 rounded-full ${
-                                        plano.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
-                                      }`}
-                                    />
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                                  <span>{plano.empresa}</span>
+                                  <span className={`font-bold ${plano.status === 'ativo' ? 'text-emerald-700' : 'text-slate-400'}`}>
                                     {plano.status === 'ativo' ? 'Ativo' : 'Inativo'}
                                   </span>
-                                </td>
-                                <td className="px-6 py-3.5 text-right space-x-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenEditPlano(plano)}
-                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
-                                    title="Editar"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => plano.id && handleDelete('planos-contas', plano.id)}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                    title="Excluir"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </td>
-                              </tr>
+                                </div>
+                              </div>
                             );
                           })}
-                        </tbody>
-                      </table>
+                        </div>
+                      </>
                     )}
                   </div>
                 </div>
@@ -946,137 +1091,232 @@ export default function FinanceConfig({
             {/* SUBTAB 3: FORNECEDORES */}
             
             {activeSubTab === 'centros_custo' && (
-              <div className="overflow-x-auto">
+              <div>
                 {centrosCusto.length === 0 ? (
                   <div className="p-12 text-center text-slate-400 text-xs">
                     Nenhum Centro de Custo cadastrado.
                   </div>
                 ) : (
-                  <table className="w-full text-left text-xs whitespace-nowrap">
-                    <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
-                      <tr>
-                        <th className="px-6 py-4">Nome</th>
-                        <th className="px-6 py-4">Empresa</th>
-                        <th className="px-6 py-4 text-center">Status</th>
-                        <th className="px-6 py-4 text-right">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {centrosCusto.map((centro) => (
-                        <tr key={centro.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-6 py-4">
-                            <div className="font-bold text-slate-800">{centro.nome}</div>
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                              {centro.empresa}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              centro.status === 'ativo' ? 'bg-emerald-100/50 text-emerald-700' : 'bg-rose-100/50 text-rose-700'
-                            }`}>
-                              {centro.status === 'ativo' ? 'Ativo' : 'Inativo'}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                onClick={() => handleOpenEditCentro(centro)}
-                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
-                                title="Editar"
-                              >
-                                <Edit2 className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => handleDelete('centros-custo', centro.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                title="Excluir"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            )}
+                  <>
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs whitespace-nowrap">
+                        <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
+                          <tr>
+                            <th className="px-6 py-4">Nome</th>
+                            <th className="px-6 py-4">Empresa</th>
+                            <th className="px-6 py-4 text-center">Status</th>
+                            <th className="px-6 py-4 text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {centrosCusto.map((centro) => (
+                            <tr key={centro.id} className="hover:bg-slate-50/80 transition-colors">
+                              <td className="px-6 py-4">
+                                <div className="font-bold text-slate-800">{centro.nome}</div>
+                              </td>
+                              <td className="px-6 py-4">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                  {centro.empresa}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-center">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  centro.status === 'ativo' ? 'bg-emerald-100/50 text-emerald-700' : 'bg-rose-100/50 text-rose-700'
+                                }`}>
+                                  {centro.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-right">
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    onClick={() => handleOpenEditCentro(centro)}
+                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Editar"
+                                  >
+                                    <Edit2 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDelete('centros-custo', centro.id)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Excluir"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
 
-            {activeSubTab === 'fornecedores' && (
-              <div className="overflow-x-auto">
-                {fornecedores.length === 0 ? (
-                  <div className="p-12 text-center text-slate-400 text-xs">
-                    Nenhum fornecedor cadastrado.
-                  </div>
-                ) : (
-                  <table className="w-full text-left text-xs whitespace-nowrap">
-                    <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
-                      <tr>
-                        <th className="px-6 py-4">Nome Fantasia / Razão Social</th>
-                        <th className="px-6 py-4">CNPJ / CPF</th>
-                        <th className="px-6 py-4">Empresa</th>
-                        <th className="px-6 py-4">Dados Bancários / PIX</th>
-                        <th className="px-6 py-4 text-center">Status</th>
-                        <th className="px-6 py-4 text-right">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {fornecedores.map((forn) => (
-                        <tr key={forn.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-6 py-4">
-                            <div className="font-bold text-slate-800">{forn.nomeFantasia}</div>
-                            <div className="text-[10px] text-slate-400">{forn.razaoSocial}</div>
-                          </td>
-                          <td className="px-6 py-4 font-mono text-slate-600">{forn.cnpjCpf}</td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                              {forn.empresaId}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-slate-600 max-w-xs truncate" title={forn.dadosBancarios}>
-                            {forn.dadosBancarios || '-'}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                                forn.status === 'ativo'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
-                              }`}
-                            >
-                              <div
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  forn.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
-                                }`}
-                              />
-                              {forn.status === 'ativo' ? 'Ativo' : 'Inativo'}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-right space-x-2">
+                    {/* Mobile Centros de Custo Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {centrosCusto.map((centro) => (
+                        <div key={`m-${centro.id}`} className="p-3.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-sm text-slate-900 truncate">{centro.nome}</p>
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                {centro.empresa}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                centro.status === 'ativo' ? 'bg-emerald-100/60 text-emerald-700' : 'bg-rose-100/60 text-rose-700'
+                              }`}>
+                                {centro.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
-                              type="button"
-                              onClick={() => handleOpenEditFornecedor(forn)}
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                              onClick={() => handleOpenEditCentro(centro)}
+                              className="p-2 text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg cursor-pointer"
                               title="Editar"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                             <button
-                              type="button"
-                              onClick={() => forn.id && handleDelete('fornecedores', forn.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              onClick={() => handleDelete('centros-custo', centro.id)}
+                              className="p-2 text-rose-600 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
                               title="Excluir"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {activeSubTab === 'fornecedores' && (
+              <div>
+                {fornecedores.length === 0 ? (
+                  <div className="p-12 text-center text-slate-400 text-xs">
+                    Nenhum fornecedor cadastrado.
+                  </div>
+                ) : (
+                  <>
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs whitespace-nowrap">
+                        <thead className="bg-slate-50/50 text-slate-500 uppercase font-bold tracking-wider border-b border-slate-100">
+                          <tr>
+                            <th className="px-6 py-4">Nome Fantasia / Razão Social</th>
+                            <th className="px-6 py-4">CNPJ / CPF</th>
+                            <th className="px-6 py-4">Empresa</th>
+                            <th className="px-6 py-4">Dados Bancários / PIX</th>
+                            <th className="px-6 py-4 text-center">Status</th>
+                            <th className="px-6 py-4 text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {fornecedores.map((forn) => (
+                            <tr key={forn.id} className="hover:bg-slate-50/80 transition-colors">
+                              <td className="px-6 py-4">
+                                <div className="font-bold text-slate-800">{forn.nomeFantasia}</div>
+                                <div className="text-[10px] text-slate-400">{forn.razaoSocial}</div>
+                              </td>
+                              <td className="px-6 py-4 font-mono text-slate-600">{forn.cnpjCpf}</td>
+                              <td className="px-6 py-4">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                  {forn.empresaId}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-slate-600 max-w-xs truncate" title={forn.dadosBancarios}>
+                                {forn.dadosBancarios || '-'}
+                              </td>
+                              <td className="px-6 py-4 text-center">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                                    forn.status === 'ativo'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                      : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                  }`}
+                                >
+                                  <div
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      forn.status === 'ativo' ? 'bg-emerald-500' : 'bg-slate-400'
+                                    }`}
+                                  />
+                                  {forn.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-right space-x-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditFornecedor(forn)}
+                                  className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Editar"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => forn.id && handleDelete('fornecedores', forn.id)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Excluir"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Fornecedores Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {fornecedores.map((forn) => (
+                        <div key={`m-${forn.id}`} className="p-3.5 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-bold text-sm text-slate-900 truncate">{forn.nomeFantasia}</p>
+                              {forn.razaoSocial && (
+                                <p className="text-[11px] text-slate-500 truncate">{forn.razaoSocial}</p>
+                              )}
+                              <p className="text-[11px] font-mono text-slate-600 mt-0.5">{forn.cnpjCpf}</p>
+                            </div>
+                            <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              forn.status === 'ativo' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                            }`}>
+                              {forn.status === 'ativo' ? 'Ativo' : 'Inativo'}
+                            </span>
+                          </div>
+                          {forn.dadosBancarios && (
+                            <p className="text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 truncate">
+                              PIX/Banco: {forn.dadosBancarios}
+                            </p>
+                          )}
+                          <div className="flex items-center justify-between pt-1">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                              {forn.empresaId}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditFornecedor(forn)}
+                                className="p-2 text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg cursor-pointer"
+                                title="Editar"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => forn.id && handleDelete('fornecedores', forn.id)}
+                                className="p-2 text-rose-600 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                                title="Excluir"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -1573,10 +1813,10 @@ export default function FinanceConfig({
       {/* FORM MODAL */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 flex flex-col max-h-[90vh]">
+          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 flex flex-col max-h-[92dvh]">
 
             {/* Modal Header */}
-            <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+            <div className="p-4 sm:p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50 shrink-0">
               <h3 className="font-black text-slate-800 text-lg">
                 {activeSubTab === 'contas_bancarias' && (editingConta ? 'Editar Conta Bancária' : 'Nova Conta Bancária')}
                 {activeSubTab === 'planos_contas' && (editingPlano ? 'Editar Plano de Contas' : 'Novo Plano de Contas')}
@@ -1593,7 +1833,7 @@ export default function FinanceConfig({
             </div>
 
             {/* Modal Body / Forms */}
-            <div className="p-6 overflow-y-auto flex-1">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1">
 
               {/* FORM: CONTA BANCARIA */}
               {activeSubTab === 'contas_bancarias' && (
@@ -1610,7 +1850,7 @@ export default function FinanceConfig({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">Tipo da Conta *</label>
                       <select
@@ -1637,7 +1877,7 @@ export default function FinanceConfig({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">Banco *</label>
                       <input
@@ -1663,7 +1903,7 @@ export default function FinanceConfig({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">
                         Agência {contaForm.tipoConta !== 'caixa' ? '*' : '(Opcional)'}
@@ -1785,7 +2025,7 @@ export default function FinanceConfig({
                           />
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block mb-1 text-slate-700">Tipo de Repasse (Split)</label>
                             <select
@@ -1832,7 +2072,7 @@ export default function FinanceConfig({
               {/* FORM: PLANO DE CONTAS */}
               {activeSubTab === 'planos_contas' && (
                 <form id="form-plano" onSubmit={handleSavePlano} className="space-y-4 text-xs font-semibold text-slate-700">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">Código Contábil *</label>
                       <input
@@ -1858,7 +2098,7 @@ export default function FinanceConfig({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block mb-1.5">Nível *</label>
                       <select
@@ -1913,7 +2153,7 @@ export default function FinanceConfig({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">Empresa</label>
                       <select
@@ -1958,7 +2198,7 @@ export default function FinanceConfig({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">Empresa *</label>
                       <select
@@ -1990,7 +2230,7 @@ export default function FinanceConfig({
 
               {activeSubTab === 'fornecedores' && (
                 <form id="form-fornecedor" onSubmit={handleSaveFornecedor} className="space-y-4 text-xs font-semibold text-slate-700">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">Nome Fantasia *</label>
                       <input
@@ -2014,7 +2254,7 @@ export default function FinanceConfig({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block mb-1.5">CNPJ / CPF *</label>
                       <input

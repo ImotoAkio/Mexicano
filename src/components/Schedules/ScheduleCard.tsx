@@ -352,14 +352,14 @@ export function NavigationPlanModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl border border-slate-100 w-full max-w-md overflow-hidden max-h-[85vh] flex flex-col animate-in fade-in zoom-in-95 duration-200"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-100 w-full max-w-md overflow-hidden max-h-[90dvh] flex flex-col animate-in fade-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-slate-50 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-blue-50 rounded-xl flex items-center justify-center text-blue-600 shadow-xs border border-blue-100">
               <Navigation className="w-5 h-5" />
@@ -430,7 +430,7 @@ export function NavigationPlanModal({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50 flex justify-between shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-slate-100 bg-slate-50 flex flex-wrap justify-between gap-2 shrink-0">
           <button
             onClick={() => {
               onGeneratePDF();
@@ -508,15 +508,15 @@ export function FinanceSummaryModal({
 
   return (
     <div 
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div 
-        className="bg-white rounded-2xl shadow-2xl border border-slate-100 w-full max-w-2xl overflow-hidden max-h-[85vh] flex flex-col animate-in fade-in zoom-in-95 duration-200"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-100 w-full max-w-2xl overflow-hidden max-h-[90dvh] flex flex-col animate-in fade-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-slate-50 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-rose-50 rounded-xl flex items-center justify-center text-rose-600 shadow-xs border border-rose-100">
               <Wallet className="w-5 h-5" />
@@ -535,7 +535,7 @@ export function FinanceSummaryModal({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 space-y-3">
               <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin" />
@@ -550,7 +550,7 @@ export function FinanceSummaryModal({
           ) : (
             <>
               {/* Summary Cards */}
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="bg-rose-50/50 border border-rose-100 rounded-2xl p-4 flex flex-col">
                   <span className="text-[10px] text-rose-700 font-bold uppercase tracking-wider">Atrasado</span>
                   <span className="text-lg font-black text-rose-600 font-mono mt-1">{formatCurrency(totalAtrasado)}</span>
@@ -587,7 +587,7 @@ export function FinanceSummaryModal({
                 ) : (
                   <div className="border border-slate-100 rounded-xl overflow-hidden divide-y divide-slate-100 shadow-2xs">
                     {transactions.map((tx) => (
-                      <div key={tx.id} className="p-4 flex items-center justify-between hover:bg-slate-50 transition-colors">
+                      <div key={tx.id} className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50 transition-colors">
                         <div className="flex flex-col min-w-0 pr-2">
                           <span className="text-xs font-bold text-slate-900 truncate">
                             {cleanDescription(tx.descricao) || tx.categoria}

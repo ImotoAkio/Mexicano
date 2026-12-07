@@ -1574,8 +1574,8 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
           </div>
         </div>
 
-        {/* Executive KPI Cards (Hidden on mobile, visible on desktop/tablet) */}
-        <div className="hidden sm:grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        {/* Executive KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
           
           {/* KPI Card 1: Total Revenue (Pago) */}
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2 hover:border-slate-300 transition-all">
@@ -2155,7 +2155,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
 
       {/* Floating Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 border border-slate-800 text-white shadow-2xl rounded-2xl px-5 py-3 flex items-center space-x-3 animate-slide-up-fast">
+        <div className="fixed bottom-4 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-6 z-50 bg-slate-900 border border-slate-800 text-white shadow-2xl rounded-2xl px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-3 animate-slide-up-fast">
           <span className="text-xs font-black">{selectedIds.length} Selecionado(s)</span>
           <div className="h-4 w-[1px] bg-slate-700"></div>
           
@@ -2205,7 +2205,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       {/* New Fuel Record Modal */}
       {isFuelModalOpen && (
         <div className="fixed inset-0 z-[60] bg-slate-950/40 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-t-[32px] sm:rounded-[32px] border border-slate-200/90 w-full max-w-md overflow-hidden shadow-2xl max-h-[92vh] flex flex-col animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
+          <div className="bg-white rounded-t-[32px] sm:rounded-[32px] border border-slate-200/90 w-full max-w-md overflow-hidden shadow-2xl max-h-[92dvh] flex flex-col animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
             <div className="w-12 h-1 bg-slate-300 rounded-full mx-auto my-2 shrink-0 sm:hidden"></div>
             
             {/* Modal Header */}
@@ -2596,7 +2596,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
 
         return (
           <div className="fixed inset-0 z-[60] bg-slate-950/40 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
-            <div className="bg-white rounded-t-[32px] sm:rounded-[32px] border border-slate-200/90 w-full max-w-md overflow-hidden shadow-2xl max-h-[92vh] flex flex-col animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
+            <div className="bg-white rounded-t-[32px] sm:rounded-[32px] border border-slate-200/90 w-full max-w-md overflow-hidden shadow-2xl max-h-[92dvh] flex flex-col animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
               <div className="w-12 h-1 bg-slate-300 rounded-full mx-auto my-2 shrink-0 sm:hidden"></div>
               <div className="p-4 sm:p-5 border-b border-slate-900/5 flex items-center justify-between bg-white/40">
                 <h3 className="font-black text-base sm:text-lg text-slate-900 flex items-center gap-2">
@@ -2753,7 +2753,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
 
         return (
           <div className="fixed inset-0 z-[60] bg-slate-950/40 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
-            <div className="bg-white rounded-t-[32px] sm:rounded-[32px] border border-slate-200/90 w-full max-w-md overflow-hidden shadow-2xl max-h-[92vh] flex flex-col animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
+            <div className="bg-white rounded-t-[32px] sm:rounded-[32px] border border-slate-200/90 w-full max-w-md overflow-hidden shadow-2xl max-h-[92dvh] flex flex-col animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200">
               <div className="w-12 h-1 bg-slate-300 rounded-full mx-auto my-2 shrink-0 sm:hidden"></div>
               <div className="p-4 sm:p-5 border-b border-slate-900/5 flex items-center justify-between bg-white/40">
                 <h3 className="font-black text-base sm:text-lg text-slate-900 flex items-center gap-2">

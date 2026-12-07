@@ -1454,8 +1454,8 @@ const handleToggleSelectClient = (id: string) => {
   const activeProcessingBoatId = currentBoatIdx >= 0 ? calSelectedIds[currentBoatIdx] : null;
 
   return (
-    <div className="h-full flex flex-col p-6 space-y-6">
-      <div className="flex justify-between items-center bg-white p-6 rounded-2xl border border-slate-100 shadow-xs">
+    <div className="min-h-full lg:h-full flex flex-col p-3 sm:p-6 space-y-4 sm:space-y-6">
+      <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 sm:p-6 rounded-2xl border border-slate-100 shadow-xs">
         <div>
           <h1 className="text-xl font-black tracking-tight text-slate-900 flex items-center gap-2">
             <MessageSquare className="w-6 h-6 text-emerald-600" /> Central de WhatsApp
@@ -1465,7 +1465,7 @@ const handleToggleSelectClient = (id: string) => {
       </div>
 
       {toast && (
-        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 z-50 animate-in slide-in-from-bottom-5 ${
+        <div className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 z-50 animate-in slide-in-from-bottom-5 ${
           toast.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
         }`}>
           {toast.type === 'error' ? <AlertTriangle className="w-4 h-4" /> : <Check className="w-4 h-4" />}
@@ -1474,10 +1474,10 @@ const handleToggleSelectClient = (id: string) => {
       )}
 
       {/* Tabs */}
-      <div className="flex space-x-2 bg-slate-200/50 p-1 rounded-xl w-max">
+      <div className="flex gap-2 bg-slate-200/50 p-1 rounded-xl w-full lg:w-max max-w-full overflow-x-auto hide-scrollbar shrink-0">
         <button 
           onClick={() => setActiveMainTab('confirmations')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
             activeMainTab === 'confirmations' ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500 hover:text-slate-700 hover:bg-white/50'
           }`}
         >
@@ -1485,7 +1485,7 @@ const handleToggleSelectClient = (id: string) => {
         </button>
         <button 
           onClick={() => setActiveMainTab('bloqueio')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
             activeMainTab === 'bloqueio' ? 'bg-white shadow-xs text-amber-700 font-bold' : 'text-slate-500 hover:text-slate-700 hover:bg-white/50'
           }`}
         >
@@ -1493,7 +1493,7 @@ const handleToggleSelectClient = (id: string) => {
         </button>
         <button 
           onClick={() => setActiveMainTab('calendars')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
             activeMainTab === 'calendars' ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500 hover:text-slate-700 hover:bg-white/50'
           }`}
         >
@@ -1501,7 +1501,7 @@ const handleToggleSelectClient = (id: string) => {
         </button>
         <button 
           onClick={() => setActiveMainTab('custom')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
             activeMainTab === 'custom' ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500 hover:text-slate-700 hover:bg-white/50'
           }`}
         >
@@ -1509,7 +1509,7 @@ const handleToggleSelectClient = (id: string) => {
         </button>
         <button
           onClick={() => setActiveMainTab('extratos')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
             activeMainTab === 'extratos' ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500 hover:text-slate-700 hover:bg-white/50'
           }`}
         >
@@ -1517,7 +1517,7 @@ const handleToggleSelectClient = (id: string) => {
         </button>
         <button
           onClick={() => setActiveMainTab('config')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
             activeMainTab === 'config' ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500 hover:text-slate-700 hover:bg-white/50'
           }`}
         >
@@ -1525,20 +1525,20 @@ const handleToggleSelectClient = (id: string) => {
         </button>
       </div>
 
-      <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-xs p-6 flex flex-col h-0 overflow-hidden">
+      <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-6 flex flex-col lg:h-0 lg:overflow-hidden min-h-[420px]">
         
         {/* AUTOMAÇÕES ROBÔ TAB */}
         {activeMainTab === 'automacoes' && (
-          <div className="flex-1 overflow-y-auto subtle-scrollbar -mx-6 px-6 pb-6">
+          <div className="flex-1 overflow-y-auto subtle-scrollbar -mx-3 px-3 sm:-mx-6 sm:px-6 pb-6">
             <WhatsAppAutomationsTab showToast={showToast} />
           </div>
         )}
 
         {/* CONFIRMATIONS TAB */}
         {activeMainTab === 'confirmations' && (
-          <div className="flex flex-col h-full space-y-4">
-            <div className="flex gap-4 items-center mb-2 shrink-0">
-              <div className="w-48">
+          <div className="flex flex-col lg:h-full space-y-4">
+            <div className="flex flex-wrap gap-3 sm:gap-4 items-center mb-2 shrink-0">
+              <div className="w-full sm:w-48">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Data dos Agendamentos</label>
                 <input 
                   type="date" 
@@ -2141,12 +2141,12 @@ const handleToggleSelectClient = (id: string) => {
 
         {/* CUSTOM MESSAGES TAB */}
         {activeMainTab === 'custom' && (
-          <div className="flex flex-col h-full space-y-4 overflow-hidden">
+          <div className="flex flex-col lg:h-full space-y-4 lg:overflow-hidden">
             {/* Top Bar / Target Selector */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 h-full overflow-hidden">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:h-full lg:overflow-hidden">
               
               {/* LEFT COLUMN: Recipient Selector */}
-              <div className="lg:col-span-5 flex flex-col h-full border border-slate-200 rounded-2xl p-4 bg-slate-50/50 overflow-hidden">
+              <div className="lg:col-span-5 flex flex-col lg:h-full border border-slate-200 rounded-2xl p-3.5 sm:p-4 bg-slate-50/50 lg:overflow-hidden max-h-[420px] lg:max-h-none">
                 <div className="flex items-center justify-between mb-3 shrink-0">
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <Users className="w-4 h-4 text-emerald-600" /> Destinatários
@@ -2188,9 +2188,9 @@ const handleToggleSelectClient = (id: string) => {
 
                 {/* CLIENTS RECIPIENT MODE */}
                 {customTargetType === 'clients' && (
-                  <div className="flex flex-col flex-1 h-0 overflow-hidden space-y-3">
-                    <div className="flex gap-2 shrink-0">
-                      <div className="relative flex-1">
+                  <div className="flex flex-col flex-1 min-h-0 lg:h-0 overflow-hidden space-y-3">
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2 shrink-0">
+                      <div className="relative flex-1 min-w-[160px]">
                         <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
                           type="text"
@@ -2203,7 +2203,7 @@ const handleToggleSelectClient = (id: string) => {
                       <select
                         value={customClientFilterBoatId}
                         onChange={e => setCustomClientFilterBoatId(e.target.value)}
-                        className="text-xs py-2 px-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 outline-none max-w-[130px]"
+                        className="w-full sm:w-auto text-xs py-2 px-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 outline-none sm:max-w-[130px]"
                       >
                         <option value="all">Todas as Lanchas</option>
                         {boats.map(b => (
@@ -2260,7 +2260,7 @@ const handleToggleSelectClient = (id: string) => {
 
                 {/* GROUPS RECIPIENT MODE */}
                 {customTargetType === 'groups' && (
-                  <div className="flex flex-col flex-1 h-0 overflow-hidden space-y-3">
+                  <div className="flex flex-col flex-1 min-h-0 lg:h-0 overflow-hidden space-y-3">
                     <div className="relative shrink-0">
                       <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                       <input

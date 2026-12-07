@@ -18,7 +18,9 @@ import {
   X,
   Volume2,
   MessageSquare,
-  ShieldAlert
+  ShieldAlert,
+  LayoutDashboard,
+  Wallet
 } from 'lucide-react';
 import UserAvatarMenu from '../header/UserAvatarMenu';
 import FinanceiroSidebar from './FinanceiroSidebar';
@@ -33,6 +35,7 @@ import { Cliente, Embarcacao, TransacaoFinanceira } from '../../types';
 const FinanceFluxoCaixa = lazy(() => import('./FinanceFluxoCaixa'));
 const FinanceParcelasFixas = lazy(() => import('./FinanceParcelasFixas'));
 const BoletosPage = lazy(() => import('./BoletosPage'));
+const FinanceRepassesAsaas = lazy(() => import('./FinanceRepassesAsaas'));
 const FinanceClientesPage = lazy(() => import('./FinanceClientesPage'));
 const FinanceRelatorios = lazy(() => import('./FinanceRelatorios'));
 const FinanceCadastroConfigs = lazy(() => import('./FinanceCadastroConfigs'));
@@ -87,6 +90,23 @@ interface FinanceiroDashboardProps {
 }
 
 const COMPANIES = ['Todos', 'Marina Velho Chico', 'Vale Administradora', 'Mexicano'];
+
+const FINANCE_MOBILE_NAV_ITEMS = [
+  { id: 'dashboard', label: 'Resumo' },
+  { id: 'lancamentos', label: 'Lançamentos' },
+  { id: 'fluxo', label: 'Fluxo' },
+  { id: 'parcelas', label: 'Parcelas' },
+  { id: 'boletos', label: 'Boletos' },
+  { id: 'repasses_asaas', label: 'Repasses' },
+  { id: 'clientes', label: 'Clientes' },
+  { id: 'reservas', label: 'Reservas' },
+  { id: 'agendamentos_relatorios', label: 'Relat. Agenda' },
+  { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'relatorios', label: 'DRE' },
+  { id: 'cadastros', label: 'Cadastros' },
+  { id: 'combustivel', label: 'Combustível' },
+  { id: 'gemp', label: 'ERP GEMP' },
+];
 
 export default function FinanceiroDashboard({ onLogout, operadorNome }: FinanceiroDashboardProps) {
   // Navigation
@@ -430,6 +450,7 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
         { id: 'nav-flux', label: 'Ir para Fluxo de Caixa', shortcut: 'Alt + F', nav: 'fluxo' },
         { id: 'nav-parc', label: 'Ir para Gestão de Parcelas', shortcut: 'Alt + P', nav: 'parcelas' },
         { id: 'nav-bole', label: 'Ir para Boletos & Cobrança', shortcut: 'Alt + B', nav: 'boletos' },
+        { id: 'nav-rep', label: 'Ir para Repasses Asaas', nav: 'repasses_asaas' },
         { id: 'nav-cli', label: 'Ir para Clientes & Cotistas', shortcut: 'Alt + C', nav: 'clientes' },
         { id: 'nav-wa', label: 'Ir para WhatsApp Cobrança', shortcut: 'Alt + W', nav: 'whatsapp' },
         { id: 'nav-res', label: 'Ir para Consulta de Reservas', nav: 'reservas' },
@@ -456,6 +477,7 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
       { id: 'nav-flux', label: 'Ir para Fluxo de Caixa', shortcut: 'Alt + F', nav: 'fluxo' },
       { id: 'nav-parc', label: 'Ir para Gestão de Parcelas', shortcut: 'Alt + P', nav: 'parcelas' },
       { id: 'nav-bole', label: 'Ir para Boletos & Cobrança', shortcut: 'Alt + B', nav: 'boletos' },
+      { id: 'nav-rep', label: 'Ir para Repasses Asaas', nav: 'repasses_asaas' },
       { id: 'nav-cli', label: 'Ir para Clientes & Cotistas', shortcut: 'Alt + C', nav: 'clientes' },
       { id: 'nav-wa', label: 'Ir para WhatsApp Cobrança', shortcut: 'Alt + W', nav: 'whatsapp' },
       { id: 'nav-rela', label: 'Ir para Relatórios & DRE', shortcut: 'Alt + R', nav: 'relatorios' },
@@ -464,8 +486,12 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
     return { matchedTransacoes, navActions };
   }, [quickSearchQuery, transacoes, clientes]);
 
+  const resolvedNavTitle =
+    FINANCE_MOBILE_NAV_ITEMS.find(i => i.id === activeNav || (i.id === 'whatsapp' && activeNav === 'finance-whatsapp'))?.label ||
+    'Financeiro';
+
   return (
-    <div className="h-screen w-full flex bg-mx-sand text-stone-900 font-sans overflow-hidden">
+    <div className="h-[100dvh] w-full flex bg-mx-sand text-stone-900 font-sans overflow-hidden">
       {/* Sidebar — desktop */}
       <div className="hidden lg:block h-full">
         <FinanceiroSidebar
@@ -505,15 +531,23 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
       {/* Main Container */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Header Bar */}
-        <header className="h-16 shrink-0 bg-white border-b border-stone-200/80 flex items-center gap-3 px-4 lg:px-6">
+        <header className="h-14 lg:h-16 shrink-0 bg-white border-b border-stone-200/80 flex items-center gap-2 sm:gap-3 px-3 lg:px-6">
           {/* Mobile hamburger */}
           <button
             onClick={() => setMobileNavOpen(true)}
-            className="lg:hidden w-9 h-9 rounded-lg flex items-center justify-center text-stone-600 hover:bg-stone-100 cursor-pointer"
+            className="lg:hidden w-9 h-9 rounded-lg flex items-center justify-center text-stone-600 hover:bg-stone-100 cursor-pointer shrink-0"
             title="Abrir menu"
           >
             <Menu className="w-5 h-5" />
           </button>
+
+          {/* Mobile active section title */}
+          <div className="lg:hidden min-w-0 flex-1">
+            <span className="text-sm font-bold text-stone-900 truncate block leading-tight">{resolvedNavTitle}</span>
+            <span className="text-[10px] font-semibold text-stone-400 truncate block leading-tight">
+              {empresaFiltro === 'Todos' ? 'Todas as empresas' : empresaFiltro}
+            </span>
+          </div>
 
           {/* Desktop collapse toggle */}
           <button
@@ -524,14 +558,27 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
 
-          {/* Quick Search trigger button (Ctrl + K) */}
+          {/* Mobile quick search icon */}
           <button
             type="button"
             onClick={() => {
               setQuickSearchOpen(true);
               setQuickSearchQuery('');
             }}
-            className="flex items-center gap-2 h-9 w-full max-w-[320px] px-3 rounded-lg bg-stone-50 hover:bg-stone-100/80 border border-stone-200/80 hover:border-stone-300 text-stone-400 hover:text-stone-600 transition-all cursor-pointer text-left"
+            className="lg:hidden w-9 h-9 rounded-lg flex items-center justify-center text-stone-600 hover:bg-stone-100 cursor-pointer shrink-0"
+            title="Buscar transação ou cliente"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {/* Desktop Quick Search trigger button (Ctrl + K) */}
+          <button
+            type="button"
+            onClick={() => {
+              setQuickSearchOpen(true);
+              setQuickSearchQuery('');
+            }}
+            className="hidden lg:flex items-center gap-2 h-9 w-full max-w-[320px] px-3 rounded-lg bg-stone-50 hover:bg-stone-100/80 border border-stone-200/80 hover:border-stone-300 text-stone-400 hover:text-stone-600 transition-all cursor-pointer text-left"
             title="Busca rápida de transações, clientes e contas (Ctrl + K)"
           >
             <Search className="w-4 h-4 shrink-0" />
@@ -541,15 +588,15 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
             </kbd>
           </button>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="lg:ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Quick Action Button: Novo Lançamento */}
             <button
               type="button"
               onClick={() => setNovoLancamentoDrawerOpen(true)}
-              className="h-9 px-3.5 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white flex items-center gap-1.5 text-xs font-semibold shadow-[0_4px_12px_-4px_rgba(43,17,32,0.6)] transition-all cursor-pointer"
+              className="hidden sm:flex h-9 px-3.5 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white items-center gap-1.5 text-xs font-semibold shadow-[0_4px_12px_-4px_rgba(43,17,32,0.6)] transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Novo Lançamento</span>
+              <span>Novo Lançamento</span>
             </button>
 
             {/* Notifications Popover */}
@@ -571,7 +618,7 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-xl border border-stone-200 overflow-hidden z-50">
+                <div className="fixed sm:absolute right-3 sm:right-0 top-16 sm:top-auto sm:mt-2 w-[calc(100vw-1.5rem)] sm:w-96 max-w-sm bg-white rounded-xl shadow-xl border border-stone-200 overflow-hidden z-50">
                   <div className="px-4 py-3 border-b border-stone-100 flex items-center justify-between">
                     <div>
                       <h3 className="text-xs font-bold text-stone-900">Alertas Financeiros</h3>
@@ -645,16 +692,62 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
           </div>
         </header>
 
+        {/* Faixa Mobile: Acesso rápido aos módulos e filtro global de empresa */}
+        <div className="lg:hidden shrink-0 bg-white border-b border-stone-200/80 px-3 py-2 space-y-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar">
+            {FINANCE_MOBILE_NAV_ITEMS.map(item => {
+              const isActive = activeNav === item.id || (item.id === 'whatsapp' && activeNav === 'finance-whatsapp');
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavSelect(item.id)}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-mx-ink text-white border-mx-ink shadow-2xs'
+                      : 'bg-stone-50 text-stone-600 border-stone-200/80 hover:bg-stone-100'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 shrink-0 pr-1">Empresa:</span>
+            {COMPANIES.map(emp => {
+              const activeEmp = empresaFiltro === emp;
+              const shortLabel =
+                emp === 'Marina Velho Chico' ? 'Marina' : emp === 'Vale Administradora' ? 'Vale' : emp;
+              return (
+                <button
+                  key={emp}
+                  type="button"
+                  onClick={() => handleSelectEmpresa(emp)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                    activeEmp
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-stone-50 text-stone-600 border-stone-200/70'
+                  }`}
+                >
+                  {shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Toast Feedback */}
         {shortcutToast && (
-          <div className="fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-lg bg-stone-900 text-white text-xs font-medium shadow-lg animate-fade-in flex items-center gap-2">
+          <div className="fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-50 px-3.5 py-2 rounded-lg bg-stone-900 text-white text-xs font-medium shadow-lg animate-fade-in flex items-center gap-2">
             <span>{shortcutToast}</span>
           </div>
         )}
 
         {/* Content Area */}
         <main className="flex-1 overflow-y-auto">
-          <div className="max-w-[1400px] mx-auto p-4 lg:p-6 space-y-4">
+          <div className="max-w-[1400px] mx-auto p-3 sm:p-4 lg:p-6 space-y-3 sm:space-y-4">
             <Suspense
               fallback={
                 <div className="h-72 w-full flex flex-col items-center justify-center bg-white rounded-xl border border-stone-200/80 gap-3">
@@ -684,6 +777,12 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
               {activeNav === 'fluxo' && <FinanceFluxoCaixa />}
               {activeNav === 'parcelas' && <FinanceParcelasFixas />}
               {activeNav === 'boletos' && <BoletosPage />}
+              {activeNav === 'repasses_asaas' && (
+                <FinanceRepassesAsaas
+                  operadorNome={resolvedOperadorNome}
+                  privacyMode={privacyMode}
+                />
+              )}
               {activeNav === 'clientes' && <FinanceClientesPage />}
               {(activeNav === 'whatsapp' || activeNav === 'finance-whatsapp') && <FinanceWhatsAppView />}
               {activeNav === 'reservas' && <FinanceReservasPage />}
@@ -695,6 +794,66 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
             </Suspense>
           </div>
         </main>
+
+        {/* Bottom Navigation Bar Mobile (em fluxo flex) */}
+        <nav
+          aria-label="Navegação financeira mobile"
+          className="lg:hidden shrink-0 bg-white border-t border-stone-200/90 safe-area-bottom z-30"
+        >
+          <div className="grid grid-cols-5 h-14 items-center">
+            <button
+              type="button"
+              onClick={() => handleNavSelect('dashboard')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold cursor-pointer ${
+                activeNav === 'dashboard' ? 'text-mx-ink' : 'text-stone-500'
+              }`}
+            >
+              <LayoutDashboard className="w-4 h-4" />
+              <span>Resumo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavSelect('lancamentos')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold cursor-pointer ${
+                activeNav === 'lancamentos' ? 'text-mx-ink' : 'text-stone-500'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              <span>Lançam.</span>
+            </button>
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setNovoLancamentoDrawerOpen(true)}
+                className="w-11 h-10 rounded-xl bg-mx-ink text-white flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer"
+                title="Novo Lançamento"
+                aria-label="Novo Lançamento"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleNavSelect('fluxo')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold cursor-pointer ${
+                activeNav === 'fluxo' ? 'text-mx-ink' : 'text-stone-500'
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+              <span>Fluxo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold cursor-pointer ${
+                mobileNavOpen ? 'text-mx-ink' : 'text-stone-500'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+              <span>Menu</span>
+            </button>
+          </div>
+        </nav>
       </div>
 
       {/* Quick Search Modal (Ctrl + K) */}
@@ -795,7 +954,7 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
             setNovoLancamentoDrawerOpen(true);
           } else if (target === 'search') {
             setQuickSearchOpen(true);
-          } else if (['dashboard', 'lancamentos', 'fluxo', 'parcelas', 'boletos', 'relatorios', 'reservas', 'agendamentos_relatorios'].includes(target)) {
+          } else if (['dashboard', 'lancamentos', 'fluxo', 'parcelas', 'boletos', 'repasses_asaas', 'relatorios', 'reservas', 'agendamentos_relatorios'].includes(target)) {
             handleNavSelect(target);
           }
         }}

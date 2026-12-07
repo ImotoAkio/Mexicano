@@ -1,7 +1,7 @@
 import mysql from "mysql2/promise";
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 let pool: mysql.Pool | null = null;
 let connectionError: string | null = null;
@@ -91,8 +91,48 @@ export async function getDbStatus() {
   }
 }
 
+// Incremente esta versão sempre que adicionar novas tabelas, colunas ou migrações em initializeDatabase().
+export const CURRENT_SCHEMA_VERSION = "2026.12.07.1";
+
+export interface DbInitProgressCallbacks {
+  silent?: boolean;
+  onStep?: (
+    stepId: "db_connect" | "db_core" | "db_modules",
+    status: "running" | "done" | "warn" | "error",
+    detail?: string
+  ) => void;
+  onActivity?: (
+    stepId: "db_connect" | "db_core" | "db_modules",
+    fraction: number,
+    activity: string
+  ) => void;
+  onNotice?: (message: string) => void;
+}
+
 // Automatically create tables if they do not exist when connection is verified
-export async function initializeDatabase() {
+export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
+  const silent = Boolean(callbacks?.silent);
+  const logDb = (msg: string) => {
+    if (!silent) console.log(msg);
+  };
+  const warnDb = (msg: string) => {
+    if (silent) {
+      callbacks?.onNotice?.(msg);
+    } else {
+      console.warn(msg);
+    }
+  };
+  const emitStep = (
+    stepId: "db_connect" | "db_core" | "db_modules",
+    status: "running" | "done" | "warn" | "error",
+    detail?: string
+  ) => callbacks?.onStep?.(stepId, status, detail);
+  const emitActivity = (
+    stepId: "db_connect" | "db_core" | "db_modules",
+    fraction: number,
+    activity: string
+  ) => callbacks?.onActivity?.(stepId, fraction, activity);
+
   const host = cleanEnv(process.env.DB_HOST);
   const port = parseInt(cleanEnv(process.env.DB_PORT) || "3306", 10);
   const user = cleanEnv(process.env.DB_USER);
@@ -100,7 +140,10 @@ export async function initializeDatabase() {
   const database = cleanEnv(process.env.DB_NAME);
 
   if (!host || !user || !database) {
-    console.log("MySQL/MariaDB connection settings missing. Skipping database auto-creation.");
+    logDb("MySQL/MariaDB connection settings missing. Skipping database auto-creation.");
+    emitStep("db_connect", "warn", "Modo fallback local (sem credenciais DB)");
+    emitStep("db_core", "warn", "Ignorado sem banco configurado");
+    emitStep("db_modules", "warn", "Ignorado sem banco configurado");
     return false;
   }
 
@@ -109,8 +152,74 @@ export async function initializeDatabase() {
     throw new Error("Invalid database name configuration. Only alphanumeric characters and underscores are allowed.");
   }
 
+  const forceMigration = ["1", "true", "yes"].includes(
+    cleanEnv(process.env.FORCE_DB_MIGRATION).toLowerCase()
+  );
+
+  if (!forceMigration) {
+    emitStep("db_connect", "running", "Verificando conexão e versão do schema...");
+    emitActivity("db_connect", 0.35, `Conectando ao MariaDB (${database})...`);
+
+    const fastPool = getDbPool();
+    if (fastPool) {
+      try {
+        const fastConn = await fastPool.getConnection();
+        let schemaMatched = false;
+        try {
+          const [verRows] = await fastConn.query(
+            "SELECT valor FROM Config WHERE chave = 'schema_version' LIMIT 1"
+          );
+          const storedVersion = (verRows as any[])[0]?.valor;
+          if (storedVersion === CURRENT_SCHEMA_VERSION) {
+            schemaMatched = true;
+          }
+        } finally {
+          fastConn.release();
+        }
+
+        if (schemaMatched) {
+          isInitialized = true;
+          checklistRascunhosReady = true;
+          passeiosValeTablesReady = true;
+          atividadesTablesEnsured = true;
+          emitStep("db_connect", "done", `${database} conectado (fast-boot)`);
+          emitStep("db_core", "done", `Schema v${CURRENT_SCHEMA_VERSION} atualizado`);
+          emitStep("db_modules", "done", "Módulos validados (cache)");
+          logDb(`VPS Database fast-boot OK (schema v${CURRENT_SCHEMA_VERSION}).`);
+          return true;
+        }
+      } catch (fastErr: any) {
+        const code = fastErr?.code;
+        if (code === "ER_BAD_DB_ERROR") {
+          try {
+            await fastPool.end();
+          } catch {}
+          pool = null;
+        } else if (
+          code === "ECONNREFUSED" ||
+          code === "ETIMEDOUT" ||
+          code === "ENOTFOUND" ||
+          code === "EHOSTUNREACH" ||
+          code === "ER_ACCESS_DENIED_ERROR" ||
+          code === "PROTOCOL_CONNECTION_LOST"
+        ) {
+          connectionError = `Fast-boot connection failed: ${fastErr?.message || fastErr}`;
+          emitStep("db_connect", "error", fastErr?.message || "Falha de conexão com MariaDB");
+          emitStep("db_core", "warn", "Sem conexão ativa");
+          emitStep("db_modules", "warn", "Sem conexão ativa");
+          warnDb(`Falha de conexão com MariaDB (${host}:${port}): ${fastErr?.message || fastErr}`);
+          return false;
+        }
+        // ER_NO_SUCH_TABLE or other schema-level errors fall through to full migration
+      }
+    }
+  }
+
+  emitStep("db_connect", "running", `Conectando a ${host}:${port}...`);
+  emitActivity("db_connect", 0.25, `Conectando ao MariaDB (${database})...`);
+
   try {
-    console.log(`Connecting to MariaDB to ensure database "${database}" exists...`);
+    logDb(`Connecting to MariaDB to ensure database "${database}" exists...`);
     const tempConnection = await mysql.createConnection({
       host,
       port,
@@ -119,20 +228,27 @@ export async function initializeDatabase() {
     });
     await tempConnection.query(`CREATE DATABASE IF NOT EXISTS \`${database}\`;`);
     await tempConnection.end();
-    console.log(`Database "${database}" exists or was successfully created.`);
+    logDb(`Database "${database}" exists or was successfully created.`);
+    emitActivity("db_connect", 0.65, `Banco "${database}" verificado`);
   } catch (err: any) {
-    console.warn(`Database pre-creation check failed (likely no permissions or connection error yet): ${err.message || err}`);
+    warnDb(`Verificação prévia do banco "${database}": ${err.message || err}`);
   }
 
   const currentPool = getDbPool();
   if (!currentPool) {
-    console.log("MySQL Database not configured. Skipping schema initialization.");
+    logDb("MySQL Database not configured. Skipping schema initialization.");
+    emitStep("db_connect", "warn", "Pool indisponível (fallback local)");
+    emitStep("db_core", "warn", "Ignorado sem pool ativo");
+    emitStep("db_modules", "warn", "Ignorado sem pool ativo");
     return false;
   }
 
   try {
     const connection = await currentPool.getConnection();
-    console.log("VPS Database connected. Ensuring tables exist...");
+    logDb("VPS Database connected. Ensuring tables exist...");
+    emitStep("db_connect", "done", `${database} conectado`);
+    emitStep("db_core", "running", "Validando tabelas principais...");
+    emitActivity("db_core", 0.1, "Validando schema base e migrações...");
 
     try {
       const colsToAdd = [
@@ -150,12 +266,12 @@ export async function initializeDatabase() {
         const colName = col.split(' ')[0];
         try {
           await connection.query(`ALTER TABLE Funcionarios ADD COLUMN ${col}`);
-          console.log(`[Migration] Added column ${colName} to Funcionarios`);
+          logDb(`[Migration] Added column ${colName} to Funcionarios`);
         } catch(e) {
           // Column probably already exists, ignore
         }
       }
-    } catch(e) { console.error("Migration error:", e); }
+    } catch(e: any) { warnDb(`Erro na migração de Funcionarios: ${e?.message || e}`); }
 
 
     // 1. Clientes Table
@@ -789,7 +905,10 @@ export async function initializeDatabase() {
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN dataEmissao VARCHAR(20) NULL`,
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN tipoDocumento VARCHAR(10) NULL`,
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN gempConciliacaoStatus VARCHAR(30) NULL`,
-      `ALTER TABLE TransacoesFinanceiras ADD COLUMN origemPagamento VARCHAR(30) NULL`
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN origemPagamento VARCHAR(30) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepasseDestinoId VARCHAR(60) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepasseLoteId VARCHAR(60) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepassadoEm VARCHAR(30) NULL`
     ];
     for (const alterSql of tfExtraCols) {
       try {
@@ -815,7 +934,9 @@ export async function initializeDatabase() {
       `CREATE INDEX idx_tf_plano_contas ON TransacoesFinanceiras (planoContasId)`,
       `CREATE INDEX idx_tf_conta_bancaria ON TransacoesFinanceiras (contaBancariaId)`,
       `CREATE INDEX idx_tf_centro_custo ON TransacoesFinanceiras (centroCustoId)`,
-      `CREATE INDEX idx_tf_fornecedor ON TransacoesFinanceiras (fornecedorId)`
+      `CREATE INDEX idx_tf_fornecedor ON TransacoesFinanceiras (fornecedorId)`,
+      `CREATE INDEX idx_tf_asaas_repasse_destino ON TransacoesFinanceiras (asaasRepasseDestinoId)`,
+      `CREATE INDEX idx_tf_asaas_repasse_lote ON TransacoesFinanceiras (asaasRepasseLoteId)`
     ];
     for (const idxSql of tfIndexes) {
       try {
@@ -866,6 +987,70 @@ export async function initializeDatabase() {
       try {
         await connection.query(alterSql);
       } catch (e) {}
+    }
+
+    // 8a-bis. AsaasRepassesDestinos & AsaasRepassesLotes Tables
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS AsaasRepassesDestinos (
+        id VARCHAR(60) PRIMARY KEY,
+        nome VARCHAR(120) NOT NULL,
+        instituicao VARCHAR(120) NOT NULL,
+        tipoCobranca VARCHAR(120) NOT NULL,
+        tagCurta VARCHAR(40) NOT NULL,
+        chavePix VARCHAR(255) NOT NULL,
+        tipoChavePix VARCHAR(30) DEFAULT 'EVP',
+        contaBancariaId VARCHAR(60) NULL,
+        empresaPadrao VARCHAR(60) NULL,
+        corBadge VARCHAR(30) DEFAULT 'indigo',
+        ordem INT DEFAULT 0,
+        ativo TINYINT(1) DEFAULT 1,
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS AsaasRepassesLotes (
+        id VARCHAR(60) PRIMARY KEY,
+        destinoId VARCHAR(60) NOT NULL,
+        destinoNome VARCHAR(120) NOT NULL,
+        instituicao VARCHAR(120) NOT NULL,
+        chavePix VARCHAR(255) NOT NULL,
+        contaBancariaId VARCHAR(60) NULL,
+        dataRepasse VARCHAR(20) NOT NULL,
+        valorBruto DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        valorTaxas DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        valorLiquido DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        valorTransferido DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        tipoValorTransferido VARCHAR(20) DEFAULT 'liquido',
+        quantidadeItens INT NOT NULL DEFAULT 0,
+        comprovanteUrl VARCHAR(500) NULL,
+        comprovanteNome VARCHAR(255) NULL,
+        observacao TEXT NULL,
+        operador VARCHAR(120) NULL,
+        status VARCHAR(30) DEFAULT 'concluido',
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NOT NULL,
+        INDEX idx_repasse_destino (destinoId),
+        INDEX idx_repasse_data (dataRepasse)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    const seedNow = new Date().toISOString();
+    const defaultRepasseDestinos = [
+      ['dest_inter_servicos', 'Peças e Serviços', 'Inter', 'Peças e Serviços', 'INTER-SERVICOS', 'd269e0a7-0db7-438f-8989-38a9e9734f9b', 'EVP', 'gemp_bco_banco_inter_servicos', 'Vale Administradora', 'orange', 1, 1, seedNow, seedNow],
+      ['dest_vale_taxa_adm', 'Taxas de Administração', 'Vale Administradora', 'Taxas de Administração', 'VALE-TAXA-ADM', '61037a1e-6dc3-4c83-bfb3-4890858c8f1e', 'EVP', 'conta_1789760160875_0s37i', 'Vale Administradora', 'blue', 2, 1, seedNow, seedNow],
+      ['dest_marina_taxas', 'Taxas de Marina', 'Marina', 'Taxas de Marina', 'MARINA-TAXAS', '9aba43b0-e8bd-47af-a18d-cc3cb350fb04', 'EVP', 'gemp_bco_1_8573_1686', 'Marina Velho Chico', 'cyan', 3, 1, seedNow, seedNow],
+      ['dest_mexicano_cotas', 'Vendas de Cotas', 'Mexicano', 'Vendas de Cotas', 'MEX-COTAS', '3f986560-40e8-45f0-a258-8785801f05c0', 'EVP', 'gemp_bco_336_0001_1950434', 'Mexicano', 'violet', 4, 1, seedNow, seedNow],
+      ['dest_cappta_combustivel', 'Combustível', 'Cappta', 'Combustível', 'CAPPTA-COMB', '057d5c09-ed68-4c12-9871-3a558df7e202', 'EVP', 'gemp_bco_maquininha_cappta', 'Mexicano', 'amber', 5, 1, seedNow, seedNow],
+    ];
+    for (const row of defaultRepasseDestinos) {
+      await connection.query(
+        `INSERT IGNORE INTO AsaasRepassesDestinos
+         (id, nome, instituicao, tipoCobranca, tagCurta, chavePix, tipoChavePix, contaBancariaId, empresaPadrao, corBadge, ordem, ativo, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row
+      );
     }
 
     
@@ -1376,31 +1561,43 @@ export async function initializeDatabase() {
         "INSERT INTO AdminUsers (username, passwordHash) VALUES (?, ?)",
         ["admin", defaultHash]
       );
-      console.log(`================================================================`);
-      console.log(`⚠️ DEFAULT ADMIN CREATED.`);
-      console.log(`USERNAME: admin`);
-      console.log(`PASSWORD: ${randomPassword}`);
-      console.log(`SAVE THIS PASSWORD NOW. IT WILL NOT BE SHOWN AGAIN.`);
-      console.log(`================================================================`);
+      const adminAlert = [
+        `DEFAULT ADMIN CREATED.`,
+        `USERNAME: admin`,
+        `PASSWORD: ${randomPassword}`,
+        `SAVE THIS PASSWORD NOW. IT WILL NOT BE SHOWN AGAIN.`,
+      ].join("\n");
+      if (silent) {
+        callbacks?.onNotice?.(adminAlert);
+      } else {
+        console.log(`================================================================`);
+        console.log(`⚠️ DEFAULT ADMIN CREATED.`);
+        console.log(`USERNAME: admin`);
+        console.log(`PASSWORD: ${randomPassword}`);
+        console.log(`SAVE THIS PASSWORD NOW. IT WILL NOT BE SHOWN AGAIN.`);
+        console.log(`================================================================`);
+      }
     }
     
     // Migration: Clean up bad auto-generated duplicate observations (like "M19 - DEIVID NICO")
     try {
-      console.log("Running migration to clean up auto-generated duplicate event observations in Reservas...");
+      emitActivity("db_core", 0.35, "Limpando observações de reservas...");
+      logDb("Running migration to clean up auto-generated duplicate event observations in Reservas...");
       const [migResult] = await connection.query(`
         UPDATE Reservas 
         SET observacoes = '' 
         WHERE observacoes IN ('Nenhuma', 'Nenhuma.', 'Atualizado via Google Agenda', 'Atualizado via Google Agenda.', 'Nenhuma descrição relevante', 'Nenhuma descrição relevante.', 'Nenhuma observação', 'Nenhuma observacao')
            OR observacoes REGEXP '^M[0-9]{2}[[:space:]]*-'
       `);
-      console.log(`Cleaned up ${(migResult as any).affectedRows} duplicate/placeholder observations in Reservas table.`);
-    } catch (migErr) {
-      console.warn("Skipped or failed Reservas observations cleanup migration:", migErr);
+      logDb(`Cleaned up ${(migResult as any).affectedRows} duplicate/placeholder observations in Reservas table.`);
+    } catch (migErr: any) {
+      warnDb(`Limpeza de observações em Reservas ignorada: ${migErr?.message || migErr}`);
     }
 
     // Migration: Clean up duplicate reservations by googleEventId (keeping the best one)
     try {
-      console.log("Running migration to clean up duplicate reservations by googleEventId...");
+      emitActivity("db_core", 0.5, "Verificando reservas duplicadas...");
+      logDb("Running migration to clean up duplicate reservations by googleEventId...");
       const [dupRows] = await connection.query(`
         SELECT googleEventId, GROUP_CONCAT(id ORDER BY 
           CASE WHEN status IN ('confirmado', 'agendado') THEN 0 ELSE 1 END,
@@ -1422,10 +1619,10 @@ export async function initializeDatabase() {
         }
       }
       if (dupDeleted > 0) {
-        console.log(`Cleaned up ${dupDeleted} duplicate reservations from Reservas table.`);
+        logDb(`Cleaned up ${dupDeleted} duplicate reservations from Reservas table.`);
       }
-    } catch (dupErr) {
-      console.warn("Skipped or failed duplicate reservations cleanup migration:", dupErr);
+    } catch (dupErr: any) {
+      warnDb(`Deduplicação de reservas ignorada: ${dupErr?.message || dupErr}`);
     }
 
     // 18. FuncionariosEPIs Table (Lista fixa de EPIs por funcionário)
@@ -1496,6 +1693,7 @@ export async function initializeDatabase() {
     `);
 
     try {
+      emitActivity("db_core", 0.65, "Migrando vínculos multi-empresa...");
       await connection.query(`
         INSERT INTO ClienteEmpresas (clienteId, empresa)
         SELECT id, 'VALE' FROM Clientes
@@ -1506,9 +1704,9 @@ export async function initializeDatabase() {
         SELECT id, 'VALE' FROM Embarcacoes
         WHERE id NOT IN (SELECT embarcacaoId FROM EmbarcacaoEmpresas)
       `);
-      console.log("✅ Multi-company associations migrated for existing records.");
-    } catch(migErr) {
-      console.warn("Failed to migrate multi-company associations:", migErr);
+      logDb("✅ Multi-company associations migrated for existing records.");
+    } catch(migErr: any) {
+      warnDb(`Migração multi-empresa: ${migErr?.message || migErr}`);
     }
 
     try {
@@ -1539,18 +1737,19 @@ export async function initializeDatabase() {
             [`epi_cat_${Date.now()}_${Math.floor(Math.random()*1000)}`, epi.nome, epi.caPadrao, new Date().toISOString()]
           );
         }
-        console.log(`✅ CatalogoEPIs table seeded with ${defaultEPIs.length} default items.`);
+        logDb(`✅ CatalogoEPIs table seeded with ${defaultEPIs.length} default items.`);
       }
-    } catch(seedErr) {
-      console.warn("Failed to seed CatalogoEPIs:", seedErr);
+    } catch(seedErr: any) {
+      warnDb(`Seed CatalogoEPIs: ${seedErr?.message || seedErr}`);
     }
 
     try {
+      emitActivity("db_core", 0.78, "Padronizando status financeiros...");
       await connection.query("UPDATE TransacoesFinanceiras SET status = 'lancado' WHERE status IN ('pendente', 'em_aprovacao', 'aguardando_aprovacao')");
       await connection.query("UPDATE TransacoesFinanceiras SET status = 'vencido' WHERE status = 'atrasado'");
-      console.log("✅ Financial statuses migrated to unified format.");
-    } catch(migErr) {
-      console.warn("Failed to migrate financial statuses:", migErr);
+      logDb("✅ Financial statuses migrated to unified format.");
+    } catch(migErr: any) {
+      warnDb(`Migração de status financeiro: ${migErr?.message || migErr}`);
     }
 
     // ── Chamados table ──
@@ -1585,16 +1784,21 @@ export async function initializeDatabase() {
     for (const sql of chamadoCols) {
       try { await connection.query(sql); } catch (e) {}
     }
-    console.log("✅ Chamados table ready.");
+    logDb("✅ Chamados table ready.");
 
     try {
+      emitActivity("db_core", 0.92, "Reconciliando cotas Mexicano...");
       await ensureInternalMexicanoClient(connection);
-      await standardizeClientCotasInDatabase(connection);
+      await standardizeClientCotasInDatabase(connection, silent);
       await reconcileBoatCotasWithMexicano(connection);
-      console.log("✅ Mexicano internal quotas and inventory reconciled for all boats.");
-    } catch(mexErr) {
-      console.warn("Failed to reconcile Mexicano boat quotas:", mexErr);
+      logDb("✅ Mexicano internal quotas and inventory reconciled for all boats.");
+    } catch(mexErr: any) {
+      warnDb(`Reconciliação de cotas Mexicano: ${mexErr?.message || mexErr}`);
     }
+
+    emitStep("db_core", "done", "Schema & cotas reconciliados");
+    emitStep("db_modules", "running", "Validando Caixa da Marina...");
+    emitActivity("db_modules", 0.15, "Validando Caixa da Marina...");
 
     // ── 27. CaixaMarinaTransacoes Table ──
     await connection.query(`
@@ -1713,7 +1917,8 @@ export async function initializeDatabase() {
         INDEX idx_fechamento_data (data)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ Caixa da Marina tables ready.");
+    logDb("✅ Caixa da Marina tables ready.");
+    emitActivity("db_modules", 0.3, "Validando módulo UTV...");
 
     // ── UTV (Veículos de Trilha) Tables ──
     await connection.query(`
@@ -1804,7 +2009,8 @@ export async function initializeDatabase() {
         INDEX idx_utv_manut_data (data)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ UTV tables ready.");
+    logDb("✅ UTV tables ready.");
+    emitActivity("db_modules", 0.45, "Validando Comercial & Vendas...");
 
     // ── Comercial Vendas Table ──
     await connection.query(`
@@ -1852,7 +2058,7 @@ export async function initializeDatabase() {
     `);
     try { await connection.query(`ALTER TABLE Vendas ADD COLUMN comissaoLiberadaManual TINYINT(1) DEFAULT 0;`); } catch (e) {}
     try { await connection.query(`ALTER TABLE Vendas ADD COLUMN dataConclusaoProcesso VARCHAR(20);`); } catch (e) {}
-    console.log("✅ Vendas table ready.");
+    logDb("✅ Vendas table ready.");
 
     // ── Comercial Comissões — Fechamentos Quinzenais ──
     await connection.query(`
@@ -1880,7 +2086,8 @@ export async function initializeDatabase() {
         UNIQUE KEY uk_comp_quinzena (competencia, quinzena)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ ComissoesFechamentos table ready.");
+    logDb("✅ ComissoesFechamentos table ready.");
+    emitActivity("db_modules", 0.6, "Validando Notificações & MagicLinks...");
 
     // 25. NotificacoesLogs Table (Auditoria e Controle de Disparos Automáticos de WhatsApp)
     await connection.query(`
@@ -1901,7 +2108,7 @@ export async function initializeDatabase() {
         INDEX idx_notif_created (createdAt)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ NotificacoesLogs table ready.");
+    logDb("✅ NotificacoesLogs table ready.");
 
     // 26. MagicLinks Table (Encurtador seguro de links de confirmação e acesso cotista)
     await connection.query(`
@@ -1919,7 +2126,8 @@ export async function initializeDatabase() {
         INDEX idx_magic_cliente (clienteId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ MagicLinks table ready.");
+    logDb("✅ MagicLinks table ready.");
+    emitActivity("db_modules", 0.75, "Validando Atividades & Checklists...");
 
     // 27. AtividadesProgramadas Table (Recorrências de Atividades Operacionais: Marinheiros & Serviços Gerais)
     await connection.query(`
@@ -1949,7 +2157,7 @@ export async function initializeDatabase() {
         INDEX idx_atv_prog_ativo (ativo)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ AtividadesProgramadas table ready.");
+    logDb("✅ AtividadesProgramadas table ready.");
 
     // 28. AtividadesOperacionais Table (Execução Diária com Timestamp Inicial/Final e Foto de Conferência)
     await connection.query(`
@@ -1987,7 +2195,7 @@ export async function initializeDatabase() {
         INDEX idx_atv_op_prog (programacaoId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    console.log("✅ AtividadesOperacionais table ready.");
+    logDb("✅ AtividadesOperacionais table ready.");
 
     // 29. ChecklistRascunhos Table (Persistência em servidor de checklists em andamento)
     await connection.query(`
@@ -2020,17 +2228,33 @@ export async function initializeDatabase() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
     checklistRascunhosReady = true;
-    console.log("✅ ChecklistRascunhos table ready.");
+    logDb("✅ ChecklistRascunhos table ready.");
+    emitActivity("db_modules", 0.9, "Validando Passeios do Vale...");
 
     await ensurePasseiosValeTables(connection);
-    console.log("✅ Passeios do Vale tables ready.");
+    logDb("✅ Passeios do Vale tables ready.");
 
+    await connection.query(
+      `INSERT INTO Config (chave, valor) VALUES ('schema_version', ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)`,
+      [CURRENT_SCHEMA_VERSION]
+    );
+    invalidateConfigCache();
+
+    atividadesTablesEnsured = true;
+    checklistRascunhosReady = true;
+    passeiosValeTablesReady = true;
     connection.release();
     isInitialized = true;
-    console.log("VPS Database tables validated/initialized successfully.");
+    emitStep("db_modules", "done", `10 módulos · v${CURRENT_SCHEMA_VERSION}`);
+    logDb("VPS Database tables validated/initialized successfully.");
     return true;
   } catch (err: any) {
-    console.error("Failed to initialize database tables: ", err.message || err);
+    if (silent) {
+      callbacks?.onNotice?.(`Falha na inicialização das tabelas: ${err.message || err}`);
+      emitStep("db_core", "error", err.message || "Falha ao validar tabelas");
+    } else {
+      console.error("Failed to initialize database tables: ", err.message || err);
+    }
     connectionError = `Table initialization failure: ${err.message || err}`;
     return false;
   }
@@ -2082,7 +2306,7 @@ export function parseExplicitCota(raw: any): string | null {
  * Varre os clientes no banco de dados MySQL e padroniza os campos `cota` e `embarcacoes`
  * para a nomenclatura oficial C1, C2, C3..., eliminando termos legados como "1/4", "Cota", etc.
  */
-export async function standardizeClientCotasInDatabase(connectionOrPool: any) {
+export async function standardizeClientCotasInDatabase(connectionOrPool: any, silent = false) {
   try {
     const [clients]: any = await connectionOrPool.query(
       "SELECT id, nome, embarcacaoId, cota, embarcacoes, status FROM Clientes"
@@ -2194,7 +2418,9 @@ export async function standardizeClientCotasInDatabase(connectionOrPool: any) {
         );
       }
     }
-    console.log("✅ Clientes cotas standardized in database.");
+    if (!silent) {
+      console.log("✅ Clientes cotas standardized in database.");
+    }
   } catch (err) {
     console.warn("[standardizeClientCotasInDatabase] Warning:", err);
   }

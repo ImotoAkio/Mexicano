@@ -844,7 +844,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
               <Plus className="w-4 h-4 text-emerald-500" /> Ações Rápidas
             </h3>
           </div>
-          <div className="grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 sm:gap-3">
             {[
               { key: 'descida_jet', icon: Ship, color: 'bg-emerald-500', title: 'Descida Jet', sub: 'R$ 100' },
               { key: 'descida_lancha', icon: Ship, color: 'bg-teal-500', title: 'Descida Lancha', sub: 'R$ 150' },
@@ -1137,7 +1137,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
                         </div>
                       </div>
 
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
+                      <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 flex items-center gap-1 transition-opacity">
                         <button
                           onClick={() => window.print()}
                           className="w-7 h-7 flex items-center justify-center rounded-full hover:bg-black/5 text-[#8E8E93] hover:text-black transition"
@@ -1292,7 +1292,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
       {/* MODAL: PRESET / NOVO LAN�!AMENTO */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="bg-white rounded-[28px] p-6 max-w-md w-full shadow-2xl border border-black/[0.04] space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-[28px] p-4 sm:p-6 max-w-md w-full shadow-2xl border border-black/[0.04] space-y-4 max-h-[92dvh] overflow-y-auto">
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-2.5">
                 <div className={`w-8 h-8 rounded-full text-white flex items-center justify-center ${modalType === 'entrada' ? 'bg-emerald-500' : 'bg-rose-500'}`}>
@@ -1323,7 +1323,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
 
             <div>
               <label className="block text-xs font-semibold text-[#8E8E93] uppercase tracking-wide mb-1.5">Forma de Pagamento</label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {[
                   { key: 'dinheiro', label: 'Dinheiro' },
                   { key: 'pix', label: 'PIX' },
@@ -1357,7 +1357,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
             </div>
 
             {modalCategoria === 'diarista' ? (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#8E8E93] uppercase tracking-wide mb-1.5">Nome do Diarista</label>
                   <input
@@ -1379,7 +1379,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#8E8E93] uppercase tracking-wide mb-1.5">Cliente (Opcional)</label>
                   <input
@@ -1458,7 +1458,7 @@ export default function MarinaCaixaView({ operadorNome, clients = [], boats = []
 
             <div>
               <label className="block text-xs font-semibold text-[#8E8E93] uppercase tracking-wide mb-1.5">Forma de Pagamento Confirmada</label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {[
                   { key: 'dinheiro', label: 'Dinheiro' },
                   { key: 'pix', label: 'PIX' },

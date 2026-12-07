@@ -941,17 +941,17 @@ export default function PecasWhatsAppPage() {
   }, []);
 
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-3 sm:p-6 space-y-4 sm:space-y-6 max-w-[1600px] mx-auto">
       {/* TOAST NOTIFICATION */}
       {toast && (
-        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-xl text-xs font-bold text-white transition-all flex items-center gap-2 animate-in fade-in slide-in-from-bottom-5 ${toast.type === 'success' ? 'bg-emerald-600' : 'bg-rose-600'}`}>
+        <div className={`fixed bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 px-4 py-3 rounded-xl shadow-xl text-xs font-bold text-white transition-all flex items-center gap-2 animate-in fade-in slide-in-from-bottom-5 ${toast.type === 'success' ? 'bg-emerald-600' : 'bg-rose-600'}`}>
           {toast.type === 'success' ? <CheckCircle className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
           {toast.message}
         </div>
       )}
 
       {/* HEADER BANNER */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
             <Wrench className="w-5 h-5" />
@@ -1037,7 +1037,7 @@ export default function PecasWhatsAppPage() {
 
       {/* TAB CONTENT 1: MANUTENÇÕES & ORDENS DE SERVIÇO */}
       {activeMainTab === 'maintenances' && (
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-xs p-6 space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-xs p-4 sm:p-6 space-y-5 sm:space-y-6">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1134,8 +1134,8 @@ export default function PecasWhatsAppPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1 md:w-64">
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <div className="relative flex-1 min-w-[200px] md:w-64">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -1149,7 +1149,7 @@ export default function PecasWhatsAppPage() {
               <select
                 value={maintStatusFilter}
                 onChange={e => setMaintStatusFilter(e.target.value as any)}
-                className="text-xs py-1.5 px-2 bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 font-medium text-slate-700"
+                className="w-full sm:w-auto text-xs py-1.5 px-2 bg-white border border-slate-200 rounded-lg outline-none focus:ring-1 focus:ring-slate-900 font-medium text-slate-700"
               >
                 <option value="todos">Todos os status</option>
                 <option value="aguardando_orcamento">Aguardando orçamento</option>

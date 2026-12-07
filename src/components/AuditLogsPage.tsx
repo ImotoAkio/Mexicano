@@ -49,7 +49,7 @@ export default function AuditLogsPage({ logs, boats }: AuditLogsPageProps) {
   };
 
   return (
-    <div className="p-8 h-screen overflow-y-auto bg-slate-50 text-slate-900 pb-24">
+    <div className="p-4 sm:p-8 min-h-full bg-slate-50 text-slate-900 pb-24">
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>

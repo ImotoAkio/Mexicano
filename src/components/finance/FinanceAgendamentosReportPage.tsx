@@ -378,9 +378,9 @@ export default function FinanceAgendamentosReportPage() {
         </div>
 
         {/* Row 2: Secondary Dropdowns and Search */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
           {/* Search box */}
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative col-span-2 sm:flex-1 sm:min-w-[200px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
@@ -392,7 +392,7 @@ export default function FinanceAgendamentosReportPage() {
           </div>
 
           {/* Embarcação */}
-          <div className="relative min-w-[160px]">
+          <div className="relative sm:min-w-[160px]">
             <select
               value={selectedBoatId}
               onChange={e => setSelectedBoatId(e.target.value)}
@@ -409,7 +409,7 @@ export default function FinanceAgendamentosReportPage() {
           </div>
 
           {/* Tipo de Embarcação */}
-          <div className="relative min-w-[130px]">
+          <div className="relative sm:min-w-[130px]">
             <select
               value={selectedTipoEmb}
               onChange={e => setSelectedTipoEmb(e.target.value)}
@@ -423,7 +423,7 @@ export default function FinanceAgendamentosReportPage() {
           </div>
 
           {/* Status */}
-          <div className="relative min-w-[130px]">
+          <div className="relative sm:min-w-[130px]">
             <select
               value={selectedStatus}
               onChange={e => setSelectedStatus(e.target.value)}
@@ -438,7 +438,7 @@ export default function FinanceAgendamentosReportPage() {
           </div>
 
           {/* Período */}
-          <div className="relative min-w-[130px]">
+          <div className="relative sm:min-w-[130px]">
             <select
               value={selectedPeriodo}
               onChange={e => setSelectedPeriodo(e.target.value)}
@@ -457,7 +457,7 @@ export default function FinanceAgendamentosReportPage() {
             <button
               type="button"
               onClick={clearAllFilters}
-              className="h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+              className="col-span-2 sm:col-span-1 h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
               title="Limpar todos os filtros"
             >
               <XCircle className="w-3.5 h-3.5" />
@@ -467,9 +467,9 @@ export default function FinanceAgendamentosReportPage() {
         </div>
       </div>
 
-      {/* Main Results Table */}
+      {/* Main Results: Desktop Table + Mobile Cards */}
       <div className="bg-white border border-stone-200/80 rounded-2xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-stone-50/80 border-b border-stone-200/80 text-[11px] font-bold text-stone-500 uppercase tracking-wider">
@@ -556,16 +556,75 @@ export default function FinanceAgendamentosReportPage() {
             </tbody>
           </table>
         </div>
+
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-stone-100">
+          {filteredResults.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-stone-400">
+              Nenhum agendamento encontrado no período com os filtros informados.
+            </div>
+          ) : (
+            filteredResults.map((res, idx) => {
+              const rDate = new Date(res.data + 'T00:00:00');
+              const formattedDate = rDate.toLocaleDateString('pt-BR');
+              const badge = getStatusBadge(res.status);
+              const boat = getBoat(res.embarcacaoId);
+              const client = getClient(res.clienteId);
+
+              return (
+                <div key={idx} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center text-stone-700 shrink-0">
+                        {boat?.tipo === 'jet' ? <JetSkiIcon className="w-4 h-4" /> : <Ship className="w-4 h-4" />}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-stone-900 text-xs">{getBoatCode(boat)}</span>
+                          <span className="text-[11px] font-semibold text-stone-500">• {formattedDate}</span>
+                        </div>
+                        <p className="text-xs font-semibold text-stone-800 truncate">{client?.nome || 'N/A'}</p>
+                      </div>
+                    </div>
+                    <span className={`shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${badge.badgeClass}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${badge.dotClass}`} />
+                      {badge.label}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600 bg-stone-50 rounded-lg px-2.5 py-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <span className="font-semibold text-stone-700">{getPeriodLabel(res.periodo)}</span>
+                      {res.destino && <p className="text-stone-500 truncate">📍 {res.destino}</p>}
+                      {res.previsaoSaida && (
+                        <p className="text-[10px] text-stone-400 font-mono">
+                          Saída: {res.previsaoSaida}{res.previsaoChegada ? ` • Ret: ${res.previsaoChegada}` : ''}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setInspectedReservation(res)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-800 text-xs font-semibold cursor-pointer shrink-0"
+                    >
+                      Detalhes
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {/* Single Reservation Inspection Modal (Read-Only) */}
       {inspectedReservation && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-xs font-sans animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-900/50 backdrop-blur-xs font-sans animate-in fade-in duration-150"
           onClick={() => setInspectedReservation(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-xl border border-stone-200/80 w-full max-w-lg p-6 space-y-4 animate-in zoom-in-95 duration-150"
+            className="bg-white rounded-2xl shadow-xl border border-stone-200/80 w-full max-w-lg max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 animate-in zoom-in-95 duration-150"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100">

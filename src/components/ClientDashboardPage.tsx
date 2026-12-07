@@ -4,6 +4,7 @@ import { LogOut, Anchor, Calendar, User, Phone, Mail, FileText, Download, Trash2
 import { setCachedMarinaClosedDates, getClosedDatesForMonth, formatClosedDateShortBR } from '../hooks/useMarinaClosedDates';
 import { JetSkiIcon } from './icons/JetSkiIcon';
 import { io } from 'socket.io-client';
+import { notifyServerBuildId } from '../lib/appUpdater';
 // @ts-ignore
 import boatImgLancha from '../assets/images/lancha.webp';
 // @ts-ignore
@@ -262,6 +263,12 @@ export default function ClientDashboardPage({
       auth: { token }
     });
 
+    const handleAppVersion = (payload: any) => {
+      notifyServerBuildId(payload?.buildId);
+    };
+
+    socket.on('app_version', handleAppVersion);
+
     socket.on('marina_update', (data: any) => {
       const isMyBoat = (boatsRef.current || []).some((b: any) => b.id === data?.reservation?.embarcacaoId);
       if (isMyBoat && onRefreshRef.current) {
@@ -310,6 +317,7 @@ export default function ClientDashboardPage({
     });
 
     return () => {
+      socket.off('app_version', handleAppVersion);
       socket.disconnect();
     };
   }, []);
@@ -2325,9 +2333,9 @@ export default function ClientDashboardPage({
 
     const getTransactionIcon = (categoria: string) => {
       const cat = categoria?.toLowerCase() || '';
-      if (cat.includes('mensalidade') || cat.includes('cota')) return <Calendar className="w-4 h-4 text-[#B69D74]" />;
-      if (cat.includes('combust')) return <Droplets className="w-4 h-4 text-rose-400" />;
-      if (cat.includes('servi')) return <Wrench className="w-4 h-4 text-blue-400" />;
+      if (cat.includes('taxa') || cat.includes('mensalidade') || cat.includes('cota')) return <Calendar className="w-4 h-4 text-[#B69D74]" />;
+      if (cat.includes('abastec') || cat.includes('combust')) return <Droplets className="w-4 h-4 text-rose-400" />;
+      if (cat.includes('servi') || cat.includes('manuten')) return <Wrench className="w-4 h-4 text-blue-400" />;
       return <CreditCard className="w-4 h-4 text-white/50" />;
     };
 

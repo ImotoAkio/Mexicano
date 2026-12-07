@@ -676,7 +676,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
 
       {/* Floating Action Bar at Bottom (When 1+ Items Selected) */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/90 shadow-2xl rounded-2xl px-5 py-3 flex items-center space-x-4 animate-slide-up-fast">
+        <div className="fixed bottom-4 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-6 z-50 bg-white border border-slate-200/90 shadow-2xl rounded-2xl px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-4 animate-slide-up-fast">
           <span className="text-xs font-black text-slate-900">{selectedIds.length} Selecionado(s)</span>
           <div className="h-4 w-[1px] bg-slate-200"></div>
           <button
@@ -728,8 +728,8 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
       {/* Modal de Inspeção HD */}
       {inspectionReserva && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="p-5 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+          <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#2563EB]/10 text-[#2563EB] text-[10px] font-extrabold uppercase tracking-wider mb-1 inline-block">
                   Relatório de Vistoria Fotográfica
@@ -764,7 +764,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6 subtle-scrollbar">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 subtle-scrollbar">
               {['descida', 'chegada', 'subida'].map(phase => {
                 const photos = getPhaseFotosDetailed(inspectionReserva, phase);
 
@@ -802,7 +802,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
                               {photo.label}
                             </div>
                           )}
-                          <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5">
+                          <div className="absolute inset-0 bg-slate-900/40 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5">
                             <Eye className="w-3.5 h-3.5" /> Ampliar
                           </div>
                         </div>

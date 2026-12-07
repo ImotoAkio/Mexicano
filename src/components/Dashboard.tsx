@@ -554,7 +554,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     <div id="dashboard-section" className="space-y-6">
       {/* Toast popup */}
       {toast && (
-        <div className={`fixed bottom-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg flex items-center space-x-2 border transition-all duration-300 ${
+        <div className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 max-w-sm z-50 px-4 py-3 rounded-lg shadow-lg flex items-center space-x-2 border transition-all duration-300 ${
           toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
         }`}>
           <span className="text-sm font-medium">{toast.message}</span>
@@ -639,7 +639,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
         
         {/* Day Report Block - MANDATORY EXPLICIT REQUIREMENT ("Alem de um relatorio de quantos evento existem no dia") */}
-        <div id="day-report" className="col-span-1 md:col-span-6 lg:col-span-3 bg-white border border-slate-100 rounded-2xl p-5 shadow-xs flex flex-col justify-between min-h-[220px]">
+        <div id="day-report" className="col-span-1 md:col-span-6 lg:col-span-3 bg-white border border-slate-100 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col justify-between min-h-[200px] sm:min-h-[220px]">
           {isLoading ? (
             <div className="animate-pulse flex flex-col justify-between h-full space-y-4">
               <div>
@@ -691,7 +691,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
         </div>
 
         {/* Tomorrow Day Report Block */}
-        <div id="tomorrow-report" className="col-span-1 md:col-span-6 lg:col-span-3 bg-white border border-slate-100 rounded-2xl p-5 shadow-xs flex flex-col justify-between min-h-[220px]">
+        <div id="tomorrow-report" className="col-span-1 md:col-span-6 lg:col-span-3 bg-white border border-slate-100 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col justify-between min-h-[200px] sm:min-h-[220px]">
           {isLoading ? (
             <div className="animate-pulse flex flex-col justify-between h-full space-y-4">
               <div>
@@ -743,23 +743,23 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
         </div>
 
         {/* Mini stats & Navigation picker */}
-        <div className="col-span-1 md:col-span-12 lg:col-span-6 bg-white border border-slate-100 rounded-2xl p-5 shadow-xs space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-50 pb-4">
-            <div className="flex items-center space-x-2.5">
+        <div className="col-span-1 md:col-span-12 lg:col-span-6 bg-white border border-slate-100 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4 sm:space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-slate-50 pb-4">
+            <div className="flex items-center space-x-2.5 min-w-0">
               <Calendar className="w-5 h-5 text-indigo-600 shrink-0" />
-              <div>
-                <h3 className="font-semibold text-slate-900 text-md leading-none">Selecione o Dia de Navegação</h3>
+              <div className="min-w-0">
+                <h3 className="font-semibold text-slate-900 text-md leading-none truncate">Selecione o Dia de Navegação</h3>
                 <span className="text-xs text-slate-400 mt-1 block">Inspecione reservas de datas específicas.</span>
               </div>
             </div>
 
-            <div>
+            <div className="w-full sm:w-auto">
               <input
                 id="dashboard-date-picker"
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 cursor-pointer"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-900 cursor-pointer"
               />
             </div>
           </div>
@@ -804,7 +804,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
             <button
               id="open-schedule-modal"
               onClick={() => setIsResModalOpen(true)}
-              className="inline-flex items-center px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold text-sm transition-colors cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold text-sm transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4 mr-2" />
               Agendar Nova Reserva

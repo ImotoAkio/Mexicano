@@ -345,7 +345,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
               />
             </div>
           </div>
-          <div>
+          <div className="w-full md:w-auto">
             <label className="block text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Status Checklist</label>
             <select 
               className="w-full min-w-[150px] border border-slate-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
@@ -358,20 +358,20 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
               <option value="subida">Subida Realizada</option>
             </select>
           </div>
-          <div>
+          <div className="w-full md:w-auto">
             <label className="block text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Período Inicial</label>
             <input 
               type="date" 
-              className="border border-slate-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full border border-slate-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
               value={startDate}
               onChange={e => setStartDate(e.target.value)}
             />
           </div>
-          <div>
+          <div className="w-full md:w-auto">
             <label className="block text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Período Final</label>
             <input 
               type="date" 
-              className="border border-slate-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full border border-slate-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
               value={endDate}
               onChange={e => setEndDate(e.target.value)}
             />
@@ -509,7 +509,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
       {viewMode === 'list' && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
+            <table className="w-full min-w-[680px] text-left text-sm text-slate-600">
               <thead className="bg-slate-50 text-xs uppercase font-semibold text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="px-6 py-4">Data</th>
@@ -591,8 +591,8 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
 
       {viewingRes && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-200">
-            <div className="p-6 border-b border-slate-100 flex justify-between items-start">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[92dvh] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-200">
+            <div className="p-4 sm:p-6 border-b border-slate-100 flex justify-between items-start gap-2 shrink-0">
               <div>
                 <h2 className="text-xl font-bold text-slate-800">Detalhes do Checklist</h2>
                 <p className="text-slate-500 mt-1">
@@ -604,9 +604,9 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
               </button>
             </div>
             
-            <div className="p-6 overflow-y-auto bg-slate-50 flex-1 space-y-6">
+            <div className="p-4 sm:p-6 overflow-y-auto bg-slate-50 flex-1 space-y-6">
               
-              <div className="flex justify-between gap-4">
+              <div className="flex flex-wrap justify-between gap-2 sm:gap-4">
                 <button 
                   onClick={() => {
                     setEditingRes(viewingRes.id);
@@ -631,7 +631,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
               {editingRes === viewingRes.id && (
                 <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl">
                   <h4 className="text-sm font-semibold text-blue-800 mb-3">Edição de Horários (HH:mm)</h4>
-                  <div className="grid grid-cols-3 gap-4 mb-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-4">
                     <div>
                       <label className="block text-xs font-medium text-blue-700 mb-1">Descida</label>
                       <input type="text" className="w-full border border-blue-200 rounded-lg px-3 py-1.5 text-sm outline-none" value={editTimes.descida} onChange={e => setEditTimes({...editTimes, descida: e.target.value})} placeholder="Ex: 09:30" />
@@ -674,7 +674,7 @@ export default function AdminChecklistsPage({ data, setData, reloadData }: Admin
                       </div>
                     </div>
                     {fotos.length > 0 ? (
-                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                         {fotos.map((foto, i) => (
                           <div
                             key={i}

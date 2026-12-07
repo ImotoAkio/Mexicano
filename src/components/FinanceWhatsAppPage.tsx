@@ -1167,7 +1167,7 @@ export default function FinanceWhatsAppPage() {
     <div className="w-full flex flex-col space-y-4">
       {/* Toast Feedback */}
       {toast && (
-        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-xl shadow-xl border text-xs font-semibold flex items-center gap-2.5 z-[100] animate-in slide-in-from-bottom-5 ${
+        <div className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 px-4 py-3 rounded-xl shadow-xl border text-xs font-semibold flex items-center gap-2.5 z-[100] animate-in slide-in-from-bottom-5 ${
           toast.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
         }`}>
           {toast.type === 'error' ? <AlertTriangle className="w-4 h-4 shrink-0" /> : <CheckCircle className="w-4 h-4 shrink-0" />}
@@ -1701,7 +1701,7 @@ export default function FinanceWhatsAppPage() {
                         {(tpl as any).isCustom && (
                           <button
                             onClick={(e) => handleDeleteTemplate(tpl.id, e)}
-                            className="absolute right-1.5 top-1.5 p-1 text-stone-400 hover:text-rose-600 rounded hover:bg-stone-100 transition-colors opacity-0 group-hover:opacity-100 cursor-pointer"
+                            className="absolute right-1.5 top-1.5 p-1 text-stone-400 hover:text-rose-600 rounded hover:bg-stone-100 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                             title="Excluir modelo"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -2238,7 +2238,7 @@ export default function FinanceWhatsAppPage() {
       {/* MODAL 7: Advanced Selector Modal */}
       {showAdvancedSelectorModal && (
         <div className="fixed inset-0 z-[90] bg-stone-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 max-w-4xl w-full max-h-[92dvh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
             <div className="p-4 border-b border-stone-100 flex justify-between items-center bg-stone-50/70">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center text-stone-700">
@@ -2342,7 +2342,7 @@ export default function FinanceWhatsAppPage() {
       {/* MODAL 7: Extrato de Débito em Imagem (PNG) */}
       {showExtratoModal && (
         <div className="fixed inset-0 z-[95] bg-stone-950/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-          <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 max-w-4xl w-full max-h-[92dvh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
             {!extratoSelectedClientId ? (
               // ETAPA 1: SELEÇÃO DO COTISTA
               <div className="flex flex-col h-full overflow-hidden">

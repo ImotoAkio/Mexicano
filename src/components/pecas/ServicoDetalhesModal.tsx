@@ -1662,10 +1662,10 @@ export default function ServicoDetalhesModal({
   // ─── Render ───
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs">
-      <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[92dvh]">
 
         {/* ── Header ── */}
-        <div className="px-6 py-4 bg-slate-50 flex items-center justify-between border-b border-slate-200/80 shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 flex items-center justify-between gap-2 border-b border-slate-200/80 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
               <Wrench className="w-4 h-4" />
@@ -1692,8 +1692,8 @@ export default function ServicoDetalhesModal({
         </div>
 
         {/* ── Stepper ── */}
-        <div className="px-6 py-3.5 border-b border-slate-100 shrink-0 bg-white">
-          <div className="flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-b border-slate-100 shrink-0 bg-white overflow-x-auto hide-scrollbar">
+          <div className="flex items-center justify-between min-w-[460px]">
             {PHASES.map((phase, idx) => {
               const PhaseIcon = phase.icon;
               const isCompleted = currentPhase !== 'reprovado' && idx < currentPhaseIdx;
@@ -1701,7 +1701,7 @@ export default function ServicoDetalhesModal({
 
               return (
                 <React.Fragment key={phase.id}>
-                  <div className="flex flex-col items-center gap-1">
+                  <div className="flex flex-col items-center gap-1 shrink-0">
                     <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border transition-colors ${
                       isCompleted ? 'bg-slate-900 border-slate-900 text-white' :
                       isCurrent ? 'bg-slate-900 border-slate-900 text-white ring-2 ring-slate-900/20' :
@@ -1735,7 +1735,7 @@ export default function ServicoDetalhesModal({
         </div>
 
         {/* ── Body (scrollable) ── */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
 
           {/* ── Summary Box ── */}
           <div className="p-3.5 bg-slate-50/70 rounded-lg border border-slate-200 space-y-2 text-xs">

@@ -127,9 +127,10 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
   const [viewMode, setViewMode] = useState<'kanban' | 'abas'>(() => {
     try {
       const saved = localStorage.getItem('pecas_servicos_view_mode');
-      return saved === 'abas' ? 'abas' : 'kanban';
+      if (saved === 'abas' || saved === 'kanban') return saved;
+      return typeof window !== 'undefined' && window.innerWidth < 768 ? 'abas' : 'kanban';
     } catch {
-      return 'kanban';
+      return typeof window !== 'undefined' && window.innerWidth < 768 ? 'abas' : 'kanban';
     }
   });
   const handleViewModeChange = (mode: 'kanban' | 'abas') => {
@@ -143,6 +144,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
   const [boatFilter, setBoatFilter] = useState<string>('todos');
   const [oficinaFilter, setOficinaFilter] = useState<string>('todos');
   const [origemFilter, setOrigemFilter] = useState<string>('todos');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [onlyOverdue, setOnlyOverdue] = useState<boolean>(false);
   const [onlyNeedsReturn, setOnlyNeedsReturn] = useState<boolean>(false);
   const [showBlockedPanel, setShowBlockedPanel] = useState<boolean>(false);
@@ -643,9 +645,10 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
       </header>
 
       {/* ── Compact Single-Row Filter Toolbar ── */}
-      <div className="px-4 py-2 bg-white border-b border-slate-200 shrink-0">
+      <div className="px-3 sm:px-4 py-2 bg-white border-b border-slate-200 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:w-56 lg:w-64">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-56 lg:w-64">
             <input
               type="text"
               placeholder="Buscar OS, barco, oficina..."
@@ -665,11 +668,25 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
               </button>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters(v => !v)}
+            className={`md:hidden h-8 px-2.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shrink-0 cursor-pointer ${
+              showMobileFilters || hasActiveFilters || onlyWithItems
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-slate-50 text-slate-700 border-slate-200'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>Filtros</span>
+          </button>
+          </div>
 
+          <div className={`${showMobileFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-2 flex-1 min-w-0`}>
           <select
             value={boatFilter}
             onChange={(e) => setBoatFilter(e.target.value)}
-            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 max-w-[175px] truncate"
+            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 w-full sm:w-auto sm:max-w-[175px] truncate"
           >
             <option value="todos">Todas embarcações</option>
             {embarcacoes.map(b => (
@@ -680,7 +697,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
           <select
             value={oficinaFilter}
             onChange={(e) => setOficinaFilter(e.target.value)}
-            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 max-w-[160px] truncate"
+            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 w-full sm:w-auto sm:max-w-[160px] truncate"
           >
             <option value="todos">Todas oficinas</option>
             {oficinaOptions.map(ofNome => (
@@ -691,7 +708,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
           <select
             value={origemFilter}
             onChange={(e) => setOrigemFilter(e.target.value)}
-            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 max-w-[140px]"
+            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 w-full sm:w-auto sm:max-w-[140px]"
           >
             <option value="todos">Todas origens</option>
             <option value="chamado">Chamados</option>
@@ -703,7 +720,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
           <select
             value={urgenciaFilter}
             onChange={(e) => setUrgenciaFilter(e.target.value)}
-            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900"
+            className="h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 outline-none focus:ring-1 focus:ring-slate-900 w-full sm:w-auto"
           >
             <option value="todos">Urgência: Todas</option>
             <option value="baixa">Urgência: Baixa</option>
@@ -830,6 +847,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
                 Limpar
               </button>
             )}
+          </div>
           </div>
         </div>
       </div>
@@ -1023,7 +1041,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
       {/* ── Modal: Embarcações Bloqueadas & Controle de Retorno ── */}
       {showBlockedPanel && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-5xl max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1263,8 +1281,8 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
       {/* ── Modal: Nova OS / Revisão Direta ── */}
       {showNewOSModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
-            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Wrench className="w-4 h-4 text-slate-700" />
                 <h3 className="font-semibold text-sm text-slate-900">Nova Ordem de Serviço / Revisão</h3>
@@ -1276,7 +1294,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateDirectOS} className="p-5 space-y-3.5 text-xs">
+            <form onSubmit={handleCreateDirectOS} className="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
               <div className="space-y-1">
                 <label className="block font-medium text-slate-700">Embarcação *</label>
                 <select
@@ -1300,7 +1318,7 @@ export default function PecasServicosPage({ initialOSId, onConsumeInitialOS, onN
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="block font-medium text-slate-700">Origem / Tipo *</label>
                   <select

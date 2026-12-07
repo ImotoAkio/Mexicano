@@ -1142,7 +1142,7 @@ export default function ControleAtividadesPage() {
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="bg-white w-full max-w-xl rounded-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col"
+            className="bg-white w-full max-w-xl rounded-2xl border border-slate-200 overflow-hidden max-h-[92dvh] flex flex-col"
           >
             {/* Header da Ficha */}
             <div className="px-6 py-4 border-b border-slate-200 bg-white flex items-start justify-between gap-4">
@@ -1206,7 +1206,7 @@ export default function ControleAtividadesPage() {
             </div>
 
             {/* Corpo da Ficha */}
-            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+            <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1">
               {/* Instruções e Metadados */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 {inspectAtv.descricao ? (
@@ -1274,7 +1274,7 @@ export default function ControleAtividadesPage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 divide-x divide-slate-200 bg-white text-center">
+                <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-white text-center">
                   <div className="p-3">
                     <span className="text-[11px] font-semibold text-slate-600 block">
                       Timestamp Inicial
@@ -1547,8 +1547,8 @@ export default function ControleAtividadesPage() {
       {/* MODAL CRIAR / EDITAR ATIVIDADE OU RECORRÊNCIA */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-xl rounded-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+          <div className="bg-white w-full max-w-xl rounded-2xl border border-slate-200 overflow-hidden max-h-[92dvh] flex flex-col">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 shrink-0">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
                   {editingId ? 'Editar Atividade Operacional' : 'Nova Atividade Operacional'}
@@ -1560,19 +1560,19 @@ export default function ControleAtividadesPage() {
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/50 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/50 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveForm} className="p-6 space-y-4 overflow-y-auto">
+            <form onSubmit={handleSaveForm} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
               {/* Classe Destino */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-800">
                   Classe de Funcionários Responsável *
                 </label>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setClasseDestino('marinheiro')}

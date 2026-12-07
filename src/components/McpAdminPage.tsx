@@ -499,7 +499,7 @@ export default function McpAdminPage() {
       {/* ═════════════════════ ABA 1: CHAT GEMINI INTEGRADO ═════════════════════ */}
       {activeSubTab === 'chat' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col h-[640px] overflow-hidden">
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col h-[520px] sm:h-[640px] overflow-hidden">
             {/* Chat Header */}
             <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-2.5">
@@ -1259,7 +1259,7 @@ export default function McpAdminPage() {
                   {/* Campos Dinâmicos de Parâmetros */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {Object.entries(selectedTool.inputSchema?.properties || {}).length === 0 ? (
-                      <div className="col-span-2 text-xs text-slate-400 italic">
+                      <div className="sm:col-span-2 text-xs text-slate-400 italic">
                         Esta ferramenta não exige parâmetros. Clique em "Executar Tool Agora".
                       </div>
                     ) : (

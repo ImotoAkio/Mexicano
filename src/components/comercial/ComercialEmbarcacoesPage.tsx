@@ -471,7 +471,7 @@ export default function ComercialEmbarcacoesPage({
       <div className="bg-white rounded-xl border border-stone-200/80 p-3 shadow-xs space-y-2.5">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
           {/* Busca */}
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative flex-1 w-full lg:w-auto min-w-0 lg:min-w-[220px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
@@ -491,11 +491,11 @@ export default function ComercialEmbarcacoesPage({
           </div>
 
           {/* Filtro Rápido: Vale vs Marina */}
-          <div className="inline-flex p-1 bg-stone-100 rounded-xl border border-stone-200/80 text-xs font-semibold shrink-0">
+          <div className="flex lg:inline-flex overflow-x-auto hide-scrollbar max-w-full p-1 bg-stone-100 rounded-xl border border-stone-200/80 text-xs font-semibold shrink-0">
             <button
               type="button"
               onClick={() => setQuickEmpresa('all')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 quickEmpresa === 'all'
                   ? 'bg-white text-stone-900 shadow-xs font-bold'
                   : 'text-stone-600 hover:text-stone-900'
@@ -510,7 +510,7 @@ export default function ComercialEmbarcacoesPage({
             <button
               type="button"
               onClick={() => setQuickEmpresa('MARINA')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 quickEmpresa === 'MARINA'
                   ? 'bg-white text-indigo-700 shadow-xs font-bold ring-1 ring-indigo-200/60'
                   : 'text-stone-600 hover:text-stone-900'
@@ -526,7 +526,7 @@ export default function ComercialEmbarcacoesPage({
             <button
               type="button"
               onClick={() => setQuickEmpresa('VALE')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 quickEmpresa === 'VALE'
                   ? 'bg-white text-amber-800 shadow-xs font-bold ring-1 ring-amber-200/60'
                   : 'text-stone-600 hover:text-stone-900'
@@ -1032,7 +1032,7 @@ export default function ComercialEmbarcacoesPage({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-8 gap-1">
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
                         {slots.map(s => {
                           const isMex = s.status === 'disponivel_mexicano';
                           const isRep = s.status === 'em_repasse';

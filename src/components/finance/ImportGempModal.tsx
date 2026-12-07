@@ -635,10 +635,19 @@ export default function ImportGempModal({
                           </span>
                           <span className="font-semibold text-stone-800">{item.categoria}</span>
                         </div>
-                        <div className="text-[11px] text-stone-500 truncate max-w-[280px] mt-0.5" title={item.descricao}>
-                          {item.gempDescricaoOriginal || item.descricao}
-                          {item.gempServicosItens ? ` • ${item.gempServicosItens}` : ''}
+                        <div className="text-[11px] text-stone-700 font-medium truncate max-w-[280px] mt-0.5" title={item.descricao}>
+                          {item.descricao}
                         </div>
+                        {item.gempDescricaoOriginal &&
+                          item.gempDescricaoOriginal.trim().toLowerCase() !== String(item.descricao || '').trim().toLowerCase() && (
+                            <div
+                              className="text-[10px] text-stone-400 truncate max-w-[280px]"
+                              title={`Original GEMP: ${item.gempDescricaoOriginal}${item.gempServicosItens ? ` • ${item.gempServicosItens}` : ''}`}
+                            >
+                              GEMP: {item.gempDescricaoOriginal}
+                              {item.gempServicosItens ? ` • ${item.gempServicosItens}` : ''}
+                            </div>
+                          )}
                       </td>
 
                       <td className="py-2.5 px-3 whitespace-nowrap">

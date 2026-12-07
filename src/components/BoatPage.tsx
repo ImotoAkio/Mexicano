@@ -423,7 +423,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
             <div className="h-4 w-px bg-slate-200 hidden sm:block"></div>
 
             {/* Filtro de Categoria em Pills */}
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
               <button
                 type="button"
                 onClick={() => setFilterTipo('all')}
@@ -780,7 +780,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                           e.stopPropagation();
                           handleOpenEditModal(boat);
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
                         title="Editar embarcação"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -889,7 +889,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
       {/* Modal: Visualizar Cotistas */}
       {viewingOwners && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150 flex flex-col max-h-[80vh]">
+          <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150 flex flex-col max-h-[90dvh]">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/50">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Cotistas Associados</h3>
@@ -983,7 +983,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
       {/* Modal: Mapeamento WhatsApp */}
       {showWhatsAppMapping && isMappingModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-xl max-w-xl w-full overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150 flex flex-col max-h-[80vh]">
+          <div className="bg-white rounded-2xl shadow-xl max-w-xl w-full overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150 flex flex-col max-h-[90dvh]">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/50">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Mapeamento de Grupos WhatsApp</h3>

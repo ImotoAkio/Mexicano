@@ -73,11 +73,12 @@ import {
 interface ComercialDashboardProps {
   onLogout?: () => void;
   operadorNome?: string;
+  embedded?: boolean;
 }
 
 type SettingsTab = 'perfil' | 'metas' | 'notificacoes' | 'interface' | 'atalhos' | 'regras';
 
-export default function ComercialDashboard({ onLogout, operadorNome }: ComercialDashboardProps) {
+export default function ComercialDashboard({ onLogout, operadorNome, embedded = false }: ComercialDashboardProps) {
   const [settings, updateSettings] = useComercialSettings();
 
   const [activeNav, setActiveNav] = useState<string>(() => {
@@ -477,7 +478,7 @@ export default function ComercialDashboard({ onLogout, operadorNome }: Comercial
   return (
     <div
       data-density={settings.densidadeTabelas}
-      className="h-screen w-full flex bg-mx-sand text-stone-900 font-sans overflow-hidden"
+      className={`${embedded ? 'h-full' : 'h-[100dvh]'} w-full flex bg-mx-sand text-stone-900 font-sans overflow-hidden`}
     >
       {/* Sidebar — desktop */}
       <div className="hidden lg:block h-full">
@@ -509,15 +510,16 @@ export default function ComercialDashboard({ onLogout, operadorNome }: Comercial
         </div>
       </div>
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         {/* Top bar */}
-        <header className="h-16 shrink-0 bg-white border-b border-stone-200/80 flex items-center gap-3 px-4 lg:px-6">
+        <header className="h-14 lg:h-16 shrink-0 bg-white border-b border-stone-200/80 flex items-center gap-2 lg:gap-3 px-3 lg:px-6">
           <button
             onClick={() => setMobileNavOpen(true)}
-            className="lg:hidden w-9 h-9 rounded-lg flex items-center justify-center text-stone-600 hover:bg-stone-100 cursor-pointer"
-            title="Abrir menu"
+            className="lg:hidden px-2.5 h-9 rounded-lg flex items-center gap-1.5 text-stone-700 bg-stone-100 hover:bg-stone-200 cursor-pointer shrink-0 text-xs font-bold"
+            title="Abrir menu comercial"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="w-4 h-4" />
+            <span className="hidden xs:inline">Comercial</span>
           </button>
 
           {/* Botão de recolher/expandir sidebar no desktop */}
@@ -536,11 +538,11 @@ export default function ComercialDashboard({ onLogout, operadorNome }: Comercial
               setQuickSearchOpen(true);
               setQuickSearchQuery('');
             }}
-            className="flex items-center gap-2 h-9 w-full max-w-[300px] px-3 rounded-lg bg-stone-50 hover:bg-stone-100/80 border border-stone-200/80 hover:border-stone-300 text-stone-400 hover:text-stone-600 transition-all cursor-pointer text-left"
+            className="flex items-center gap-2 h-9 flex-1 min-w-0 max-w-[300px] px-2.5 sm:px-3 rounded-lg bg-stone-50 hover:bg-stone-100/80 border border-stone-200/80 hover:border-stone-300 text-stone-400 hover:text-stone-600 transition-all cursor-pointer text-left"
             title="Busca rápida de cotistas, embarcações e contratos (Ctrl + K)"
           >
             <Search className="w-4 h-4 shrink-0" />
-            <span className="flex-1 text-[13px] truncate">Buscar cliente, contrato…</span>
+            <span className="flex-1 text-[13px] truncate">Buscar...</span>
             <kbd className="hidden sm:inline text-[10px] font-medium text-stone-400 border border-stone-200 bg-white rounded px-1.5 py-0.5">
               Ctrl K
             </kbd>
@@ -618,7 +620,7 @@ export default function ComercialDashboard({ onLogout, operadorNome }: Comercial
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-[0_18px_40px_-10px_rgba(0,0,0,0.14)] border border-stone-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed sm:absolute right-3 sm:right-0 top-16 sm:top-auto sm:mt-2 w-[calc(100vw-1.5rem)] sm:w-96 max-w-sm bg-white rounded-2xl shadow-[0_18px_40px_-10px_rgba(0,0,0,0.14)] border border-stone-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
                   <div className="px-4 py-3 border-b border-stone-100 flex items-center justify-between bg-stone-50/60">
                     <div>
                       <div className="flex items-center gap-2">

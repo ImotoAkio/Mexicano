@@ -437,7 +437,7 @@ export default function UsersPage() {
 
             {/* Modal Body */}
             <form onSubmit={handleFormSubmit}>
-              <div className="p-6 space-y-4">
+              <div className="p-4 sm:p-6 space-y-4">
                 
                 {formError && (
                   <div className="p-3 bg-red-50 border border-red-100 rounded-xl text-red-700 text-xs font-semibold">

@@ -412,7 +412,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
   }, { total: embarcacoes.length, emDia: 0, proximos: 0, vencidos: 0, emManutencao: 0, semHistorico: 0 });
 
   return (
-    <div className="w-full min-h-screen bg-slate-50 p-4 sm:p-6 space-y-6 font-sans text-slate-800">
+    <div className="w-full min-h-full bg-slate-50 p-3 sm:p-6 space-y-5 sm:space-y-6 font-sans text-slate-800">
       
       {/* 1. Header (Cabeçalho Monocromático) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -555,7 +555,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
       </div>
 
       {/* 3. Controles & Tabela (Container Branco Elevado) */}
-      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden flex flex-col">
+      <div className="bg-white rounded-xl shadow-xs border border-slate-200 flex flex-col">
         
         {/* Toolbar Superior Despoluída */}
         <div className="p-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white">
@@ -564,7 +564,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
           <div className="flex flex-wrap items-center gap-2.5 flex-1">
             
             {/* Search Input Flat Design */}
-            <div className="relative min-w-[200px] max-w-xs flex-1">
+            <div className="relative w-full sm:w-auto sm:min-w-[200px] sm:max-w-xs flex-1">
               <input
                 type="text"
                 placeholder="Pesquisar embarcação, código..."
@@ -630,7 +630,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
 
               {/* Expandable Dropdown Popover */}
               {showFilterPanel && (
-                <div className="absolute left-0 mt-2 w-80 sm:w-96 rounded-xl bg-white border border-slate-200 shadow-xl ring-1 ring-black/5 z-40 p-4 space-y-4 font-sans animate-in fade-in slide-in-from-top-2 duration-150">
+                <div className="absolute left-0 mt-2 w-[calc(100vw-2.5rem)] sm:w-96 max-w-sm rounded-xl bg-white border border-slate-200 shadow-xl ring-1 ring-black/5 z-40 p-4 space-y-4 font-sans animate-in fade-in slide-in-from-top-2 duration-150">
                   
                   {/* Painel Header */}
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
@@ -1526,10 +1526,10 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
       {/* Quick Launch Update Modal com Tema Claro */}
       {selectedBoatForUpdate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden font-sans">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden font-sans">
             
             {/* Header Monocromático */}
-            <div className="px-6 py-4 bg-slate-50/50 text-slate-900 flex items-center justify-between border-b border-slate-100">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50/50 text-slate-900 flex items-center justify-between border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
                   <Clock className="w-4 h-4" />
@@ -1549,7 +1549,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
               </button>
             </div>
 
-            <form onSubmit={handleSaveUpdate} className="p-6 space-y-4">
+            <form onSubmit={handleSaveUpdate} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
               
               {/* Seletor de Embarcação Pesquisável */}
               <div className="space-y-1">
@@ -1746,9 +1746,9 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
       {/* Revision Settings Quick Modal */}
       {showSettingsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden font-sans">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden font-sans">
             
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-slate-700" />
                 <h3 className="font-semibold text-sm text-slate-900">Regras de revisão programada</h3>
@@ -1761,7 +1761,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto flex-1">
               <div className="p-3 bg-slate-50 border border-slate-200 text-slate-700 rounded-lg">
                 Os alertas visuais de revisão são acionados automaticamente quando o horímetro atingir o limite estipulado desde a última manutenção.
               </div>
@@ -1779,7 +1779,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
 
                 <div className="space-y-1">
                   <span className="font-medium text-slate-700">Modelos com regra própria:</span>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     {Object.entries(settings.intervalosPorModeloJet || {}).map(([mod, h]) => (
                       <div key={mod} className="p-2 bg-slate-50 border border-slate-200 rounded-lg flex justify-between items-center">
                         <span className="font-medium text-slate-800">{mod}</span>
@@ -1811,8 +1811,8 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
       {/* Modal: Configurar Intervalo de Revisão por Embarcação */}
       {editingIntervalBoat && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden font-sans">
-            <div className="px-5 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden font-sans">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-slate-700" />
                 <h3 className="font-semibold text-sm text-slate-900">
@@ -1827,7 +1827,7 @@ export default function EngineHoursControl({ embarcacoes, manutencoes, onRefresh
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveInterval} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleSaveInterval} className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
               <p className="text-slate-600 leading-relaxed">
                 Defina o intervalo de revisão específico em horas para <strong>{editingIntervalBoat.nome}</strong>. Deixe vazio para usar o padrão geral ({editingIntervalBoat.tipo === 'jet' ? `${settings.intervaloPadraoJet}h / modelo` : `${settings.intervaloPadraoLancha}h`}).
               </p>

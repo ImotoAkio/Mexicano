@@ -1254,8 +1254,10 @@ export async function triggerFinancialNotification(transacao: any): Promise<bool
  * 1. Confirmações de passeios e check-ins no WhatsApp (a cada 25s)
  * 2. Sincronização incremental contínua do ERP GEMP Firebird (a cada 15 minutos)
  */
-export function startNotificationScheduler() {
-  console.log("⏰ [Robô Notificações] Agendador inteligente de WhatsApp inicializado.");
+export function startNotificationScheduler(options?: { silent?: boolean }) {
+  if (!options?.silent) {
+    console.log("⏰ [Robô Notificações] Agendador inteligente de WhatsApp inicializado.");
+  }
 
   // Executa uma checagem imediata após 5s do boot e depois a cada 25 segundos
   setTimeout(() => {

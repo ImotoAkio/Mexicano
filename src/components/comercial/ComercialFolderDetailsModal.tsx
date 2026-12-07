@@ -348,51 +348,61 @@ export default function ComercialFolderDetailsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
       onClick={onClose}
     >
       {/* ─── MODAL CONTAINER (Padrão Split View da Imagem de Referência) ─── */}
       <div
-        className="bg-white rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[90vh] max-h-[660px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl md:rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[92dvh] md:h-[90vh] md:max-h-[660px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
       >
         
         {/* ================= COLUNA LATERAL ESQUERDA (ESTILO REFERÊNCIA) ================= */}
-        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-6 flex flex-col justify-between shrink-0">
-          <div className="space-y-6">
+        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-3.5 md:p-6 flex flex-col justify-between shrink-0">
+          <div className="space-y-3 md:space-y-6">
             
             {/* Cabeçalho da Coluna Esquerda */}
             <div className="space-y-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0">
-                  <FileText className="w-4 h-4 text-stone-700" />
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0">
+                    <FileText className="w-4 h-4 text-stone-700" />
+                  </div>
+                  <h3 className="font-bold text-[14px] text-stone-900 tracking-tight truncate">
+                    Dossiê · {activeClient.nome}
+                  </h3>
                 </div>
-                <h3 className="font-bold text-[14px] text-stone-900 tracking-tight">
-                  Dossiê do Cotista
-                </h3>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 hover:bg-stone-200/60 transition-colors cursor-pointer shrink-0"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <p className="text-[11px] text-stone-500 leading-relaxed font-normal">
+              <p className="hidden md:block text-[11px] text-stone-500 leading-relaxed font-normal">
                 Gestão completa de minutas, contratos assinados, cotas e condições comerciais de <span className="font-semibold text-stone-800">{activeClient.nome}</span>.
               </p>
             </div>
 
             {/* Menu Vertical de Navegação por Pílulas */}
-            <nav className="space-y-1">
+            <nav className="flex md:flex-col gap-1.5 md:gap-1 overflow-x-auto hide-scrollbar pb-0.5 md:pb-0">
               {/* Item 1: Contratos & Minutas */}
               <button
                 type="button"
                 onClick={() => setActiveTab('contratos')}
-                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                   activeTab === 'contratos'
                     ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                     : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <FileText className="w-4 h-4 text-stone-600" />
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-stone-600 shrink-0" />
                   <span>Contratos & Minutas</span>
                 </div>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -406,14 +416,14 @@ export default function ComercialFolderDetailsModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('condicoes')}
-                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                   activeTab === 'condicoes'
                     ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                     : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <DollarSign className="w-4 h-4 text-stone-600" />
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-stone-600 shrink-0" />
                   <span>Condições & Valores</span>
                 </div>
               </button>
@@ -422,14 +432,14 @@ export default function ComercialFolderDetailsModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('cadastro')}
-                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                   activeTab === 'cadastro'
                     ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                     : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <UserCheck className="w-4 h-4 text-stone-600" />
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-stone-600 shrink-0" />
                   <span>Dados Cadastrais</span>
                 </div>
               </button>
@@ -438,14 +448,14 @@ export default function ComercialFolderDetailsModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('embarcacao')}
-                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                   activeTab === 'embarcacao'
                     ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                     : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <Ship className="w-4 h-4 text-stone-600" />
+                <div className="flex items-center gap-2">
+                  <Ship className="w-4 h-4 text-stone-600 shrink-0" />
                   <span>Embarcação & Cota</span>
                 </div>
               </button>
@@ -454,7 +464,7 @@ export default function ComercialFolderDetailsModal({
           </div>
 
           {/* Rodapé da Coluna Esquerda: Status do Cotista */}
-          <div className="pt-4 border-t border-stone-200/60 space-y-2 mt-4 md:mt-0">
+          <div className="hidden md:block pt-4 border-t border-stone-200/60 space-y-2 mt-4 md:mt-0">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-stone-500">Situação Formal:</span>
               <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold border ${currentStatusTheme.badgeClass}`}>
@@ -480,36 +490,37 @@ export default function ComercialFolderDetailsModal({
         </aside>
 
         {/* ================= PAINEL PRINCIPAL DIREITO (CANVAS DE CONTEÚDO) ================= */}
-        <main className="flex-1 bg-white p-6 sm:p-7 flex flex-col justify-between overflow-y-auto">
+        <main className="flex-1 min-h-0 min-w-0 bg-white p-4 sm:p-6 md:p-7 flex flex-col overflow-hidden">
           
-          <div className="space-y-5">
-            {/* Topo do Painel Direito */}
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100 shrink-0">
-              <div>
-                <h2 className="text-base font-bold text-stone-900 tracking-tight">
-                  {activeTab === 'contratos' && 'Contratos & Minutas'}
-                  {activeTab === 'condicoes' && 'Condições Comerciais & Pagamento'}
-                  {activeTab === 'cadastro' && 'Dados Cadastrais do Cotista'}
-                  {activeTab === 'embarcacao' && 'Embarcação Vinculada & Cota'}
-                </h2>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  {activeTab === 'contratos' && 'Visualize a minuta em formato A4, baixe o PDF ou faça o envio do documento assinado.'}
-                  {activeTab === 'condicoes' && 'Informações financeiras acordadas para aquisição e taxas mensais de gestão náutica.'}
-                  {activeTab === 'cadastro' && 'Dados pessoais, documento e contatos registrados no sistema comercial.'}
-                  {activeTab === 'embarcacao' && 'Detalhes da embarcação em que a cota compartilhada está registrada.'}
-                </p>
-              </div>
-
-              {/* Botão Fechar */}
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
-                title="Fechar (Esc)"
-              >
-                <X className="w-4 h-4" />
-              </button>
+          {/* Topo do Painel Direito */}
+          <div className="flex items-center justify-between pb-3 border-b border-stone-100 shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-stone-900 tracking-tight truncate">
+                {activeTab === 'contratos' && 'Contratos & Minutas'}
+                {activeTab === 'condicoes' && 'Condições Comerciais & Pagamento'}
+                {activeTab === 'cadastro' && 'Dados Cadastrais do Cotista'}
+                {activeTab === 'embarcacao' && 'Embarcação Vinculada & Cota'}
+              </h2>
+              <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 line-clamp-2">
+                {activeTab === 'contratos' && 'Visualize a minuta em formato A4, baixe o PDF ou faça o envio do documento assinado.'}
+                {activeTab === 'condicoes' && 'Informações financeiras acordadas para aquisição e taxas mensais de gestão náutica.'}
+                {activeTab === 'cadastro' && 'Dados pessoais, documento e contatos registrados no sistema comercial.'}
+                {activeTab === 'embarcacao' && 'Detalhes da embarcação em que a cota compartilhada está registrada.'}
+              </p>
             </div>
+
+            {/* Botão Fechar */}
+            <button
+              type="button"
+              onClick={onClose}
+              className="hidden md:flex w-8 h-8 rounded-lg items-center justify-center text-stone-400 hover:text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
+              title="Fechar (Esc)"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto py-4 space-y-5 pr-1">
 
             {/* CONTEÚDO DA ABA 1: CONTRATOS & MINUTAS */}
             {activeTab === 'contratos' && (
@@ -849,7 +860,7 @@ export default function ComercialFolderDetailsModal({
           </div>
 
           {/* ================= RODAPÉ PRINCIPAL (ESTILO DA REFERÊNCIA) ================= */}
-          <footer className="pt-4 border-t border-stone-100 flex items-center justify-between shrink-0">
+          <footer className="pt-3 sm:pt-4 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
             {/* Link Secundário na Esquerda */}
             <div>
               {onOpenFullProfile && (

@@ -355,35 +355,45 @@ export default function FinanceLancamentoDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
       onClick={onClose}
     >
       {/* ─── MODAL CONTAINER (Padrão Split View da Referência Comercial) ─── */}
       <div
-        className="bg-white rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[90vh] max-h-[680px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl md:rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[92dvh] md:h-[90vh] md:max-h-[680px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={editingItem ? 'Editar Lançamento' : 'Novo Lançamento'}
       >
         {/* ================= COLUNA LATERAL ESQUERDA ================= */}
-        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-6 flex flex-col justify-between shrink-0">
-          <div className="space-y-6">
+        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-3.5 md:p-6 flex flex-col justify-between shrink-0">
+          <div className="space-y-3 md:space-y-6">
             
             {/* Cabeçalho da Coluna Esquerda */}
             <div className="space-y-2">
-              <div className="flex items-center gap-2.5">
-                <div className={`w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center shrink-0 ${
-                  tipo === 'receita' ? 'text-emerald-600' : 'text-rose-600'
-                }`}>
-                  {tipo === 'receita' ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center shrink-0 ${
+                    tipo === 'receita' ? 'text-emerald-600' : 'text-rose-600'
+                  }`}>
+                    {tipo === 'receita' ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
+                  </div>
+                  <h3 className="font-bold text-[14px] text-stone-900 tracking-tight truncate">
+                    {editingItem ? 'Editar Lançamento' : 'Novo Lançamento'}
+                  </h3>
                 </div>
-                <h3 className="font-bold text-[14px] text-stone-900 tracking-tight">
-                  {editingItem ? 'Editar Lançamento' : 'Novo Lançamento'}
-                </h3>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="md:hidden w-8 h-8 rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition-colors cursor-pointer shrink-0"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <p className="text-[11px] text-stone-500 leading-relaxed font-normal">
+              <p className="hidden md:block text-[11px] text-stone-500 leading-relaxed font-normal">
                 {editingItem
                   ? 'Atualização de valores, plano de contas e entidades vinculadas.'
                   : 'Cadastre receitas ou despesas com conciliação contábil e parcelamento.'}
@@ -391,7 +401,7 @@ export default function FinanceLancamentoDrawer({
             </div>
 
             {/* Menu Vertical de Navegação por Pílulas */}
-            <nav className="space-y-1">
+            <nav className="flex md:flex-col gap-1.5 md:gap-1 overflow-x-auto hide-scrollbar pb-0.5 md:pb-0">
               {TABS.map(tab => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -400,14 +410,14 @@ export default function FinanceLancamentoDrawer({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                    className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       isActive
                         ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                         : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4 text-stone-600" />
+                    <div className="flex items-center gap-2">
+                      <Icon className="w-4 h-4 text-stone-600 shrink-0" />
                       <span>{tab.label}</span>
                     </div>
                     {tab.badge && (
@@ -422,7 +432,7 @@ export default function FinanceLancamentoDrawer({
           </div>
 
           {/* Rodapé da Coluna Esquerda: Cartão de Prévia */}
-          <div className="pt-4 border-t border-stone-200/60 space-y-2 mt-4">
+          <div className="hidden md:block pt-4 border-t border-stone-200/60 space-y-2 mt-4">
             <div className="bg-white p-3.5 rounded-xl border border-stone-200/80 space-y-2 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md ${
@@ -453,14 +463,14 @@ export default function FinanceLancamentoDrawer({
         </aside>
 
         {/* ================= COLUNA DIREITA: CONTEÚDO PRINCIPAL ================= */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white">
+        <main className="flex-1 min-h-0 flex flex-col min-w-0 bg-white overflow-hidden">
           {/* Header da Coluna Direita */}
-          <header className="px-6 sm:px-8 py-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight">
+          <header className="px-4 sm:px-8 py-3.5 md:py-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-lg font-bold text-stone-900 tracking-tight truncate">
                 {currentTabMeta.label}
               </h2>
-              <p className="text-xs text-stone-500 font-normal mt-0.5">
+              <p className="text-[11px] sm:text-xs text-stone-500 font-normal mt-0.5 line-clamp-2">
                 {currentTabMeta.desc}
               </p>
             </div>
@@ -468,7 +478,7 @@ export default function FinanceLancamentoDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
+              className="hidden md:flex w-8 h-8 rounded-xl items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
               title="Fechar (Esc)"
             >
               <X className="w-4 h-4" />
@@ -476,7 +486,7 @@ export default function FinanceLancamentoDrawer({
           </header>
 
           {/* Área de Conteúdo Scrollável com Cards Padronizados */}
-          <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-4 subtle-scrollbar">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 md:p-8 space-y-4 subtle-scrollbar">
 
             {/* TAB 1: NATUREZA & VALORES */}
             {activeTab === 'valores' && (
@@ -964,7 +974,7 @@ export default function FinanceLancamentoDrawer({
           </div>
 
           {/* Footer da Coluna Direita com Botões Padronizados */}
-          <footer className="px-6 sm:px-8 py-4 bg-stone-50/70 border-t border-stone-200/70 flex items-center justify-end gap-3 shrink-0">
+          <footer className="px-4 sm:px-8 py-3 sm:py-4 bg-stone-50/70 border-t border-stone-200/70 flex flex-wrap items-center justify-end gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onClose}

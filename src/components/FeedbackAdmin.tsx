@@ -655,10 +655,10 @@ export default function FeedbackAdmin() {
             </div>
 
             {/* Modal Body */}
-            <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto subtle-scrollbar">
+            <div className="p-4 sm:p-6 space-y-5 max-h-[75dvh] overflow-y-auto subtle-scrollbar">
               
               {/* Customer and date block */}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Remetente</h4>
                   <div className="text-xs font-semibold text-slate-900 mt-1">
@@ -681,7 +681,7 @@ export default function FeedbackAdmin() {
               </div>
 
               {/* Category & Rating */}
-              <div className="grid grid-cols-2 gap-4 border-t border-slate-100 pt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-slate-100 pt-4">
                 <div>
                   <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Categoria</h4>
                   <div className="mt-1.5">
@@ -713,7 +713,7 @@ export default function FeedbackAdmin() {
                 {/* Status Selection */}
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Alterar Status</label>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {(['pendente', 'em_analise', 'resolvido', 'arquivado'] as const).map((st) => {
                       const det = getStatusDetails(st);
                       const Icon = det.icon;

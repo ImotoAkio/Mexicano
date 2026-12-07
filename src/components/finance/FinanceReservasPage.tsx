@@ -388,27 +388,36 @@ export default function FinanceReservasPage() {
         {/* CALENDAR VIEW */}
         {viewMode === 'calendar' && (
           <div className="bg-white border border-stone-200/80 rounded-2xl overflow-hidden shadow-xs relative">
-            <div className="grid grid-cols-7 border-b border-stone-200/80 bg-stone-50/80 shrink-0 text-center font-bold text-xs text-stone-500 py-3">
+            <div className="grid grid-cols-7 border-b border-stone-200/80 bg-stone-50/80 shrink-0 text-center font-bold text-xs text-stone-500 py-2.5 sm:py-3">
               {weekDays.map(day => (
-                <div key={day}>{day}</div>
+                <div key={day} className="text-[11px] sm:text-xs">
+                  <span className="sm:hidden">{day.charAt(0)}</span>
+                  <span className="hidden sm:inline">{day}</span>
+                </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-7 min-h-[500px] bg-stone-200/70 gap-px">
+            <div className="grid grid-cols-7 md:min-h-[500px] bg-stone-200/70 gap-px">
               {calendarDays.map((cell, idx) => {
                 const isCurrentMonthDay = cell.day !== null;
                 const hasReservas = cell.reservas.length > 0;
+                const isDaySelected = selectedDayReservations?.day === cell.day && isCurrentMonthDay;
+                const confirmedCount = cell.reservas.filter(r => r.status === 'confirmado').length;
+                const canceledCount = cell.reservas.filter(r => r.status === 'cancelado').length;
+                const pendingCount = cell.reservas.length - confirmedCount - canceledCount;
                 
                 return (
                   <div
                     key={idx}
                     onClick={() => isCurrentMonthDay && hasReservas && setSelectedDayReservations({ day: cell.day!, reservas: cell.reservas })}
-                    className={`bg-white p-2.5 flex flex-col relative select-none min-h-[96px] transition-colors ${
-                      isCurrentMonthDay
-                        ? hasReservas
-                          ? 'cursor-pointer hover:bg-stone-50'
-                          : 'cursor-default'
-                        : 'bg-stone-50/40'
+                    className={`p-1.5 sm:p-2.5 flex flex-col justify-between relative select-none min-h-[54px] md:min-h-[96px] transition-colors ${
+                      isDaySelected
+                        ? 'bg-stone-100 ring-2 ring-inset ring-stone-900'
+                        : isCurrentMonthDay
+                          ? hasReservas
+                            ? 'bg-white cursor-pointer hover:bg-stone-50'
+                            : 'bg-white cursor-default'
+                          : 'bg-stone-50/40'
                     }`}
                   >
                     {isCurrentMonthDay && (
@@ -417,16 +426,28 @@ export default function FinanceReservasPage() {
                           {cell.day}
                         </span>
                         {hasReservas && (
-                          <span className="text-[10px] font-bold text-stone-500 bg-stone-100 px-1.5 py-0.2 rounded">
+                          <span className="hidden md:inline text-[10px] font-bold text-stone-500 bg-stone-100 px-1.5 py-0.2 rounded">
                             {cell.reservas.length}
                           </span>
                         )}
                       </div>
                     )}
 
-                    {/* Bookings inside cell */}
+                    {/* Mobile readable dot + count */}
                     {isCurrentMonthDay && hasReservas && (
-                      <div className="mt-1.5 space-y-1 flex-1 overflow-hidden">
+                      <div className="md:hidden flex items-center justify-center gap-0.5 mt-1">
+                        {confirmedCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                        {pendingCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
+                        {canceledCount > 0 && confirmedCount === 0 && pendingCount === 0 && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                        )}
+                        <span className="text-[10px] font-black text-stone-900 ml-0.5">{cell.reservas.length}</span>
+                      </div>
+                    )}
+
+                    {/* Desktop Bookings inside cell */}
+                    {isCurrentMonthDay && hasReservas && (
+                      <div className="hidden md:block mt-1.5 space-y-1 flex-1 overflow-hidden">
                         {cell.reservas.slice(0, 3).map((reserva, rIdx) => {
                           const boatName = getBoatName(reserva.embarcacaoId);
                           const badge = getStatusBadge(reserva.status);
@@ -458,10 +479,10 @@ export default function FinanceReservasPage() {
               })}
             </div>
 
-            {/* Selected day slide-over drawer */}
+            {/* Selected day drawer: inline panel on mobile, slide-over on desktop */}
             {selectedDayReservations && (
-              <div className="absolute inset-y-0 right-0 w-88 bg-white border-l border-stone-200/90 shadow-2xl z-20 flex flex-col p-5 animate-in slide-in-from-right duration-150">
-                <div className="flex items-center justify-between pb-3.5 border-b border-stone-100 mb-3">
+              <div className="border-t border-stone-200 md:border-t-0 md:absolute md:inset-y-0 md:right-0 md:w-88 bg-white md:border-l border-stone-200/90 md:shadow-2xl z-20 flex flex-col p-4 sm:p-5 animate-in fade-in duration-150">
+                <div className="flex items-center justify-between pb-3 sm:pb-3.5 border-b border-stone-100 mb-3">
                   <div>
                     <h3 className="font-bold text-stone-900 text-sm">
                       Reservas do dia {selectedDayReservations.day}
@@ -477,7 +498,7 @@ export default function FinanceReservasPage() {
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                <div className="flex-1 overflow-y-auto space-y-3 pr-1 max-h-80 md:max-h-none">
                   {selectedDayReservations.reservas.map((res, idx) => {
                     const client = getClient(res.clienteId);
                     const boat = getBoat(res.embarcacaoId);
@@ -537,7 +558,7 @@ export default function FinanceReservasPage() {
         {/* LIST VIEW */}
         {viewMode === 'list' && (
           <div className="bg-white border border-stone-200/80 rounded-2xl overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-stone-50/80 border-b border-stone-200/80 text-[11px] font-bold text-stone-500 uppercase tracking-wider">
@@ -612,6 +633,55 @@ export default function FinanceReservasPage() {
                 </tbody>
               </table>
             </div>
+
+            {/* Mobile Cards for List View */}
+            <div className="md:hidden divide-y divide-stone-100">
+              {filteredReservations.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-stone-400">
+                  Nenhum agendamento encontrado para os filtros selecionados.
+                </div>
+              ) : (
+                filteredReservations.map((res, idx) => {
+                  const rDate = new Date(res.data + 'T00:00:00');
+                  const formattedDate = rDate.toLocaleDateString('pt-BR');
+                  const badge = getStatusBadge(res.status);
+                  const boat = getBoat(res.embarcacaoId);
+                  const client = getClient(res.clienteId);
+
+                  return (
+                    <div key={idx} className="p-3.5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-stone-900 text-xs">{getBoatCode(boat)}</span>
+                            <span className="text-[11px] font-semibold text-stone-500">• {formattedDate}</span>
+                          </div>
+                          <p className="text-sm font-semibold text-stone-800 truncate mt-0.5">{client?.nome || 'N/A'}</p>
+                          {client?.telefone && (
+                            <p className="text-[11px] text-stone-400 font-mono">{client.telefone}</p>
+                          )}
+                        </div>
+                        <span className={`shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${badge.badgeClass}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${badge.dotClass}`} />
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-stone-50 rounded-lg px-2.5 py-2 text-xs">
+                        <span className="font-medium text-stone-600">{getPeriodLabel(res.periodo)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedReservation(res)}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-800 text-xs font-semibold cursor-pointer"
+                        >
+                          Ver Detalhes
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         )}
 
@@ -620,11 +690,11 @@ export default function FinanceReservasPage() {
       {/* Single Reservation Inspection Modal (Read-Only) */}
       {inspectedReservation && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-xs font-sans animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-900/50 backdrop-blur-xs font-sans animate-in fade-in duration-150"
           onClick={() => setInspectedReservation(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-xl border border-stone-200/80 w-full max-w-lg p-6 space-y-4 animate-in zoom-in-95 duration-150"
+            className="bg-white rounded-2xl shadow-xl border border-stone-200/80 w-full max-w-lg max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 animate-in zoom-in-95 duration-150"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100">

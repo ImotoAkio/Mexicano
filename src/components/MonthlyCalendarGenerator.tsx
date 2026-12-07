@@ -211,6 +211,10 @@ export default function MonthlyCalendarGenerator({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string>('');
   const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false);
+  const [selectedMobileDateStr, setSelectedMobileDateStr] = useState<string>(() => toLocalDateIso(new Date()));
+  const [showImagePreview, setShowImagePreview] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const exportedKeyRef = useRef<string | null>(null);
@@ -761,44 +765,44 @@ export default function MonthlyCalendarGenerator({
   };
 
   return (
-    <div id="monthly-export-section" className="bg-white border border-slate-100 rounded-2xl shadow-md p-6 space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+    <div id="monthly-export-section" className="bg-white border border-slate-100 rounded-2xl shadow-md p-3.5 sm:p-6 space-y-4 sm:space-y-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 border-b border-slate-100 pb-4">
         <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-600">
+          <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-600 shrink-0">
             <Grid className="w-5 h-5" />
           </div>
-          <div>
-            <h3 className="font-bold text-slate-900 text-base">Gerador de Calendário Mensal ({boatCode})</h3>
+          <div className="min-w-0">
+            <h3 className="font-bold text-slate-900 text-sm sm:text-base truncate">Gerador de Calendário Mensal ({boatCode})</h3>
             <p className="text-xs text-slate-500 font-sans">Compartilhe ou guarde a tabela consolidada de saídas da lancha/jet ski.</p>
           </div>
         </div>
 
         {/* Action controllers */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full md:w-auto">
           <button
             onClick={() => {
               refreshClosedDates().catch(() => {});
               loadEvents();
             }}
-            className="inline-flex items-center px-3.5 py-2 hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-3 py-2 hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
             title="Atualizar Tabela"
           >
-            <RefreshCw className={`w-3.5 h-3.5 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
             Atualizar
           </button>
 
           <button
             onClick={captureClipboard}
-            className="inline-flex items-center px-3.5 py-2 hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-3 py-2 hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
           >
             {copied ? (
               <>
-                <Check className="w-3.5 h-3.5 mr-2 text-emerald-600" />
+                <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
                 Copiado!
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 mr-2 text-slate-500" />
+                <Copy className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
                 Copiar Imagem
               </>
             )}
@@ -806,9 +810,9 @@ export default function MonthlyCalendarGenerator({
 
           <button
             onClick={handleDownload}
-            className="inline-flex items-center px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 mr-2" />
+            <Download className="w-3.5 h-3.5 mr-1.5" />
             {downloaded ? 'Baixado!' : 'Baixar Imagem'}
           </button>
 
@@ -816,20 +820,20 @@ export default function MonthlyCalendarGenerator({
             <button
               onClick={handleSendToWhatsapp}
               disabled={isSendingWhatsapp}
-              className="inline-flex items-center px-3.5 py-2 bg-[#25D366] hover:bg-[#128C7E] disabled:opacity-70 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs"
+              className="inline-flex items-center justify-center px-3 py-2 bg-[#25D366] hover:bg-[#128C7E] disabled:opacity-70 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs"
               title={`Enviar diretamente para o grupo do WhatsApp da embarcação (${activeBoat.nome})`}
             >
-              <Send className={`w-3.5 h-3.5 mr-2 ${isSendingWhatsapp ? 'animate-pulse' : ''}`} />
-              {isSendingWhatsapp ? 'Enviando...' : 'Enviar p/ WhatsApp (Grupo)'}
+              <Send className={`w-3.5 h-3.5 mr-1.5 ${isSendingWhatsapp ? 'animate-pulse' : ''}`} />
+              {isSendingWhatsapp ? 'Enviando...' : 'WhatsApp (Grupo)'}
             </button>
           ) : (
             <button
               onClick={captureClipboard}
-              className="inline-flex items-center px-3.5 py-2 bg-[#25D366] hover:bg-[#128C7E] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs"
+              className="inline-flex items-center justify-center px-3 py-2 bg-[#25D366] hover:bg-[#128C7E] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-xs"
               title="Copiar imagem formatada para colar no WhatsApp Web (Ctrl+V)"
             >
-              <Copy className="w-3.5 h-3.5 mr-2" />
-              Copiar p/ WhatsApp Web
+              <Copy className="w-3.5 h-3.5 mr-1.5" />
+              WhatsApp Web
             </button>
           )}
         </div>
@@ -953,8 +957,8 @@ export default function MonthlyCalendarGenerator({
         </div>
       )}
 
-      {/* Interactive Month Grid Output */}
-      <div className="border border-slate-200 rounded-xl overflow-hidden shadow-xs bg-white">
+      {/* Interactive Month Grid Output — Desktop */}
+      <div className="hidden md:block border border-slate-200 rounded-xl overflow-hidden shadow-xs bg-white">
         
         {/* Days of week titles */}
         <div className="grid grid-cols-7 bg-slate-50/70 border-b border-slate-100 text-center py-2.5">
@@ -1035,21 +1039,220 @@ export default function MonthlyCalendarGenerator({
         </div>
       </div>
 
+      {/* Mobile Interactive Calendar + Chronological Schedule List */}
+      {(() => {
+        const monthAgendaEntries = gridDates
+          .filter(d => d.getMonth() === currentDate.getMonth())
+          .map(d => ({ date: d, dateStr: toLocalDateIso(d), status: getDayStatus(d) }))
+          .filter(item => item.status && item.status.type !== 'closed');
+        const activeMobileDateObj = gridDates.find(d => toLocalDateIso(d) === selectedMobileDateStr);
+        const activeMobileStatus = activeMobileDateObj ? getDayStatus(activeMobileDateObj) : null;
+
+        return (
+          <div className="md:hidden space-y-4">
+            <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs">
+              <div className="grid grid-cols-7 bg-slate-50 border-b border-slate-100 text-center py-2">
+                {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((day, idx) => (
+                  <span key={idx} className="text-[11px] font-bold text-slate-500">{day}</span>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-px bg-slate-100">
+                {gridDates.map((date) => {
+                  const dateStr = toLocalDateIso(date);
+                  const isCurrentMonth = date.getMonth() === currentDate.getMonth();
+                  const status = getDayStatus(date);
+                  const isToday = dateStr === toLocalDateIso(new Date());
+                  const isSelected = dateStr === selectedMobileDateStr;
+                  const barColor = !status
+                    ? null
+                    : status.type === 'special_closed' || status.type === 'closed'
+                      ? 'bg-red-500'
+                      : status.type === 'canceled'
+                        ? 'bg-slate-400'
+                        : status.type === 'confirmed'
+                          ? 'bg-emerald-500'
+                          : 'bg-orange-500';
+
+                  return (
+                    <button
+                      type="button"
+                      key={dateStr}
+                      onClick={() => setSelectedMobileDateStr(dateStr)}
+                      className={`min-h-[48px] p-1 flex flex-col items-center justify-between transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-600'
+                          : status?.type === 'special_closed'
+                            ? isCurrentMonth ? 'bg-rose-50/70' : 'bg-rose-50/30'
+                            : isCurrentMonth ? 'bg-white' : 'bg-slate-50/60'
+                      }`}
+                    >
+                      <span className={`text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center ${
+                        isToday
+                          ? 'bg-sky-600 text-white'
+                          : isSelected
+                            ? 'text-indigo-700'
+                            : isCurrentMonth ? 'text-slate-800' : 'text-slate-300'
+                      }`}>
+                        {date.getDate()}
+                      </span>
+                      {barColor ? (
+                        <span className={`w-6 h-1.5 rounded-full ${barColor}`} />
+                      ) : (
+                        <span className="h-1.5" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 px-3 py-2 bg-slate-50 border-t border-slate-100 text-[10px] font-semibold text-slate-600">
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-emerald-500" /> Confirmado</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-orange-500" /> Agendado</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-red-500" /> Fechado</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-slate-400" /> Cancelado</span>
+              </div>
+            </div>
+
+            {/* Selected Day Card */}
+            {activeMobileDateObj && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800 capitalize">
+                    {activeMobileDateObj.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' })}
+                  </span>
+                  {activeMobileStatus ? (
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase text-white ${
+                      activeMobileStatus.type === 'special_closed' || activeMobileStatus.type === 'closed'
+                        ? 'bg-red-600'
+                        : activeMobileStatus.type === 'canceled'
+                          ? 'bg-slate-500'
+                          : activeMobileStatus.type === 'confirmed'
+                            ? 'bg-emerald-600'
+                            : 'bg-orange-500'
+                    }`}>
+                      {activeMobileStatus.type === 'confirmed'
+                        ? 'Confirmado'
+                        : activeMobileStatus.type === 'active'
+                          ? 'Agendado'
+                          : activeMobileStatus.type === 'canceled'
+                            ? 'Cancelado'
+                            : activeMobileStatus.type === 'special_closed'
+                              ? 'Marina Fechada'
+                              : 'Fechado'}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      Livre
+                    </span>
+                  )}
+                </div>
+                {activeMobileStatus ? (
+                  <div className="text-xs text-slate-700 font-semibold">
+                    {activeMobileStatus.label}
+                    {activeMobileStatus.sublabel && (
+                      <p className="text-[11px] text-rose-700 font-medium mt-0.5">{activeMobileStatus.sublabel}</p>
+                    )}
+                    {activeMobileStatus.specialClosedMotivo && (
+                      <p className="text-[11px] text-rose-700 font-medium mt-0.5">
+                        Marina fechada: {activeMobileStatus.specialClosedMotivo}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">Nenhuma saída ou bloqueio registrado para esta embarcação.</p>
+                )}
+              </div>
+            )}
+
+            {/* Chronological Month Events List */}
+            <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
+              <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">
+                  Escala do Mês ({monthAgendaEntries.length})
+                </span>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  {MONTH_NAMES[currentDate.getMonth()]}
+                </span>
+              </div>
+              {monthAgendaEntries.length === 0 ? (
+                <p className="p-4 text-center text-xs text-slate-400">
+                  Nenhuma reserva ou feriado cadastrado neste mês para {boatCode}.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                  {monthAgendaEntries.map(({ date, dateStr, status }) => (
+                    <button
+                      type="button"
+                      key={dateStr}
+                      onClick={() => setSelectedMobileDateStr(dateStr)}
+                      className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors cursor-pointer ${
+                        selectedMobileDateStr === dateStr ? 'bg-indigo-50/70' : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-9 h-9 rounded-lg bg-slate-100 text-slate-800 font-mono text-xs font-bold flex flex-col items-center justify-center shrink-0">
+                          {String(date.getDate()).padStart(2, '0')}
+                          <span className="text-[9px] uppercase text-slate-500 font-sans">
+                            {WEEKDAYS[date.getDay()].replace('.', '')}
+                          </span>
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 truncate">{status?.label}</p>
+                          {status?.sublabel && (
+                            <p className="text-[11px] text-rose-700 truncate">{status.sublabel}</p>
+                          )}
+                        </div>
+                      </div>
+                      <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold text-white ${
+                        status?.type === 'special_closed'
+                          ? 'bg-red-600'
+                          : status?.type === 'canceled'
+                            ? 'bg-slate-400'
+                            : status?.type === 'confirmed'
+                              ? 'bg-emerald-600'
+                              : 'bg-orange-500'
+                      }`}>
+                        {status?.type === 'confirmed'
+                          ? 'Conf.'
+                          : status?.type === 'active'
+                            ? 'Agend.'
+                            : status?.type === 'canceled'
+                              ? 'Canc.'
+                              : 'Fechado'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Hidden render target canvas for true export */}
       <canvas ref={canvasRef} className="hidden" />
 
       {imageUrl ? (
-        <div className="space-y-3 border border-dashed border-indigo-200 bg-indigo-50/20 rounded-2xl p-5 shadow-inner transition-all duration-300">
+        <div className="space-y-3 border border-dashed border-indigo-200 bg-indigo-50/20 rounded-2xl p-3.5 sm:p-5 shadow-inner transition-all duration-300">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100/60 pb-2.5">
-            <span className="text-xs font-bold text-indigo-800 flex items-center">
-              <Sparkles className="w-4 h-4 mr-1.5 text-indigo-500 animate-pulse" />
-              Tabela Mensal em Imagem (Pronta para WhatsApp)
-            </span>
-            <span className="text-[10px] text-indigo-750 font-medium">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-indigo-800 flex items-center">
+                <Sparkles className="w-4 h-4 mr-1.5 text-indigo-500 animate-pulse shrink-0" />
+                Tabela em Imagem (WhatsApp)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowImagePreview(prev => !prev)}
+                className="md:hidden px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[11px] font-semibold text-indigo-700 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>{showImagePreview ? 'Ocultar' : 'Ver Imagem'}</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showImagePreview ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+            <span className="hidden md:inline text-[10px] text-indigo-750 font-medium">
               👉 Clique com o botão direito sobre a imagem abaixo e selecione <strong className="font-bold underline">"Copiar imagem"</strong> ou toque e segure no celular!
             </span>
           </div>
-          <div className="bg-white p-2.5 border border-slate-200/80 rounded-xl overflow-hidden flex justify-center shadow-xs">
+          <div className={`${showImagePreview ? 'flex' : 'hidden md:flex'} bg-white p-2 sm:p-2.5 border border-slate-200/80 rounded-xl overflow-hidden justify-center shadow-xs`}>
             <img 
               referrerPolicy="no-referrer"
               src={imageUrl} 

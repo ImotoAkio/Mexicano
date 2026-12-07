@@ -208,7 +208,7 @@ export default function TransactionDetailsModal({
       
       {/* Drawer */}
       <div 
-        className={`relative flex flex-col w-full max-w-md h-full bg-white shadow-2xl pointer-events-auto border-l border-black/[0.04] overflow-hidden animate-in slide-in-from-right duration-300 ${isDragging ? 'ring-2 ring-inset ring-indigo-500 opacity-95' : ''}`}
+        className={`relative flex flex-col w-full max-w-md h-[100dvh] sm:h-full bg-white shadow-2xl pointer-events-auto border-l border-black/[0.04] overflow-hidden animate-in slide-in-from-right duration-300 ${isDragging ? 'ring-2 ring-inset ring-indigo-500 opacity-95' : ''}`}
         onClick={e => e.stopPropagation()}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -458,10 +458,10 @@ export default function TransactionDetailsModal({
                   </div>
                 )}
                 
-                {/* View/Edit Overlay when Comprovante EXISTS */}
+                {/* View/Edit Overlay when Comprovante EXISTS (Desktop hover) */}
                 {hasComprovante && !isDragging && (
                   <div 
-                    className="absolute inset-0 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="hidden sm:flex absolute inset-0 bg-slate-900/60 backdrop-blur-[2px] items-center justify-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity"
                     onClick={() => transacao.comprovante && window.open(transacao.comprovante, '_blank')}
                   >
                     <div className="flex flex-col items-center">
@@ -491,6 +491,27 @@ export default function TransactionDetailsModal({
                   </div>
                 )}
               </div>
+              {hasComprovante && !isDragging && (
+                <div className="sm:hidden flex items-center gap-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => transacao.comprovante && window.open(transacao.comprovante, '_blank')}
+                    className="flex-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Visualizar
+                  </button>
+                  <label className="flex-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" /> {isUploading ? 'Enviando...' : 'Atualizar'}
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      className="hidden"
+                      onChange={onUploadReceipt}
+                      disabled={isUploading}
+                    />
+                  </label>
+                </div>
+              )}
             </div>
 
           {/* Footer Actions - Sticky */}

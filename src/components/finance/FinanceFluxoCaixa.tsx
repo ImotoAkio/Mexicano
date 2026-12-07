@@ -66,8 +66,8 @@ function RowActions({
     if (!open && buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
       setMenuPos({
-        top: rect.bottom + 4,
-        right: window.innerWidth - rect.right
+        top: Math.max(12, Math.min(rect.bottom + 4, window.innerHeight - 260)),
+        right: Math.max(12, window.innerWidth - rect.right)
       });
     }
     setOpen(!open);
@@ -186,16 +186,16 @@ function FilterDrawer({
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
             className="fixed inset-y-0 right-0 w-full max-w-[400px] bg-[#f5f5f7] shadow-2xl z-[100] flex flex-col border-l border-white/50"
           >
-             <div className="px-8 py-6 bg-white/70 backdrop-blur-xl border-b border-black/[0.04] flex items-center justify-between shrink-0">
+             <div className="px-4 sm:px-8 py-4 sm:py-6 bg-white/70 backdrop-blur-xl border-b border-black/[0.04] flex items-center justify-between shrink-0">
                <div>
-                  <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">Filtros Avançados</h2>
-                  <p className="text-[13px] font-medium text-[#86868b]">Refine a lista de movimentações</p>
+                  <h2 className="text-lg sm:text-[20px] font-semibold text-[#1d1d1f] tracking-tight">Filtros Avançados</h2>
+                  <p className="text-xs sm:text-[13px] font-medium text-[#86868b]">Refine a lista de movimentações</p>
                </div>
                <button onClick={onClose} className="p-2 rounded-full bg-[#e5e5ea] text-[#86868b] hover:text-[#1d1d1f] transition-colors">
                  <X className="w-5 h-5" />
                </button>
              </div>
-             <div className="flex-1 overflow-y-auto p-8 space-y-6">
+             <div className="flex-1 overflow-y-auto p-4 sm:p-8 space-y-5 sm:space-y-6">
                 <div>
                   <label className="block text-[13px] font-semibold text-[#1d1d1f] mb-2 uppercase tracking-wide">Período</label>
                   <div className="space-y-3">
@@ -831,11 +831,11 @@ export default function FinanceFluxoCaixa() {
       />
 
       {/* Quick Metrics Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
         <MetricCard
           title="A Receber"
           value={`R$ ${metricReceber.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
-          icon={<TrendingUp className="w-6 h-6 text-emerald-600" />}
+          icon={<TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-600" />}
           iconBgColor="bg-emerald-50 text-emerald-600 border border-emerald-100"
           badgeText="Entradas"
           badgeColor="success"
@@ -845,38 +845,40 @@ export default function FinanceFluxoCaixa() {
         <MetricCard
           title="A Pagar"
           value={`R$ ${metricPagar.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
-          icon={<TrendingDown className="w-6 h-6 text-rose-600" />}
+          icon={<TrendingDown className="w-5 h-5 sm:w-6 sm:h-6 text-rose-600" />}
           iconBgColor="bg-rose-50 text-rose-600 border border-rose-100"
           badgeText="Saídas"
           badgeColor="error"
           subtitle="Valores pendentes de pagamento"
         />
 
-        <MetricCard
-          title="Saldo Liquidado (Pago)"
-          value={`R$ ${metricSaldo.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
-          icon={<Wallet className="w-6 h-6 text-blue-600" />}
-          iconBgColor="bg-blue-50 text-blue-600 border border-blue-100"
-          badgeText={metricSaldo >= 0 ? "Positivo" : "Negativo"}
-          badgeColor={metricSaldo >= 0 ? "info" : "error"}
-          subtitle="Saldo efetivo liquidado"
-        />
+        <div className="col-span-2 lg:col-span-1">
+          <MetricCard
+            title="Saldo Liquidado (Pago)"
+            value={`R$ ${metricSaldo.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
+            icon={<Wallet className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" />}
+            iconBgColor="bg-blue-50 text-blue-600 border border-blue-100"
+            badgeText={metricSaldo >= 0 ? "Positivo" : "Negativo"}
+            badgeColor={metricSaldo >= 0 ? "info" : "error"}
+            subtitle="Saldo efetivo liquidado"
+          />
+        </div>
       </div>
 
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-4 sm:gap-6">
 
         {/* Toolbar: Search, Filters & Tabs */}
-        <div className="flex justify-between items-center bg-white/70 backdrop-blur-xl border border-black/[0.04] rounded-[1.5rem] p-2 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-2.5 bg-white/80 backdrop-blur-xl border border-black/[0.04] rounded-2xl sm:rounded-[1.5rem] p-2.5 sm:p-2 shadow-sm">
 
-           <div className="flex gap-1 relative">
+           <div className="flex gap-1 relative overflow-x-auto hide-scrollbar w-full lg:w-auto pb-0.5 lg:pb-0">
              {tabs.map(tab => {
                const active = activeTab === tab;
                return (
                   <button
                     key={tab}
                     onClick={() => setActiveTab(tab)}
-                    className={`relative z-10 px-5 py-2 text-[14px] font-medium rounded-xl transition-all ${
-                       active ? 'text-[#1d1d1f]' : 'text-[#86868b] hover:text-[#1d1d1f]'
+                    className={`relative z-10 px-3.5 sm:px-5 py-2 text-xs sm:text-[14px] font-medium rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                       active ? 'text-[#1d1d1f] font-semibold' : 'text-[#86868b] hover:text-[#1d1d1f]'
                      }`}
                   >
                     {active && (
@@ -893,25 +895,26 @@ export default function FinanceFluxoCaixa() {
              })}
            </div>
 
-           <div className="flex items-center gap-3 pr-2">
-             <div className="relative">
+           <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto lg:pr-2">
+             <div className="relative flex-1 lg:w-64">
                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868b]" />
                <input
                  type="text"
                  placeholder="Buscar transação..."
                  value={searchTerm}
                  onChange={(e) => setSearchTerm(e.target.value)}
-                 className="w-full bg-[#f5f5f7] border border-transparent rounded-xl pl-10 pr-4 py-2 text-[14px] font-medium text-[#1d1d1f] focus:outline-none focus:bg-white focus:border-[#0071e3] transition-all"
+                 className="w-full bg-[#f5f5f7] border border-transparent rounded-xl pl-10 pr-4 py-2 text-xs sm:text-[14px] font-medium text-[#1d1d1f] focus:outline-none focus:bg-white focus:border-[#0071e3] transition-all"
                />
              </div>
 
              <button
                onClick={() => setIsFilterDrawerOpen(true)}
-               className={`p-2.5 rounded-xl border flex items-center gap-2 transition-all ${
+               className={`p-2.5 rounded-xl border flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
                  (clienteFilter || dataInicio || dataFim || planoContasFilter !== 'todos')
                  ? 'bg-[#e5f0ff] border-[#0071e3]/30 text-[#0071e3]'
                  : 'bg-[#f5f5f7] border-transparent text-[#86868b] hover:text-[#1d1d1f]'
                }`}
+               title="Filtros Avançados"
              >
                <Filter className="w-4 h-4" />
              </button>
@@ -920,8 +923,8 @@ export default function FinanceFluxoCaixa() {
       </div>
 
       {/* DATA GRID */}
-      <div className="flex-1 px-8 pb-8 flex flex-col min-h-0">
-        <div className="flex-1 bg-white rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-black/[0.04] overflow-hidden flex flex-col">
+      <div className="flex-1 px-0 sm:px-4 lg:px-8 pb-6 sm:pb-8 flex flex-col min-h-0">
+        <div className="flex-1 bg-white rounded-2xl sm:rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-black/[0.04] overflow-hidden flex flex-col">
           {/* Top selection banner */}
           <AnimatePresence>
             {selectedIds.length > 0 && (
@@ -929,7 +932,7 @@ export default function FinanceFluxoCaixa() {
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: 'auto', opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
-                className="px-6 py-2.5 bg-[#0071e3]/[0.08] border-b border-[#0071e3]/15 flex items-center justify-between text-[13px] shrink-0 overflow-hidden"
+                className="px-4 sm:px-6 py-2.5 bg-[#0071e3]/[0.08] border-b border-[#0071e3]/15 flex flex-wrap items-center justify-between gap-2 text-[13px] shrink-0 overflow-hidden"
               >
                 <div className="flex items-center gap-3">
                   <span className="font-semibold text-[#0071e3]">
@@ -976,6 +979,7 @@ export default function FinanceFluxoCaixa() {
               </div>
             ) : (
               <>
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 bg-white/90 backdrop-blur-xl z-[40] shadow-sm">
                   <tr>
@@ -1143,6 +1147,148 @@ export default function FinanceFluxoCaixa() {
                   })}
                 </tbody>
               </table>
+              </div>
+
+              {/* Mobile Operational Cards List */}
+              <div className="md:hidden divide-y divide-[#f0f0f3]">
+                {displayedFluxoTransacoes.length > 0 && (
+                  <div className="px-3.5 py-2.5 bg-[#fafafa] flex items-center justify-between text-xs text-[#6e6e73]">
+                    <button
+                      type="button"
+                      onClick={handleToggleSelectAll}
+                      className="inline-flex items-center gap-2 font-semibold text-[#1d1d1f] cursor-pointer"
+                    >
+                      <span className={`w-4.5 h-4.5 rounded border flex items-center justify-center ${
+                        isAllSelected ? 'bg-[#0071e3] border-[#0071e3] text-white' : 'border-[#c7c7cc] bg-white'
+                      }`}>
+                        {isAllSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <span>Selecionar todos ({displayedFluxoTransacoes.length})</span>
+                    </button>
+                  </div>
+                )}
+
+                {displayedFluxoTransacoes.map((t, idx) => {
+                  const isSelected = selectedIds.includes(String(t.id));
+                  const isOverdue = t.status === 'vencido' || (t.status === 'lancado' && new Date(t.dataVencimento + 'T23:59:59') < new Date());
+                  let statusLabel = 'Pendente';
+                  let statusColor = 'bg-[#f0f0f5] text-[#86868b]';
+                  let StatusIcon = Clock;
+
+                  if (t.status === 'pago') {
+                    statusLabel = t.asaasPaymentId ? 'Pago Auto' : 'Pago Manual';
+                    statusColor = 'bg-[#e5fcf4] text-[#008f5d]';
+                    StatusIcon = CheckCircle2;
+                  } else if (t.status === 'negociado') {
+                    statusLabel = 'Negociado';
+                    statusColor = 'bg-indigo-50 text-indigo-700';
+                    StatusIcon = Clock;
+                  } else if (t.status === 'cancelado') {
+                    statusLabel = 'Cancelado';
+                    statusColor = 'bg-stone-100 text-stone-500';
+                    StatusIcon = Clock;
+                  } else if (isOverdue) {
+                    statusLabel = 'Vencido';
+                    statusColor = 'bg-[#fef0f0] text-[#e30000]';
+                    StatusIcon = AlertTriangle;
+                  } else if (t.tipo === 'despesa') {
+                    statusLabel = 'A Pagar';
+                    statusColor = 'bg-[#fff5e5] text-[#bf4800]';
+                    StatusIcon = Clock;
+                  }
+
+                  const { days, interest } = calculateTransactionInterest(t as any);
+                  const ownerLabel = t.clienteId
+                    ? (clientDB.getById(t.clienteId)?.nome || t.clienteId)
+                    : t.fornecedorId || 'Não informado';
+
+                  return (
+                    <div
+                      key={`m-${t.id || idx}`}
+                      onClick={() => { setViewingTransacao(t); const tok = localStorage.getItem('admin_token'); if (tok && t.id) fetch(`/api/financeiro/transacoes/${t.id}`, { headers: { Authorization: `Bearer ${tok}` } }).then(r => r.ok ? r.json() : null).then(full => { if (full?.id) setViewingTransacao(full); }).catch(() => {}); }}
+                      className={`p-3.5 space-y-2 transition-colors cursor-pointer ${
+                        isSelected ? 'bg-[#0071e3]/[0.07]' : 'active:bg-[#f5f5f7]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleSelect(t.id);
+                            }}
+                            className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer ${
+                              isSelected ? 'bg-[#0071e3] border-[#0071e3] text-white' : 'border-[#c7c7cc] bg-white'
+                            }`}
+                            aria-label={`Selecionar ${t.descricao}`}
+                          >
+                            {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                          </button>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-[#1d1d1f] truncate">{t.descricao}</p>
+                            <p className="text-xs font-medium text-[#6e6e73] truncate">{ownerLabel}</p>
+                            {t.empresa && (
+                              <p className="text-[11px] text-[#86868b] truncate">
+                                {t.empresa}{t.numeroParcela ? ` • Parcela ${t.numeroParcela}/${t.totalParcelas}` : ''}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className={`text-sm font-bold tabular-nums ${t.tipo === 'receita' ? 'text-[#008f5d]' : 'text-[#1d1d1f]'}`}>
+                            {t.tipo === 'despesa' ? '- ' : '+ '}R$ {parseFloat(t.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          </div>
+                          {days > 0 && interest > 0 && (
+                            <span className="text-[10px] text-[#e30000] font-bold block tabular-nums">
+                              +R$ {interest.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pl-7 pt-1">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-[11px] font-semibold text-[#1d1d1f] tabular-nums">
+                            {new Date(t.dataVencimento + 'T12:00:00').toLocaleDateString('pt-BR')}
+                          </span>
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusColor}`}>
+                            <StatusIcon className="w-3 h-3" />
+                            {statusLabel}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[#f5f5f7] text-[10px] font-medium text-[#6e6e73] truncate max-w-[120px]">
+                            {t.categoria || 'Sem categoria'}
+                          </span>
+                          {t.gempConciliacaoStatus === 'pendente_baixa_gemp' && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                              Pendente GEMP
+                            </span>
+                          )}
+                          {t.gempConciliacaoStatus === 'divergente_gemp' && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                              Divergente GEMP
+                            </span>
+                          )}
+                        </div>
+
+                        <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+                          <RowActions
+                            isPago={t.status === 'pago'}
+                            canGenerateAsaas={t.tipo === 'receita' && Boolean(t.clienteId)}
+                            onEdit={() => handleEdit(t)}
+                            onDelete={() => handleDelete(t)}
+                            onBaixaManual={() => handleBaixaManual(t)}
+                            onGerarLink={() => handleGerarLink(t)}
+                            onEnviarWhatsApp={() => handleEnviarWhatsApp(t)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
               {filteredTransacoes.length > 0 && (
                 <div className="px-4 py-3 border-t border-black/[0.06] bg-[#fafafa] flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-[#86868b]">
                   <div className="flex items-center gap-3">
@@ -1261,7 +1407,7 @@ export default function FinanceFluxoCaixa() {
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 80, opacity: 0, scale: 0.95 }}
             transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[40] bg-white/95 text-stone-900 backdrop-blur-2xl px-3.5 py-2 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.12),0_4px_12px_rgba(0,0,0,0.06)] border border-stone-200/90 flex items-center gap-2.5 max-w-[95vw] overflow-x-auto scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            className="fixed bottom-4 sm:bottom-6 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[40] bg-white/95 text-stone-900 backdrop-blur-2xl px-3.5 py-2 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.12),0_4px_12px_rgba(0,0,0,0.06)] border border-stone-200/90 flex items-center gap-2.5 sm:max-w-[95vw] overflow-x-auto scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
           >
             <div className="flex items-center gap-2 pr-3 border-r border-stone-200 shrink-0">
               <span className="w-5 h-5 rounded-md bg-stone-100 text-stone-800 border border-stone-200 text-[11px] font-bold flex items-center justify-center">

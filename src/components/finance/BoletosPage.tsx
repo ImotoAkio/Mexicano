@@ -1690,7 +1690,7 @@ export default function BoletosPage() {
       const errorCount = sendResults.filter(r => r.status === 'error').length;
 
       return (
-        <div className="bg-white rounded-2xl border border-stone-200/80 p-8 shadow-xs max-w-3xl mx-auto text-center space-y-6">
+        <div className="bg-white rounded-2xl border border-stone-200/80 p-4 sm:p-8 shadow-xs max-w-3xl mx-auto text-center space-y-5 sm:space-y-6">
           {sendingState !== 'completed' ? (
             <>
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold bg-stone-100 text-stone-800 border border-stone-200/80">
@@ -1822,7 +1822,7 @@ export default function BoletosPage() {
                       </div>
                       <span
                         title={r.error || ''}
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded max-w-[260px] truncate shrink-0 ${
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded max-w-[150px] sm:max-w-[260px] truncate shrink-0 ${
                           r.status === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                         }`}
                       >
@@ -2099,7 +2099,7 @@ export default function BoletosPage() {
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label className="text-xs font-bold text-stone-800 uppercase tracking-wider">
                   Texto da Mensagem
                 </label>
@@ -2134,7 +2134,7 @@ export default function BoletosPage() {
               <span className="font-bold text-stone-700 uppercase tracking-wider block">
                 Resumo da Operação
               </span>
-              <div className="grid grid-cols-2 gap-2 text-stone-600">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-stone-600">
                 <div>
                   <span className="text-stone-400">Boletos prontos:</span>{' '}
                   <span className="font-bold text-stone-900">{readyBoletos.length} arquivos</span>
@@ -2283,7 +2283,7 @@ export default function BoletosPage() {
       />
 
       <div className="bg-white rounded-2xl border border-stone-200/80 p-2 shadow-xs">
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => setStep('upload')}

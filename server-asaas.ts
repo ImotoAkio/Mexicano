@@ -5,6 +5,13 @@ import {
   getTransactionBaseAmount,
   parseFinancialRate,
 } from "./src/utils/financeOverdue";
+import {
+  AsaasRepasseDestino,
+  getAsaasRepassesDestinos,
+  classifyTransactionAsaasDestino,
+  buildStructuredAsaasSingleDescription,
+  buildStructuredAsaasBulkDescription,
+} from "./server-asaas-repasse";
 
 /**
  * Intelligently resolves Asaas environment and endpoint.
@@ -622,6 +629,63 @@ export async function cancelAsaasChargeIfOpen(paymentId: string): Promise<void> 
   }
 }
 
+async function enrichTransactionsWithPlanoAndContas(transactions: any[]): Promise<{
+  enrichedTxs: any[];
+  activeContasSet: Set<string>;
+}> {
+  const currentPool = getDbPool();
+  const activeContasSet = new Set<string>();
+  if (!currentPool) {
+    return { enrichedTxs: transactions, activeContasSet };
+  }
+
+  try {
+    const [contasRows] = await currentPool.query("SELECT id FROM ContasBancarias WHERE status != 'inativo'");
+    for (const c of contasRows as any[]) {
+      activeContasSet.add(String(c.id));
+    }
+  } catch {}
+
+  const missingPlanoIds = Array.from(
+    new Set(
+      transactions
+        .filter((t) => t?.planoContasId && (!t?.planoContasCodigo || !t?.planoContasDescricao))
+        .map((t) => String(t.planoContasId))
+    )
+  );
+
+  const planosMap = new Map<string, { codigoContabil: string; descricao: string }>();
+  if (missingPlanoIds.length > 0) {
+    try {
+      const ph = missingPlanoIds.map(() => "?").join(",");
+      const [planoRows] = await currentPool.query(
+        `SELECT id, codigoContabil, descricao FROM PlanosDeContas WHERE id IN (${ph})`,
+        missingPlanoIds
+      );
+      for (const p of planoRows as any[]) {
+        planosMap.set(String(p.id), {
+          codigoContabil: String(p.codigoContabil || ""),
+          descricao: String(p.descricao || ""),
+        });
+      }
+    } catch {}
+  }
+
+  const enrichedTxs = transactions.map((t) => {
+    if (t?.planoContasId && planosMap.has(String(t.planoContasId))) {
+      const p = planosMap.get(String(t.planoContasId))!;
+      return {
+        ...t,
+        planoContasCodigo: t.planoContasCodigo || p.codigoContabil,
+        planoContasDescricao: t.planoContasDescricao || p.descricao,
+      };
+    }
+    return t;
+  });
+
+  return { enrichedTxs, activeContasSet };
+}
+
 /**
  * Creates (or reuses) a billing charge on Asaas for a single transaction.
  */
@@ -632,14 +696,35 @@ export async function createAsaasCharge(
   options?: { forceNew?: boolean }
 ) {
   const calc = await calculateTransactionAsaasValue(t);
-  const contaBancariaId = await resolveCompanyAsaasAccountId(t.empresa, t.contaBancariaId);
-  const itemCalcs: Record<string, { originalValue: number; fineAmount: number; interestAmount: number; finalValue: number; contaBancariaId: string | null }> = {
+  const destinos = await getAsaasRepassesDestinos(true);
+  const { enrichedTxs, activeContasSet } = await enrichTransactionsWithPlanoAndContas([t]);
+  const enrichedTx = enrichedTxs[0] || t;
+  const destino = classifyTransactionAsaasDestino(enrichedTx, destinos);
+
+  let contaBancariaId: string | null = null;
+  if (t.contaBancariaId && activeContasSet.has(String(t.contaBancariaId))) {
+    contaBancariaId = String(t.contaBancariaId);
+  } else if (destino?.contaBancariaId && activeContasSet.has(String(destino.contaBancariaId))) {
+    contaBancariaId = String(destino.contaBancariaId);
+  } else {
+    contaBancariaId = await resolveCompanyAsaasAccountId(t.empresa, t.contaBancariaId);
+  }
+
+  const itemCalcs: Record<string, {
+    originalValue: number;
+    fineAmount: number;
+    interestAmount: number;
+    finalValue: number;
+    contaBancariaId: string | null;
+    asaasRepasseDestinoId: string | null;
+  }> = {
     [t.id]: {
       originalValue: calc.originalValue,
       fineAmount: calc.fineAmount,
       interestAmount: calc.interestAmount,
       finalValue: calc.finalValue,
       contaBancariaId,
+      asaasRepasseDestinoId: destino?.id || null,
     }
   };
 
@@ -667,13 +752,17 @@ export async function createAsaasCharge(
     await cancelAsaasChargeIfOpen(t.asaasPaymentId);
   }
 
+  const externalRef = destino
+    ? `${destino.tagCurta}|${t.id}`.slice(0, 100)
+    : String(t.id).slice(0, 100);
+
   const payload: any = {
     customer: customerId,
     billingType: billingType || "PIX",
     value: calc.finalValue,
     dueDate: calc.finalDueDate,
-    description: ((t.descricao || t.categoria || `Fatura Ref #${t.id}`) + calc.descriptionNote).slice(0, 500),
-    externalReference: String(t.id).slice(0, 100),
+    description: buildStructuredAsaasSingleDescription(enrichedTx, destino, calc.descriptionNote),
+    externalReference: externalRef,
     postalService: false,
     notificationDisabled: true
   };
@@ -743,40 +832,63 @@ export async function createAsaasBulkCharge(
   const taxaJuros = parseFinancialRate(await getConfigValue("fin_taxa_juros_mensal"), 2.2);
   const taxaMulta = parseFinancialRate(await getConfigValue("fin_taxa_multa_atraso"), 0);
 
+  const destinos = await getAsaasRepassesDestinos(true);
+  const { enrichedTxs, activeContasSet } = await enrichTransactionsWithPlanoAndContas(transactions);
+
   let totalFinalValue = 0;
   const itemsWithValues: Array<{ tx: any; finalValue: number; contaBancariaId: string | null }> = [];
-  const itemCalcs: Record<string, { originalValue: number; fineAmount: number; interestAmount: number; finalValue: number; contaBancariaId: string | null }> = {};
+  const itemsWithDestino: Array<{ tx: any; finalValue: number; destino: AsaasRepasseDestino | null }> = [];
+  const itemCalcs: Record<string, {
+    originalValue: number;
+    fineAmount: number;
+    interestAmount: number;
+    finalValue: number;
+    contaBancariaId: string | null;
+    asaasRepasseDestinoId: string | null;
+  }> = {};
 
-  for (const t of transactions) {
+  for (const t of enrichedTxs) {
     const calc = await calculateTransactionAsaasValue(t, { taxaJuros, taxaMulta, todayStr });
-    const contaBancariaId = await resolveCompanyAsaasAccountId(t.empresa, t.contaBancariaId);
+    const destino = classifyTransactionAsaasDestino(t, destinos);
+
+    let contaBancariaId: string | null = null;
+    if (t.contaBancariaId && activeContasSet.has(String(t.contaBancariaId))) {
+      contaBancariaId = String(t.contaBancariaId);
+    } else if (destino?.contaBancariaId && activeContasSet.has(String(destino.contaBancariaId))) {
+      contaBancariaId = String(destino.contaBancariaId);
+    } else {
+      contaBancariaId = await resolveCompanyAsaasAccountId(t.empresa, t.contaBancariaId);
+    }
+
     totalFinalValue += calc.finalValue;
     itemsWithValues.push({ tx: t, finalValue: calc.finalValue, contaBancariaId });
+    itemsWithDestino.push({ tx: t, finalValue: calc.finalValue, destino });
     itemCalcs[t.id] = {
       originalValue: calc.originalValue,
       fineAmount: calc.fineAmount,
       interestAmount: calc.interestAmount,
       finalValue: calc.finalValue,
       contaBancariaId,
+      asaasRepasseDestinoId: destino?.id || null,
     };
   }
 
   totalFinalValue = Number(totalFinalValue.toFixed(2));
 
   // Check if all transactions already share the exact same open asaasPaymentId (and no excluded open txs share it) and can be reused
-  const sharedPaymentIds = Array.from(new Set(transactions.map((t) => t.asaasPaymentId).filter(Boolean)));
+  const sharedPaymentIds = Array.from(new Set(enrichedTxs.map((t) => t.asaasPaymentId).filter(Boolean)));
   if (
     !options?.forceNew &&
     sharedPaymentIds.length === 1 &&
-    transactions.every((t) => t.asaasPaymentId === sharedPaymentIds[0]) &&
-    !(await isAsaasPaymentSharedWithOtherOpenTxs(sharedPaymentIds[0], transactions.map((t) => String(t.id))))
+    enrichedTxs.every((t) => t.asaasPaymentId === sharedPaymentIds[0]) &&
+    !(await isAsaasPaymentSharedWithOtherOpenTxs(sharedPaymentIds[0], enrichedTxs.map((t) => String(t.id))))
   ) {
     const reused = await getOrReuseAsaasCharge(sharedPaymentIds[0], totalFinalValue, billingType);
     if (reused) {
       return {
         asaasPaymentId: reused.asaasPaymentId,
         asaasPaymentUrl: reused.asaasPaymentUrl,
-        bulkRef: transactions[0]?.asaasBatchId || `BULK_${sharedPaymentIds[0]}`,
+        bulkRef: enrichedTxs[0]?.asaasBatchId || `BULK_${sharedPaymentIds[0]}`,
         totalFinalValue: reused.value,
         reused: true,
         itemCalcs,
@@ -785,18 +897,20 @@ export async function createAsaasBulkCharge(
     }
   }
 
-  // Generate a compact bulk reference (< 45 chars, strictly under Asaas 100-char limit)
-  const clientSuffix = String(transactions[0]?.clienteId || customerId || "cli")
+  // Generate a compact bulk reference (< 65 chars, strictly under Asaas 100-char limit)
+  const clientSuffix = String(enrichedTxs[0]?.clienteId || customerId || "cli")
     .replace(/[^a-zA-Z0-9]/g, "")
     .slice(-8);
-  const bulkRef = `BULK_${Date.now()}_${clientSuffix}`;
+  const uniqueTags = Array.from(new Set(itemsWithDestino.map((i) => i.destino?.tagCurta || "OUTROS")));
+  const bulkTag = uniqueTags.length === 1 ? uniqueTags[0].slice(0, 20) : "MISTO";
+  const bulkRef = `BULK_${bulkTag}_${Date.now()}_${clientSuffix}`.slice(0, 95);
 
   const payload: any = {
     customer: customerId,
     billingType: billingType || "PIX",
     value: totalFinalValue,
     dueDate: todayStr,
-    description: `Fatura Consolidada (${transactions.length} itens) - Vila Náutica`,
+    description: buildStructuredAsaasBulkDescription(itemsWithDestino),
     externalReference: bulkRef,
     postalService: false,
     notificationDisabled: true

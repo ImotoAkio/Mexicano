@@ -599,10 +599,10 @@ export default function ClientModal({
         </div>
       )}
 
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full overflow-hidden max-h-[92vh] flex flex-col animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full overflow-hidden max-h-[92dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150">
         
         {/* Header Superior */}
-        <div className="px-6 pt-5 pb-4 border-b border-slate-100 bg-white shrink-0">
+        <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-4 border-b border-slate-100 bg-white shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-blue-50/80 border border-blue-100/90 flex items-center justify-center text-blue-600 shadow-2xs">
@@ -632,11 +632,11 @@ export default function ClientModal({
           </div>
 
           {/* Navegação por Abas Estruturais */}
-          <div className="flex items-center gap-1 mt-5 border-b border-slate-100 -mb-4">
+          <div className="flex items-center gap-1 mt-4 sm:mt-5 border-b border-slate-100 -mb-4 overflow-x-auto hide-scrollbar">
             <button
               type="button"
               onClick={() => setActiveTab('dados')}
-              className={`pb-3 px-3 text-xs font-medium transition-all relative cursor-pointer flex items-center gap-2 ${
+              className={`pb-3 px-3 text-xs font-medium transition-all relative cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 activeTab === 'dados'
                   ? 'text-blue-600 font-semibold'
                   : 'text-slate-500 hover:text-slate-800'
@@ -652,7 +652,7 @@ export default function ClientModal({
             <button
               type="button"
               onClick={() => setActiveTab('veiculos')}
-              className={`pb-3 px-3 text-xs font-medium transition-all relative cursor-pointer flex items-center gap-2 ${
+              className={`pb-3 px-3 text-xs font-medium transition-all relative cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 activeTab === 'veiculos'
                   ? 'text-blue-600 font-semibold'
                   : 'text-slate-500 hover:text-slate-800'
@@ -675,7 +675,7 @@ export default function ClientModal({
             <button
               type="button"
               onClick={() => setActiveTab('documentos')}
-              className={`pb-3 px-3 text-xs font-medium transition-all relative cursor-pointer flex items-center gap-2 ${
+              className={`pb-3 px-3 text-xs font-medium transition-all relative cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 activeTab === 'documentos'
                   ? 'text-blue-600 font-semibold'
                   : 'text-slate-500 hover:text-slate-800'
@@ -705,7 +705,7 @@ export default function ClientModal({
 
         {/* Corpo do Formulário com Scroll Suave */}
         <form onSubmit={handleSave} className="flex-1 overflow-y-auto subtle-scrollbar flex flex-col justify-between">
-          <div className="p-6 sm:p-8 space-y-6">
+          <div className="p-4 sm:p-8 space-y-6">
             
             {/* ============================================================== */}
             {/* PARTE 1: IDENTIFICAÇÃO E CONTATO                               */}
@@ -715,7 +715,7 @@ export default function ClientModal({
                 {/* Status e Acesso */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* Status do Cadastro */}
-                  <div className="p-4 rounded-xl border border-slate-200/90 bg-slate-50/50 flex items-center justify-between">
+                  <div className="p-4 rounded-xl border border-slate-200/90 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h4 className="text-xs font-semibold text-slate-900">Status do Cadastro</h4>
                       <p className="text-[11px] text-slate-500 mt-0.5">
@@ -757,7 +757,7 @@ export default function ClientModal({
                           {isLoadingAuth ? 'Consultando...' : authStatus?.hasAuth ? 'Senha configurada' : 'Primeiro acesso pendente'}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         {authStatus?.hasAuth && (
                           <button
                             type="button"
@@ -779,13 +779,13 @@ export default function ClientModal({
 
                       {showSetPasswordInput && (
                         <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             <input
                               type="text"
                               value={manualPassword}
                               onChange={(e) => setManualPassword(e.target.value)}
                               placeholder="Nova senha (mínimo 6 dígitos)"
-                              className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                              className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                             />
                             <button
                               type="button"
@@ -1619,7 +1619,7 @@ export default function ClientModal({
           </div>
 
           {/* Rodapé com Ações de Navegação e Salvamento */}
-          <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200 bg-slate-50/60 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-200 bg-slate-50/60 shrink-0">
             <button
               id="cancel-save-client"
               type="button"

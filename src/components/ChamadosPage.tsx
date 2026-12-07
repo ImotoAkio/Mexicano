@@ -303,7 +303,7 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
   };
 
   return (
-    <div className="flex h-screen w-full bg-slate-50 flex-col overflow-hidden font-sans">
+    <div className="flex min-h-full w-full bg-slate-50 flex-col font-sans">
       
       {/* Header Monocromático & Limpo */}
       <header className="bg-white border-b border-slate-200 p-4 sm:p-5 shrink-0 space-y-4">
@@ -429,7 +429,7 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
         <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
           
           {/* Search Input */}
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <div className="relative flex-1 w-full sm:w-auto min-w-0 sm:min-w-[220px] max-w-sm">
             <input
               type="text"
               placeholder="Pesquisar chamado (CHM-001), embarcação..."
@@ -448,13 +448,13 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
             )}
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-3 flex-wrap w-full sm:w-auto">
             {/* Status Filter Pills */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+            <div className="flex items-center gap-1.5 max-w-full min-w-0">
+              <span className="text-xs font-semibold text-slate-500 flex items-center gap-1 shrink-0">
                 <Filter className="w-3.5 h-3.5 text-slate-400" /> Status:
               </span>
-              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 overflow-x-auto hide-scrollbar">
                 {[
                   { id: 'ativos', label: 'Ativos' },
                   { id: 'pendente', label: 'Análise' },
@@ -466,7 +466,7 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
                   <button
                     key={st.id}
                     onClick={() => setStatusFilter(st.id)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       statusFilter === st.id 
                         ? 'bg-slate-900 text-white font-semibold shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -640,9 +640,9 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
       {/* Modal 1: Criar Novo Chamado */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden font-sans">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden font-sans">
             
-            <div className="px-6 py-4 bg-slate-50/50 text-slate-900 flex items-center justify-between border-b border-slate-100">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50/50 text-slate-900 flex items-center justify-between border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
                   <ClipboardList className="w-4 h-4" />
@@ -660,7 +660,7 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
               </button>
             </div>
 
-            <form onSubmit={handleCreateChamado} className="p-6 space-y-4">
+            <form onSubmit={handleCreateChamado} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
               
               {/* Embarcação Select */}
               <div className="space-y-1">
@@ -693,7 +693,7 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
               </div>
 
               {/* Solicitante & Urgência Grid */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="block text-xs font-semibold text-slate-700">
                     Solicitante / Origem
@@ -833,9 +833,9 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden font-sans flex flex-col max-h-[90vh]">
+            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden font-sans flex flex-col max-h-[92dvh]">
 
-              <div className="px-6 py-4 bg-slate-50/50 text-slate-900 flex items-center justify-between border-b border-slate-100 shrink-0">
+              <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50/50 text-slate-900 flex items-center justify-between border-b border-slate-100 shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
                     <Wrench className="w-4 h-4" />
@@ -858,7 +858,7 @@ export default function ChamadosPage({ onNavigateToOS }: ChamadosPageProps) {
                 </button>
               </div>
 
-              <div className="p-6 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
+              <div className="p-4 sm:p-6 space-y-4 text-xs flex-1 overflow-y-auto">
                 
                 {/* Detailed Summary Box */}
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">

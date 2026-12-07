@@ -310,10 +310,13 @@ export default function FinanceGempMigrationPage() {
       setPreviewData(prevData);
       setEscopoQuery('todo_historico');
 
-      // Seleciona apenas títulos não protegidos que precisam de atualização/reclassificação ou conciliação
+      // Seleciona títulos não protegidos que precisam de atualização/reclassificação ou conciliação,
+      // além de títulos protegidos que ainda possuem descrição legada confusa para reparo de texto/categoria
       const toReclassify = (prevData.items || []).filter(
         (i: any) =>
-          i.acaoSincronizacao === 'atualizar' || i.acaoSincronizacao === 'conciliar_gemp'
+          i.acaoSincronizacao === 'atualizar' ||
+          i.acaoSincronizacao === 'conciliar_gemp' ||
+          i.needsDescriptionRepair === true
       );
 
       if (toReclassify.length === 0) {
@@ -341,7 +344,7 @@ export default function FinanceGempMigrationPage() {
       }
 
       setSuccessMsg(
-        `Reclassificação concluída: ${impData.insertedOrUpdated} lançamentos existentes atualizados com Plano de Contas, Conta Bancária, Centro de Custo, Tipo de Documento e Status Negociado (títulos pagos via Asaas permaneceram protegidos).`
+        `Reclassificação concluída: ${impData.insertedOrUpdated} lançamentos existentes atualizados com descrições padronizadas, categorias canônicas, Plano de Contas, Conta Bancária, Centro de Custo, Tipo de Documento e Status Negociado (pagamentos Asaas permaneceram protegidos).`
       );
       window.dispatchEvent(new CustomEvent('finance_updated'));
       await Promise.all([handleFetchStructurePreview(), handleFetchConciliacao(), handleFetchPreview('todo_historico')]);
@@ -1507,19 +1510,31 @@ export default function FinanceGempMigrationPage() {
                         </div>
                       </td>
 
-                      <td className="py-3 px-3 max-w-[200px]">
-                        <div className="font-medium text-stone-800 truncate" title={item.embarcacaoNomeLocal || item.gempEmbarcacaoVaga}>
-                          {item.embarcacaoNomeLocal ? (
-                            <span className="text-amber-700 font-bold">{item.embarcacaoNomeLocal}</span>
-                          ) : (
-                            item.gempEmbarcacaoVaga || '—'
+                      <td className="py-3 px-3 max-w-[240px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {item.categoria && (
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200 text-[10px] font-semibold">
+                              {item.categoria}
+                            </span>
                           )}
+                          {item.embarcacaoNomeLocal ? (
+                            <span className="text-[11px] text-amber-700 font-bold truncate">{item.embarcacaoNomeLocal}</span>
+                          ) : item.gempEmbarcacaoVaga ? (
+                            <span className="text-[10px] text-stone-500 truncate">{item.gempEmbarcacaoVaga}</span>
+                          ) : null}
                         </div>
-                        {item.gempServicosItens && (
-                          <div className="text-[10px] text-stone-400 truncate" title={item.gempServicosItens}>
-                            {item.gempServicosItens}
-                          </div>
-                        )}
+                        <div className="font-medium text-stone-800 truncate mt-0.5" title={item.descricao}>
+                          {item.descricao}
+                        </div>
+                        {item.gempDescricaoOriginal &&
+                          item.gempDescricaoOriginal.trim().toLowerCase() !== String(item.descricao || '').trim().toLowerCase() && (
+                            <div
+                              className="text-[10px] text-stone-400 truncate"
+                              title={`Original GEMP: ${item.gempDescricaoOriginal}${item.gempServicosItens ? ` • ${item.gempServicosItens}` : ''}`}
+                            >
+                              GEMP: {item.gempDescricaoOriginal}
+                            </div>
+                          )}
                       </td>
 
                       <td className="py-3 px-3">
@@ -1904,10 +1919,39 @@ export default function FinanceGempMigrationPage() {
                 </div>
               </div>
 
-              <div>
-                <span className="text-[10px] text-stone-400 uppercase font-semibold block mb-1">Descrição Formatada</span>
-                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-stone-800 leading-relaxed font-mono text-[11px]">
-                  {inspectingItem.descricao}
+              <div className="space-y-3">
+                <div>
+                  <span className="text-[10px] text-stone-400 uppercase font-semibold block mb-1">
+                    Descrição Formatada (Cliente / Sistema)
+                  </span>
+                  <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-stone-900 leading-relaxed font-medium text-xs">
+                    {inspectingItem.descricao}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
+                    <span className="text-[10px] text-stone-400 uppercase font-semibold block mb-0.5">
+                      Categoria Canônica
+                    </span>
+                    <div className="font-bold text-stone-800">{inspectingItem.categoria || '—'}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
+                    <span className="text-[10px] text-stone-400 uppercase font-semibold block mb-0.5">
+                      Descrição Original no GEMP
+                    </span>
+                    <div className="text-stone-700 font-mono text-[11px] break-words">
+                      {inspectingItem.gempDescricaoOriginal || '— (vazia no GEMP)'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/70">
+                    <span className="text-[10px] text-stone-400 uppercase font-semibold block mb-0.5">
+                      Itens / Serviços GEMP
+                    </span>
+                    <div className="text-stone-700 font-mono text-[11px] break-words">
+                      {inspectingItem.gempServicosItens || '—'}
+                    </div>
+                  </div>
                 </div>
               </div>
 

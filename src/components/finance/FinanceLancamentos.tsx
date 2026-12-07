@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Wallet, TrendingUp, TrendingDown, Plus, Search, 
-  Download, Eye, AlertCircle, RefreshCw, XCircle, Calendar,
+  Download, Eye, AlertCircle, RefreshCw, XCircle, Calendar, Filter,
   Receipt, Building2, Upload, Database, ArrowUpDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight
 } from 'lucide-react';
 import { TransacaoFinanceira, Cliente, Embarcacao, Reserva } from '../../types';
@@ -118,6 +118,18 @@ export default function FinanceLancamentos({
   const [isGempModalOpen, setIsGempModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<TransacaoFinanceira | null>(null);
   const [viewingTransaction, setViewingTransaction] = useState<TransacaoFinanceira | null>(null);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+
+  const handleOpenTransaction = (t: TransacaoFinanceira) => {
+    setViewingTransaction(t);
+    const tok = localStorage.getItem('admin_token');
+    if (tok && t.id) {
+      fetch(`/api/financeiro/transacoes/${t.id}`, { headers: { Authorization: `Bearer ${tok}` } })
+        .then(r => r.ok ? r.json() : null)
+        .then(full => { if (full?.id) setViewingTransaction(full); })
+        .catch(() => {});
+    }
+  };
 
   // Upload state
   const [isUploading, setIsUploading] = useState<{[key: string]: boolean}>({});
@@ -647,20 +659,20 @@ export default function FinanceLancamentos({
     <div className="space-y-4 lg:space-y-5 w-full">
       {/* 1. Page Header (Estilo Padrão Comercial) */}
       {!hideTopHeader && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-stone-900">Lançamentos Financeiros</h1>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900">Lançamentos Financeiros</h1>
             <p className="text-xs text-stone-500 mt-0.5">
               Gestão de contas a pagar e receber, liquidações, comprovantes e conciliação bancária.
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0 sm:flex-wrap">
             {externalEmpresaFiltro === undefined && (
               <select
                 value={internalEmpresaFiltro}
                 onChange={(e) => setInternalEmpresaFiltro(e.target.value)}
-                className="h-9 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
+                className="col-span-2 sm:col-span-1 h-9 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
               >
                 <option value="Todos">Todas as Empresas</option>
                 <option value="Marina Velho Chico">Marina Velho Chico</option>
@@ -673,17 +685,17 @@ export default function FinanceLancamentos({
               type="button"
               onClick={() => fetchData()}
               disabled={isRefreshing}
-              className="h-9 px-3.5 rounded-lg bg-white border border-stone-200/90 hover:bg-stone-50 text-stone-700 flex items-center gap-2 text-xs font-medium transition-colors cursor-pointer shadow-xs disabled:opacity-60"
+              className="h-9 px-3 rounded-lg bg-white border border-stone-200/90 hover:bg-stone-50 text-stone-700 flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer shadow-xs disabled:opacity-60"
               title="Sincronizar lançamentos"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-stone-500 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{isRefreshing ? 'Atualizando…' : 'Sincronizar'}</span>
+              <span>{isRefreshing ? 'Atualizando…' : 'Sincronizar'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsGempModalOpen(true)}
-              className="h-9 px-3.5 rounded-lg bg-amber-50 border border-amber-300/80 hover:bg-amber-100/80 text-amber-950 flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+              className="h-9 px-3 rounded-lg bg-amber-50 border border-amber-300/80 hover:bg-amber-100/80 text-amber-950 flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shadow-xs"
               title="Importar Contas a Receber e Pagar do ERP GEMP (Firebird)"
             >
               <Database className="w-3.5 h-3.5 text-amber-700" />
@@ -693,7 +705,7 @@ export default function FinanceLancamentos({
             <button
               type="button"
               onClick={() => setIsImportModalOpen(true)}
-              className="h-9 px-3.5 rounded-lg bg-white border border-stone-200/90 hover:bg-stone-50 text-stone-700 flex items-center gap-2 text-xs font-medium transition-colors cursor-pointer shadow-xs"
+              className="h-9 px-3 rounded-lg bg-white border border-stone-200/90 hover:bg-stone-50 text-stone-700 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shadow-xs"
               title="Importar extrato XML"
             >
               <Download className="w-3.5 h-3.5 text-stone-500" />
@@ -703,7 +715,7 @@ export default function FinanceLancamentos({
             <button
               type="button"
               onClick={() => openModal()}
-              className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white flex items-center gap-2 text-xs font-semibold shadow-[0_4px_12px_-4px_rgba(43,17,32,0.6)] transition-all cursor-pointer"
+              className="h-9 px-3.5 sm:px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white flex items-center justify-center gap-1.5 text-xs font-semibold shadow-[0_4px_12px_-4px_rgba(43,17,32,0.6)] transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Novo Lançamento</span>
@@ -713,44 +725,44 @@ export default function FinanceLancamentos({
       )}
 
       {/* 2. KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">Total Recebido (Pago)</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
-              <TrendingUp className="w-4 h-4" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">Total Recebido (Pago)</span>
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600 shrink-0">
+              <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold text-emerald-700 tabular-nums">{formatCurrency(totalRecebidos)}</div>
-            <div className="text-xs text-stone-400 mt-0.5">Receitas quitadas no período</div>
+          <div className="mt-1.5 sm:mt-2">
+            <div className="text-base sm:text-xl font-bold text-emerald-700 tabular-nums truncate">{formatCurrency(totalRecebidos)}</div>
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">Receitas quitadas</div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">A Receber (Em Aberto)</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
-              <Wallet className="w-4 h-4" />
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">A Receber (Em Aberto)</span>
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
+              <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold text-blue-700 tabular-nums">{formatCurrency(aReceber)}</div>
-            <div className="text-xs text-stone-400 mt-0.5">Previsão em aberto no período</div>
+          <div className="mt-1.5 sm:mt-2">
+            <div className="text-base sm:text-xl font-bold text-blue-700 tabular-nums truncate">{formatCurrency(aReceber)}</div>
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">Previsão em aberto</div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-stone-200/80 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-stone-500">Em Atraso (Com Juros)</span>
-            <div className="w-8 h-8 rounded-lg bg-rose-50 flex items-center justify-center text-rose-600">
-              <AlertCircle className="w-4 h-4" />
+        <div className="bg-white rounded-xl border border-stone-200/80 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-medium text-stone-500 truncate">Em Atraso (Com Juros)</span>
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-rose-50 flex items-center justify-center text-rose-600 shrink-0">
+              <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold text-rose-600 tabular-nums">{formatCurrency(totalVencidosComJuros)}</div>
-            <div className="text-xs text-stone-400 mt-0.5 truncate">
-              {totalAtrasadoJuros > 0 ? `+ ${formatCurrency(totalAtrasadoJuros)} juros/multa` : 'Valores vencidos pendentes'}
+          <div className="mt-1.5 sm:mt-2">
+            <div className="text-base sm:text-xl font-bold text-rose-600 tabular-nums truncate">{formatCurrency(totalVencidosComJuros)}</div>
+            <div className="text-[10px] sm:text-xs text-stone-400 mt-0.5 truncate">
+              {totalAtrasadoJuros > 0 ? `+ ${formatCurrency(totalAtrasadoJuros)} juros/multa` : 'Valores vencidos'}
             </div>
           </div>
         </div>
@@ -776,6 +788,7 @@ export default function FinanceLancamentos({
       {/* 3. Painel de Filtros Padronizado */}
       <div className="bg-white rounded-xl border border-stone-200/80 p-3 shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
+          <div className="flex items-center gap-2 flex-1">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -786,12 +799,25 @@ export default function FinanceLancamentos({
               className="w-full h-10 pl-9 pr-4 rounded-lg bg-stone-50 border border-stone-200 text-xs text-stone-800 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-mx-ink/20 focus:bg-white focus:border-mx-ink transition-all"
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters(v => !v)}
+            className={`lg:hidden h-10 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+              showMobileFilters || statusFilter !== 'todos' || tipoFilter !== 'todos' || clienteFilter !== 'todos' || dataInicioFilter || dataFimFilter
+                ? 'bg-stone-900 text-white border-stone-900'
+                : 'bg-stone-50 text-stone-700 border-stone-200'
+            }`}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>Filtros</span>
+          </button>
+          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={`${showMobileFilters ? 'flex' : 'hidden lg:flex'} flex-wrap items-center gap-2`}>
             <select
               value={tipoFilter}
               onChange={e => setTipoFilter(e.target.value)}
-              className="h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
+              className="w-full sm:w-auto h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
             >
               <option value="todos">Todos os Tipos</option>
               <option value="receita">Receitas (+)</option>
@@ -801,7 +827,7 @@ export default function FinanceLancamentos({
             <select
               value={statusFilter}
               onChange={e => setStatusFilter(e.target.value)}
-              className="h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
+              className="w-full sm:w-auto h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
             >
               <option value="todos">Todos os Status</option>
               <option value="pago">Quitados</option>
@@ -812,7 +838,7 @@ export default function FinanceLancamentos({
               <option value="cancelado">Cancelados</option>
             </select>
 
-            <div className="w-44">
+            <div className="w-full sm:w-44">
               <Select
                 value={{ value: clienteFilter, label: clienteFilter === 'todos' ? 'Todos Clientes' : clientes.find(c => c.id === clienteFilter)?.nome || 'Não encontrado' }}
                 onChange={(selected) => setClienteFilter(selected?.value || 'todos')}
@@ -862,9 +888,9 @@ export default function FinanceLancamentos({
         </div>
 
         {/* Linha secundária de filtros: Período, Limite de Exibição e Limpar */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-2.5 border-t border-stone-100 text-xs">
+        <div className={`${showMobileFilters ? 'flex' : 'hidden lg:flex'} flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-2.5 border-t border-stone-100 text-xs`}>
           <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-            <div className="flex items-center gap-2 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <span className="text-stone-400 font-medium flex items-center gap-1 shrink-0">
                 <Calendar className="w-3.5 h-3.5" />
                 Período:
@@ -873,14 +899,14 @@ export default function FinanceLancamentos({
                 type="date"
                 value={dataInicioFilter}
                 onChange={e => setDataInicioFilter(e.target.value)}
-                className="h-8 px-2.5 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink"
+                className="flex-1 sm:flex-none min-w-0 h-8 px-2.5 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink"
               />
               <span className="text-stone-400">até</span>
               <input
                 type="date"
                 value={dataFimFilter}
                 onChange={e => setDataFimFilter(e.target.value)}
-                className="h-8 px-2.5 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink"
+                className="flex-1 sm:flex-none min-w-0 h-8 px-2.5 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink"
               />
             </div>
 
@@ -944,7 +970,60 @@ export default function FinanceLancamentos({
           </div>
         ) : (
           <div>
-            <div className="overflow-x-auto">
+            {/* Mobile Cards List */}
+            <div className="md:hidden divide-y divide-stone-100">
+              {displayedTransacoes.map((t) => {
+                const cliente = clientes.find(c => c.id === t.clienteId);
+                const fornecedor = fornecedores.find(f => f.id === t.fornecedorId);
+                const barco = embarcacoes.find(b => b.id === t.embarcacaoId);
+                const meta = typeof t.metadata === 'string'
+                  ? (() => { try { return JSON.parse(t.metadata); } catch { return null; } })()
+                  : t.metadata;
+                const gempFavNome = meta?.gempClienteNome || meta?.gempFornecedorNome || '';
+                const ownerLabel = cliente?.nome || fornecedor?.nomeFantasia || fornecedor?.razaoSocial || gempFavNome || 'Sem vínculo';
+                const { days, interest } = calculateTransactionInterest(t);
+                return (
+                  <div
+                    key={t.id}
+                    onClick={() => handleOpenTransaction(t)}
+                    className="p-3.5 hover:bg-stone-50/70 active:bg-stone-50 transition-colors cursor-pointer space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-xs text-stone-900 truncate">{ownerLabel}</p>
+                        <p className="text-[11px] font-medium text-stone-600 truncate mt-0.5">{t.categoria}</p>
+                        {t.descricao && (
+                          <p className="text-[11px] text-stone-400 truncate">{cleanDescription(t.descricao)}</p>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className={`font-bold text-sm tabular-nums block ${t.tipo === 'receita' ? 'text-stone-900' : 'text-rose-700'}`}>
+                          {t.tipo === 'despesa' && '- '}{formatCurrency(Number(t.valor))}
+                        </span>
+                        {days > 0 && (
+                          <span className="text-[10px] text-rose-600 font-bold tabular-nums">
+                            + {formatCurrency(interest)} ({days}d)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-2 text-[11px] text-stone-500">
+                        <span className="font-semibold text-stone-700">{formatDateSafe(t.dataVencimento)}</span>
+                        {barco?.nome && (
+                          <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200/60 truncate max-w-[130px]">
+                            {barco.nome}
+                          </span>
+                        )}
+                      </div>
+                      {getStatusBadge(t)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-stone-50 border-b border-stone-200/80 text-[11px] font-semibold text-stone-500 uppercase tracking-wider">
                   <tr>
@@ -1085,7 +1164,7 @@ export default function FinanceLancamentos({
                         <td className="py-3 px-4 text-right" onClick={e => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1">
                             <button
-                              onClick={() => { setViewingTransaction(t); const tok = localStorage.getItem('admin_token'); if (tok && t.id) fetch(`/api/financeiro/transacoes/${t.id}`, { headers: { Authorization: `Bearer ${tok}` } }).then(r => r.ok ? r.json() : null).then(full => { if (full?.id) setViewingTransaction(full); }).catch(() => {}); }}
+                              onClick={() => handleOpenTransaction(t)}
                               className="w-8 h-8 rounded-lg flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
                               title="Visualizar Detalhes"
                             >

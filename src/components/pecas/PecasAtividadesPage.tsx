@@ -8,7 +8,7 @@ export default function PecasAtividadesPage() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   return (
-    <div className="h-full flex flex-col bg-slate-50 overflow-hidden font-sans">
+    <div className="min-h-full flex flex-col bg-slate-50 font-sans">
       
       {/* Header Padronizado */}
       <header className="bg-slate-50 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4 shrink-0 space-y-4">
@@ -55,7 +55,7 @@ export default function PecasAtividadesPage() {
       </header>
 
       {/* Conteúdo Principal */}
-      <div className="flex-1 min-h-0 p-6 overflow-y-auto custom-scrollbar">
+      <div className="flex-1 min-h-0 p-3 sm:p-6 overflow-y-auto custom-scrollbar">
         <FinanceKanban setor="pecas_servicos" />
       </div>
 

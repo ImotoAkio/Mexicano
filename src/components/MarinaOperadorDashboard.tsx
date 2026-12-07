@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import Logo from './Logo';
 import { io } from 'socket.io-client';
+import { notifyServerBuildId } from '../lib/appUpdater';
 import { logAction } from '../db';
 import { consumeFuelForEmbarcacao, restoreFuelForEmbarcacao, getFuelInventory } from '../utils/fuelInventory';
 import { getFuelPrice } from '../utils/constants';
@@ -516,6 +517,12 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       isInitialConnect = false;
     });
 
+    const handleAppVersion = (payload: any) => {
+      notifyServerBuildId(payload?.buildId);
+    };
+
+    socket.on('app_version', handleAppVersion);
+
     socket.on('disconnect', () => {
       setIsSocketConnected(false);
     });
@@ -625,6 +632,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      socket.off('app_version', handleAppVersion);
       socket.disconnect();
     };
   }, [markNotificationRead, markReservationNotificationsRead]);

@@ -5,6 +5,7 @@ import { loadFromRemote } from './db';
 import { io } from 'socket.io-client';
 import ErrorBoundary from './components/shared/ErrorBoundary';
 import { STORAGE_KEYS, UI } from './utils/constants';
+import { notifyServerBuildId } from './lib/appUpdater';
 
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const SchedulesPage = lazy(() => import('./components/SchedulesPage'));
@@ -21,6 +22,7 @@ const FinanceCadastroConfigs = lazy(() => import('./components/finance/FinanceCa
 const FinanceRelatorios = lazy(() => import('./components/finance/FinanceRelatorios'));
 const FinanceGempMigrationPage = lazy(() => import('./components/finance/FinanceGempMigrationPage'));
 const FinanceClientesPage = lazy(() => import('./components/finance/FinanceClientesPage'));
+const FinanceRepassesAsaas = lazy(() => import('./components/finance/FinanceRepassesAsaas'));
 import LoginPage from './components/LoginPage';
 import ClientLoginPage from './components/ClientLoginPage';
 const ClientDashboardPage = lazy(() => import('./components/ClientDashboardPage'));
@@ -75,6 +77,7 @@ import {
   Speaker,
   Shield,
   Menu,
+  X,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
@@ -89,7 +92,7 @@ import {
   CheckCircle,
   Wrench,
   Droplet, Droplets, Clock, CalendarClock, Upload, Trash2, Edit2, Play, Download, Printer, Receipt, History, Package, PieChart, CalendarDays,
-  Truck, Calculator, Bot
+  Truck, Calculator, Bot, ArrowLeftRight, Search
 } from 'lucide-react';
 
 // Wrappers para reuso dos componentes da Marina no Admin
@@ -147,7 +150,7 @@ const AdminFuelWrapper = () => {
   return <AdminFuelPage data={data} setData={setData} reloadData={loadData} operadorNome="Admin" isAdmin={true} />;
 };
 
-type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub' | 'passeios-vale';
+type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'finance-repasses-asaas' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub' | 'passeios-vale';
 
 function persistClientSessionToken(token: string, reservaId?: string | null) {
   if (!token || token === 'null' || token === 'undefined') return;
@@ -240,6 +243,7 @@ export default function App() {
   const [pendingOpenOSId, setPendingOpenOSId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [mobileMenuSearch, setMobileMenuSearch] = useState('');
 
   // Controle de grupos recolhiveis (accordions) na Sidebar do Admin
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
@@ -407,10 +411,16 @@ export default function App() {
         });
       };
 
+      const handleAppVersion = (payload: any) => {
+        notifyServerBuildId(payload?.buildId);
+      };
+
+      socket.on('app_version', handleAppVersion);
       socket.on('chamado_update', handleGlobalAdminSync);
       socket.on('manutencao_update', handleGlobalAdminSync);
 
       return () => {
+        socket.off('app_version', handleAppVersion);
         socket.off('chamado_update', handleGlobalAdminSync);
         socket.off('manutencao_update', handleGlobalAdminSync);
         socket.disconnect();
@@ -470,7 +480,7 @@ export default function App() {
   const isPecasServicos = effectiveRole === 'pecas_servicos';
   const isFinanceiro = effectiveRole === 'financeiro';
   const isComercial = effectiveRole === 'comercial';
-  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-whatsapp', 'pecas-indicadores', 'comercial-hub', 'marina-hub', 'passeios-vale'].includes(activeTab);
+  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-indicadores', 'comercial-hub', 'marina-hub', 'passeios-vale'].includes(activeTab);
 
   const menuGroups = [
     {
@@ -521,6 +531,7 @@ export default function App() {
         { id: 'finance-fluxo' as TabType, label: 'Fluxo de Caixa', icon: Wallet },
         { id: 'finance-recorrencia' as TabType, label: 'Gestão de Parcelas', icon: CalendarClock },
         { id: 'finance-boletos' as TabType, label: 'Envio de Boletos', icon: Receipt },
+        { id: 'finance-repasses-asaas' as TabType, label: 'Repasses Asaas', icon: ArrowLeftRight },
         { id: 'finance-clientes' as TabType, label: 'Clientes & Cotistas', icon: Users },
         { id: 'finance-relatorios' as TabType, label: 'Relatórios & DRE', icon: FileSearch },
         { id: 'finance-cadastros' as TabType, label: 'Cadastros Financeiros', icon: Settings },
@@ -570,7 +581,7 @@ export default function App() {
         return false;
       }
       if (isFinanceiro) {
-        return ['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-clientes', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(item.id);
+        return ['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-repasses-asaas', 'finance-clientes', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(item.id);
       } else if (isPecasServicos) {
         return ['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-indicadores', 'pecas-acessorios', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(item.id);
       } else if (isComercial) {
@@ -579,6 +590,17 @@ export default function App() {
       return true;
     })
   })).filter(group => group.items.length > 0);
+
+  const activeTabLabel = menuGroups.flatMap(g => g.items).find(i => i.id === activeTab)?.label || 'Painel Admin';
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobileMenuOpen]);
 
   // Garante que o grupo da tab ativa nunca fique colapsado/escondido
   useEffect(() => {
@@ -597,7 +619,7 @@ export default function App() {
   useEffect(() => {
     if (!isAdmin && ['utv-operacao', 'utv-controle-anual', 'utv-rateio'].includes(activeTab)) {
       setActiveTab('schedules');
-    } else if (isFinanceiro && !['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(activeTab)) {
+    } else if (isFinanceiro && !['finance-dashboard', 'finance-lancamentos', 'finance-fluxo', 'finance-recorrencia', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'finance-boletos', 'finance-repasses-asaas', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(activeTab)) {
       setActiveTab('finance-dashboard');
     } else if (isPecasServicos && !['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-indicadores', 'pecas-acessorios', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(activeTab)) {
       setActiveTab('manutencoes');
@@ -606,9 +628,41 @@ export default function App() {
     }
   }, [effectiveRole, activeTab, isAdmin]);
 
+  const allowedTabIds = new Set(menuGroups.flatMap(g => g.items.map(i => i.id)));
+  const isFinanceSection = activeTab.startsWith('finance-') && activeTab !== 'finance-schedules';
+  const isReservasSection = ['schedules', 'marina-agendamentos', 'finance-schedules', 'reports', 'aviso-saida'].includes(activeTab);
+
+  const financeQuickTabs = ([
+    { id: 'finance-dashboard' as TabType, label: 'Resumo' },
+    { id: 'finance-lancamentos' as TabType, label: 'Lançamentos' },
+    { id: 'finance-fluxo' as TabType, label: 'Fluxo' },
+    { id: 'finance-recorrencia' as TabType, label: 'Parcelas' },
+    { id: 'finance-boletos' as TabType, label: 'Boletos' },
+    { id: 'finance-repasses-asaas' as TabType, label: 'Repasses' },
+    { id: 'finance-clientes' as TabType, label: 'Clientes' },
+    { id: 'finance-relatorios' as TabType, label: 'DRE' },
+    { id: 'finance-cadastros' as TabType, label: 'Cadastros' },
+    { id: 'finance-whatsapp' as TabType, label: 'WhatsApp' },
+  ]).filter(t => allowedTabIds.has(t.id));
+
+  const reservasQuickTabs = ([
+    { id: 'schedules' as TabType, label: 'Reservas' },
+    { id: 'marina-agendamentos' as TabType, label: 'Agenda Marina' },
+    { id: 'finance-schedules' as TabType, label: 'Consulta' },
+    { id: 'reports' as TabType, label: 'Relatórios' },
+    { id: 'aviso-saida' as TabType, label: 'Avisos' },
+  ]).filter(t => allowedTabIds.has(t.id));
+
+  const contextualQuickTabs = isFinanceSection
+    ? financeQuickTabs
+    : isReservasSection
+    ? reservasQuickTabs
+    : [];
+
   const handleTabChange = (tab: TabType) => {
     setActiveTab(tab);
     setIsMobileMenuOpen(false);
+    setMobileMenuSearch('');
   };
 
   const handleLogout = () => {
@@ -846,8 +900,8 @@ export default function App() {
 
   if (normalizedRole === 'servicos_gerais') {
     return (
-      <div className="admin-panel h-full w-full">
-        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-teal-600 border-t-transparent rounded-full animate-spin"></div></div>}>
+      <div className="admin-panel min-h-[100dvh] w-full">
+        <Suspense fallback={<div className="h-[100dvh] w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-teal-600 border-t-transparent rounded-full animate-spin"></div></div>}>
           <ServicosGeraisDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
       </div>
@@ -856,8 +910,8 @@ export default function App() {
 
   if (normalizedRole === 'marina_gerente') {
     return (
-      <div className="admin-panel h-full w-full">
-        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
+      <div className="admin-panel h-[100dvh] w-full overflow-hidden">
+        <Suspense fallback={<div className="h-[100dvh] w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
           <MarinaDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
       </div>
@@ -866,8 +920,8 @@ export default function App() {
 
   if (normalizedRole === 'passeios_vale') {
     return (
-      <div className="admin-panel min-h-screen w-full">
-        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-teal-700 border-t-transparent rounded-full animate-spin"></div></div>}>
+      <div className="admin-panel min-h-[100dvh] w-full">
+        <Suspense fallback={<div className="h-[100dvh] w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-teal-700 border-t-transparent rounded-full animate-spin"></div></div>}>
           <PasseiosValeDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
       </div>
@@ -876,8 +930,8 @@ export default function App() {
 
   if (adminRole === 'comercial') {
     return (
-      <div className="admin-panel h-full w-full">
-        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
+      <div className="admin-panel h-[100dvh] w-full overflow-hidden">
+        <Suspense fallback={<div className="h-[100dvh] w-full flex items-center justify-center bg-slate-50"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
           <ComercialDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
       </div>
@@ -886,8 +940,8 @@ export default function App() {
 
   if (normalizedRole === 'financeiro') {
     return (
-      <div className="admin-panel h-full w-full">
-        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-[#f6f3f0]"><div className="w-8 h-8 border-4 border-[#2b1120] border-t-transparent rounded-full animate-spin"></div></div>}>
+      <div className="admin-panel h-[100dvh] w-full overflow-hidden">
+        <Suspense fallback={<div className="h-[100dvh] w-full flex items-center justify-center bg-[#f6f3f0]"><div className="w-8 h-8 border-4 border-[#2b1120] border-t-transparent rounded-full animate-spin"></div></div>}>
           <FinanceiroDashboard onLogout={handleLogout} operadorNome={adminName} />
         </Suspense>
       </div>
@@ -895,43 +949,99 @@ export default function App() {
   }
 
   return (
-    <div className="admin-panel h-screen w-full flex bg-[#f8fafc] text-slate-900 font-sans overflow-hidden">
+    <div className="admin-panel h-[100dvh] w-full flex flex-col md:flex-row bg-[#f8fafc] text-slate-900 font-sans overflow-hidden">
       
-      {/* Mobile Top Bar */}
-      <div className="md:hidden fixed top-[env(safe-area-inset-top)] left-0 right-0 h-14 bg-white border-b border-slate-100 z-50 flex items-center justify-between px-4">
-        <div className="flex items-center space-x-2">
-          <Logo className={`h-8 w-auto ${isPecasServicos ? 'text-[#B69D74]' : isFinanceiro ? 'text-brand-500' : 'text-[#186b77]'}`} />
-          {isPecasServicos ? (
-            <span className="text-xs font-black text-slate-800 uppercase">Vale Administradora</span>
-          ) : isFinanceiro ? (
-            <span className="text-xs font-bold text-brand-600 bg-brand-50 px-2 py-0.5 rounded border border-brand-200 uppercase">Financeiro</span>
-          ) : (
-            <span className="text-xs font-bold text-[#186b77] bg-teal-50 px-2 py-0.5 rounded border border-teal-100 uppercase">Admin</span>
+      {/* Mobile Top Bar (em fluxo flex, respeitando safe-area sem sobrepor conteúdo) */}
+      <header className="md:hidden shrink-0 bg-white border-b border-slate-200/80 pt-[env(safe-area-inset-top)] z-30 shadow-2xs">
+        <div className="h-14 px-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(true)}
+              aria-label="Abrir menu de navegação"
+              className="w-10 h-10 -ml-1 rounded-xl flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <Logo className={`h-7 w-auto shrink-0 ${isPecasServicos ? 'text-[#B69D74]' : isFinanceiro ? 'text-brand-500' : 'text-[#186b77]'}`} />
+            <div className="min-w-0 flex flex-col">
+              <span className="text-xs font-bold text-slate-900 truncate leading-tight">
+                {activeTabLabel}
+              </span>
+              <span className="text-[10px] font-semibold text-slate-400 truncate leading-tight">
+                {isPecasServicos ? 'Vale Administradora' : isFinanceiro ? 'Financeiro' : 'Administração'}
+              </span>
+            </div>
+          </div>
+
+          {!isFinanceiro && !isPecasServicos && !isComercial && activeTab !== 'dashboard' && (
+            <button
+              type="button"
+              onClick={() => handleTabChange('dashboard')}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+              title="Ir para Painel Geral"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#186b77]" />
+              <span>Início</span>
+            </button>
           )}
         </div>
-        <button
-          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          className="p-2 text-slate-600 hover:text-slate-900 focus:outline-none"
+      </header>
+
+      {/* Barra Contextual Mobile de Sub-navegação (Financeiro & Reservas) */}
+      {contextualQuickTabs.length > 1 && (
+        <nav
+          aria-label="Sub-navegação rápida"
+          className="md:hidden shrink-0 bg-white border-b border-slate-200/80 px-2.5 py-2 overflow-x-auto hide-scrollbar flex items-center gap-1.5 z-20"
         >
-          <Menu className="w-6 h-6" />
-        </button>
-      </div>
+          {contextualQuickTabs.map(tab => {
+            const isTabActive = activeTab === tab.id;
+            const activeColors = isFinanceSection
+              ? 'bg-brand-500 text-white border-brand-500 shadow-2xs'
+              : 'bg-[#186b77] text-white border-[#186b77] shadow-2xs';
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabChange(tab.id)}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  isTabActive
+                    ? activeColors
+                    : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Mobile Drawer Backdrop */}
+      {isMobileMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[1px] transition-opacity"
+          onClick={() => setIsMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
       {/* Sidebar Navigation */}
       <aside className={`
-        fixed md:static inset-y-0 left-0 z-40
-        ${isSidebarOpen ? 'w-64' : 'w-20'}
-        bg-white border-r border-slate-200/80 flex flex-col justify-between
+        fixed md:static inset-y-0 left-0 z-50 md:z-auto
+        w-[82vw] max-w-[300px] ${isSidebarOpen ? 'md:w-64' : 'md:w-20'}
+        bg-white border-r border-slate-200/80 flex flex-col justify-between shadow-2xl md:shadow-none
+        pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0
         transition-all duration-300 ease-in-out
         ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
       `}>
         <div className="flex flex-col h-full overflow-hidden">
           
           {/* Logo & Header */}
-          <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 shrink-0">
+          <div className="h-14 md:h-16 flex items-center justify-between px-4 border-b border-slate-100 shrink-0">
             <div className="flex items-center space-x-3 overflow-hidden">
-              <Logo className={`h-8 w-auto ${isPecasServicos ? 'text-[#B69D74]' : isFinanceiro ? 'text-brand-500' : 'text-[#186b77]'}`} />
-              {isPecasServicos && isSidebarOpen && (
+              <Logo className={`h-8 w-auto shrink-0 ${isPecasServicos ? 'text-[#B69D74]' : isFinanceiro ? 'text-brand-500' : 'text-[#186b77]'}`} />
+              {isPecasServicos && (isSidebarOpen || isMobileMenuOpen) && (
                 <div className="flex flex-col overflow-hidden">
                   <span className="text-xs font-black text-slate-800 leading-tight tracking-tight uppercase truncate">
                     Vale Administradora
@@ -941,7 +1051,7 @@ export default function App() {
                   </span>
                 </div>
               )}
-              {isFinanceiro && isSidebarOpen && (
+              {isFinanceiro && (isSidebarOpen || isMobileMenuOpen) && (
                 <div className="flex flex-col overflow-hidden">
                   <span className="text-xs font-black text-slate-800 leading-tight tracking-tight uppercase truncate">
                     Painel Financeiro
@@ -951,7 +1061,26 @@ export default function App() {
                   </span>
                 </div>
               )}
+              {!isPecasServicos && !isFinanceiro && isMobileMenuOpen && (
+                <div className="flex flex-col overflow-hidden md:hidden">
+                  <span className="text-xs font-black text-slate-800 leading-tight tracking-tight uppercase truncate">
+                    Vila Náutica
+                  </span>
+                  <span className="text-[10px] font-bold text-[#186b77] leading-none truncate">
+                    Menu Administrativo
+                  </span>
+                </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(false)}
+              aria-label="Fechar menu"
+              className="md:hidden w-9 h-9 rounded-lg flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
             <button
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -961,19 +1090,55 @@ export default function App() {
             </button>
           </div>
 
+          {/* Busca rápida no Menu Mobile */}
+          {isMobileMenuOpen && (
+            <div className="md:hidden px-3 pt-2.5 pb-1 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={mobileMenuSearch}
+                  onChange={e => setMobileMenuSearch(e.target.value)}
+                  placeholder="Buscar tela ou módulo..."
+                  className="w-full pl-8 pr-7 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-[#186b77]"
+                />
+                {mobileMenuSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    aria-label="Limpar busca do menu"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Navigation Links */}
           <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-3">
             {menuGroups.map((group, idx) => {
-              const isCollapsed = Boolean(collapsedGroups[group.group]);
-              const hasActiveItem = group.items.some(i => i.id === activeTab);
+              const qMenu = mobileMenuSearch.trim().toLowerCase();
+              const visibleItems = qMenu && isMobileMenuOpen
+                ? group.items.filter(item =>
+                    item.label.toLowerCase().includes(qMenu) ||
+                    group.group.toLowerCase().includes(qMenu)
+                  )
+                : group.items;
+              if (visibleItems.length === 0) return null;
+
+              const isCollapsed = qMenu && isMobileMenuOpen ? false : Boolean(collapsedGroups[group.group]);
+              const hasActiveItem = visibleItems.some(i => i.id === activeTab);
+              const showExpanded = isSidebarOpen || isMobileMenuOpen;
 
               return (
                 <div key={idx} className="space-y-1">
-                  {isSidebarOpen ? (
+                  {showExpanded ? (
                     <button
                       type="button"
                       onClick={() => toggleGroupCollapse(group.group)}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider text-slate-400 hover:text-slate-700 hover:bg-slate-100/70 transition-all cursor-pointer select-none group"
+                      className="w-full flex items-center justify-between px-2.5 py-2 md:py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider text-slate-400 hover:text-slate-700 hover:bg-slate-100/70 transition-all cursor-pointer select-none group"
                       title={isCollapsed ? `Expandir ${group.group}` : `Recolher ${group.group}`}
                     >
                       <span className="truncate flex items-center gap-1.5">
@@ -988,9 +1153,9 @@ export default function App() {
                     <div className="my-2 border-t border-slate-100" />
                   )}
 
-                  {(!isCollapsed || !isSidebarOpen) && (
+                  {(!isCollapsed || !showExpanded) && (
                     <div className="space-y-1">
-                      {group.items.map(item => {
+                      {visibleItems.map(item => {
                         const Icon = item.icon;
                         const isActive = activeTab === item.id;
 
@@ -998,16 +1163,16 @@ export default function App() {
                           <button
                             key={item.id}
                             onClick={() => handleTabChange(item.id)}
-                            title={!isSidebarOpen ? item.label : undefined}
+                            title={!showExpanded ? item.label : undefined}
                             className={`
-                              w-full flex items-center px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer
+                              w-full flex items-center px-3 py-2.5 md:py-2 rounded-xl text-xs font-bold transition-all cursor-pointer
                               ${isActive 
                                 ? (isFinanceiro || activeTab.startsWith('finance-') ? 'bg-brand-500 text-white shadow-xs' : 'bg-[#186b77] text-white shadow-xs') 
                                 : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'}
                             `}
                           >
-                            <Icon className={`w-4 h-4 shrink-0 ${isSidebarOpen ? 'mr-3' : 'mx-auto'} ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                            {isSidebarOpen && <span className="truncate">{item.label}</span>}
+                            <Icon className={`w-4 h-4 shrink-0 ${showExpanded ? 'mr-3' : 'mx-auto'} ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                            {showExpanded && <span className="truncate">{item.label}</span>}
                           </button>
                         );
                       })}
@@ -1024,10 +1189,10 @@ export default function App() {
               onClick={handleLogout}
               className="w-full flex items-center px-3 py-2.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" className={`w-4 h-4 shrink-0 ${isSidebarOpen ? 'mr-3' : 'mx-auto'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg xmlns="http://www.w3.org/2000/svg" className={`w-4 h-4 shrink-0 ${(isSidebarOpen || isMobileMenuOpen) ? 'mr-3' : 'mx-auto'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
               </svg>
-              {isSidebarOpen && <span>Sair</span>}
+              {(isSidebarOpen || isMobileMenuOpen) && <span>Sair</span>}
             </button>
           </div>
 
@@ -1035,9 +1200,9 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 min-w-0 flex flex-col h-full relative overflow-hidden pt-14 md:pt-0">
-        <div className={`flex-1 min-w-0 w-full relative ${isFullWidthPage ? 'h-full overflow-hidden' : 'overflow-y-auto subtle-scrollbar'}`}>
-          <div className={isFullWidthPage ? 'w-full h-full min-w-0' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full pb-24'}>
+      <main className="flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden">
+        <div className={`flex-1 min-w-0 min-h-0 w-full relative ${isFullWidthPage ? 'h-full overflow-hidden' : 'overflow-y-auto subtle-scrollbar'}`}>
+          <div className={isFullWidthPage ? 'w-full h-full min-w-0' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-6 w-full pb-6 sm:pb-14 overflow-x-clip'}>
             <ErrorBoundary>
               <Suspense fallback={<div className="h-full w-full min-h-[400px] flex items-center justify-center"><div className="w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div></div>}>
                 {activeTab === 'dashboard' && adminRole !== 'financeiro' && adminRole !== 'pecas_servicos' && <Dashboard onNavigate={handleTabChange} />}
@@ -1088,6 +1253,7 @@ export default function App() {
                 {activeTab === 'finance-gemp' && <FinanceGempMigrationPage />}
                 {activeTab === 'finance-relatorios' && <FinanceRelatorios />}
                 {activeTab === 'finance-boletos' && <BoletosPage />}
+                {activeTab === 'finance-repasses-asaas' && <FinanceRepassesAsaas operadorNome={adminName} />}
                 {activeTab === 'finance-clientes' && <FinanceClientesPage />}
                 {activeTab === 'finance-whatsapp' && <FinanceWhatsAppPage />}
                 {activeTab === 'users' && <UsersPage />}
@@ -1104,14 +1270,75 @@ export default function App() {
                 {activeTab === 'utv-operacao' && isAdmin && <UtvPage initialTab="operacao" />}
                 {activeTab === 'utv-controle-anual' && isAdmin && <UtvPage initialTab="controle-anual" />}
                 {activeTab === 'utv-rateio' && isAdmin && <UtvPage initialTab="rateio" />}
-                {activeTab === 'comercial-hub' && <ComercialDashboard onLogout={handleLogout} operadorNome={adminName} />}
-                {activeTab === 'marina-hub' && <MarinaDashboard onLogout={handleLogout} operadorNome={adminName} />}
+                {activeTab === 'comercial-hub' && <ComercialDashboard embedded onLogout={handleLogout} operadorNome={adminName} />}
+                {activeTab === 'marina-hub' && <MarinaDashboard embedded onLogout={handleLogout} operadorNome={adminName} />}
                 {activeTab === 'passeios-vale' && isAdmin && <PasseiosValeDashboard embedded operadorNome={adminName} />}
               </Suspense>
             </ErrorBoundary>
           </div>
         </div>
       </main>
+
+      {/* Bottom Navigation Bar Mobile (em fluxo flex, sem sobrepor conteúdo) */}
+      {isAdmin && !['marina-hub', 'comercial-hub', 'passeios-vale'].includes(activeTab) && (
+        <nav
+          aria-label="Navegação principal mobile"
+          className="md:hidden shrink-0 bg-white border-t border-slate-200/90 safe-area-bottom z-30"
+        >
+          <div className="grid grid-cols-5 h-14">
+            <button
+              type="button"
+              onClick={() => handleTabChange('dashboard')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                activeTab === 'dashboard' ? 'text-[#186b77]' : 'text-slate-500'
+              }`}
+            >
+              <Compass className="w-4 h-4" />
+              <span>Início</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('schedules')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                isReservasSection ? 'text-[#186b77]' : 'text-slate-500'
+              }`}
+            >
+              <CalendarIcon className="w-4 h-4" />
+              <span>Reservas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('finance-lancamentos')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                isFinanceSection ? 'text-brand-600' : 'text-slate-500'
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+              <span>Financeiro</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('clients')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                activeTab === 'clients' ? 'text-[#186b77]' : 'text-slate-500'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Clientes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(true)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                isMobileMenuOpen ? 'text-[#186b77]' : 'text-slate-500'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+              <span>Menu</span>
+            </button>
+          </div>
+        </nav>
+      )}
 
     </div>
   );

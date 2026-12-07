@@ -47,7 +47,7 @@ export default function FinanceClientesPage() {
   const [statusCadastroFiltro, setStatusCadastroFiltro] = useState<string>('todos');
   const [empresaFiltro, setEmpresaFiltro] = useState<string>('Todos');
   const [selectedBoatId, setSelectedBoatId] = useState<string>('todos');
-  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'grid' : 'table'));
 
   // Modals & Drawers
   const [profileModalClient, setProfileModalClient] = useState<Cliente | null>(null);
@@ -462,11 +462,11 @@ export default function FinanceClientesPage() {
           </div>
 
           {/* Quick Filters */}
-          <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto sm:overflow-x-auto">
             <select
               value={statusFinanceiroFiltro}
               onChange={(e) => setStatusFinanceiroFiltro(e.target.value)}
-              className="bg-stone-50 border border-stone-200/90 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 focus:outline-none cursor-pointer"
+              className="w-full sm:w-auto bg-stone-50 border border-stone-200/90 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 focus:outline-none cursor-pointer"
             >
               <option value="todos">Status Fin.: Todos</option>
               <option value="em_dia">Apenas Em Dia</option>
@@ -477,7 +477,7 @@ export default function FinanceClientesPage() {
             <select
               value={selectedBoatId}
               onChange={(e) => setSelectedBoatId(e.target.value)}
-              className="bg-stone-50 border border-stone-200/90 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 focus:outline-none cursor-pointer max-w-[180px] truncate"
+              className="w-full sm:w-auto bg-stone-50 border border-stone-200/90 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 focus:outline-none cursor-pointer sm:max-w-[180px] truncate"
             >
               <option value="todos">Embarcação: Todas</option>
               {boats.map(b => (
@@ -490,7 +490,7 @@ export default function FinanceClientesPage() {
             <select
               value={statusCadastroFiltro}
               onChange={(e) => setStatusCadastroFiltro(e.target.value)}
-              className="bg-stone-50 border border-stone-200/90 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 focus:outline-none cursor-pointer"
+              className="w-full sm:w-auto bg-stone-50 border border-stone-200/90 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 focus:outline-none cursor-pointer"
             >
               <option value="todos">Cadastro: Todos</option>
               <option value="ativo">Apenas Ativos</option>
@@ -803,8 +803,8 @@ export default function FinanceClientesPage() {
       {/* 5. Client Statement Drawer / Modal */}
       {statementClient && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/40 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between bg-stone-50/70">
+          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92dvh]">
+            <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between gap-2 bg-stone-50/70 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-stone-900 text-white font-bold flex items-center justify-center text-sm shadow-2xs">
                   {statementClient.nome ? statementClient.nome.charAt(0).toUpperCase() : 'C'}
@@ -828,9 +828,9 @@ export default function FinanceClientesPage() {
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4">
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
               {/* Summary cards for this client */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-stone-50 rounded-xl p-3 border border-stone-200/80">
                   <p className="text-[10px] uppercase font-bold text-stone-400">Total Liquidado</p>
                   <p className="text-base font-black text-emerald-700 mt-0.5">

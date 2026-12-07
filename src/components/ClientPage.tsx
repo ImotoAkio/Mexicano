@@ -529,7 +529,7 @@ export default function ClientPage() {
           <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Cadastro de Clientes</h2>
           <p className="text-sm text-slate-500">Cadastre e associe os proprietários às cotas de suas embarcações correspondentes.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             id="btn-birthdays"
             onClick={() => setIsBirthdayModalOpen(true)}
@@ -995,8 +995,8 @@ export default function ClientPage() {
                 }`}
               >
                 <div>
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center space-x-3">
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="flex items-center space-x-3 min-w-0 flex-1">
                       <div className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-md ${
                         isInactive ? 'bg-slate-200 text-slate-500' : 'bg-slate-100 text-slate-700'
                       }`}>
@@ -1028,7 +1028,7 @@ export default function ClientPage() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center space-x-1">
+                    <div className="flex items-center space-x-1 shrink-0 flex-wrap">
                       <button
                         id={`view-profile-${client.id}`}
                         onClick={() => setViewProfileId(client.id)}
@@ -1241,7 +1241,7 @@ export default function ClientPage() {
       {/* State-Based Custom Confirmation Modal (Deactivation with history preservation) */}
       {deactivateConfirmation && (
         <div id="deactivate-confirm-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full overflow-hidden border border-slate-100 animate-in fade-in zoom-in-95 duration-100">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90dvh] overflow-y-auto border border-slate-100 animate-in fade-in zoom-in-95 duration-100">
             <div className="p-6">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-600 mb-4">
                 <PowerOff className="h-6 w-6" />
@@ -1285,7 +1285,7 @@ export default function ClientPage() {
       {/* Permanent Delete Confirmation Modal */}
       {deleteConfirmation && (
         <div id="delete-confirm-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full overflow-hidden border border-slate-100 animate-in fade-in zoom-in-95 duration-100">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90dvh] overflow-y-auto border border-slate-100 animate-in fade-in zoom-in-95 duration-100">
             <div className="p-6">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600 mb-4">
                 <Trash2 className="h-6 w-6" />
@@ -1329,7 +1329,7 @@ export default function ClientPage() {
       {/* Quick Finance Modal */}
       {quickFinanceClient && (
         <div id="quick-finance-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full max-h-[90dvh] overflow-y-auto animate-in fade-in zoom-in-95 duration-100">
             <div className="flex bg-slate-50 border-b border-slate-100 items-center justify-between px-5 py-4">
               <div>
                 <h3 className="font-semibold text-slate-800 text-sm">Atualizar Financeiro</h3>
@@ -1388,7 +1388,7 @@ export default function ClientPage() {
       {/* Contract Generation Modal */}
       {contractModalClient && (
         <div className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200">
             <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 bg-slate-50">
               <div className="flex items-center space-x-2">
                 <FileText className="w-5 h-5 text-amber-600" />

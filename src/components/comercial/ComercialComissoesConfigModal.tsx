@@ -240,34 +240,44 @@ export default function ComercialComissoesConfigModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[90vh] max-h-[700px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl md:rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[92dvh] md:h-[90vh] md:max-h-[700px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Configurar Motor de Comissões e Bonificações"
       >
         {/* COLUNA LATERAL ESQUERDA */}
-        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-6 flex flex-col justify-between shrink-0">
-          <div className="space-y-6">
+        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-3.5 md:p-6 flex flex-col justify-between shrink-0">
+          <div className="space-y-3 md:space-y-6">
             <div className="space-y-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0">
-                  <Settings className="w-4 h-4 text-stone-700" />
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0">
+                    <Settings className="w-4 h-4 text-stone-700" />
+                  </div>
+                  <h3 className="font-bold text-[14px] text-stone-900 tracking-tight truncate">
+                    Configurar Comissões
+                  </h3>
                 </div>
-                <h3 className="font-bold text-[14px] text-stone-900 tracking-tight">
-                  Configurar Comissões
-                </h3>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="md:hidden w-8 h-8 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <p className="text-[11px] text-stone-500 leading-relaxed">
+              <p className="hidden md:block text-[11px] text-stone-500 leading-relaxed">
                 Personalize valores, faixas retroativas, bônus e critérios de conclusão para toda a equipe comercial.
               </p>
             </div>
 
-            <nav className="space-y-1">
+            <nav className="flex md:flex-col gap-1.5 md:gap-1 overflow-x-auto hide-scrollbar pb-0.5 md:pb-0">
               {TABS.map(tab => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -276,13 +286,13 @@ export default function ComercialComissoesConfigModal({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                    className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       isActive
                         ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                         : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Icon className="w-4 h-4 text-stone-600 shrink-0" />
                       <span className="truncate">{tab.label}</span>
                     </div>
@@ -310,21 +320,21 @@ export default function ComercialComissoesConfigModal({
         </aside>
 
         {/* COLUNA PRINCIPAL DIREITA */}
-        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-w-0 bg-white overflow-hidden">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col min-w-0 bg-white overflow-hidden">
           {/* Header */}
-          <div className="px-6 pt-5 pb-4 border-b border-stone-100 flex items-start justify-between gap-4 shrink-0">
-            <div>
-              <h2 className="text-base font-bold text-stone-900 tracking-tight">
+          <div className="px-4 sm:px-6 pt-3.5 md:pt-5 pb-3 md:pb-4 border-b border-stone-100 flex items-start justify-between gap-4 shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-stone-900 tracking-tight truncate">
                 {currentTabMeta.label}
               </h2>
-              <p className="text-xs text-stone-500 mt-0.5 leading-relaxed">
+              <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 leading-relaxed line-clamp-2">
                 {currentTabMeta.desc}
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="hidden md:flex w-8 h-8 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 items-center justify-center transition-colors cursor-pointer shrink-0"
               title="Fechar (Esc)"
             >
               <X className="w-4 h-4" />
@@ -332,7 +342,7 @@ export default function ComercialComissoesConfigModal({
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
             {errorMsg && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
                 {errorMsg}
@@ -866,7 +876,7 @@ export default function ComercialComissoesConfigModal({
           </div>
 
           {/* Footer */}
-          <div className="px-6 py-4 border-t border-stone-100 bg-stone-50/60 flex items-center justify-between gap-3 shrink-0">
+          <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-stone-100 bg-stone-50/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}

@@ -509,12 +509,12 @@ export default function ComercialClientDrawer({
       <aside
         role="dialog"
         aria-label={isEditing ? 'Editar cliente' : 'Novo cliente'}
-        className={`absolute top-3 right-3 bottom-3 w-[calc(100%-1.5rem)] sm:w-[500px] lg:w-[540px] bg-white rounded-2xl shadow-2xl flex flex-col transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`absolute top-2 right-2 bottom-2 sm:top-3 sm:right-3 sm:bottom-3 w-[calc(100%-1rem)] sm:w-[500px] lg:w-[540px] bg-white rounded-2xl shadow-2xl flex flex-col transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           open ? 'translate-x-0 opacity-100 pointer-events-auto' : 'translate-x-[110%] opacity-0 pointer-events-none'
         }`}
       >
         {/* Header no padrão exato do AddWidgetDrawer */}
-        <header className="h-14 px-5 flex items-center justify-between border-b border-stone-100 shrink-0 bg-white rounded-t-2xl">
+        <header className="h-14 px-4 sm:px-5 flex items-center justify-between border-b border-stone-100 shrink-0 bg-white rounded-t-2xl">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-mx-ink-100 text-mx-ink font-bold text-xs flex items-center justify-center shrink-0">
               {nome ? nome.slice(0, 2).toUpperCase() : <User className="w-4 h-4" />}
@@ -556,7 +556,7 @@ export default function ComercialClientDrawer({
         )}
 
         {/* Formulário com Scroll Suave */}
-        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 space-y-4 text-stone-800">
+        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-stone-800">
           {/* CARD 1: IDENTIFICAÇÃO DO CLIENTE */}
           <section className="p-4 rounded-xl border border-stone-200/80 bg-white space-y-3">
             <div className="flex items-center gap-2 text-stone-900 pb-1 border-b border-stone-100">
@@ -579,7 +579,7 @@ export default function ComercialClientDrawer({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-semibold text-stone-600 block mb-1">
                     CPF / CNPJ
@@ -605,7 +605,7 @@ export default function ComercialClientDrawer({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-semibold text-stone-600 block mb-1">RG</label>
                   <input
@@ -630,7 +630,7 @@ export default function ComercialClientDrawer({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-semibold text-stone-600 block mb-1">
                     Profissão
@@ -1113,7 +1113,7 @@ export default function ComercialClientDrawer({
               <h3 className="text-[13px] font-semibold">Contatos & Localização</h3>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="text-[11px] font-semibold text-stone-600 block mb-1">
                   Celular / WhatsApp
@@ -1143,8 +1143,8 @@ export default function ComercialClientDrawer({
 
             {/* Endereço */}
             <div className="pt-2 border-t border-stone-100 space-y-2.5">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="sm:col-span-1">
                   <label className="text-[10px] font-semibold text-stone-500 block mb-1">
                     CEP {isSearchingCep && '...'}
                   </label>
@@ -1157,7 +1157,7 @@ export default function ComercialClientDrawer({
                     className="w-full h-8 px-2.5 rounded-md border border-stone-200 text-xs text-stone-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-mx-ink/20"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="text-[10px] font-semibold text-stone-500 block mb-1">
                     Rua / Avenida
                   </label>
@@ -1171,7 +1171,7 @@ export default function ComercialClientDrawer({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-[10px] font-semibold text-stone-500 block mb-1">
                     Número
@@ -1229,7 +1229,7 @@ export default function ComercialClientDrawer({
               <h3 className="text-[13px] font-semibold">Habilitação Náutica (Marinha)</h3>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="text-[10px] font-semibold text-stone-500 block mb-1">
                   Número CHA
@@ -1275,7 +1275,7 @@ export default function ComercialClientDrawer({
         </form>
 
         {/* Rodapé fixo do Drawer */}
-        <footer className="h-16 px-5 border-t border-stone-100 flex items-center justify-between bg-stone-50/70 rounded-b-2xl shrink-0">
+        <footer className="h-16 px-4 sm:px-5 border-t border-stone-100 flex items-center justify-between gap-2 bg-stone-50/70 rounded-b-2xl shrink-0">
           <button
             type="button"
             onClick={onClose}

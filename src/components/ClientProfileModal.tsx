@@ -520,42 +520,52 @@ export default function ClientProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
       onClick={onClose}
     >
       {/* ─── MODAL CONTAINER (Padrão Split View El Mexicano) ─── */}
       <div
-        className="bg-white rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-5xl h-[90vh] max-h-[720px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl md:rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-5xl h-[92dvh] md:h-[90vh] md:max-h-[720px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
       >
         {/* ================= COLUNA LATERAL ESQUERDA ================= */}
-        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-6 flex flex-col justify-between shrink-0">
-          <div className="space-y-6">
+        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-3.5 md:p-6 flex flex-col justify-between shrink-0">
+          <div className="space-y-3 md:space-y-6">
             {/* Cabeçalho do Cotista */}
             <div className="space-y-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0 font-bold text-xs uppercase tracking-tight">
-                  {client.nome ? client.nome.substring(0, 2).toUpperCase() : 'CO'}
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0 font-bold text-xs uppercase tracking-tight">
+                    {client.nome ? client.nome.substring(0, 2).toUpperCase() : 'CO'}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-[14px] text-stone-900 tracking-tight truncate">
+                      {client.nome || 'Cotista'}
+                    </h3>
+                    <span className="text-[10px] text-stone-400 font-mono block">
+                      ID: {client.id}
+                    </span>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h3 className="font-bold text-[14px] text-stone-900 tracking-tight truncate">
-                    {client.nome || 'Cotista'}
-                  </h3>
-                  <span className="text-[10px] text-stone-400 font-mono block">
-                    ID: {client.id}
-                  </span>
-                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="md:hidden w-8 h-8 rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition-colors cursor-pointer shrink-0"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <p className="text-[11px] text-stone-500 leading-relaxed font-normal">
+              <p className="hidden md:block text-[11px] text-stone-500 leading-relaxed font-normal">
                 Dossiê cadastral, vínculos de embarcações, contratos e arquivos de <span className="font-semibold text-stone-800">{client.nome || 'cliente'}</span>.
               </p>
             </div>
 
             {/* Menu Vertical de Navegação por Pílulas */}
-            <nav className="space-y-1">
+            <nav className="flex md:flex-col gap-1.5 md:gap-1 overflow-x-auto hide-scrollbar pb-0.5 md:pb-0">
               {PROFILE_TABS.map(tab => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -564,14 +574,14 @@ export default function ClientProfileModal({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id as any)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                    className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       isActive
                         ? 'bg-white text-stone-900 shadow-xs border border-stone-200/80'
                         : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4 text-stone-600" />
+                    <div className="flex items-center gap-2">
+                      <Icon className="w-4 h-4 text-stone-600 shrink-0" />
                       <span>{tab.label}</span>
                     </div>
                     {typeof tab.count === 'number' && (
@@ -592,7 +602,7 @@ export default function ClientProfileModal({
           </div>
 
           {/* Rodapé da Coluna Esquerda: Status + Ações Rápidas */}
-          <div className="pt-4 border-t border-stone-200/60 space-y-3 mt-4">
+          <div className="hidden md:block pt-4 border-t border-stone-200/60 space-y-3 mt-4">
             <div className="space-y-1.5 text-[11px]">
               <div className="flex items-center justify-between">
                 <span className="text-stone-500 font-medium">Situação:</span>
@@ -681,23 +691,43 @@ export default function ClientProfileModal({
         </aside>
 
         {/* ================= COLUNA PRINCIPAL DE CONTEÚDO ================= */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white p-6 md:p-8 overflow-hidden">
+        <main className="flex-1 min-h-0 flex flex-col min-w-0 bg-white p-4 sm:p-6 md:p-8 overflow-hidden">
           {/* Cabeçalho da Seção Ativa + Botão Fechar */}
-          <header className="flex items-start justify-between gap-4 pb-4 border-b border-stone-100 shrink-0">
-            <div>
-              <h2 className="font-bold text-base text-stone-900 tracking-tight">
+          <header className="flex items-start justify-between gap-3 pb-3 md:pb-4 border-b border-stone-100 shrink-0">
+            <div className="min-w-0">
+              <h2 className="font-bold text-sm sm:text-base text-stone-900 tracking-tight truncate">
                 {currentTabMeta.title}
               </h2>
-              <p className="text-xs text-stone-500 mt-0.5">
+              <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 line-clamp-2">
                 {currentTabMeta.description}
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {waUrl && (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="md:hidden w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center"
+                  title="WhatsApp"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                </a>
+              )}
+              {client.telefone && (
+                <a
+                  href={`tel:${client.telefone}`}
+                  className="md:hidden w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center"
+                  title={`Ligar ${client.telefone}`}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={handleExportPDF}
-                className="h-8 px-3 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50 font-medium text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-2.5 sm:px-3 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50 font-medium text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                 title="Exportar Dossiê em PDF"
               >
                 <Download className="w-3.5 h-3.5 text-stone-500" />
@@ -707,7 +737,7 @@ export default function ClientProfileModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
+                className="hidden md:flex w-8 h-8 rounded-xl items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
                 title="Fechar (Esc)"
               >
                 <X className="w-4 h-4" />
@@ -716,7 +746,7 @@ export default function ClientProfileModal({
           </header>
 
           {/* Corpo com Scroll */}
-          <div className="flex-1 overflow-y-auto mt-4 pr-1 space-y-4 custom-scrollbar">
+          <div className="flex-1 min-h-0 overflow-y-auto mt-3 md:mt-4 pr-1 space-y-4 custom-scrollbar">
             {/* ═════════ ABA 1: FICHA CADASTRAL ═════════ */}
             {activeTab === 'dados' && (
               <div className="space-y-4">
@@ -1378,14 +1408,14 @@ export default function ClientProfileModal({
 
             {/* ═════════ ABA 3: DOCUMENTOS & ARQUIVOS ═════════ */}
             {activeTab === 'documentos' && (
-              <div className="h-[460px] rounded-2xl border border-stone-200/80 overflow-hidden bg-white">
+              <div className="h-[360px] sm:h-[460px] rounded-2xl border border-stone-200/80 overflow-hidden bg-white">
                 <InternalDrive forcedClienteId={client.id} />
               </div>
             )}
           </div>
 
           {/* Rodapé da Coluna Direita */}
-          <footer className="pt-4 mt-2 border-t border-stone-100 flex items-center justify-between shrink-0">
+          <footer className="pt-3 sm:pt-4 mt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 text-stone-500 text-xs font-medium">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
               <span>Ficha cadastral auditada e sincronizada com a base de dados.</span>

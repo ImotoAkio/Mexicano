@@ -622,13 +622,13 @@ export default function BoatModal({
       <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-xl overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
         
         {/* Header Superior Monocromático & Limpo */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
-          <div className="flex items-center space-x-3">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-white shrink-0">
+          <div className="flex items-center space-x-3 min-w-0 flex-1">
             <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
               <Anchor className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-bold text-slate-900 text-base leading-tight">
                   {editingBoat 
                     ? (isEditing ? `Editar: ${nome || 'Embarcação'}` : nome || 'Detalhes da Embarcação') 
@@ -651,7 +651,7 @@ export default function BoatModal({
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2 shrink-0 ml-auto">
             {/* Botão de Edição no Topo */}
             {editingBoat && !isEditing && (
               <button
@@ -1177,7 +1177,7 @@ export default function BoatModal({
               
               {/* Coproprietários */}
               <div className="space-y-3">
-                <div className="border-b border-slate-100 pb-2 flex items-center justify-between gap-2">
+                <div className="border-b border-slate-100 pb-2 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
                       Coproprietários (Clientes Cotistas)
@@ -1292,7 +1292,7 @@ export default function BoatModal({
                 )}
 
                 {/* Resumo do Estoque Automático El Mexicano */}
-                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3 text-xs">
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
                     <span className="font-semibold text-slate-800 block">
                       {boatIsVale
@@ -1735,7 +1735,7 @@ export default function BoatModal({
               {/* WhatsApp Evolution API */}
               {showWhatsAppMapping && (
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                     <div>
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
                         <MessageSquare className="w-3.5 h-3.5 text-slate-700" />

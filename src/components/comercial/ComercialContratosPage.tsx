@@ -45,7 +45,7 @@ export default function ComercialContratosPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isLoading, setIsLoading] = useState(() => !isDbLoaded && clientDB.getAll().length === 0);
-  const [viewMode, setViewMode] = useState<'directory' | 'table' | 'grid'>('directory');
+  const [viewMode, setViewMode] = useState<'directory' | 'table' | 'grid'>(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'grid' : 'directory'));
 
   // Filtros
   const [selectedStatus, setSelectedStatus] = useState<StatusContrato | 'all'>('all');
@@ -446,7 +446,7 @@ export default function ComercialContratosPage() {
       <div className="bg-white rounded-2xl border border-stone-200/70 p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           {/* Campo de Busca Principal */}
-          <div className="relative flex-1 min-w-[240px]">
+          <div className="relative flex-1 w-full sm:w-auto min-w-0 sm:min-w-[240px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
@@ -471,7 +471,7 @@ export default function ComercialContratosPage() {
             <select
               value={selectedType}
               onChange={e => setSelectedType(e.target.value as any)}
-              className="h-9 px-3 rounded-lg bg-stone-50 border border-stone-200/80 text-[12px] font-medium text-stone-700 hover:bg-stone-100/60 focus:outline-none focus:ring-2 focus:ring-mx-ink/20 focus:bg-white cursor-pointer"
+              className="w-full sm:w-auto h-9 px-3 rounded-lg bg-stone-50 border border-stone-200/80 text-[12px] font-medium text-stone-700 hover:bg-stone-100/60 focus:outline-none focus:ring-2 focus:ring-mx-ink/20 focus:bg-white cursor-pointer"
             >
               <option value="all">Todos os Modelos</option>
               <option value="aquisicao">Aquisição (Cota)</option>
@@ -482,7 +482,7 @@ export default function ComercialContratosPage() {
             <select
               value={selectedBoatFilter}
               onChange={e => setSelectedBoatFilter(e.target.value)}
-              className="h-9 px-3 rounded-lg bg-stone-50 border border-stone-200/80 text-[12px] font-medium text-stone-700 hover:bg-stone-100/60 focus:outline-none focus:ring-2 focus:ring-mx-ink/20 focus:bg-white max-w-[160px] truncate cursor-pointer"
+              className="w-full sm:w-auto h-9 px-3 rounded-lg bg-stone-50 border border-stone-200/80 text-[12px] font-medium text-stone-700 hover:bg-stone-100/60 focus:outline-none focus:ring-2 focus:ring-mx-ink/20 focus:bg-white sm:max-w-[160px] truncate cursor-pointer"
             >
               <option value="all">Todas Embarcações</option>
               {boats.map(b => (

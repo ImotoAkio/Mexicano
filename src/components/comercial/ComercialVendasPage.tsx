@@ -308,7 +308,7 @@ export default function ComercialVendasPage() {
           <select
             value={boatFilter}
             onChange={e => setBoatFilter(e.target.value)}
-            className="h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
+            className="w-full sm:w-auto h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
           >
             <option value="all">Todas as Embarcações</option>
             {boats.map(b => (
@@ -321,7 +321,7 @@ export default function ComercialVendasPage() {
           <select
             value={entradaFilter}
             onChange={e => setEntradaFilter(e.target.value as any)}
-            className="h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
+            className="w-full sm:w-auto h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
           >
             <option value="all">Entrada: Todas</option>
             <option value="paga">Entrada Paga</option>
@@ -331,7 +331,7 @@ export default function ComercialVendasPage() {
           <select
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value as any)}
-            className="h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
+            className="w-full sm:w-auto h-10 px-3 rounded-lg bg-stone-50 border border-stone-200 text-xs font-medium text-stone-700 focus:outline-none focus:border-mx-ink cursor-pointer"
           >
             <option value="ativas">Vendas Ativas</option>
             <option value="cancelada">Canceladas</option>

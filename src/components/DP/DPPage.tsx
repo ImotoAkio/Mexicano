@@ -166,12 +166,12 @@ export default function DPPage() {
       {/* MODAL DE NOVO COLABORADOR */}
       {isNewFuncModalOpen && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-4xl flex flex-col shadow-xl max-h-[90vh]">
-            <div className="p-4 border-b flex justify-between items-center bg-slate-50/50 rounded-t-2xl">
+          <div className="bg-white rounded-2xl w-full max-w-4xl flex flex-col shadow-xl max-h-[92dvh]">
+            <div className="p-4 border-b flex justify-between items-center bg-slate-50/50 rounded-t-2xl shrink-0">
               <h2 className="font-bold text-slate-800 flex items-center"><UserPlus className="w-5 h-5 mr-2 text-slate-500" /> Cadastro de Novo Colaborador</h2>
               <button onClick={() => setIsNewFuncModalOpen(false)} className="text-slate-400 hover:text-slate-600 bg-white shadow-sm p-1 rounded-full"><X className="w-5 h-5"/></button>
             </div>
-            <div className="overflow-y-auto p-6 subtle-scrollbar">
+            <div className="overflow-y-auto p-4 sm:p-6 subtle-scrollbar">
               <form onSubmit={handleSaveNewFunc} className="space-y-6">
                 
                 {/* DADOS PRINCIPAIS */}

@@ -298,39 +298,49 @@ export function FinanceBulkActionsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-stone-900/60 backdrop-blur-xs font-sans animate-in fade-in duration-200"
       onClick={onClose}
     >
       {/* ─── MODAL CONTAINER (Padrão Split View da Referência Comercial) ─── */}
       <div
-        className="bg-white rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[90vh] max-h-[680px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl md:rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.18)] border border-stone-200/80 w-full max-w-4xl h-[92dvh] md:h-[90vh] md:max-h-[680px] flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Ações em Lote"
       >
         {/* ================= COLUNA LATERAL ESQUERDA ================= */}
-        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-6 flex flex-col justify-between shrink-0">
-          <div className="space-y-6">
+        <aside className="w-full md:w-72 bg-stone-50/70 border-b md:border-b-0 md:border-r border-stone-200/70 p-3.5 md:p-6 flex flex-col justify-between shrink-0">
+          <div className="space-y-3 md:space-y-6">
             
             {/* Cabeçalho da Coluna Esquerda */}
             <div className="space-y-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0">
-                  <Sliders className="w-4 h-4 text-stone-700" />
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-stone-800 shrink-0">
+                    <Sliders className="w-4 h-4 text-stone-700" />
+                  </div>
+                  <h3 className="font-bold text-[14px] text-stone-900 tracking-tight truncate">
+                    Ações em Lote ({selectedTransactions.length})
+                  </h3>
                 </div>
-                <h3 className="font-bold text-[14px] text-stone-900 tracking-tight">
-                  Ações em Lote
-                </h3>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="md:hidden w-8 h-8 rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition-colors cursor-pointer shrink-0"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <p className="text-[11px] text-stone-500 leading-relaxed font-normal">
+              <p className="hidden md:block text-[11px] text-stone-500 leading-relaxed font-normal">
                 Operações consolidadas para <span className="font-bold text-stone-800">{selectedTransactions.length} lançamentos</span> selecionados na listagem.
               </p>
             </div>
 
             {/* Menu Vertical de Navegação por Pílulas */}
-            <nav className="space-y-1">
+            <nav className="flex md:flex-col gap-1.5 md:gap-1 overflow-x-auto hide-scrollbar pb-0.5 md:pb-0">
               {TABS.map(tab => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -340,7 +350,7 @@ export function FinanceBulkActionsModal({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between ${
+                    className={`shrink-0 whitespace-nowrap md:w-full px-3 py-2 md:px-3.5 md:py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 ${
                       isActive
                         ? isDanger
                           ? 'bg-rose-50 text-rose-700 shadow-xs border border-rose-200/80'
@@ -350,8 +360,8 @@ export function FinanceBulkActionsModal({
                           : 'text-stone-500 hover:text-stone-900 hover:bg-stone-100/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <Icon className={`w-4 h-4 ${isDanger ? 'text-rose-600' : 'text-stone-600'}`} />
+                    <div className="flex items-center gap-2">
+                      <Icon className={`w-4 h-4 shrink-0 ${isDanger ? 'text-rose-600' : 'text-stone-600'}`} />
                       <span>{tab.label}</span>
                     </div>
                     {tab.badge && (
@@ -368,7 +378,7 @@ export function FinanceBulkActionsModal({
           </div>
 
           {/* Rodapé da Coluna Esquerda: Resumo Financeiro */}
-          <div className="pt-4 border-t border-stone-200/60 space-y-2 mt-4">
+          <div className="hidden md:block pt-4 border-t border-stone-200/60 space-y-2 mt-4">
             <div className="bg-white p-3 rounded-xl border border-stone-200/80 space-y-1.5 shadow-2xs">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-stone-500 font-medium">Total Selecionado:</span>
@@ -403,14 +413,14 @@ export function FinanceBulkActionsModal({
         </aside>
 
         {/* ================= COLUNA DIREITA: CONTEÚDO PRINCIPAL ================= */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white">
+        <main className="flex-1 min-h-0 flex flex-col min-w-0 bg-white overflow-hidden">
           {/* Header da Coluna Direita */}
-          <header className="px-6 sm:px-8 py-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight">
+          <header className="px-4 sm:px-8 py-3.5 md:py-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-lg font-bold text-stone-900 tracking-tight truncate">
                 {currentTabMeta.label}
               </h2>
-              <p className="text-xs text-stone-500 font-normal mt-0.5">
+              <p className="text-[11px] sm:text-xs text-stone-500 font-normal mt-0.5 line-clamp-2">
                 {currentTabMeta.desc}
               </p>
             </div>
@@ -418,7 +428,7 @@ export function FinanceBulkActionsModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
+              className="hidden md:flex w-8 h-8 rounded-xl items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
               title="Fechar (Esc)"
             >
               <X className="w-4 h-4" />

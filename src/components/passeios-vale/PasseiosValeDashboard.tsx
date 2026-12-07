@@ -239,11 +239,11 @@ export default function PasseiosValeDashboard({
   return (
     <div
       className={`${
-        embedded ? 'min-h-full bg-[#f4f6f8] rounded-2xl' : 'min-h-[100dvh] bg-[#f4f6f8]'
+        embedded ? 'h-full overflow-y-auto bg-[#f4f6f8] subtle-scrollbar' : 'min-h-[100dvh] bg-[#f4f6f8]'
       } flex flex-col md:flex-row text-slate-900 font-sans`}
     >
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 shrink-0 bg-white border-r border-slate-200 flex-col justify-between">
+      <aside className={`${embedded ? 'hidden lg:flex lg:w-60' : 'hidden md:flex md:w-64'} shrink-0 bg-white border-r border-slate-200 flex-col justify-between`}>
         <div className="p-4 space-y-5">
           <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
             <div className="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
@@ -350,37 +350,37 @@ export default function PasseiosValeDashboard({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Mobile Header */}
-        <header className="md:hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
-              <Anchor className="w-4 h-4" />
+        {/* Mobile Header (somente standalone; quando embedded usa barra compacta de abas abaixo) */}
+        {!embedded && (
+          <header className="md:hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+                <Anchor className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate leading-none">
+                  Passeios do Vale
+                </p>
+                <p className="text-[10px] font-medium text-teal-700 mt-0.5 flex items-center gap-1">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isSocketConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  <span>{operadorNome || 'Painel Parceiro'}</span>
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 truncate leading-none">
-                Passeios do Vale
-              </p>
-              <p className="text-[10px] font-medium text-teal-700 mt-0.5 flex items-center gap-1">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isSocketConnected ? 'bg-emerald-500' : 'bg-amber-500'
-                  }`}
-                />
-                <span>{operadorNome || 'Painel Parceiro'}</span>
-              </p>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => loadBootstrap(false)}
-              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
-              title="Atualizar"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-            {!embedded && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadBootstrap(false)}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                title="Atualizar"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setPasswordModalOpen(true)}
@@ -389,22 +389,51 @@ export default function PasseiosValeDashboard({
               >
                 <KeyRound className="w-4 h-4" />
               </button>
-            )}
-            {!embedded && onLogout && (
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  title="Sair"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </header>
+        )}
+
+        {/* Sub-barra horizontal rolável de navegação quando embedded ou mobile/tablet */}
+        <div className={`${embedded ? 'lg:hidden' : 'md:hidden'} sticky top-0 z-20 bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-2 overflow-x-auto hide-scrollbar`}>
+          <button
+            type="button"
+            onClick={() => handleOpenNew()}
+            className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Novo</span>
+          </button>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={onLogout}
-                className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                title="Sair"
+                onClick={() => setActiveTab(item.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer transition-colors ${
+                  active ? 'bg-teal-50 text-teal-800 border border-teal-200' : 'text-slate-600 hover:bg-slate-100'
+                }`}
               >
-                <LogOut className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{item.shortLabel}</span>
               </button>
-            )}
-          </div>
-        </header>
+            );
+          })}
+        </div>
 
         {/* Scrollable Workspace */}
-        <main className="flex-1 p-3 sm:p-6 max-w-7xl w-full mx-auto pb-24 md:pb-10">
+        <main className={`flex-1 p-3 sm:p-6 max-w-7xl w-full mx-auto ${embedded ? 'pb-10' : 'pb-24 md:pb-10'}`}>
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500">
               <Loader2 className="w-7 h-7 animate-spin text-teal-700" />
@@ -467,28 +496,30 @@ export default function PasseiosValeDashboard({
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 safe-area-bottom">
-        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 cursor-pointer ${
-                  active ? 'text-teal-700' : 'text-slate-400 hover:text-slate-700'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-bold">{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Mobile Bottom Navigation (somente standalone; quando embedded usa a barra superior) */}
+      {!embedded && (
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 safe-area-bottom">
+          <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                    active ? 'text-teal-700' : 'text-slate-400 hover:text-slate-700'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[10px] font-bold">{item.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* Toast */}
       {toast && (

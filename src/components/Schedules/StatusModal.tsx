@@ -202,10 +202,10 @@ export default function StatusModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-100 flex flex-col max-h-[95vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-100 flex flex-col max-h-[92dvh]">
         {/* Header banner */}
-        <div className="bg-orange-50/50 px-5 py-3 border-b border-orange-100 flex items-center justify-between">
+        <div className="bg-orange-50/50 px-4 sm:px-5 py-3 border-b border-orange-100 flex items-center justify-between shrink-0">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-orange-600" />
@@ -273,7 +273,7 @@ export default function StatusModal({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="space-y-1">
                     <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">Hora Saída</label>
                     <input
@@ -384,7 +384,7 @@ export default function StatusModal({
         </div>
 
         {/* Action buttons footer */}
-        <div className="bg-slate-50 px-5 py-3 border-t border-slate-100 flex gap-2">
+        <div className="bg-slate-50 px-4 sm:px-5 py-3 border-t border-slate-100 flex flex-wrap gap-2 shrink-0">
           <button
             type="button"
             onClick={onClose}

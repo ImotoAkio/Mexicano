@@ -17,7 +17,7 @@ import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClos
 type ViewMode = 'calendar' | 'list';
 
 export default function MarinaAgendamentosView() {
-  const [viewMode, setViewMode] = useState<ViewMode>('calendar');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'calendar'));
   const [currentDate, setCurrentDate] = useState(() => new Date());
 
   // Search & Filters
@@ -213,7 +213,7 @@ export default function MarinaAgendamentosView() {
       {/* Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-lg font-black text-slate-900 tracking-tight">
               Agendamentos da Marina & Descidas
             </h1>
@@ -233,7 +233,7 @@ export default function MarinaAgendamentosView() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Refresh Button */}
           <button
             onClick={() => fetchAgendamentos(true)}
@@ -352,7 +352,7 @@ export default function MarinaAgendamentosView() {
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden relative">
             {/* Calendar Month Navigation Skeleton */}
             <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-white">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <div className="w-6 h-6 rounded-lg bg-blue-100/80 animate-pulse flex items-center justify-center">
                   <CalendarDays className="w-3.5 h-3.5 text-blue-500 animate-pulse" />
                 </div>
@@ -480,7 +480,7 @@ export default function MarinaAgendamentosView() {
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
           {/* Calendar Month Navigation */}
           <div className="flex items-center justify-between p-4 border-b border-slate-100">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <CalendarDays className="w-5 h-5 text-blue-600" />
               <h2 className="text-sm font-extrabold text-slate-900">{capitalizedMonthName}</h2>
             </div>
@@ -511,7 +511,9 @@ export default function MarinaAgendamentosView() {
             </div>
           </div>
 
-          {/* Weekday headers */}
+          {/* Desktop Weekday headers + Days Grid */}
+          <div className="hidden md:block overflow-x-auto subtle-scrollbar">
+          <div className="min-w-[640px]">
           <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50 text-center">
             {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day, idx) => (
               <div
@@ -621,7 +623,7 @@ export default function MarinaAgendamentosView() {
                       setInitialDateForModal(item.dateStr);
                       setIsModalOpen(true);
                     }}
-                    className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-white border border-slate-200 text-slate-400 hover:text-blue-600 hover:border-blue-300 opacity-0 group-hover:opacity-100 transition-opacity shadow-xs"
+                    className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-white border border-slate-200 text-slate-400 hover:text-blue-600 hover:border-blue-300 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow-xs"
                     title="Novo agendamento neste dia"
                   >
                     <Plus className="w-3 h-3" />
@@ -630,12 +632,85 @@ export default function MarinaAgendamentosView() {
               );
             })}
           </div>
+          </div>
+          </div>
+
+          {/* Mobile Compact Calendar Grid (Zero horizontal scroll, thumb-ready) */}
+          <div className="md:hidden">
+            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50 text-center py-2">
+              {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((day, idx) => (
+                <div
+                  key={idx}
+                  className={`text-[11px] font-extrabold uppercase ${
+                    idx === 0 || idx === 6 ? 'text-blue-600' : 'text-slate-500'
+                  }`}
+                >
+                  {day}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
+              {calendarDays.map((item, idx) => {
+                const isToday = item.dateStr === todayStr;
+                const isSelected = selectedDayInfo?.dayStr === item.dateStr;
+                const closedInfo = getClosedDate(item.dateStr);
+
+                return (
+                  <button
+                    type="button"
+                    key={`m-${item.dateStr}-${idx}`}
+                    onClick={() => {
+                      if (item.isCurrentMonth) {
+                        setSelectedDayInfo({ dayStr: item.dateStr, reservas: item.reservas });
+                      }
+                    }}
+                    className={`min-h-[54px] p-1 flex flex-col items-center justify-between transition-all cursor-pointer ${
+                      !item.isCurrentMonth
+                        ? 'bg-slate-50/50 opacity-40'
+                        : isSelected
+                          ? 'bg-blue-50 ring-2 ring-inset ring-blue-600'
+                          : closedInfo
+                            ? 'bg-rose-50/70'
+                            : 'bg-white'
+                    }`}
+                  >
+                    <span className={`text-xs font-extrabold w-6 h-6 rounded-full flex items-center justify-center ${
+                      isToday
+                        ? 'bg-blue-600 text-white'
+                        : isSelected
+                          ? 'text-blue-700'
+                          : closedInfo ? 'text-rose-800' : 'text-slate-700'
+                    }`}>
+                      {item.day}
+                    </span>
+
+                    {closedInfo ? (
+                      <span className="px-1 py-0.5 rounded text-[8px] font-black bg-red-600 text-white leading-none">
+                        FECH
+                      </span>
+                    ) : item.reservasCount > 0 ? (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800 leading-none">
+                        {item.reservasCount}
+                      </span>
+                    ) : (
+                      <span className="h-3" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {!selectedDayInfo && (
+              <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 text-center text-[11px] font-medium text-slate-500">
+                Toque em qualquer dia para visualizar ou agendar descidas
+              </div>
+            )}
+          </div>
 
           {/* Selected Day Slide-down / Inspector Drawer */}
           {selectedDayInfo && (
             <div className="border-t border-slate-200 p-4 bg-slate-50 animate-in fade-in slide-in-from-top-2 duration-150">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
                     Descidas Agendadas para {selectedDayInfo.dayStr.split('-').reverse().join('/')}
                   </h3>
@@ -643,7 +718,7 @@ export default function MarinaAgendamentosView() {
                     {selectedDayInfo.reservas.length} {selectedDayInfo.reservas.length === 1 ? 'embarcação' : 'embarcações'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => {
                       setEditingItem(null);
@@ -795,9 +870,9 @@ export default function MarinaAgendamentosView() {
           )}
         </div>
       ) : (
-        /* LIST / TABLE VIEW */
+        /* LIST / TABLE VIEW (Desktop Table + Mobile Cards) */
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
@@ -962,6 +1037,109 @@ export default function MarinaAgendamentosView() {
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile Operational Cards */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {filteredReservas.length === 0 ? (
+              <div className="py-10 px-4 text-center text-xs text-slate-400">
+                Nenhum agendamento encontrado com os filtros selecionados.
+              </div>
+            ) : (
+              filteredReservas.map(res => {
+                const isToday = res.data === todayStr;
+
+                return (
+                  <div key={res.id} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`text-xs font-extrabold ${isToday ? 'text-blue-700' : 'text-slate-900'}`}>
+                            {res.data.split('-').reverse().join('/')}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-500 flex items-center gap-0.5">
+                            <Clock className="w-3 h-3" />
+                            {res.previsaoSaida || '09:00'}
+                          </span>
+                          {res.posicaoFila && (
+                            <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              Trator #{res.posicaoFila}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="font-extrabold text-sm text-slate-900 mt-1 truncate">
+                          {res.embarcacaoNome || res.modeloAvulso}
+                          {res.embarcacaoVaga && (
+                            <span className="ml-1.5 text-xs font-bold text-blue-600">• Vaga {res.embarcacaoVaga}</span>
+                          )}
+                        </h4>
+                        <p className="text-xs font-medium text-slate-700 truncate">
+                          {res.clienteNome || res.nomeAvulso}
+                          {res.clienteTelefone ? ` • ${res.clienteTelefone}` : ''}
+                        </p>
+                      </div>
+
+                      <span className={`shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                        res.status === 'confirmado' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                        res.status === 'cancelado' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
+                        'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}>
+                        {res.status === 'confirmado' ? 'Confirmado' : res.status === 'cancelado' ? 'Cancelado' : 'Agendado'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          res.origem === 'passeios_vale' ? 'bg-teal-50 text-teal-800 border border-teal-200' :
+                          res.origem === 'avulso' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                          res.origem === 'marina' ? 'bg-blue-50 text-blue-700 border border-blue-200' :
+                          'bg-slate-100 text-slate-600'
+                        }`}>
+                          {res.origem === 'passeios_vale' ? 'Passeios' : res.origem === 'avulso' ? 'Avulso' : res.origem === 'marina' ? 'Marina' : 'Vale Cota'}
+                        </span>
+                        {res.combustivelInicial === 'tanque_cheio' ? (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-flex items-center gap-1">
+                            <Droplets className="w-3 h-3" /> Tanque Cheio
+                          </span>
+                        ) : res.litrosAbastecerPrevio ? (
+                          <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 inline-flex items-center gap-1">
+                            <Droplets className="w-3 h-3" /> {res.litrosAbastecerPrevio}L
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => setSelectedPlanoReserva(res)}
+                          className="p-2 text-amber-700 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer"
+                          title="Plano de Navegação"
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setEditingItem(res);
+                            setIsModalOpen(true);
+                          }}
+                          className="p-2 text-blue-700 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer"
+                          title="Editar"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleCancelAgendamento(res.id)}
+                          className="p-2 text-rose-700 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                          title="Cancelar"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       )}

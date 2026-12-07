@@ -8,6 +8,7 @@ import {
   getDbPool
 } from "../server-db";
 import { resolveCompanyAsaasAccountId } from "../server-asaas";
+import { getAsaasRepassesDestinos, classifyTransactionAsaasDestino } from "../server-asaas-repasse";
 
 const router = Router();
 
@@ -48,6 +49,7 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
 
   const paymentId = String(payment.id);
   const externalRef = payment.externalReference ? String(payment.externalReference) : "";
+  const rawExternalId = externalRef.includes("|") ? externalRef.split("|").slice(1).join("|") : externalRef;
   const todayStr = new Date().toISOString().split("T")[0];
   const rawPaidDate = payment.paymentDate || payment.confirmedDate || payment.creditDate || todayStr;
   const paidDate = String(rawPaidDate).slice(0, 10) || todayStr;
@@ -63,14 +65,17 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
 
   // Match all revenue transactions linked to this Asaas payment or batch reference
   const [matchedRows] = await currentPool.query(
-    `SELECT * FROM TransacoesFinanceiras
-     WHERE tipo = 'receita'
+    `SELECT tf.*, pc.codigoContabil AS planoContasCodigo, pc.descricao AS planoContasDescricao
+     FROM TransacoesFinanceiras tf
+     LEFT JOIN PlanosDeContas pc ON pc.id = tf.planoContasId
+     WHERE tf.tipo = 'receita'
        AND (
-         asaasPaymentId = ?
-         OR (? != '' AND asaasBatchId = ?)
-         OR (? != '' AND id = ?)
+         tf.asaasPaymentId = ?
+         OR (? != '' AND tf.asaasBatchId = ?)
+         OR (? != '' AND tf.id = ?)
+         OR (? != '' AND tf.id = ?)
        )`,
-    [paymentId, externalRef, externalRef, externalRef, externalRef]
+    [paymentId, externalRef, externalRef, externalRef, externalRef, rawExternalId, rawExternalId]
   );
 
   const allTxs = matchedRows as any[];
@@ -78,6 +83,10 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
     console.warn(`[Asaas Webhook] No matching transaction found for payment ${paymentId} (ref: ${externalRef})`);
     return { matched: 0 };
   }
+
+  const destinos = await getAsaasRepassesDestinos(true);
+  const [activeContasRows] = await currentPool.query("SELECT id FROM ContasBancarias WHERE status != 'inativo'");
+  const activeContasSet = new Set((activeContasRows as any[]).map((c) => String(c.id)));
 
   const unpaidTxs = allTxs.filter((t) => t.status !== "pago");
   const isBulk = allTxs.length > 1 || externalRef.startsWith("BULK");
@@ -96,7 +105,13 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
     const tx = allTxs[0];
     const meta = parseMetaSafe(tx.metadata);
     const chargeCalc = meta.asaasChargeCalc || null;
-    const finalContaId = await resolveCompanyAsaasAccountId(tx.empresa, tx.contaBancariaId);
+    const destino = classifyTransactionAsaasDestino(tx, destinos);
+    const resolvedDestinoId = tx.asaasRepasseDestinoId || destino?.id || null;
+    const preferredConta =
+      !tx.contaBancariaId && destino?.contaBancariaId && activeContasSet.has(String(destino.contaBancariaId))
+        ? String(destino.contaBancariaId)
+        : tx.contaBancariaId;
+    const finalContaId = await resolveCompanyAsaasAccountId(tx.empresa, preferredConta);
 
     const originalVal =
       tx.valorOriginal !== null && tx.valorOriginal !== undefined
@@ -158,6 +173,7 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
              origemPagamento = 'ASAAS',
              gempConciliacaoStatus = ?,
              asaasPaymentId = ?,
+             asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?),
              metadata = ?
          WHERE id = ?`,
         [
@@ -175,20 +191,22 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
           tipoDoc,
           nextConc,
           paymentId,
+          resolvedDestinoId,
           JSON.stringify(updatedMeta),
           tx.id,
         ]
       );
       console.log(`[Asaas Webhook] Marked single transaction ${tx.id} as paid (R$ ${paidValue}, liq R$ ${itemNet}).`);
-    } else if (tx.origemPagamento !== "ASAAS" || !meta.paidViaAsaas || !meta.manualOverride) {
+    } else if (tx.origemPagamento !== "ASAAS" || !meta.paidViaAsaas || !meta.manualOverride || !tx.asaasRepasseDestinoId) {
       await currentPool.query(
         `UPDATE TransacoesFinanceiras
          SET origemPagamento = 'ASAAS',
              gempConciliacaoStatus = COALESCE(gempConciliacaoStatus, ?),
              contaBancariaId = COALESCE(contaBancariaId, ?),
+             asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?),
              metadata = ?
          WHERE id = ?`,
-        [nextConc, finalContaId, JSON.stringify(updatedMeta), tx.id]
+        [nextConc, finalContaId, resolvedDestinoId, JSON.stringify(updatedMeta), tx.id]
       );
     }
 
@@ -218,7 +236,13 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
       const tx = targetTxs[i];
       const meta = parseMetaSafe(tx.metadata);
       const chargeCalc = meta.asaasChargeCalc || null;
-      const finalContaId = await resolveCompanyAsaasAccountId(tx.empresa, tx.contaBancariaId);
+      const destino = classifyTransactionAsaasDestino(tx, destinos);
+      const resolvedDestinoId = tx.asaasRepasseDestinoId || destino?.id || null;
+      const preferredConta =
+        !tx.contaBancariaId && destino?.contaBancariaId && activeContasSet.has(String(destino.contaBancariaId))
+          ? String(destino.contaBancariaId)
+          : tx.contaBancariaId;
+      const finalContaId = await resolveCompanyAsaasAccountId(tx.empresa, preferredConta);
 
       const originalVal =
         tx.valorOriginal !== null && tx.valorOriginal !== undefined
@@ -297,6 +321,7 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
                origemPagamento = 'ASAAS',
                gempConciliacaoStatus = ?,
                asaasPaymentId = ?,
+               asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?),
                metadata = ?
            WHERE id = ?`,
           [
@@ -314,19 +339,21 @@ export async function reconcileAsaasPaidPayment(payment: any, event: string = "P
             tipoDoc,
             nextConc,
             paymentId,
+            resolvedDestinoId,
             JSON.stringify(updatedMeta),
             tx.id,
           ]
         );
-      } else if (tx.origemPagamento !== "ASAAS" || !meta.paidViaAsaas || !meta.manualOverride) {
+      } else if (tx.origemPagamento !== "ASAAS" || !meta.paidViaAsaas || !meta.manualOverride || !tx.asaasRepasseDestinoId) {
         await currentPool.query(
           `UPDATE TransacoesFinanceiras
            SET origemPagamento = 'ASAAS',
                gempConciliacaoStatus = COALESCE(gempConciliacaoStatus, ?),
                contaBancariaId = COALESCE(contaBancariaId, ?),
+               asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?),
                metadata = ?
            WHERE id = ?`,
-          [nextConc, finalContaId, JSON.stringify(updatedMeta), tx.id]
+          [nextConc, finalContaId, resolvedDestinoId, JSON.stringify(updatedMeta), tx.id]
         );
       }
 

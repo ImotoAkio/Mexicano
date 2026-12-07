@@ -47,7 +47,7 @@ export default function ComercialClientesPage({ userRole }: ComercialClientesPag
   const [filters, setFilters] = useState<ClientFilters>(DEFAULT_CLIENT_FILTERS);
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
 
-  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'grid' : 'table'));
   const [isSyncing, setIsSyncing] = useState(false);
   const [isLoading, setIsLoading] = useState(() => !isDbLoaded && clientDB.getAll().length === 0);
 
@@ -433,7 +433,7 @@ export default function ComercialClientesPage({ userRole }: ComercialClientesPag
       <div className="bg-white rounded-xl border border-stone-200/80 p-3 shadow-xs space-y-2.5">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           {/* Campo de Busca Principal */}
-          <div className="relative flex-1 min-w-[240px]">
+          <div className="relative flex-1 w-full sm:w-auto min-w-0 sm:min-w-[240px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
@@ -453,7 +453,7 @@ export default function ComercialClientesPage({ userRole }: ComercialClientesPag
           </div>
 
           {/* Botões de Ação Direita */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
             {/* Botão de Filtros que abre o Drawer Lateral */}
             <button
               onClick={() => setIsFilterDrawerOpen(true)}

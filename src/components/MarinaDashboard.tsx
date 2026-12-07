@@ -37,6 +37,7 @@ import refCasco from '../assets/images/checklist/casco.png';
 interface MarinaDashboardProps {
   onLogout?: () => void;
   operadorNome?: string;
+  embedded?: boolean;
 }
 
 const CHECKLIST_ANGLES = [
@@ -93,7 +94,7 @@ function ZoomableImage({ src, alt, className }: { src: string; alt: string; clas
   );
 }
 
-export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashboardProps) {
+export default function MarinaDashboard({ onLogout, operadorNome, embedded = false }: MarinaDashboardProps) {
   const [data, setData] = useState<any>(() => {
     try {
       const cached = localStorage.getItem('marina_data_cache');
@@ -141,6 +142,7 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
   };
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   type MarinaTabType = 'home' | 'operacao' | 'chamados' | 'embarcacoes-clientes' | 'clientes' | 'embarcacoes' | 'checklists' | 'agendamentos' | 'folgas' | 'atividades' | 'aviso-saida' | 'combustivel' | 'tanques' | 'configuracoes' | 'caixa' | 'passeios-vale';
   const [activeTab, setActiveTab] = useState<MarinaTabType>(() => {
     try {
@@ -1106,10 +1108,10 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
   }
 
   return (
-    <div className="min-h-screen w-full flex bg-[#f4f5f7] font-sans text-slate-800">
+    <div className={`${embedded ? 'h-full' : 'h-[100dvh]'} w-full flex bg-[#f4f5f7] font-sans text-slate-800 overflow-hidden relative`}>
       
       {/* Sidebar - Light Theme Executiva (Desktop & Tablet) */}
-      <aside className={`hidden sm:flex bg-white border-r border-slate-200 flex-col h-screen sticky top-0 transition-all duration-300 overflow-hidden z-30 shrink-0 ${isSidebarOpen ? 'w-64' : 'w-20'}`}>
+      <aside className={`hidden sm:flex bg-white border-r border-slate-200 flex-col h-full transition-all duration-300 overflow-hidden z-30 shrink-0 ${isSidebarOpen ? 'w-64' : 'w-20'}`}>
         <div className="min-h-[4.5rem] flex items-center justify-between px-3 border-b border-slate-100">
           <div className="flex items-center min-w-0 flex-1 justify-center py-2">
             <Logo className="h-10 w-full text-[#B69D74]" editable={true} />
@@ -1366,15 +1368,125 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
         </div>
       </aside>
 
+      {/* Mobile Drawer com todas as abas da Marina */}
+      {isMobileNavOpen && (
+        <div className="sm:hidden fixed inset-0 z-[70] flex">
+          <div
+            className="absolute inset-0 bg-slate-950/50 backdrop-blur-[1px]"
+            onClick={() => setIsMobileNavOpen(false)}
+          />
+          <div className="relative w-[82vw] max-w-[300px] h-full bg-white shadow-2xl flex flex-col overflow-hidden z-10 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Logo className="h-7 w-auto text-[#B69D74]" />
+                <span className="text-xs font-black text-slate-800 uppercase truncate">Módulos Marina</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileNavOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer"
+                aria-label="Fechar menu Marina"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 space-y-4 subtle-scrollbar">
+              {[
+                {
+                  title: 'Operação do Píer',
+                  items: [
+                    { id: 'home', label: 'Visão Geral', icon: Home },
+                    { id: 'operacao', label: `Fila do Píer (${countTodas})`, icon: Ship },
+                    { id: 'checklists', label: 'Auditoria Checklists', icon: ClipboardList },
+                    { id: 'aviso-saida', label: 'Planos de Navegação', icon: Printer },
+                  ]
+                },
+                {
+                  title: 'Cadastros & Reservas',
+                  items: [
+                    { id: 'embarcacoes', label: 'Embarcações', icon: Ship },
+                    { id: 'clientes', label: 'Clientes', icon: Users },
+                    { id: 'agendamentos', label: 'Consulta Agendamentos', icon: CalendarDays },
+                    { id: 'passeios-vale', label: 'Passeios do Vale', icon: Compass },
+                  ]
+                },
+                {
+                  title: 'Serviços & Insumos',
+                  items: [
+                    { id: 'chamados', label: `Chamados${countPendingChamados > 0 ? ` (${countPendingChamados})` : ''}`, icon: Wrench },
+                    { id: 'combustivel', label: 'Abastecimentos', icon: Droplets },
+                    { id: 'tanques', label: 'Estoque de Tanques', icon: Truck },
+                    { id: 'caixa', label: 'Controle de Caixa', icon: Wallet },
+                  ]
+                },
+                {
+                  title: 'Equipe & Sistema',
+                  items: [
+                    { id: 'atividades', label: 'Controle de Atividades', icon: CheckCircle2 },
+                    { id: 'folgas', label: 'Controle de Folgas', icon: Calendar },
+                    { id: 'configuracoes', label: 'Configurações', icon: Settings },
+                  ]
+                }
+              ].map((sec) => (
+                <div key={sec.title}>
+                  <p className="px-2.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">{sec.title}</p>
+                  <div className="space-y-1">
+                    {sec.items.map((item) => {
+                      const Icon = item.icon;
+                      const isAct = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(item.id as MarinaTabType);
+                            setIsMobileNavOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                            isAct ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Area Principal */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col h-full overflow-hidden">
         
         {/* Mobile Header Bar (Exibido apenas em telas menores que sm) */}
-        <div className="sm:hidden px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between shrink-0 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <Logo className="h-8 w-32 text-[#B69D74]" editable={true} />
+        <div className="sm:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 shadow-2xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileNavOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1.5 text-xs font-bold cursor-pointer shrink-0"
+              title="Abrir seções da Marina"
+            >
+              <Menu className="w-4 h-4" />
+              <span>Marina</span>
+            </button>
+            {!embedded && (
+              <Logo className="h-7 w-28 text-[#B69D74] shrink-0" editable={true} />
+            )}
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              className={`p-2 rounded-xl transition-colors cursor-pointer ${isSoundActive ? 'text-blue-600 bg-blue-50' : 'text-slate-400 hover:bg-slate-100'}`}
+              title="Alertas sonoros"
+            >
+              {isSoundActive ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
             <button 
               onClick={() => setActiveTab('configuracoes')}
               className={`p-2 rounded-xl transition-colors cursor-pointer ${
@@ -1384,18 +1496,20 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
             >
               <Settings className="w-4 h-4" />
             </button>
-            <button 
-              onClick={onLogout}
-              className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
-              title="Sair"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+            {!embedded && onLogout && (
+              <button 
+                onClick={onLogout}
+                className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
+                title="Sair"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Content Body com Scroll Interno */}
-        <main className="flex-1 overflow-y-auto subtle-scrollbar p-3 sm:p-6 bg-[#f4f5f7] pb-24 sm:pb-6">
+        <main className="flex-1 min-h-0 overflow-y-auto subtle-scrollbar p-3 sm:p-6 bg-[#f4f5f7] pb-6">
           
           {/* ABA HOME: VISÃO GERAL EXECUTIVA & RELATÓRIOS */}
           {activeTab === 'home' && (
@@ -2087,43 +2201,44 @@ export default function MarinaDashboard({ onLogout, operadorNome }: MarinaDashbo
         </div>
       )}
 
-      {/* Bottom Navigation Bar (Mobile Only) */}
-      <div className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-[40] safe-area-bottom">
-        <div className="flex justify-around items-center h-16 max-w-md mx-auto px-1">
+      {/* Bottom Navigation Bar (Mobile Only - in-flow dentro da área principal para não sobrepor conteúdo) */}
+      <div className="sm:hidden shrink-0 bg-white border-t border-slate-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-30 safe-area-bottom">
+        <div className="flex justify-around items-center h-14 max-w-md mx-auto px-1">
           <button 
             onClick={() => setActiveTab('home')}
-            className={`flex flex-col items-center justify-center w-full h-full space-y-1 transition-colors cursor-pointer ${activeTab === 'home' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`flex flex-col items-center justify-center w-full h-full space-y-0.5 transition-colors cursor-pointer ${activeTab === 'home' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
           >
             <Home className={`w-5 h-5 ${activeTab === 'home' ? 'fill-blue-100' : ''}`} />
             <span className="text-[9px] font-bold uppercase tracking-wider">Início</span>
           </button>
           <button 
             onClick={() => setActiveTab('operacao')}
-            className={`flex flex-col items-center justify-center w-full h-full space-y-1 transition-colors cursor-pointer ${activeTab === 'operacao' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`flex flex-col items-center justify-center w-full h-full space-y-0.5 transition-colors cursor-pointer ${activeTab === 'operacao' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
           >
             <Ship className={`w-5 h-5 ${activeTab === 'operacao' ? 'fill-blue-100' : ''}`} />
             <span className="text-[9px] font-bold uppercase tracking-wider">Fila</span>
           </button>
           <button 
             onClick={() => setActiveTab('checklists')}
-            className={`flex flex-col items-center justify-center w-full h-full space-y-1 transition-colors cursor-pointer ${activeTab === 'checklists' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`flex flex-col items-center justify-center w-full h-full space-y-0.5 transition-colors cursor-pointer ${activeTab === 'checklists' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
           >
             <ClipboardList className={`w-5 h-5 ${activeTab === 'checklists' ? 'fill-blue-100' : ''}`} />
             <span className="text-[9px] font-bold uppercase tracking-wider">Checklist</span>
           </button>
           <button 
             onClick={() => setActiveTab('combustivel')}
-            className={`flex flex-col items-center justify-center w-full h-full space-y-1 transition-colors cursor-pointer ${activeTab === 'combustivel' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`flex flex-col items-center justify-center w-full h-full space-y-0.5 transition-colors cursor-pointer ${activeTab === 'combustivel' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
           >
             <Droplets className={`w-5 h-5 ${activeTab === 'combustivel' ? 'fill-blue-100' : ''}`} />
             <span className="text-[9px] font-bold uppercase tracking-wider">Posto</span>
           </button>
           <button 
-            onClick={() => setActiveTab('tanques')}
-            className={`flex flex-col items-center justify-center w-full h-full space-y-1 transition-colors cursor-pointer ${activeTab === 'tanques' ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            type="button"
+            onClick={() => setIsMobileNavOpen(true)}
+            className={`flex flex-col items-center justify-center w-full h-full space-y-0.5 transition-colors cursor-pointer ${!['home','operacao','checklists','combustivel'].includes(activeTab) ? 'text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
           >
-            <Truck className={`w-5 h-5 ${activeTab === 'tanques' ? 'fill-blue-100' : ''}`} />
-            <span className="text-[9px] font-bold uppercase tracking-wider">Tanques</span>
+            <Menu className="w-5 h-5" />
+            <span className="text-[9px] font-bold uppercase tracking-wider">Mais</span>
           </button>
         </div>
       </div>

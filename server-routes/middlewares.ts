@@ -5,7 +5,7 @@ import rateLimit from "express-rate-limit";
 import { getDbPool } from "../server-db";
 
 // Load environment variables early
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -30,7 +30,7 @@ export const apiLimiter = rateLimit({
     if (req.method === 'GET') {
       const auth = req.headers.authorization;
       if (auth && auth.startsWith('Bearer ')) return true;
-      if (req.path === '/db/status' || req.path.startsWith('/config/public') || req.path.startsWith('/m/')) return true;
+      if (req.path === '/db/status' || req.path.startsWith('/config/public') || req.path.startsWith('/m/') || req.path === '/version') return true;
     }
     return false;
   },
@@ -106,8 +106,12 @@ export function requireAdminAuth(req: express.Request, res: express.Response, ne
 
     (req as any).user = decoded;
     next();
-  } catch (err) {
-    console.error("JWT Verification failed:", err);
+  } catch (err: any) {
+    if (err?.name === "TokenExpiredError") {
+      console.warn(`[AUTH] Token expirado rejeitado (${req.method} ${req.originalUrl})`);
+    } else {
+      console.warn(`[AUTH] Falha na verificação JWT (${req.method} ${req.originalUrl}): ${err?.message || "token inválido"}`);
+    }
     return res.status(401).json({ error: true, message: "Token inválido ou expirado." });
   }
 }

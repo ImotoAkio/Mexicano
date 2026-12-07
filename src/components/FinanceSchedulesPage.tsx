@@ -318,28 +318,37 @@ export default function FinanceSchedulesPage() {
         
         {/* CALENDAR VIEW */}
         {viewMode === 'calendar' && (
-          <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-xs relative">
-            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/75 shrink-0 text-center font-bold text-xs text-slate-500 py-3.5">
+          <div className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-xs relative">
+            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/75 shrink-0 text-center font-bold text-xs text-slate-500 py-2.5 sm:py-3.5">
               {weekDays.map(day => (
-                <div key={day} className="font-semibold">{day}</div>
+                <div key={day} className="font-semibold text-[11px] sm:text-xs">
+                  <span className="sm:hidden">{day.charAt(0)}</span>
+                  <span className="hidden sm:inline">{day}</span>
+                </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-7 min-h-[480px] bg-slate-100 gap-px">
+            <div className="grid grid-cols-7 md:min-h-[480px] bg-slate-100 gap-px">
               {calendarDays.map((cell, idx) => {
                 const isCurrentMonthDay = cell.day !== null;
                 const hasReservas = cell.reservas.length > 0;
+                const isDaySelected = selectedDayReservations?.day === cell.day && isCurrentMonthDay;
+                const confirmedCount = cell.reservas.filter(r => r.status === 'confirmado').length;
+                const canceledCount = cell.reservas.filter(r => r.status === 'cancelado').length;
+                const pendingCount = cell.reservas.length - confirmedCount - canceledCount;
                 
                 return (
                   <div
                     key={idx}
                     onClick={() => isCurrentMonthDay && hasReservas && setSelectedDayReservations({ day: cell.day!, reservas: cell.reservas })}
-                    className={`bg-white p-3 flex flex-col relative group select-none min-h-[90px] transition-all ${
-                      isCurrentMonthDay
-                        ? hasReservas
-                          ? 'cursor-pointer hover:bg-slate-50/50'
-                          : 'cursor-default'
-                        : 'bg-slate-50/50'
+                    className={`p-1.5 sm:p-3 flex flex-col justify-between relative group select-none min-h-[54px] md:min-h-[90px] transition-all ${
+                      isDaySelected
+                        ? 'bg-blue-50 ring-2 ring-inset ring-blue-600'
+                        : isCurrentMonthDay
+                          ? hasReservas
+                            ? 'bg-white cursor-pointer hover:bg-slate-50/50'
+                            : 'bg-white cursor-default'
+                          : 'bg-slate-50/50'
                     }`}
                   >
                     {isCurrentMonthDay && (
@@ -348,9 +357,21 @@ export default function FinanceSchedulesPage() {
                       </span>
                     )}
 
-                    {/* Bookings inside cell */}
+                    {/* Mobile readable dots + count */}
                     {isCurrentMonthDay && hasReservas && (
-                      <div className="mt-2 space-y-1 flex-1 overflow-hidden max-h-[70px]">
+                      <div className="md:hidden flex items-center justify-center gap-0.5 mt-1">
+                        {confirmedCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                        {pendingCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
+                        {canceledCount > 0 && confirmedCount === 0 && pendingCount === 0 && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                        )}
+                        <span className="text-[10px] font-black text-slate-900 ml-0.5">{cell.reservas.length}</span>
+                      </div>
+                    )}
+
+                    {/* Desktop Bookings inside cell */}
+                    {isCurrentMonthDay && hasReservas && (
+                      <div className="hidden md:block mt-2 space-y-1 flex-1 overflow-hidden max-h-[70px]">
                         {cell.reservas.slice(0, 3).map((reserva, rIdx) => {
                           const boatName = getBoatName(reserva.embarcacaoId);
                           let dotColor = 'bg-amber-500';
@@ -376,29 +397,29 @@ export default function FinanceSchedulesPage() {
               })}
             </div>
 
-            {/* Selected day popover drawer */}
+            {/* Selected day drawer: inline panel on mobile, slide-over on desktop */}
             {selectedDayReservations && (
-              <div className="absolute inset-y-0 right-0 w-80 bg-white border-l border-slate-200 shadow-2xl z-20 flex flex-col p-6 animate-in slide-in-from-right duration-200">
-                <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
+              <div className="border-t border-slate-200 md:border-t-0 md:absolute md:inset-y-0 md:right-0 md:w-80 bg-white md:border-l border-slate-200 md:shadow-2xl z-20 flex flex-col p-4 sm:p-6 animate-in fade-in duration-150">
+                <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-slate-100 mb-3 sm:mb-4">
                   <div>
-                    <h3 className="font-black text-slate-900 text-base">Reservas do dia {selectedDayReservations.day}</h3>
+                    <h3 className="font-black text-slate-900 text-sm sm:text-base">Reservas do dia {selectedDayReservations.day}</h3>
                     <p className="text-xs text-slate-400 mt-0.5 font-medium">{capitalizedMonthName}</p>
                   </div>
                   <button
                     onClick={() => setSelectedDayReservations(null)}
-                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-all"
+                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto space-y-3.5 subtle-scrollbar pr-1">
+                <div className="flex-1 overflow-y-auto space-y-3 subtle-scrollbar pr-1 max-h-80 md:max-h-none">
                   {selectedDayReservations.reservas.map((res, idx) => {
                     const client = clients.find(c => c.id === res.clienteId);
                     const boat = boats.find(b => b.id === res.embarcacaoId);
                     
                     return (
-                      <div key={idx} className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 hover:bg-slate-50 transition-colors">
+                      <div key={idx} className="border border-slate-200 rounded-xl p-3.5 sm:p-4 bg-slate-50/50 hover:bg-slate-50 transition-colors">
                         <div className="flex justify-between items-start gap-2 mb-2">
                           <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md border ${getStatusBadgeClass(res.status)}`}>
                             {res.status}
@@ -408,7 +429,7 @@ export default function FinanceSchedulesPage() {
                           </span>
                         </div>
 
-                        <div className="space-y-2 mt-3">
+                        <div className="space-y-2 mt-2.5">
                           <div className="flex items-center gap-2 text-xs text-slate-700">
                             {boat?.tipo === 'jet' ? (
                               <JetSkiIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -446,8 +467,8 @@ export default function FinanceSchedulesPage() {
 
         {/* LIST VIEW */}
         {viewMode === 'list' && (
-          <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-xs">
-            <div className="overflow-x-auto subtle-scrollbar">
+          <div className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-xs">
+            <div className="hidden md:block overflow-x-auto subtle-scrollbar">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-100">
@@ -497,6 +518,43 @@ export default function FinanceSchedulesPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+
+            {/* Mobile Cards for List View */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredReservations.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-slate-400">
+                  Nenhum agendamento encontrado para os filtros selecionados.
+                </div>
+              ) : (
+                filteredReservations.map((res, idx) => {
+                  const rDate = new Date(res.data + 'T00:00:00');
+                  const formattedDate = rDate.toLocaleDateString('pt-BR');
+
+                  return (
+                    <div key={idx} className="p-3.5 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-extrabold text-slate-900">{formattedDate}</span>
+                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                              {getPeriodLabel(res.periodo)}
+                            </span>
+                          </div>
+                          <p className="text-sm font-bold text-slate-800 mt-0.5 truncate">{getBoatName(res.embarcacaoId)}</p>
+                          <p className="text-xs font-medium text-slate-600 truncate">{getClientName(res.clienteId)}</p>
+                        </div>
+                        <span className={`shrink-0 inline-flex items-center text-[10px] font-black uppercase px-2 py-0.5 rounded-md border ${getStatusBadgeClass(res.status)}`}>
+                          {res.status}
+                        </span>
+                      </div>
+                      {res.observações && (
+                        <p className="text-[11px] text-slate-500 bg-slate-50 rounded-lg px-2.5 py-1.5">{res.observações}</p>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         )}

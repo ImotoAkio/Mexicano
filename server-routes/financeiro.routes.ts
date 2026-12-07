@@ -38,6 +38,15 @@ import {
   getPixQrCode,
   createAsaasBulkCharge
 } from "../server-asaas";
+import {
+  ensureAsaasRepasseTables,
+  getAsaasRepassesDestinos,
+  upsertAsaasRepasseDestino,
+  classifyTransactionAsaasDestino,
+  computeAsaasTxAmounts,
+  fetchAsaasLiveSummary,
+  syncAsaasRepassesWithApi
+} from "../server-asaas-repasse";
 import { reconcileAsaasPaidPayment } from "./webhook.routes";
 import { getDbPool, setConfigValue } from "../server-db";
 import {
@@ -456,13 +465,14 @@ router.post("/transacoes/:id/gerar-asaas", requireAnyAuth, sensitiveLimiter, asy
       }
     }
 
+    const itemCalc = (charge as any).itemCalcs?.[tx.id] || null;
     const chargeMetaPatch = JSON.stringify({
-      asaasChargeCalc: (charge as any).itemCalcs?.[tx.id] || null,
+      asaasChargeCalc: itemCalc,
       asaasSplitBreakdown: (charge as any).splitBreakdown || null
     });
     await currentPool.query(
-      "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = NULL, metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
-      [charge.asaasPaymentId, charge.asaasPaymentUrl, chargeMetaPatch, tx.id]
+      "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = NULL, asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?), metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+      [charge.asaasPaymentId, charge.asaasPaymentUrl, itemCalc?.asaasRepasseDestinoId || null, chargeMetaPatch, tx.id]
     );
     invalidateDbCache();
 
@@ -594,13 +604,14 @@ router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (r
     }
 
     for (const tx of txs) {
+      const itemCalc = (charge as any).itemCalcs?.[tx.id] || null;
       const chargeMetaPatch = JSON.stringify({
-        asaasChargeCalc: (charge as any).itemCalcs?.[tx.id] || null,
+        asaasChargeCalc: itemCalc,
         asaasSplitBreakdown: (charge as any).splitBreakdown || null
       });
       await currentPool.query(
-        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ?, metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
-        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, chargeMetaPatch, tx.id]
+        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ?, asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?), metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, itemCalc?.asaasRepasseDestinoId || null, chargeMetaPatch, tx.id]
       );
     }
     invalidateDbCache();
@@ -701,13 +712,14 @@ router.post("/transacoes/gerar-asaas-lote", requireAdminAuth, sensitiveLimiter, 
 
     // Associa o ID, a URL e o BatchId (se lote) a todas as transações incluídas
     for (const tx of txs) {
+      const itemCalc = (charge as any).itemCalcs?.[tx.id] || null;
       const chargeMetaPatch = JSON.stringify({
-        asaasChargeCalc: (charge as any).itemCalcs?.[tx.id] || null,
+        asaasChargeCalc: itemCalc,
         asaasSplitBreakdown: (charge as any).splitBreakdown || null
       });
       await currentPool.query(
-        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ?, metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
-        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, chargeMetaPatch, tx.id]
+        "UPDATE TransacoesFinanceiras SET asaasPaymentId = ?, asaasPaymentUrl = ?, asaasBatchId = ?, asaasRepasseDestinoId = COALESCE(asaasRepasseDestinoId, ?), metadata = JSON_MERGE_PATCH(COALESCE(NULLIF(metadata, ''), '{}'), ?) WHERE id = ?",
+        [charge.asaasPaymentId, charge.asaasPaymentUrl, charge.bulkRef || null, itemCalc?.asaasRepasseDestinoId || null, chargeMetaPatch, tx.id]
       );
     }
     invalidateDbCache();
@@ -1289,6 +1301,662 @@ router.post("/gemp/conciliacao/:id/marcar-conciliado", requireAdminAuth, async (
       error: true,
       message: err.message || "Falha ao marcar título como conciliado no GEMP."
     });
+  }
+});
+
+// ----------------------------------------------------------------------
+// REPASSES ASAAS (SEPARAÇÃO POR INSTITUIÇÃO / CHAVE PIX + COMPROVANTES)
+// ----------------------------------------------------------------------
+
+router.get("/asaas-repasses/destinos", requireAdminAuth, async (req, res) => {
+  try {
+    const destinos = await getAsaasRepassesDestinos(false);
+    return res.json({ success: true, destinos });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Destinos Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao carregar destinos de repasse." });
+  }
+});
+
+router.post("/asaas-repasses/destinos/save", requireAdminAuth, async (req, res) => {
+  try {
+    const { nome, instituicao, chavePix, tagCurta } = req.body || {};
+    if (!String(nome || "").trim() || !String(instituicao || "").trim() || !String(chavePix || "").trim()) {
+      return res.status(400).json({ error: true, message: "Nome, instituição e chave PIX são obrigatórios." });
+    }
+    const destino = await upsertAsaasRepasseDestino({
+      ...req.body,
+      tagCurta: tagCurta || nome,
+    });
+    invalidateDbCache();
+    return res.json({ success: true, destino });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Save Destino Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao salvar destino de repasse." });
+  }
+});
+
+router.get("/asaas-repasses/pendentes", requireAdminAuth, async (req, res) => {
+  const currentPool = getDbPool();
+  if (!currentPool) return res.status(500).json({ error: true, message: "Banco de dados offline" });
+
+  try {
+    await ensureAsaasRepasseTables();
+    const { dataInicio, dataFim, destinoId, busca } = req.query as Record<string, string>;
+    const destinos = await getAsaasRepassesDestinos(true);
+
+    const conditions = [
+      `tf.tipo = 'receita'`,
+      `LOWER(COALESCE(tf.status, '')) IN ('pago', 'realizado')`,
+      `(tf.origemPagamento = 'ASAAS' OR (tf.origemPagamento IS NULL AND tf.asaasPaymentId IS NOT NULL AND tf.asaasPaymentId != ''))`,
+      `(tf.asaasRepasseLoteId IS NULL OR tf.asaasRepasseLoteId = '')`,
+    ];
+    const params: any[] = [];
+
+    if (dataInicio) {
+      conditions.push(`COALESCE(NULLIF(tf.dataPagamento, ''), tf.dataVencimento) >= ?`);
+      params.push(String(dataInicio).slice(0, 10));
+    }
+    if (dataFim) {
+      conditions.push(`COALESCE(NULLIF(tf.dataPagamento, ''), tf.dataVencimento) <= ?`);
+      params.push(String(dataFim).slice(0, 10));
+    }
+    if (busca && busca.trim()) {
+      const like = `%${busca.trim()}%`;
+      conditions.push(`(
+        COALESCE(c.nome, '') LIKE ?
+        OR COALESCE(e.nome, '') LIKE ?
+        OR COALESCE(tf.descricao, '') LIKE ?
+        OR COALESCE(tf.categoria, '') LIKE ?
+        OR COALESCE(tf.asaasPaymentId, '') LIKE ?
+      )`);
+      params.push(like, like, like, like, like);
+    }
+
+    const [rows] = await currentPool.query(
+      `SELECT tf.id, tf.empresa, tf.tipo, tf.status, tf.categoria, tf.descricao,
+              tf.valor, tf.valorOriginal, tf.valorPago, tf.taxaGateway, tf.valorLiquido,
+              tf.dataVencimento, tf.dataPagamento, tf.metodoPagamento, tf.origemPagamento,
+              tf.asaasPaymentId, tf.asaasPaymentUrl, tf.asaasBatchId,
+              tf.asaasRepasseDestinoId, tf.asaasRepasseLoteId, tf.comprovante,
+              tf.clienteId, tf.embarcacaoId, tf.contaBancariaId, tf.planoContasId,
+              c.nome AS clienteNome,
+              e.nome AS embarcacaoNome,
+              pc.codigoContabil AS planoContasCodigo,
+              pc.descricao AS planoContasDescricao,
+              cb.nome AS contaBancariaNome
+       FROM TransacoesFinanceiras tf
+       LEFT JOIN Clientes c ON c.id = tf.clienteId
+       LEFT JOIN Embarcacoes e ON e.id = tf.embarcacaoId
+       LEFT JOIN PlanosDeContas pc ON pc.id = tf.planoContasId
+       LEFT JOIN ContasBancarias cb ON cb.id = tf.contaBancariaId
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY COALESCE(NULLIF(tf.dataPagamento, ''), tf.dataVencimento) DESC, tf.createdAt DESC`,
+      params
+    );
+
+    const groupedMap = new Map<string, {
+      destino: any;
+      quantidadeItens: number;
+      valorBruto: number;
+      valorTaxas: number;
+      valorLiquido: number;
+      itens: any[];
+    }>();
+
+    for (const d of destinos) {
+      groupedMap.set(d.id, {
+        destino: d,
+        quantidadeItens: 0,
+        valorBruto: 0,
+        valorTaxas: 0,
+        valorLiquido: 0,
+        itens: [],
+      });
+    }
+
+    const itensList: any[] = [];
+    let totalBruto = 0;
+    let totalTaxas = 0;
+    let totalLiquido = 0;
+
+    for (const row of rows as any[]) {
+      const classified = classifyTransactionAsaasDestino(row, destinos);
+      if (!classified) continue;
+      if (destinoId && destinoId !== "todos" && classified.id !== destinoId) continue;
+
+      const amounts = computeAsaasTxAmounts(row);
+      const enrichedItem = {
+        id: row.id,
+        empresa: row.empresa,
+        categoria: row.categoria,
+        descricao: row.descricao || row.categoria || "Cobrança",
+        planoContasCodigo: row.planoContasCodigo || null,
+        planoContasDescricao: row.planoContasDescricao || null,
+        clienteId: row.clienteId || null,
+        clienteNome: row.clienteNome || "Cliente não informado",
+        embarcacaoId: row.embarcacaoId || null,
+        embarcacaoNome: row.embarcacaoNome || null,
+        contaBancariaId: row.contaBancariaId || null,
+        contaBancariaNome: row.contaBancariaNome || null,
+        dataPagamento: String(row.dataPagamento || row.dataVencimento || "").slice(0, 10),
+        dataVencimento: String(row.dataVencimento || "").slice(0, 10),
+        metodoPagamento: row.metodoPagamento || "PIX",
+        asaasPaymentId: row.asaasPaymentId || null,
+        asaasPaymentUrl: row.asaasPaymentUrl || null,
+        asaasBatchId: row.asaasBatchId || null,
+        comprovante: row.comprovante || null,
+        destinoId: classified.id,
+        destinoNome: classified.nome,
+        instituicao: classified.instituicao,
+        classificacaoManual: Boolean(row.asaasRepasseDestinoId),
+        valorBruto: amounts.valorBruto,
+        taxaGateway: amounts.taxaGateway,
+        valorLiquido: amounts.valorLiquido,
+      };
+
+      itensList.push(enrichedItem);
+      totalBruto = Number((totalBruto + amounts.valorBruto).toFixed(2));
+      totalTaxas = Number((totalTaxas + amounts.taxaGateway).toFixed(2));
+      totalLiquido = Number((totalLiquido + amounts.valorLiquido).toFixed(2));
+
+      const bucket = groupedMap.get(classified.id);
+      if (bucket) {
+        bucket.quantidadeItens += 1;
+        bucket.valorBruto = Number((bucket.valorBruto + amounts.valorBruto).toFixed(2));
+        bucket.valorTaxas = Number((bucket.valorTaxas + amounts.taxaGateway).toFixed(2));
+        bucket.valorLiquido = Number((bucket.valorLiquido + amounts.valorLiquido).toFixed(2));
+        bucket.itens.push(enrichedItem);
+      }
+    }
+
+    const destinosResult = Array.from(groupedMap.values()).filter((g) => {
+      if (destinoId && destinoId !== "todos") return g.destino.id === destinoId;
+      return true;
+    });
+
+    return res.json({
+      success: true,
+      destinos: destinosResult,
+      resumoGeral: {
+        totalItens: itensList.length,
+        totalBruto,
+        totalTaxas,
+        totalLiquido,
+      },
+      itens: itensList,
+    });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Pendentes Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao listar pendentes de repasse." });
+  }
+});
+
+router.patch("/asaas-repasses/transacao/:id/destino", requireAdminAuth, async (req, res) => {
+  const currentPool = getDbPool();
+  if (!currentPool) return res.status(500).json({ error: true, message: "Banco de dados offline" });
+
+  try {
+    const { id } = req.params;
+    const { destinoId } = req.body || {};
+    if (!destinoId) {
+      return res.status(400).json({ error: true, message: "destinoId é obrigatório." });
+    }
+
+    const destinos = await getAsaasRepassesDestinos(false);
+    const destino = destinos.find((d) => d.id === String(destinoId));
+    if (!destino) {
+      return res.status(404).json({ error: true, message: "Destino de repasse não encontrado." });
+    }
+
+    const [result]: any = await currentPool.query(
+      `UPDATE TransacoesFinanceiras
+       SET asaasRepasseDestinoId = ?,
+           contaBancariaId = COALESCE(?, contaBancariaId)
+       WHERE id = ?
+         AND (asaasRepasseLoteId IS NULL OR asaasRepasseLoteId = '')`,
+      [destino.id, destino.contaBancariaId || null, id]
+    );
+
+    if (!result || result.affectedRows === 0) {
+      return res.status(400).json({
+        error: true,
+        message: "Transação não encontrada ou já vinculada a um lote de repasse."
+      });
+    }
+
+    invalidateDbCache();
+    return res.json({ success: true, destino });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Reclassificar Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao reclassificar transação." });
+  }
+});
+
+router.post("/asaas-repasses/registrar-lote", requireAdminAuth, async (req, res) => {
+  const currentPool = getDbPool();
+  if (!currentPool) return res.status(500).json({ error: true, message: "Banco de dados offline" });
+
+  let conn: any = null;
+  try {
+    await ensureAsaasRepasseTables();
+    const {
+      destinoId,
+      transacoesIds,
+      dataRepasse,
+      tipoValorTransferido = "liquido",
+      valorTransferido,
+      comprovanteUrl,
+      comprovanteNome,
+      observacao,
+    } = req.body || {};
+
+    if (!destinoId || !Array.isArray(transacoesIds) || transacoesIds.length === 0) {
+      return res.status(400).json({ error: true, message: "Selecione o destino e ao menos uma transação." });
+    }
+
+    const destinos = await getAsaasRepassesDestinos(false);
+    const destino = destinos.find((d) => d.id === String(destinoId));
+    if (!destino) {
+      return res.status(404).json({ error: true, message: "Destino de repasse não encontrado." });
+    }
+
+    const cleanIds = Array.from(new Set(transacoesIds.map((x: any) => String(x).trim()).filter(Boolean)));
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ error: true, message: "Nenhuma transação válida informada." });
+    }
+
+    conn = await currentPool.getConnection();
+    await conn.beginTransaction();
+
+    const placeholders = cleanIds.map(() => "?").join(",");
+    const [txRows]: any = await conn.query(
+      `SELECT id, valor, valorPago, taxaGateway, valorLiquido, asaasRepasseLoteId, status, tipo, origemPagamento, asaasPaymentId
+       FROM TransacoesFinanceiras
+       WHERE id IN (${placeholders})
+       FOR UPDATE`,
+      cleanIds
+    );
+
+    const eligible = (txRows as any[]).filter(
+      (r) =>
+        r.tipo === "receita" &&
+        ["pago", "realizado"].includes(String(r.status || "").toLowerCase()) &&
+        (r.origemPagamento === "ASAAS" || (r.asaasPaymentId && String(r.asaasPaymentId).trim() !== "")) &&
+        (!r.asaasRepasseLoteId || String(r.asaasRepasseLoteId).trim() === "")
+    );
+
+    if (eligible.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({ error: true, message: "Nenhuma das transações selecionadas está elegível para repasse." });
+    }
+
+    if (eligible.length !== cleanIds.length) {
+      await conn.rollback();
+      return res.status(400).json({ error: true, message: "Uma ou mais transações selecionadas já foram repassadas ou não são elegíveis." });
+    }
+
+    let valorBruto = 0;
+    let valorTaxas = 0;
+    let valorLiquido = 0;
+    for (const r of eligible) {
+      const amt = computeAsaasTxAmounts(r);
+      valorBruto = Number((valorBruto + amt.valorBruto).toFixed(2));
+      valorTaxas = Number((valorTaxas + amt.taxaGateway).toFixed(2));
+      valorLiquido = Number((valorLiquido + amt.valorLiquido).toFixed(2));
+    }
+
+    const tipoNorm = ["liquido", "bruto", "custom"].includes(String(tipoValorTransferido))
+      ? String(tipoValorTransferido)
+      : "liquido";
+
+    let finalValorTransferido = valorLiquido;
+    if (tipoNorm === "bruto") {
+      finalValorTransferido = valorBruto;
+    } else if (tipoNorm === "custom" && Number(valorTransferido) > 0) {
+      finalValorTransferido = Number(Number(valorTransferido).toFixed(2));
+    }
+
+    const todayStr = getTodayBrasiliaStr();
+    const cleanDataRepasse = dataRepasse ? String(dataRepasse).slice(0, 10) : todayStr;
+    const nowIso = new Date().toISOString();
+    const user = (req as any).user;
+    const operador = user?.name || user?.username || user?.email || user?.role || "Financeiro";
+    const loteId = `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    await conn.query(
+      `INSERT INTO AsaasRepassesLotes
+       (id, destinoId, destinoNome, instituicao, chavePix, contaBancariaId, dataRepasse,
+        valorBruto, valorTaxas, valorLiquido, valorTransferido, tipoValorTransferido,
+        quantidadeItens, comprovanteUrl, comprovanteNome, observacao, operador, status, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'concluido', ?, ?)`,
+      [
+        loteId,
+        destino.id,
+        destino.nome,
+        destino.instituicao,
+        destino.chavePix,
+        destino.contaBancariaId || null,
+        cleanDataRepasse,
+        valorBruto,
+        valorTaxas,
+        valorLiquido,
+        finalValorTransferido,
+        tipoNorm,
+        eligible.length,
+        comprovanteUrl ? String(comprovanteUrl).trim() : null,
+        comprovanteNome ? String(comprovanteNome).trim() : null,
+        observacao ? String(observacao).trim() : null,
+        operador,
+        nowIso,
+        nowIso,
+      ]
+    );
+
+    await conn.query(
+      `UPDATE TransacoesFinanceiras
+       SET asaasRepasseDestinoId = ?,
+           asaasRepasseLoteId = ?,
+           asaasRepassadoEm = ?
+       WHERE id IN (${placeholders})`,
+      [destino.id, loteId, nowIso, ...cleanIds]
+    );
+
+    await conn.commit();
+    invalidateDbCache();
+
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_updated", { source: "asaas_repasse_lote", loteId });
+    }
+
+    const [createdRows]: any = await currentPool.query("SELECT * FROM AsaasRepassesLotes WHERE id = ? LIMIT 1", [loteId]);
+    return res.json({ success: true, lote: createdRows?.[0] || { id: loteId } });
+  } catch (err: any) {
+    if (conn) {
+      try { await conn.rollback(); } catch {}
+    }
+    console.error("[Asaas Repasses Registrar Lote Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao registrar lote de repasse." });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.get("/asaas-repasses/lotes", requireAdminAuth, async (req, res) => {
+  const currentPool = getDbPool();
+  if (!currentPool) return res.status(500).json({ error: true, message: "Banco de dados offline" });
+
+  try {
+    await ensureAsaasRepasseTables();
+    const { dataInicio, dataFim, destinoId } = req.query as Record<string, string>;
+
+    const conditions: string[] = ["1=1"];
+    const params: any[] = [];
+    if (dataInicio) {
+      conditions.push("l.dataRepasse >= ?");
+      params.push(String(dataInicio).slice(0, 10));
+    }
+    if (dataFim) {
+      conditions.push("l.dataRepasse <= ?");
+      params.push(String(dataFim).slice(0, 10));
+    }
+    if (destinoId && destinoId !== "todos") {
+      conditions.push("l.destinoId = ?");
+      params.push(String(destinoId));
+    }
+
+    const [loteRows] = await currentPool.query(
+      `SELECT l.*, d.tipoCobranca AS destinoTipoCobranca, d.tagCurta AS destinoTagCurta, d.corBadge AS destinoCorBadge
+       FROM AsaasRepassesLotes l
+       LEFT JOIN AsaasRepassesDestinos d ON d.id = l.destinoId
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY l.dataRepasse DESC, l.createdAt DESC`,
+      params
+    );
+
+    const lotesRaw = (loteRows as any[]).map((r) => ({
+      ...r,
+      valorBruto: Number(r.valorBruto || 0),
+      valorTaxas: Number(r.valorTaxas || 0),
+      valorLiquido: Number(r.valorLiquido || 0),
+      valorTransferido: Number(r.valorTransferido || 0),
+      quantidadeItens: Number(r.quantidadeItens || 0),
+      itens: [] as any[],
+    }));
+
+    if (lotesRaw.length > 0) {
+      const loteIds = lotesRaw.map((l) => l.id);
+      const ph = loteIds.map(() => "?").join(",");
+      const [itemRows] = await currentPool.query(
+        `SELECT tf.id, tf.asaasRepasseLoteId, tf.empresa, tf.categoria, tf.descricao,
+                tf.valor, tf.valorPago, tf.taxaGateway, tf.valorLiquido,
+                tf.dataPagamento, tf.dataVencimento, tf.metodoPagamento,
+                tf.asaasPaymentId, tf.asaasPaymentUrl, tf.asaasBatchId, tf.comprovante,
+                c.nome AS clienteNome,
+                e.nome AS embarcacaoNome,
+                pc.descricao AS planoContasDescricao,
+                cb.nome AS contaBancariaNome
+         FROM TransacoesFinanceiras tf
+         LEFT JOIN Clientes c ON c.id = tf.clienteId
+         LEFT JOIN Embarcacoes e ON e.id = tf.embarcacaoId
+         LEFT JOIN PlanosDeContas pc ON pc.id = tf.planoContasId
+         LEFT JOIN ContasBancarias cb ON cb.id = tf.contaBancariaId
+         WHERE tf.asaasRepasseLoteId IN (${ph})
+         ORDER BY COALESCE(NULLIF(tf.dataPagamento, ''), tf.dataVencimento) DESC`,
+        loteIds
+      );
+
+      const itemsByLote = new Map<string, any[]>();
+      for (const item of itemRows as any[]) {
+        const lid = String(item.asaasRepasseLoteId || "");
+        if (!itemsByLote.has(lid)) itemsByLote.set(lid, []);
+        const amt = computeAsaasTxAmounts(item);
+        itemsByLote.get(lid)!.push({
+          id: item.id,
+          empresa: item.empresa,
+          categoria: item.categoria,
+          descricao: item.descricao || item.categoria || "Cobrança",
+          planoContasDescricao: item.planoContasDescricao || null,
+          clienteNome: item.clienteNome || "Cliente não informado",
+          embarcacaoNome: item.embarcacaoNome || null,
+          contaBancariaNome: item.contaBancariaNome || null,
+          dataPagamento: String(item.dataPagamento || item.dataVencimento || "").slice(0, 10),
+          metodoPagamento: item.metodoPagamento || "PIX",
+          asaasPaymentId: item.asaasPaymentId || null,
+          asaasPaymentUrl: item.asaasPaymentUrl || null,
+          asaasBatchId: item.asaasBatchId || null,
+          comprovante: item.comprovante || null,
+          valorBruto: amt.valorBruto,
+          taxaGateway: amt.taxaGateway,
+          valorLiquido: amt.valorLiquido,
+        });
+      }
+
+      for (const lote of lotesRaw) {
+        lote.itens = itemsByLote.get(lote.id) || [];
+      }
+    }
+
+    const instMap = new Map<string, {
+      destinoId: string;
+      destinoNome: string;
+      instituicao: string;
+      chavePix: string;
+      qtdLotes: number;
+      qtdItens: number;
+      valorBruto: number;
+      valorTaxas: number;
+      valorLiquido: number;
+      valorTransferido: number;
+    }>();
+
+    let totalBruto = 0;
+    let totalTaxas = 0;
+    let totalLiquido = 0;
+    let totalTransferido = 0;
+    let totalItens = 0;
+
+    for (const l of lotesRaw) {
+      totalBruto = Number((totalBruto + l.valorBruto).toFixed(2));
+      totalTaxas = Number((totalTaxas + l.valorTaxas).toFixed(2));
+      totalLiquido = Number((totalLiquido + l.valorLiquido).toFixed(2));
+      totalTransferido = Number((totalTransferido + l.valorTransferido).toFixed(2));
+      totalItens += l.quantidadeItens;
+
+      const prev = instMap.get(l.destinoId);
+      if (!prev) {
+        instMap.set(l.destinoId, {
+          destinoId: l.destinoId,
+          destinoNome: l.destinoNome,
+          instituicao: l.instituicao,
+          chavePix: l.chavePix,
+          qtdLotes: 1,
+          qtdItens: l.quantidadeItens,
+          valorBruto: l.valorBruto,
+          valorTaxas: l.valorTaxas,
+          valorLiquido: l.valorLiquido,
+          valorTransferido: l.valorTransferido,
+        });
+      } else {
+        prev.qtdLotes += 1;
+        prev.qtdItens += l.quantidadeItens;
+        prev.valorBruto = Number((prev.valorBruto + l.valorBruto).toFixed(2));
+        prev.valorTaxas = Number((prev.valorTaxas + l.valorTaxas).toFixed(2));
+        prev.valorLiquido = Number((prev.valorLiquido + l.valorLiquido).toFixed(2));
+        prev.valorTransferido = Number((prev.valorTransferido + l.valorTransferido).toFixed(2));
+      }
+    }
+
+    return res.json({
+      success: true,
+      lotes: lotesRaw,
+      resumoPorInstituicao: Array.from(instMap.values()),
+      resumoGeral: {
+        qtdLotes: lotesRaw.length,
+        qtdItens: totalItens,
+        valorBruto: totalBruto,
+        valorTaxas: totalTaxas,
+        valorLiquido: totalLiquido,
+        valorTransferido: totalTransferido,
+      },
+    });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Lotes Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao listar histórico de repasses." });
+  }
+});
+
+router.patch("/asaas-repasses/lotes/:id", requireAdminAuth, async (req, res) => {
+  const currentPool = getDbPool();
+  if (!currentPool) return res.status(500).json({ error: true, message: "Banco de dados offline" });
+
+  try {
+    const { id } = req.params;
+    const { comprovanteUrl, comprovanteNome, observacao, dataRepasse, valorTransferido, tipoValorTransferido } = req.body || {};
+
+    const [rows]: any = await currentPool.query("SELECT * FROM AsaasRepassesLotes WHERE id = ? LIMIT 1", [id]);
+    const existing = rows?.[0];
+    if (!existing) {
+      return res.status(404).json({ error: true, message: "Lote de repasse não encontrado." });
+    }
+
+    const nextCompUrl = comprovanteUrl !== undefined ? (comprovanteUrl || null) : existing.comprovanteUrl;
+    const nextCompNome = comprovanteNome !== undefined ? (comprovanteNome || null) : existing.comprovanteNome;
+    const nextObs = observacao !== undefined ? (observacao || null) : existing.observacao;
+    const nextData = dataRepasse ? String(dataRepasse).slice(0, 10) : existing.dataRepasse;
+    const nextTipo = tipoValorTransferido || existing.tipoValorTransferido;
+    const nextValor = valorTransferido !== undefined && Number(valorTransferido) > 0
+      ? Number(Number(valorTransferido).toFixed(2))
+      : Number(existing.valorTransferido);
+
+    await currentPool.query(
+      `UPDATE AsaasRepassesLotes
+       SET comprovanteUrl = ?,
+           comprovanteNome = ?,
+           observacao = ?,
+           dataRepasse = ?,
+           valorTransferido = ?,
+           tipoValorTransferido = ?,
+           updatedAt = ?
+       WHERE id = ?`,
+      [nextCompUrl, nextCompNome, nextObs, nextData, nextValor, nextTipo, new Date().toISOString(), id]
+    );
+
+    invalidateDbCache();
+    const [updatedRows]: any = await currentPool.query("SELECT * FROM AsaasRepassesLotes WHERE id = ? LIMIT 1", [id]);
+    return res.json({ success: true, lote: updatedRows?.[0] });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Update Lote Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao atualizar lote de repasse." });
+  }
+});
+
+router.delete("/asaas-repasses/lotes/:id", requireAdminAuth, async (req, res) => {
+  const currentPool = getDbPool();
+  if (!currentPool) return res.status(500).json({ error: true, message: "Banco de dados offline" });
+
+  let conn: any = null;
+  try {
+    const { id } = req.params;
+    conn = await currentPool.getConnection();
+    await conn.beginTransaction();
+
+    await conn.query(
+      `UPDATE TransacoesFinanceiras
+       SET asaasRepasseLoteId = NULL,
+           asaasRepassadoEm = NULL
+       WHERE asaasRepasseLoteId = ?`,
+      [id]
+    );
+
+    const [delRes]: any = await conn.query("DELETE FROM AsaasRepassesLotes WHERE id = ?", [id]);
+    if (!delRes || delRes.affectedRows === 0) {
+      await conn.rollback();
+      return res.status(404).json({ error: true, message: "Lote de repasse não encontrado." });
+    }
+
+    await conn.commit();
+    invalidateDbCache();
+
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_updated", { source: "asaas_repasse_estorno", loteId: id });
+    }
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    if (conn) {
+      try { await conn.rollback(); } catch {}
+    }
+    console.error("[Asaas Repasses Delete Lote Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao estornar lote de repasse." });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.get("/asaas-repasses/saldo-asaas", requireAdminAuth, async (req, res) => {
+  try {
+    const summary = await fetchAsaasLiveSummary();
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Saldo Live Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao consultar saldo real no Asaas." });
+  }
+});
+
+router.post("/asaas-repasses/sincronizar-asaas", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const result = await syncAsaasRepassesWithApi();
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_updated", { source: "asaas_repasse_sync" });
+    }
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    console.error("[Asaas Repasses Sincronizar Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao sincronizar pagamentos com o Asaas." });
   }
 });
 
