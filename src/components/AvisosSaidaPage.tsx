@@ -28,6 +28,8 @@ import {
 import { generateAvisoSaidaPDF } from '../utils/pdfGenerator';
 import { getBoatCode } from '../utils/boatUtils';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
+import EditarPlanoNavegacaoModal from './EditarPlanoNavegacaoModal';
+import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
 // @ts-ignore
 import logoSrc from '../assets/images/vale_nauticos_logo_1780256879963.png';
 import logoMarinaSrc from '../../logos/logo_marina.svg';
@@ -36,12 +38,16 @@ interface AvisosSaidaPageProps {
   reservations?: any[];
   boats?: any[];
   clients?: any[];
+  onReservationUpdated?: (updated: any) => void;
+  onReservationRemoved?: (id: string, mode: 'cancel' | 'delete') => void;
 }
 
 export default function AvisosSaidaPage({
   reservations: propsReservations,
   boats: propsBoats,
-  clients: propsClients
+  clients: propsClients,
+  onReservationUpdated,
+  onReservationRemoved
 }: AvisosSaidaPageProps) {
   // Navigation: 'clientes' (Planos dos Clientes) vs 'gerador' (Gerador Manual / Em Branco)
   const [activeSection, setActiveSection] = useState<'clientes' | 'gerador'>('clientes');
@@ -62,6 +68,7 @@ export default function AvisosSaidaPage({
 
   const userRole = (localStorage.getItem('admin_role') || '').toLowerCase().trim();
   const isGerente = userRole === 'marina_gerente';
+  const canManagePlanos = isGerente || userRole === 'admin';
 
   // Logo and Header options
   const [logoOption, setLogoOption] = useState<'default' | 'empty' | 'custom'>(() => {
@@ -113,8 +120,10 @@ export default function AvisosSaidaPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'confirmados' | 'pendentes'>('todos');
 
-  // Modal de Detalhes do Plano
+  // Modal de Detalhes, Edição e Remoção do Plano
   const [modalReserva, setModalReserva] = useState<any | null>(null);
+  const [editingPlanoReserva, setEditingPlanoReserva] = useState<any | null>(null);
+  const [removingReserva, setRemovingReserva] = useState<any | null>(null);
 
   // Sync props data or fetch from API
   useEffect(() => {
@@ -263,9 +272,48 @@ export default function AvisosSaidaPage({
     setDestino(reserva.destino || 'ILHA DO RODEADOURO');
     setPrevisaoSaida(reserva.previsaoSaida || '09:00');
     setPrevisaoChegada(reserva.previsaoChegada || '17:00');
-    setObservacao(reserva.observações || 'NENHUMA');
+    setObservacao(reserva.observações || reserva.observacoes || reserva.observacoesDescida || 'NENHUMA');
 
     setActiveSection('gerador');
+  };
+
+  const handlePlanoUpdated = (updated: any) => {
+    if (!updated?.id) return;
+    setLiveReservas(prev => prev.map(r => (r.id === updated.id ? { ...r, ...updated } : r)));
+    if (modalReserva?.id === updated.id) {
+      setModalReserva((prev: any) => (prev ? { ...prev, ...updated } : updated));
+    }
+    onReservationUpdated?.(updated);
+  };
+
+  const handleCancelPlano = async (reserva: any) => {
+    const token = localStorage.getItem('admin_token');
+    const res = await fetch(`/api/marina/agendamentos/${reserva.id}`, {
+      method: 'DELETE',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.message || 'Erro ao cancelar plano.');
+    }
+    setLiveReservas(prev => prev.map(r => (r.id === reserva.id ? { ...r, status: 'cancelado' } : r)));
+    if (modalReserva?.id === reserva.id) setModalReserva(null);
+    onReservationRemoved?.(reserva.id, 'cancel');
+  };
+
+  const handleDeletePlanoPermanent = async (reserva: any) => {
+    const token = localStorage.getItem('admin_token');
+    const res = await fetch(`/api/marina/agendamentos/${reserva.id}?permanent=true`, {
+      method: 'DELETE',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.message || 'Erro ao excluir registro.');
+    }
+    setLiveReservas(prev => prev.filter(r => r.id !== reserva.id));
+    if (modalReserva?.id === reserva.id) setModalReserva(null);
+    onReservationRemoved?.(reserva.id, 'delete');
   };
 
   // Impressão rápida de uma reserva
@@ -298,7 +346,7 @@ export default function AvisosSaidaPage({
         destino: reserva.destino || 'Não informado',
         previsaoSaida: reserva.previsaoSaida || (reserva.periodo === 'tarde' ? '13:00' : '09:00'),
         previsaoChegada: reserva.previsaoChegada || (reserva.periodo === 'manha' ? '13:00' : '17:00'),
-        observacao: reserva.observações || 'Nenhuma'
+        observacao: reserva.observações || reserva.observacoes || reserva.observacoesDescida || 'Nenhuma'
       }, {
         autoPrint: action === 'print',
         download: action === 'download',
@@ -668,14 +716,36 @@ export default function AvisosSaidaPage({
                                 <Download className="w-3.5 h-3.5" />
                               </button>
 
+                              {canManagePlanos && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPlanoReserva(reserva)}
+                                  title="Editar Plano de Navegação"
+                                  className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
                               <button
                                 type="button"
                                 onClick={() => handleLoadReservaToForm(reserva)}
-                                title="Editar no Gerador Manual"
+                                title="Abrir no Gerador Manual"
                                 className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
+                                <FileText className="w-3.5 h-3.5" />
                               </button>
+
+                              {canManagePlanos && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRemovingReserva(reserva)}
+                                  title="Cancelar ou excluir da fila"
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -780,14 +850,36 @@ export default function AvisosSaidaPage({
                         <Download className="w-3.5 h-3.5" />
                       </button>
 
+                      {canManagePlanos && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlanoReserva(reserva)}
+                          title="Editar Plano de Navegação"
+                          className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => handleLoadReservaToForm(reserva)}
-                        title="Editar no Gerador Manual"
+                        title="Abrir no Gerador Manual"
                         className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
+                        <FileText className="w-3.5 h-3.5" />
                       </button>
+
+                      {canManagePlanos && (
+                        <button
+                          type="button"
+                          onClick={() => setRemovingReserva(reserva)}
+                          title="Cancelar ou excluir da fila"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1153,8 +1245,44 @@ export default function AvisosSaidaPage({
           boat={getEmbarcacao(modalReserva.embarcacaoId, modalReserva)}
           client={getCliente(modalReserva.clienteId, modalReserva)}
           bannerText={bannerText}
+          onEdit={canManagePlanos ? (res) => {
+            setModalReserva(null);
+            setEditingPlanoReserva(res);
+          } : undefined}
+          onDelete={canManagePlanos ? (res) => {
+            setModalReserva(null);
+            setRemovingReserva(res);
+          } : undefined}
         />
       )}
+
+      {/* Modal de Edição do Plano de Navegação */}
+      <EditarPlanoNavegacaoModal
+        isOpen={!!editingPlanoReserva}
+        onClose={() => setEditingPlanoReserva(null)}
+        reservation={editingPlanoReserva}
+        boats={liveBoats}
+        clients={liveClients}
+        onSaved={handlePlanoUpdated}
+        onRequestDelete={canManagePlanos ? (res) => setRemovingReserva(res) : undefined}
+      />
+
+      {/* Modal de Confirmação para Cancelar ou Excluir */}
+      <RemoverFilaConfirmModal
+        isOpen={!!removingReserva}
+        reservation={removingReserva}
+        boatTitle={removingReserva ? (() => {
+          const b = getEmbarcacao(removingReserva.embarcacaoId, removingReserva);
+          return b ? getBoatCode(b) : (removingReserva.modeloAvulso || 'Embarcação');
+        })() : ''}
+        clientTitle={removingReserva ? (() => {
+          const c = getCliente(removingReserva.clienteId, removingReserva);
+          return c?.nome || removingReserva.nomeAvulso || 'Cliente';
+        })() : ''}
+        onClose={() => setRemovingReserva(null)}
+        onConfirmCancel={handleCancelPlano}
+        onConfirmDeletePermanent={handleDeletePlanoPermanent}
+      />
     </div>
   );
 }

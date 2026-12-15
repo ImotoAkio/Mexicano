@@ -1,30 +1,50 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Check,
   Clock,
   Edit2,
-  Loader2,
   MapPin,
   Phone,
   Plus,
   Shield,
   Trash2,
   User,
-  X,
-} from 'lucide-react';
+} from "lucide-react";
 import {
   PasseiosValeAgendamento,
   PasseiosValeMarinheiro,
   PasseiosValeRota,
-} from '../../types';
-import { getAdminToken } from '../../db';
+} from "../../types";
+import { getAdminToken } from "../../db";
+import {
+  PageHeader,
+  Card,
+  CardContent,
+  Button,
+  Input,
+  Label,
+  Textarea,
+  Checkbox,
+  Badge,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  useConfirm,
+} from "@/components/ui";
 
 interface PasseiosEquipeRotasTabProps {
   marinheiros: PasseiosValeMarinheiro[];
   rotas: PasseiosValeRota[];
   agendamentos: PasseiosValeAgendamento[];
   onRefresh: () => Promise<void>;
-  showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  showToast: (msg: string, type?: "success" | "error" | "info") => void;
 }
 
 export default function PasseiosEquipeRotasTab({
@@ -34,34 +54,39 @@ export default function PasseiosEquipeRotasTab({
   onRefresh,
   showToast,
 }: PasseiosEquipeRotasTabProps) {
-  const [subTab, setSubTab] = useState<'marinheiros' | 'rotas'>('marinheiros');
+  const [subTab, setSubTab] = useState<"marinheiros" | "rotas">(
+    "marinheiros"
+  );
 
   // Marinheiro Modal
   const [marModalOpen, setMarModalOpen] = useState(false);
-  const [editingMar, setEditingMar] = useState<PasseiosValeMarinheiro | null>(null);
-  const [marNome, setMarNome] = useState('');
-  const [marTelefone, setMarTelefone] = useState('');
-  const [marHabilitacao, setMarHabilitacao] = useState('');
-  const [marObs, setMarObs] = useState('');
+  const [editingMar, setEditingMar] = useState<PasseiosValeMarinheiro | null>(
+    null
+  );
+  const [marNome, setMarNome] = useState("");
+  const [marTelefone, setMarTelefone] = useState("");
+  const [marHabilitacao, setMarHabilitacao] = useState("");
+  const [marObs, setMarObs] = useState("");
   const [marAtivo, setMarAtivo] = useState(true);
 
   // Rota Modal
   const [rotaModalOpen, setRotaModalOpen] = useState(false);
   const [editingRota, setEditingRota] = useState<PasseiosValeRota | null>(null);
-  const [rotaNome, setRotaNome] = useState('');
-  const [rotaDuracao, setRotaDuracao] = useState('4');
-  const [rotaEmbarque, setRotaEmbarque] = useState('Marina Club Velho Chico');
-  const [rotaDesc, setRotaDesc] = useState('');
+  const [rotaNome, setRotaNome] = useState("");
+  const [rotaDuracao, setRotaDuracao] = useState("4");
+  const [rotaEmbarque, setRotaEmbarque] = useState("Marina Club Velho Chico");
+  const [rotaDesc, setRotaDesc] = useState("");
   const [rotaAtivo, setRotaAtivo] = useState(true);
 
   const [saving, setSaving] = useState(false);
+  const { confirm, ConfirmDialogElement } = useConfirm();
 
   const openCreateMar = () => {
     setEditingMar(null);
-    setMarNome('');
-    setMarTelefone('');
-    setMarHabilitacao('');
-    setMarObs('');
+    setMarNome("");
+    setMarTelefone("");
+    setMarHabilitacao("");
+    setMarObs("");
     setMarAtivo(true);
     setMarModalOpen(true);
   };
@@ -69,9 +94,9 @@ export default function PasseiosEquipeRotasTab({
   const openEditMar = (m: PasseiosValeMarinheiro) => {
     setEditingMar(m);
     setMarNome(m.nome);
-    setMarTelefone(m.telefone || '');
-    setMarHabilitacao(m.habilitacao || '');
-    setMarObs(m.observacoes || '');
+    setMarTelefone(m.telefone || "");
+    setMarHabilitacao(m.habilitacao || "");
+    setMarObs(m.observacoes || "");
     setMarAtivo(m.ativo);
     setMarModalOpen(true);
   };
@@ -84,11 +109,11 @@ export default function PasseiosEquipeRotasTab({
       const token = getAdminToken();
       const url = editingMar
         ? `/api/passeios-vale/marinheiros/${editingMar.id}`
-        : '/api/passeios-vale/marinheiros';
+        : "/api/passeios-vale/marinheiros";
       const res = await fetch(url, {
-        method: editingMar ? 'PUT' : 'POST',
+        method: editingMar ? "PUT" : "POST",
         headers: {
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
@@ -99,38 +124,48 @@ export default function PasseiosEquipeRotasTab({
           ativo: marAtivo,
         }),
       });
-      if (!res.ok) throw new Error('Falha ao salvar marinheiro.');
-      showToast(editingMar ? 'Marinheiro atualizado.' : 'Marinheiro cadastrado.', 'success');
+      if (!res.ok) throw new Error("Falha ao salvar marinheiro.");
+      showToast(
+        editingMar ? "Marinheiro atualizado." : "Marinheiro cadastrado.",
+        "success"
+      );
       setMarModalOpen(false);
       await onRefresh();
     } catch (err: any) {
-      showToast(err?.message || 'Erro ao salvar marinheiro.', 'error');
+      showToast(err?.message || "Erro ao salvar marinheiro.", "error");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDeleteMar = async (m: PasseiosValeMarinheiro) => {
-    if (!confirm(`Remover o marinheiro "${m.nome}"?`)) return;
+    const ok = await confirm({
+      title: "Remover marinheiro",
+      description: `Remover o marinheiro "${m.nome}"?`,
+      confirmLabel: "Remover",
+      variant: "destructive",
+    });
+    if (!ok) return;
+
     try {
       const token = getAdminToken();
       await fetch(`/api/passeios-vale/marinheiros/${m.id}`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
-      showToast('Marinheiro removido.', 'info');
+      showToast("Marinheiro removido.", "info");
       await onRefresh();
     } catch {
-      showToast('Erro ao remover marinheiro.', 'error');
+      showToast("Erro ao remover marinheiro.", "error");
     }
   };
 
   const openCreateRota = () => {
     setEditingRota(null);
-    setRotaNome('');
-    setRotaDuracao('4');
-    setRotaEmbarque('Marina Club Velho Chico');
-    setRotaDesc('');
+    setRotaNome("");
+    setRotaDuracao("4");
+    setRotaEmbarque("Marina Club Velho Chico");
+    setRotaDesc("");
     setRotaAtivo(true);
     setRotaModalOpen(true);
   };
@@ -138,9 +173,9 @@ export default function PasseiosEquipeRotasTab({
   const openEditRota = (r: PasseiosValeRota) => {
     setEditingRota(r);
     setRotaNome(r.nome);
-    setRotaDuracao(r.duracaoPadraoHoras ? String(r.duracaoPadraoHoras) : '');
-    setRotaEmbarque(r.pontoEmbarque || 'Marina Club Velho Chico');
-    setRotaDesc(r.descricao || '');
+    setRotaDuracao(r.duracaoPadraoHoras ? String(r.duracaoPadraoHoras) : "");
+    setRotaEmbarque(r.pontoEmbarque || "Marina Club Velho Chico");
+    setRotaDesc(r.descricao || "");
     setRotaAtivo(r.ativo);
     setRotaModalOpen(true);
   };
@@ -153,419 +188,427 @@ export default function PasseiosEquipeRotasTab({
       const token = getAdminToken();
       const url = editingRota
         ? `/api/passeios-vale/rotas/${editingRota.id}`
-        : '/api/passeios-vale/rotas';
+        : "/api/passeios-vale/rotas";
       const res = await fetch(url, {
-        method: editingRota ? 'PUT' : 'POST',
+        method: editingRota ? "PUT" : "POST",
         headers: {
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           nome: rotaNome.trim(),
-          duracaoPadraoHoras: rotaDuracao !== '' ? Number(rotaDuracao) : null,
-          pontoEmbarque: rotaEmbarque.trim() || 'Marina Club Velho Chico',
+          duracaoPadraoHoras: rotaDuracao !== "" ? Number(rotaDuracao) : null,
+          pontoEmbarque: rotaEmbarque.trim() || "Marina Club Velho Chico",
           descricao: rotaDesc.trim() || null,
           ativo: rotaAtivo,
         }),
       });
-      if (!res.ok) throw new Error('Falha ao salvar rota.');
-      showToast(editingRota ? 'Rota atualizada.' : 'Rota cadastrada.', 'success');
+      if (!res.ok) throw new Error("Falha ao salvar rota.");
+      showToast(
+        editingRota ? "Rota atualizada." : "Rota cadastrada.",
+        "success"
+      );
       setRotaModalOpen(false);
       await onRefresh();
     } catch (err: any) {
-      showToast(err?.message || 'Erro ao salvar rota.', 'error');
+      showToast(err?.message || "Erro ao salvar rota.", "error");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDeleteRota = async (r: PasseiosValeRota) => {
-    if (!confirm(`Remover a rota "${r.nome}"?`)) return;
+    const ok = await confirm({
+      title: "Remover rota",
+      description: `Remover a rota "${r.nome}"?`,
+      confirmLabel: "Remover",
+      variant: "destructive",
+    });
+    if (!ok) return;
+
     try {
       const token = getAdminToken();
       await fetch(`/api/passeios-vale/rotas/${r.id}`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
-      showToast('Rota removida.', 'info');
+      showToast("Rota removida.", "info");
       await onRefresh();
     } catch {
-      showToast('Erro ao remover rota.', 'error');
+      showToast("Erro ao remover rota.", "error");
     }
   };
 
   return (
     <div className="space-y-4">
-      <div className="bg-white p-4 rounded-2xl border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            Marinheiros & Rotas de Navegação
-          </h1>
-          <p className="text-xs text-slate-500">
-            Cadastre os pilotos disponíveis e os roteiros padrão para agilizar os agendamentos
-          </p>
-        </div>
+      {ConfirmDialogElement}
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200/70">
-            <button
-              type="button"
-              onClick={() => setSubTab('marinheiros')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                subTab === 'marinheiros' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-              }`}
+      <PageHeader
+        title="Marinheiros & Rotas de Navegação"
+        subtitle="Cadastre os pilotos disponíveis e os roteiros padrão para agilizar os agendamentos"
+        actions={
+          <>
+            <Tabs
+              value={subTab}
+              onValueChange={(val) =>
+                setSubTab(val as "marinheiros" | "rotas")
+              }
+              className="gap-0"
             >
-              Marinheiros ({marinheiros.length})
-            </button>
-            <button
+              <TabsList>
+                <TabsTrigger value="marinheiros">
+                  Marinheiros ({marinheiros.length})
+                </TabsTrigger>
+                <TabsTrigger value="rotas">
+                  Rotas ({rotas.length})
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <Button
               type="button"
-              onClick={() => setSubTab('rotas')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                subTab === 'rotas' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-              }`}
+              onClick={
+                subTab === "marinheiros" ? openCreateMar : openCreateRota
+              }
             >
-              Rotas ({rotas.length})
-            </button>
-          </div>
+              <Plus className="size-4" />
+              <span>
+                {subTab === "marinheiros" ? "Novo Marinheiro" : "Nova Rota"}
+              </span>
+            </Button>
+          </>
+        }
+      />
 
-          <button
-            type="button"
-            onClick={subTab === 'marinheiros' ? openCreateMar : openCreateRota}
-            className="h-9 px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{subTab === 'marinheiros' ? 'Novo Marinheiro' : 'Nova Rota'}</span>
-          </button>
-        </div>
-      </div>
-
-      {subTab === 'marinheiros' ? (
+      {subTab === "marinheiros" ? (
         marinheiros.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
-            <User className="w-10 h-10 text-slate-300 mx-auto" />
-            <p className="text-xs text-slate-500">
-              Nenhum marinheiro cadastrado ainda. Adicione os pilotos da equipe para vincular aos passeios.
-            </p>
-            <button
-              type="button"
-              onClick={openCreateMar}
-              className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
-            >
-              Cadastrar Marinheiro
-            </button>
-          </div>
+          <EmptyState
+            icon={<User />}
+            title="Nenhum marinheiro cadastrado ainda"
+            description="Adicione os pilotos da equipe para vincular aos passeios."
+            action={
+              <Button type="button" onClick={openCreateMar}>
+                <Plus className="size-4" />
+                <span>Cadastrar Marinheiro</span>
+              </Button>
+            }
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {marinheiros.map((m) => {
               const totalTrips = agendamentos.filter(
-                (a) => a.marinheiroId === m.id && a.status !== 'cancelado'
+                (a) => a.marinheiroId === m.id && a.status !== "cancelado"
               ).length;
               return (
-                <div key={m.id} className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-teal-50 border border-teal-200 text-teal-800 flex items-center justify-center font-bold text-xs shrink-0">
-                        {m.nome.slice(0, 2).toUpperCase()}
+                <Card key={m.id}>
+                  <CardContent className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="size-9 rounded-full bg-accent border border-primary/15 text-accent-foreground flex items-center justify-center font-bold text-xs shrink-0">
+                          {m.nome.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-bold text-foreground truncate">
+                            {m.nome}
+                          </h3>
+                          <p className="text-[11px] text-muted-foreground">
+                            {totalTrips}{" "}
+                            {totalTrips === 1
+                              ? "passeio vinculado"
+                              : "passeios vinculados"}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-slate-900 truncate">{m.nome}</h3>
-                        <p className="text-[11px] text-slate-500">
-                          {totalTrips} {totalTrips === 1 ? 'passeio vinculado' : 'passeios vinculados'}
-                        </p>
-                      </div>
+                      <Badge
+                        variant={m.ativo ? "success" : "secondary"}
+                        size="sm"
+                      >
+                        {m.ativo ? "Ativo" : "Inativo"}
+                      </Badge>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        m.ativo
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-slate-100 text-slate-600 border-slate-200'
-                      }`}
-                    >
-                      {m.ativo ? 'Ativo' : 'Inativo'}
-                    </span>
-                  </div>
 
-                  <div className="space-y-1 text-xs text-slate-600">
-                    {m.telefone && (
-                      <p className="flex items-center gap-1.5 font-mono">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{m.telefone}</span>
-                      </p>
-                    )}
-                    {m.habilitacao && (
-                      <p className="flex items-center gap-1.5">
-                        <Shield className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{m.habilitacao}</span>
-                      </p>
-                    )}
-                    {m.observacoes && <p className="text-[11px] text-slate-500">{m.observacoes}</p>}
-                  </div>
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      {m.telefone && (
+                        <p className="flex items-center gap-1.5 font-mono">
+                          <Phone className="size-3.5" />
+                          <span>{m.telefone}</span>
+                        </p>
+                      )}
+                      {m.habilitacao && (
+                        <p className="flex items-center gap-1.5">
+                          <Shield className="size-3.5" />
+                          <span>{m.habilitacao}</span>
+                        </p>
+                      )}
+                      {m.observacoes && (
+                        <p className="text-[11px] text-muted-foreground">
+                          {m.observacoes}
+                        </p>
+                      )}
+                    </div>
 
-                  <div className="pt-2 border-t border-slate-100 flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openEditMar(m)}
-                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                      <span>Editar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMar(m)}
-                      className="h-8 px-2.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+                    <div className="pt-2 border-t border-border/70 flex justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditMar(m)}
+                      >
+                        <Edit2 className="size-3.5" />
+                        <span>Editar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={() => handleDeleteMar(m)}
+                        className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
               );
             })}
           </div>
         )
+      ) : rotas.length === 0 ? (
+        <EmptyState
+          icon={<MapPin />}
+          title="Nenhuma rota cadastrada"
+          description="Adicione roteiros padrão para agilizar a criação de passeios."
+          action={
+            <Button type="button" onClick={openCreateRota}>
+              <Plus className="size-4" />
+              <span>Cadastrar Rota</span>
+            </Button>
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {rotas.map((r) => (
-            <div key={r.id} className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
-                  <h3 className="text-sm font-bold text-slate-900 truncate">{r.nome}</h3>
+            <Card key={r.id}>
+              <CardContent className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MapPin className="size-4 text-primary shrink-0" />
+                    <h3 className="text-sm font-bold text-foreground truncate">
+                      {r.nome}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {r.duracaoPadraoHoras && (
+                      <Badge variant="secondary" size="sm" className="font-mono">
+                        <Clock className="size-3" /> {r.duracaoPadraoHoras}h
+                      </Badge>
+                    )}
+                    <Badge
+                      variant={r.ativo ? "success" : "secondary"}
+                      size="sm"
+                    >
+                      {r.ativo ? "Ativa" : "Inativa"}
+                    </Badge>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {r.duracaoPadraoHoras && (
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" /> {r.duracaoPadraoHoras}h
-                    </span>
-                  )}
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                      r.ativo
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
-                    }`}
+
+                {r.pontoEmbarque && (
+                  <p className="text-xs text-muted-foreground">
+                    Embarque padrão:{" "}
+                    <b className="text-foreground">{r.pontoEmbarque}</b>
+                  </p>
+                )}
+                {r.descricao && (
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {r.descricao}
+                  </p>
+                )}
+
+                <div className="pt-2 border-t border-border/70 flex justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openEditRota(r)}
                   >
-                    {r.ativo ? 'Ativa' : 'Inativa'}
-                  </span>
+                    <Edit2 className="size-3.5" />
+                    <span>Editar</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => handleDeleteRota(r)}
+                    className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
                 </div>
-              </div>
-
-              {r.pontoEmbarque && (
-                <p className="text-xs text-slate-500">
-                  Embarque padrão: <b className="text-slate-700">{r.pontoEmbarque}</b>
-                </p>
-              )}
-              {r.descricao && <p className="text-xs text-slate-600 leading-relaxed">{r.descricao}</p>}
-
-              <div className="pt-2 border-t border-slate-100 flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => openEditRota(r)}
-                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                  <span>Editar</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteRota(r)}
-                  className="h-8 px-2.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           ))}
         </div>
       )}
 
       {/* Modal Marinheiro */}
-      {marModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setMarModalOpen(false)}
-        >
-          <div
-            className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">
-                {editingMar ? 'Editar Marinheiro' : 'Novo Marinheiro'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setMarModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <Dialog open={marModalOpen} onOpenChange={setMarModalOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {editingMar ? "Editar Marinheiro" : "Novo Marinheiro"}
+            </DialogTitle>
+            <DialogDescription>
+              Dados do piloto para escala e envio de programação via WhatsApp
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveMar} className="space-y-3.5 text-xs">
+            <div className="space-y-1.5">
+              <Label htmlFor="pv-mar-nome">Nome Completo *</Label>
+              <Input
+                id="pv-mar-nome"
+                type="text"
+                required
+                value={marNome}
+                onChange={(e) => setMarNome(e.target.value)}
+              />
             </div>
-            <form onSubmit={handleSaveMar} className="p-5 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Nome Completo *</label>
-                <input
-                  type="text"
-                  required
-                  value={marNome}
-                  onChange={(e) => setMarNome(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">WhatsApp / Telefone</label>
-                <input
-                  type="tel"
-                  value={marTelefone}
-                  onChange={(e) => setMarTelefone(e.target.value)}
-                  placeholder="(87) 99999-9999"
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Habilitação (CHA / Arrais / Mestre)</label>
-                <input
-                  type="text"
-                  value={marHabilitacao}
-                  onChange={(e) => setMarHabilitacao(e.target.value)}
-                  placeholder="Ex: Arrais Amador / Aquaviário"
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Observações</label>
-                <input
-                  type="text"
-                  value={marObs}
-                  onChange={(e) => setMarObs(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600"
-                />
-              </div>
-              <label className="flex items-center gap-2 cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={marAtivo}
-                  onChange={(e) => setMarAtivo(e.target.checked)}
-                  className="w-4 h-4 rounded text-teal-700"
-                />
-                <span className="font-semibold text-slate-800">Marinheiro ativo</span>
-              </label>
-              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMarModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-700 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  <span>Salvar</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            <div className="space-y-1.5">
+              <Label htmlFor="pv-mar-tel">WhatsApp / Telefone</Label>
+              <Input
+                id="pv-mar-tel"
+                type="tel"
+                value={marTelefone}
+                onChange={(e) => setMarTelefone(e.target.value)}
+                placeholder="(87) 99999-9999"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pv-mar-hab">
+                Habilitação (CHA / Arrais / Mestre)
+              </Label>
+              <Input
+                id="pv-mar-hab"
+                type="text"
+                value={marHabilitacao}
+                onChange={(e) => setMarHabilitacao(e.target.value)}
+                placeholder="Ex: Arrais Amador / Aquaviário"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pv-mar-obs">Observações</Label>
+              <Input
+                id="pv-mar-obs"
+                type="text"
+                value={marObs}
+                onChange={(e) => setMarObs(e.target.value)}
+              />
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer pt-1">
+              <Checkbox
+                checked={marAtivo}
+                onCheckedChange={(c) => setMarAtivo(Boolean(c))}
+              />
+              <span className="font-medium text-foreground">
+                Marinheiro ativo
+              </span>
+            </label>
+            <DialogFooter className="pt-3 border-t border-border/80">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setMarModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" isLoading={saving}>
+                <Check className="size-4" />
+                <span>Salvar</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal Rota */}
-      {rotaModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setRotaModalOpen(false)}
-        >
-          <div
-            className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">
-                {editingRota ? 'Editar Rota' : 'Nova Rota de Navegação'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setRotaModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <Dialog open={rotaModalOpen} onOpenChange={setRotaModalOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {editingRota ? "Editar Rota" : "Nova Rota de Navegação"}
+            </DialogTitle>
+            <DialogDescription>
+              Roteiro padrão com duração, ponto de embarque e paradas
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveRota} className="space-y-3.5 text-xs">
+            <div className="space-y-1.5">
+              <Label htmlFor="pv-rota-nome">Nome da Rota / Destino *</Label>
+              <Input
+                id="pv-rota-nome"
+                type="text"
+                required
+                value={rotaNome}
+                onChange={(e) => setRotaNome(e.target.value)}
+              />
             </div>
-            <form onSubmit={handleSaveRota} className="p-5 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Nome da Rota / Destino *</label>
-                <input
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pv-rota-dur">Duração Padrão (h)</Label>
+                <Input
+                  id="pv-rota-dur"
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  value={rotaDuracao}
+                  onChange={(e) => setRotaDuracao(e.target.value)}
+                  className="font-mono font-semibold tabular-nums"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pv-rota-emb">Ponto de Embarque</Label>
+                <Input
+                  id="pv-rota-emb"
                   type="text"
-                  required
-                  value={rotaNome}
-                  onChange={(e) => setRotaNome(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600"
+                  value={rotaEmbarque}
+                  onChange={(e) => setRotaEmbarque(e.target.value)}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Duração Padrão (h)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    value={rotaDuracao}
-                    onChange={(e) => setRotaDuracao(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold outline-none focus:bg-white focus:border-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Ponto de Embarque</label>
-                  <input
-                    type="text"
-                    value={rotaEmbarque}
-                    onChange={(e) => setRotaEmbarque(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Paradas & Descrição do Roteiro</label>
-                <textarea
-                  rows={3}
-                  value={rotaDesc}
-                  onChange={(e) => setRotaDesc(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:bg-white focus:border-teal-600 resize-none"
-                />
-              </div>
-              <label className="flex items-center gap-2 cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={rotaAtivo}
-                  onChange={(e) => setRotaAtivo(e.target.checked)}
-                  className="w-4 h-4 rounded text-teal-700"
-                />
-                <span className="font-semibold text-slate-800">Rota ativa</span>
-              </label>
-              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRotaModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-700 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  <span>Salvar</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pv-rota-desc">
+                Paradas & Descrição do Roteiro
+              </Label>
+              <Textarea
+                id="pv-rota-desc"
+                rows={3}
+                value={rotaDesc}
+                onChange={(e) => setRotaDesc(e.target.value)}
+                className="resize-none"
+              />
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer pt-1">
+              <Checkbox
+                checked={rotaAtivo}
+                onCheckedChange={(c) => setRotaAtivo(Boolean(c))}
+              />
+              <span className="font-medium text-foreground">Rota ativa</span>
+            </label>
+            <DialogFooter className="pt-3 border-t border-border/80">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setRotaModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" isLoading={saving}>
+                <Check className="size-4" />
+                <span>Salvar</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

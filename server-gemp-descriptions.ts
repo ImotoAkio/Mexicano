@@ -1,4 +1,4 @@
-export type GempEmpresaKey = "MEXICANO" | "VALE_ADMINISTRADORA";
+export type GempEmpresaKey = "MEXICANO" | "VALE_ADMINISTRADORA" | "MARINA";
 
 export type GempReceitaNatureza =
   | "Taxa de Administração"
@@ -313,16 +313,18 @@ export function classifyAndFormatGempReceita(input: GempReceitaFormatInput): Gem
     normDesc.includes("TAXA DE ADMIN") ||
     normDesc.includes("ADMINI9STRA") ||
     normDesc.includes("TAXA ADM") ||
+    normDesc.includes("TAXA DE MARINA") ||
     normDesc.includes("CONDOMINIO") ||
     normDesc.includes("MENSALIDADE") ||
     normServ.includes("TAXA DE ADMIN") ||
     normServ.includes("ADMINI9STRA") ||
     normServ.includes("TAXA ADM") ||
+    normServ.includes("TAXA DE MARINA") ||
     normServ.includes("CONDOMINIO") ||
     normServ.includes("MENSALIDADE")
   ) {
     categoriaCanon = "Taxa de Administração";
-    regraClassificacao = "taxa_administracao_texto";
+    regraClassificacao = normCombined.includes("TAXA DE MARINA") ? "taxa_marina_texto" : "taxa_administracao_texto";
   }
   // 3. Serviço (O.S. ou palavras-chave de manutenção/peças/habilitação) - ANTES de litros de combustível
   else if (
@@ -347,6 +349,23 @@ export function classifyAndFormatGempReceita(input: GempReceitaFormatInput): Gem
   ) {
     categoriaCanon = "Abastecimento";
     regraClassificacao = "abastecimento_texto";
+  }
+  // 4b. Planos específicos da MARINA (evita colisão com códigos reduzidos de Mexicano/Vale)
+  else if (input.empresaKey === "MARINA" && codPlano === 170) {
+    categoriaCanon = "Abastecimento";
+    regraClassificacao = "plano_marina_combustivel";
+  } else if (input.empresaKey === "MARINA" && codPlano === 172) {
+    categoriaCanon = "Descida Avulsa";
+    regraClassificacao = "plano_marina_descida";
+  } else if (input.empresaKey === "MARINA" && (codPlano === 173 || codPlano === 174 || codPlano === 175)) {
+    categoriaCanon = "Serviço";
+    regraClassificacao = "plano_marina_oleo";
+  } else if (input.empresaKey === "MARINA" && codPlano === 5) {
+    categoriaCanon = "Taxa de Administração";
+    regraClassificacao = "plano_marina_taxa";
+  } else if (input.empresaKey === "MARINA" && codPlano === 176) {
+    categoriaCanon = "Crédito / Acerto";
+    regraClassificacao = "plano_marina_saldo";
   }
   // 5. Descida Avulsa / Agenciamento / Multa / Crédito
   else if (codPlano === 177 || normCombined.includes("DESCIDA AVULSA")) {
@@ -388,10 +407,10 @@ export function classifyAndFormatGempReceita(input: GempReceitaFormatInput): Gem
     categoriaCanon = "Venda de Cota";
     regraClassificacao = "venda_cota_texto";
   }
-  // 8. Vale Administradora com descrição genérica + itens
-  else if (input.empresaKey === "VALE_ADMINISTRADORA" && isGenericGempDesc(normDesc) && normServ.length > 0) {
+  // 8. Vale Administradora ou Marina com descrição genérica + itens
+  else if ((input.empresaKey === "VALE_ADMINISTRADORA" || input.empresaKey === "MARINA") && isGenericGempDesc(normDesc) && normServ.length > 0) {
     categoriaCanon = "Serviço";
-    regraClassificacao = "vale_movvenda_servico";
+    regraClassificacao = input.empresaKey === "MARINA" ? "marina_movvenda_servico" : "vale_movvenda_servico";
   }
   // 9. Fallback por empresa
   else {
@@ -441,7 +460,9 @@ export function classifyAndFormatGempReceita(input: GempReceitaFormatInput): Gem
     const withoutOpPrefix = rawDescTrimmed.replace(/^\d{1,3}\s*-\s*/, "").trim();
     const normCleanDesc = normalizeGempText(withoutOpPrefix);
 
-    if (
+    if (normCleanDesc === "TAXA DE MARINA") {
+      baseDesc = mesAno ? `Taxa de Marina - ${mesAno}` : "Taxa de Marina";
+    } else if (
       normCleanDesc === "TAXA ADM" ||
       normCleanDesc === "TAXA ADM." ||
       normCleanDesc === "TAXA DE ADMINISTRACAO"

@@ -25,6 +25,7 @@ import {
   BoatChecklistConfig,
   getBoatChecklistEditorValue,
 } from '../utils/checklistConfig';
+import { getDaysUntilDate } from '../utils/insuranceAlerts';
 
 interface BoatModalProps {
   isOpen: boolean;
@@ -80,6 +81,7 @@ export default function BoatModal({
   const [isReorganizingCotas, setIsReorganizingCotas] = useState(false);
   
   // Status Operacionais
+  const [status, setStatus] = useState<'ativo' | 'inativo'>('ativo');
   const [emManutencao, setEmManutencao] = useState(false);
   const [temSom, setTemSom] = useState(false);
   
@@ -130,11 +132,14 @@ export default function BoatModal({
         </span>
       );
     }
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const target = new Date(dateStr);
-    target.setHours(0, 0, 0, 0);
-    const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    const diffDays = getDaysUntilDate(dateStr);
+    if (diffDays === null) {
+      return (
+        <span className="inline-flex items-center text-[10px] font-medium text-slate-400 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200">
+          Data inválida
+        </span>
+      );
+    }
 
     if (diffDays < 0) {
       return (
@@ -143,10 +148,17 @@ export default function BoatModal({
         </span>
       );
     }
+    if (diffDays === 0) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+          <Clock className="w-3 h-3 text-amber-600" /> Vence hoje
+        </span>
+      );
+    }
     if (diffDays <= 30) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-300">
-          <Clock className="w-3 h-3 text-slate-500" /> Vence em {diffDays}d
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+          <Clock className="w-3 h-3 text-amber-600" /> Vence em {diffDays}d
         </span>
       );
     }
@@ -187,6 +199,7 @@ export default function BoatModal({
     }
     setGoogleCalendarId(mappedId);
     setWhatsappGroupId(boat.whatsappGroupId || '');
+    setStatus(boat.status === 'inativo' ? 'inativo' : 'ativo');
     setEmManutencao(Boolean(boat.emManutencao));
     setTemSom(Boolean(boat.temSom));
     
@@ -228,6 +241,7 @@ export default function BoatModal({
     setSelectedDonos([]);
     setGoogleCalendarId('');
     setWhatsappGroupId('');
+    setStatus('ativo');
     setEmManutencao(false);
     setTemSom(false);
     setImagemUrl('');
@@ -513,6 +527,7 @@ export default function BoatModal({
         donos: cleanedSelectedDonos,
         googleCalendarId: googleCalendarId.trim() || undefined,
         whatsappGroupId: whatsappGroupId.trim() || undefined,
+        status,
         emManutencao,
         temSom,
         imagemUrl: fotos[0] || imagemUrl || undefined,
@@ -1389,6 +1404,36 @@ export default function BoatModal({
                         : 'Checklist padrão sem exigência de conferência de som.'}
                     </p>
                   </div>
+                </div>
+
+                {/* Status na Administradora (Ativa vs Inativa) */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <Ship className="w-3.5 h-3.5 text-slate-600" />
+                      Status na Administradora
+                    </span>
+                    {isEditing ? (
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={status === 'ativo'}
+                          onChange={(e) => setStatus(e.target.checked ? 'ativo' : 'inativo')}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-slate-900"></div>
+                      </label>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                        {status === 'ativo' ? 'Ativa' : 'Inativa'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    {status === 'ativo'
+                      ? 'Embarcação ativa na frota e visível nos controles operacionais.'
+                      : 'Embarcação inativa (não faz parte da administradora); oculta da lista padrão preservando o histórico de reservas.'}
+                  </p>
                 </div>
               </div>
 

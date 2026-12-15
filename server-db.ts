@@ -1,5 +1,6 @@
 import mysql from "mysql2/promise";
 import dotenv from "dotenv";
+import { getBrasiliaDateYMD } from "./src/utils/fuelReconciliation";
 
 dotenv.config({ quiet: true });
 
@@ -50,7 +51,36 @@ export function getDbPool(): mysql.Pool | null {
 import { getFuelPrice } from "./src/utils/constants";
 import { getBoatOperationRules } from "./src/utils/boatRules";
 import { doesOSBlockBoat } from "./src/utils/boatUtils";
-import { isTransactionClosed, isTransactionStrictlyOverdue } from "./src/utils/financeOverdue";
+import {
+  isTransactionClosed,
+  isTransactionBlockingClient,
+  subtractDaysYMD,
+  TAXA_ADM_BLOCK_GRACE_DAYS
+} from "./src/utils/financeOverdue";
+
+/**
+ * Condição SQL alinhada a `isTransactionBlockingClient`:
+ * - Taxa de Administração só bloqueia quando vencida há mais de 3 dias (graceCutoffStr = todayStr - 3 dias)
+ * - Demais cobranças bloqueiam no vencimento normal (todayStr)
+ * Parâmetros esperados na ordem: [graceCutoffStr, todayStr]
+ */
+const SQL_IS_TAXA_ADM_EXPR = `(
+  LOWER(COALESCE(categoria, '')) LIKE '%taxa%adm%'
+  OR LOWER(COALESCE(descricao, '')) LIKE '%taxa%adm%'
+  OR UPPER(COALESCE(grupoParcelamentoId, '')) LIKE 'GRP-ADM-%'
+  OR COALESCE(asaasRepasseDestinoId, '') = 'dest_vale_taxa_adm'
+  OR COALESCE(planoContasId, '') IN ('gemp_pc_1_00_005', 'gemp_pc_3_00_011')
+  OR COALESCE(CAST(metadata AS CHAR), '') LIKE '%"tipoLancamentoVenda":"taxa_administracao"%'
+  OR COALESCE(CAST(metadata AS CHAR), '') LIKE '%"tipoLancamentoVenda": "taxa_administracao"%'
+)`;
+
+const SQL_BLOCKING_OVERDUE_CONDITION = `(
+  LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado', 'aguardando_aprovacao')
+  AND (
+    (dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < (CASE WHEN ${SQL_IS_TAXA_ADM_EXPR} THEN ? ELSE ? END))
+    OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = ''))
+  )
+)`;
 
 function getTodayBrasiliaStr(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
@@ -94,6 +124,10 @@ export async function getDbStatus() {
 // Incremente esta versão sempre que adicionar novas tabelas, colunas ou migrações em initializeDatabase().
 export const CURRENT_SCHEMA_VERSION = "2026.12.13.1";
 
+let conferenciaColumnReady = false;
+let conferenciaColumnPromise: Promise<void> | null = null;
+let combustivelConferenciasReady = false;
+let combustivelConferenciasPromise: Promise<void> | null = null;
 let whatsappAtendimentoTablesReady = false;
 let whatsappAtendimentoTablesPromise: Promise<void> | null = null;
 
@@ -206,6 +240,92 @@ export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promi
   return whatsappAtendimentoTablesPromise;
 }
 
+export async function ensureConferenciaColumn(): Promise<void> {
+  if (conferenciaColumnReady) return;
+  if (conferenciaColumnPromise) return conferenciaColumnPromise;
+
+  conferenciaColumnPromise = (async () => {
+    const currentPool = getDbPool();
+    if (!currentPool) return;
+    try {
+      await currentPool.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN conferenciaStatus VARCHAR(30) NULL;`);
+    } catch (_) {}
+    try {
+      await currentPool.query(`CREATE INDEX idx_tf_conferencia_status ON TransacoesFinanceiras (conferenciaStatus);`);
+    } catch (_) {}
+    conferenciaColumnReady = true;
+  })().finally(() => {
+    conferenciaColumnPromise = null;
+  });
+
+  return conferenciaColumnPromise;
+}
+
+export async function ensureCombustivelConferenciasTable(): Promise<void> {
+  if (combustivelConferenciasReady) return;
+  if (combustivelConferenciasPromise) return combustivelConferenciasPromise;
+
+  combustivelConferenciasPromise = (async () => {
+    const currentPool = getDbPool();
+    if (!currentPool) return;
+    await currentPool.query(`
+      CREATE TABLE IF NOT EXISTS CombustivelConferenciasDiarias (
+        id VARCHAR(60) PRIMARY KEY,
+        data VARCHAR(15) NOT NULL UNIQUE,
+        status VARCHAR(30) NOT NULL DEFAULT 'aberta',
+        classificacao VARCHAR(30) NOT NULL DEFAULT 'em_aberto',
+        aberturaTanqueLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaGaloesCheios INT DEFAULT NULL,
+        aberturaGalaoParcialLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaPierLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaTotalLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaOperador VARCHAR(100) DEFAULT NULL,
+        aberturaHora VARCHAR(40) DEFAULT NULL,
+        aberturaObservacao TEXT DEFAULT NULL,
+        quebraNoturnaTanqueLitros DECIMAL(10,2) DEFAULT 0,
+        quebraNoturnaPierLitros DECIMAL(10,2) DEFAULT 0,
+        quebraNoturnaTotalLitros DECIMAL(10,2) DEFAULT 0,
+        entradasTanqueLitros DECIMAL(10,2) DEFAULT 0,
+        entradasGaloesLitros DECIMAL(10,2) DEFAULT 0,
+        transferenciasTanquePierLitros DECIMAL(10,2) DEFAULT 0,
+        saidasAbastecimentoLitros DECIMAL(10,2) DEFAULT 0,
+        estornosLitros DECIMAL(10,2) DEFAULT 0,
+        saidasLiquidasLitros DECIMAL(10,2) DEFAULT 0,
+        vendasCruzadasLitros DECIMAL(10,2) DEFAULT 0,
+        esperadoTanqueLitros DECIMAL(10,2) DEFAULT NULL,
+        esperadoPierLitros DECIMAL(10,2) DEFAULT NULL,
+        esperadoTotalLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoTanqueLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoGaloesCheios INT DEFAULT NULL,
+        fechamentoGalaoParcialLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoPierLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoTotalLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoOperador VARCHAR(100) DEFAULT NULL,
+        fechamentoHora VARCHAR(40) DEFAULT NULL,
+        fechamentoObservacao TEXT DEFAULT NULL,
+        diferencaTanqueLitros DECIMAL(10,2) DEFAULT 0,
+        diferencaPierLitros DECIMAL(10,2) DEFAULT 0,
+        diferencaTotalLitros DECIMAL(10,2) DEFAULT 0,
+        perdaLitros DECIMAL(10,2) DEFAULT 0,
+        sobraLitros DECIMAL(10,2) DEFAULT 0,
+        percentualDivergencia DECIMAL(10,2) DEFAULT 0,
+        precoMedioLitro DECIMAL(10,2) DEFAULT 10.50,
+        custoEstimadoPerda DECIMAL(10,2) DEFAULT 0,
+        localProvavelPerda VARCHAR(50) DEFAULT 'nenhum',
+        toleranciaLitros DECIMAL(10,2) DEFAULT 2.00,
+        diagnosticosJson LONGTEXT DEFAULT NULL,
+        updatedAt VARCHAR(50) DEFAULT NULL,
+        INDEX idx_comb_conf_data (data)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    combustivelConferenciasReady = true;
+  })().finally(() => {
+    combustivelConferenciasPromise = null;
+  });
+
+  return combustivelConferenciasPromise;
+}
+
 export interface DbInitProgressCallbacks {
   silent?: boolean;
   onStep?: (
@@ -294,6 +414,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
           checklistRascunhosReady = true;
           passeiosValeTablesReady = true;
           atividadesTablesEnsured = true;
+          conferenciaColumnReady = true;
+          combustivelConferenciasReady = true;
           emitStep("db_connect", "done", `${database} conectado (fast-boot)`);
           emitStep("db_core", "done", `Schema v${CURRENT_SCHEMA_VERSION} atualizado`);
           emitStep("db_modules", "done", "Módulos validados (cache)");
@@ -1020,7 +1142,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN origemPagamento VARCHAR(30) NULL`,
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepasseDestinoId VARCHAR(60) NULL`,
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepasseLoteId VARCHAR(60) NULL`,
-      `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepassadoEm VARCHAR(30) NULL`
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasRepassadoEm VARCHAR(30) NULL`,
+      `ALTER TABLE TransacoesFinanceiras ADD COLUMN conferenciaStatus VARCHAR(30) NULL`
     ];
     for (const alterSql of tfExtraCols) {
       try {
@@ -1048,7 +1171,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       `CREATE INDEX idx_tf_centro_custo ON TransacoesFinanceiras (centroCustoId)`,
       `CREATE INDEX idx_tf_fornecedor ON TransacoesFinanceiras (fornecedorId)`,
       `CREATE INDEX idx_tf_asaas_repasse_destino ON TransacoesFinanceiras (asaasRepasseDestinoId)`,
-      `CREATE INDEX idx_tf_asaas_repasse_lote ON TransacoesFinanceiras (asaasRepasseLoteId)`
+      `CREATE INDEX idx_tf_asaas_repasse_lote ON TransacoesFinanceiras (asaasRepasseLoteId)`,
+      `CREATE INDEX idx_tf_conferencia_status ON TransacoesFinanceiras (conferenciaStatus)`
     ];
     for (const idxSql of tfIndexes) {
       try {
@@ -1484,6 +1608,29 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    const funcColsToAdd = [
+      'rg VARCHAR(50)', 'rgEmissao VARCHAR(20)', 'rgOrgao VARCHAR(50)', 'rgUF VARCHAR(5)',
+      'ctps VARCHAR(50)', 'pis VARCHAR(50)', 'dataNascimento VARCHAR(20)', 'estadoCivil VARCHAR(50)',
+      'filiacao VARCHAR(255)', 'conjugue VARCHAR(255)', 'grauInstrucao VARCHAR(100)',
+      'primeiroEmprego TINYINT(1) DEFAULT 0', 'contratoExperiencia VARCHAR(20)',
+      'endereco VARCHAR(255)', 'numero VARCHAR(50)', 'bairro VARCHAR(100)', 'cep VARCHAR(20)', 'cidade VARCHAR(100)',
+      'estado VARCHAR(5)', 'telefone VARCHAR(50)', 'email VARCHAR(150)', 'contatoEmergencia VARCHAR(150)',
+      'salarioBase VARCHAR(50)', 'dadosBancarios VARCHAR(255)', 'chavePix VARCHAR(150)',
+      'tamanhoCalca VARCHAR(20)', 'tamanhoCamisa VARCHAR(20)', 'tamanhoBota VARCHAR(20)', 'tamanhoCinto VARCHAR(20)',
+      'fotoUrl VARCHAR(500)', "status VARCHAR(30) DEFAULT 'ativo'", "tipoContrato VARCHAR(40) DEFAULT 'CLT'",
+      'dataDesligamento VARCHAR(20)', 'motivoDesligamento VARCHAR(255)', 'dependentes INT DEFAULT 0',
+      'cnhNumero VARCHAR(50)', 'cnhCategoria VARCHAR(20)', 'cnhValidade VARCHAR(20)',
+      'chaNumero VARCHAR(50)', 'chaCategoria VARCHAR(60)', 'chaValidade VARCHAR(20)',
+      'asoValidade VARCHAR(20)', "escalaTipo VARCHAR(30) DEFAULT '6x1'",
+      'limiteDomingosMes INT DEFAULT NULL', 'limiteSemanasMes INT DEFAULT NULL',
+      'observacoes TEXT'
+    ];
+    for (const col of funcColsToAdd) {
+      try {
+        await connection.query(`ALTER TABLE Funcionarios ADD COLUMN ${col}`);
+      } catch (e) {}
+    }
+
     // 17. Folgas Table
     await connection.query(`
       CREATE TABLE IF NOT EXISTS Folgas (
@@ -1495,6 +1642,43 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         motivo TEXT,
         observacao TEXT,
         createdAt VARCHAR(50) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    try { await connection.query(`ALTER TABLE Folgas ADD COLUMN feriadoTrabalhado VARCHAR(20)`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Folgas ADD COLUMN dataFim VARCHAR(20)`); } catch (e) {}
+
+    // 17b. FuncionariosDocumentos Table
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS FuncionariosDocumentos (
+        id VARCHAR(50) PRIMARY KEY,
+        funcionarioId VARCHAR(50) NOT NULL,
+        titulo VARCHAR(255) NOT NULL,
+        categoria VARCHAR(50) NOT NULL,
+        url VARCHAR(500) NOT NULL,
+        nomeArquivo VARCHAR(255),
+        mimeType VARCHAR(100),
+        dataEmissao VARCHAR(20),
+        dataValidade VARCHAR(20),
+        observacao TEXT,
+        createdAt VARCHAR(50) NOT NULL,
+        INDEX idx_func_doc_func (funcionarioId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 17c. FuncionariosOcorrencias Table
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS FuncionariosOcorrencias (
+        id VARCHAR(50) PRIMARY KEY,
+        funcionarioId VARCHAR(50) NOT NULL,
+        tipo VARCHAR(50) NOT NULL,
+        titulo VARCHAR(255) NOT NULL,
+        data VARCHAR(20) NOT NULL,
+        dataFim VARCHAR(20),
+        descricao TEXT,
+        anexoUrl VARCHAR(500),
+        registradoPor VARCHAR(150),
+        createdAt VARCHAR(50) NOT NULL,
+        INDEX idx_func_oco_func (funcionarioId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
@@ -1857,8 +2041,9 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     try {
       emitActivity("db_core", 0.78, "Padronizando status financeiros...");
-      await connection.query("UPDATE TransacoesFinanceiras SET status = 'lancado' WHERE status IN ('pendente', 'em_aprovacao', 'aguardando_aprovacao')");
+      await connection.query("UPDATE TransacoesFinanceiras SET status = 'lancado' WHERE status IN ('pendente', 'em_aprovacao')");
       await connection.query("UPDATE TransacoesFinanceiras SET status = 'vencido' WHERE status = 'atrasado'");
+      await connection.query("UPDATE TransacoesFinanceiras SET empresa = 'Marina Velho Chico' WHERE empresa = 'Marina'");
       logDb("✅ Financial statuses migrated to unified format.");
     } catch(migErr: any) {
       warnDb(`Migração de status financeiro: ${migErr?.message || migErr}`);
@@ -1999,6 +2184,57 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         litros DECIMAL(10,2),
         detalhes TEXT,
         tipo VARCHAR(20) DEFAULT 'consumo'
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS CombustivelConferenciasDiarias (
+        id VARCHAR(60) PRIMARY KEY,
+        data VARCHAR(15) NOT NULL UNIQUE,
+        status VARCHAR(30) NOT NULL DEFAULT 'aberta',
+        classificacao VARCHAR(30) NOT NULL DEFAULT 'em_aberto',
+        aberturaTanqueLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaGaloesCheios INT DEFAULT NULL,
+        aberturaGalaoParcialLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaPierLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaTotalLitros DECIMAL(10,2) DEFAULT NULL,
+        aberturaOperador VARCHAR(100) DEFAULT NULL,
+        aberturaHora VARCHAR(40) DEFAULT NULL,
+        aberturaObservacao TEXT DEFAULT NULL,
+        quebraNoturnaTanqueLitros DECIMAL(10,2) DEFAULT 0,
+        quebraNoturnaPierLitros DECIMAL(10,2) DEFAULT 0,
+        quebraNoturnaTotalLitros DECIMAL(10,2) DEFAULT 0,
+        entradasTanqueLitros DECIMAL(10,2) DEFAULT 0,
+        entradasGaloesLitros DECIMAL(10,2) DEFAULT 0,
+        transferenciasTanquePierLitros DECIMAL(10,2) DEFAULT 0,
+        saidasAbastecimentoLitros DECIMAL(10,2) DEFAULT 0,
+        estornosLitros DECIMAL(10,2) DEFAULT 0,
+        saidasLiquidasLitros DECIMAL(10,2) DEFAULT 0,
+        vendasCruzadasLitros DECIMAL(10,2) DEFAULT 0,
+        esperadoTanqueLitros DECIMAL(10,2) DEFAULT NULL,
+        esperadoPierLitros DECIMAL(10,2) DEFAULT NULL,
+        esperadoTotalLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoTanqueLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoGaloesCheios INT DEFAULT NULL,
+        fechamentoGalaoParcialLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoPierLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoTotalLitros DECIMAL(10,2) DEFAULT NULL,
+        fechamentoOperador VARCHAR(100) DEFAULT NULL,
+        fechamentoHora VARCHAR(40) DEFAULT NULL,
+        fechamentoObservacao TEXT DEFAULT NULL,
+        diferencaTanqueLitros DECIMAL(10,2) DEFAULT 0,
+        diferencaPierLitros DECIMAL(10,2) DEFAULT 0,
+        diferencaTotalLitros DECIMAL(10,2) DEFAULT 0,
+        perdaLitros DECIMAL(10,2) DEFAULT 0,
+        sobraLitros DECIMAL(10,2) DEFAULT 0,
+        percentualDivergencia DECIMAL(10,2) DEFAULT 0,
+        precoMedioLitro DECIMAL(10,2) DEFAULT 10.50,
+        custoEstimadoPerda DECIMAL(10,2) DEFAULT 0,
+        localProvavelPerda VARCHAR(50) DEFAULT 'nenhum',
+        toleranciaLitros DECIMAL(10,2) DEFAULT 2.00,
+        diagnosticosJson LONGTEXT DEFAULT NULL,
+        updatedAt VARCHAR(50) DEFAULT NULL,
+        INDEX idx_comb_conf_data (data)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
@@ -2358,6 +2594,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     atividadesTablesEnsured = true;
     checklistRascunhosReady = true;
     passeiosValeTablesReady = true;
+    conferenciaColumnReady = true;
+    combustivelConferenciasReady = true;
     connection.release();
     isInitialized = true;
     emitStep("db_modules", "done", `10 módulos · v${CURRENT_SCHEMA_VERSION}`);
@@ -2603,6 +2841,7 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
     tipo_propulsao: b.tipo_propulsao || '',
     potencia: b.potencia || '',
     donos: donosList,
+    status: b.status === 'inativo' ? 'inativo' : 'ativo',
     emManutencao: b.emManutencao === 1 || b.emManutencao === true,
     dataAlteracaoStatus: b.dataAlteracaoStatus || undefined,
     previsaoLiberacao: b.previsaoLiberacao || undefined,
@@ -2611,6 +2850,7 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
     imagemUrl: effectiveImagemUrl,
     fotos: fotosList,
     descricaoComercial: effectiveDescricao,
+    observacoes: b.observacoes || (parsedAcessorios && (parsedAcessorios as any).observacoes) || '',
     acessorios: parsedAcessorios,
     regrasOperacao: resolvedRegrasOperacao,
     capacidadePassageiros: b.capacidadePassageiros !== null && b.capacidadePassageiros !== undefined ? Number(b.capacidadePassageiros) : undefined,
@@ -2626,7 +2866,7 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
   };
 }
 
-function parseReservationRow(r: any) {
+export function parseReservationRow(r: any) {
   let fotosChecklistSaida = [];
   let fotosChecklistChegada = [];
   let fotosChecklistDescida = [];
@@ -2788,7 +3028,7 @@ export async function getClientPortalData(userId: string) {
   for (const t of parsedTransacoes) {
     if (!isTransactionClosed(t)) {
       openCnt++;
-      if (isTransactionStrictlyOverdue(t, todayStr)) {
+      if (isTransactionBlockingClient(t, todayStr)) {
         overdueCnt++;
       }
     }
@@ -2970,11 +3210,11 @@ export async function pullDatabase(forceFresh = false) {
         SELECT clienteId, 
                COUNT(*) as totalCnt,
                SUM(CASE WHEN LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado') THEN 1 ELSE 0 END) as openCnt,
-               SUM(CASE WHEN LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado') AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?) OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?))) THEN 1 ELSE 0 END) as overdueCnt
+               SUM(CASE WHEN ${SQL_BLOCKING_OVERDUE_CONDITION} THEN 1 ELSE 0 END) as overdueCnt
         FROM TransacoesFinanceiras 
         WHERE tipo = 'receita'
         GROUP BY clienteId
-      `, [todayStr, todayStr]),
+      `, [subtractDaysYMD(todayStr, TAXA_ADM_BLOCK_GRACE_DAYS), todayStr]),
       currentPool.query("SELECT * FROM Manutencoes ORDER BY createdAt DESC"),
       currentPool.query("SELECT * FROM Chamados ORDER BY createdAt DESC")
     ]);
@@ -3159,7 +3399,7 @@ export async function pullDatabase(forceFresh = false) {
       mecanicos: mecanicos as any[],
       tiposManutencao: tiposManutencao as any[],
       transacoes: (transacoes as any[]).map(parseTransacaoRow),
-      funcionarios: (funcionarios as any[]).map(f => ({...f, turnos: f.turnos ? JSON.parse(f.turnos) : [], primeiroEmprego: f.primeiroEmprego === 1})),
+      funcionarios: (funcionarios as any[]).map(parseFuncionarioRow),
       folgas: folgas as any[],
       catalogoEPIs: catalogoEPIs as any[],
       registrosAtividades: registrosAtividades as any[],
@@ -4066,6 +4306,9 @@ export async function upsertBoat(boat: any) {
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN previsaoLiberacao VARCHAR(20) NULL;`);
     } catch (e) {}
+    try {
+      await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN status VARCHAR(20) DEFAULT 'ativo';`);
+    } catch (e) {}
     boatMediaColumnsEnsured = true;
   }
 
@@ -4123,6 +4366,9 @@ export async function upsertBoat(boat: any) {
   }
   if (boat.validadeSeguro) {
     acessoriosObj.validadeSeguro = boat.validadeSeguro;
+  }
+  if (boat.observacoes !== undefined) {
+    acessoriosObj.observacoes = boat.observacoes ? String(boat.observacoes).trim() : '';
   }
 
   let regrasOperacaoJson: string | null = null;
@@ -4256,6 +4502,16 @@ export async function upsertBoat(boat: any) {
       await currentPool.query(
         "UPDATE Embarcacoes SET previsaoLiberacao = ? WHERE id = ?",
         [boat.previsaoLiberacao || null, boat.id]
+      );
+    } catch (e) {}
+  }
+
+  if (boat.status !== undefined) {
+    try {
+      const normalizedStatus = boat.status === 'inativo' ? 'inativo' : 'ativo';
+      await currentPool.query(
+        "UPDATE Embarcacoes SET status = ? WHERE id = ?",
+        [normalizedStatus, boat.id]
       );
     } catch (e) {}
   }
@@ -5034,6 +5290,7 @@ let lastOverdueUpdate = 0;
 export async function getAllTransacoes(empresa?: string) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await ensureConferenciaColumn();
 
   const cacheKey = empresa || 'all';
   const now = Date.now();
@@ -5066,7 +5323,7 @@ export async function getAllTransacoes(empresa?: string) {
         }
       }
 
-      const tfCols = "id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta, valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao, dataVencimento, dataPagamento, status, descricao, clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl, asaasBatchId, reservaId, tipoDocumento, metodoPagamento, operador, empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas, notificacaoEnviada, origem_empresa, gempConciliacaoStatus, origemPagamento, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteNome')) as gempClienteNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempFornecedorNome')) as gempFornecedorNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.origemSistema')) as origemSistema, JSON_EXTRACT(metadata, '$.manualOverride') as manualOverride";
+      const tfCols = "id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta, valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao, dataVencimento, dataPagamento, status, descricao, clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl, asaasBatchId, reservaId, tipoDocumento, metodoPagamento, operador, empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas, notificacaoEnviada, origem_empresa, gempConciliacaoStatus, origemPagamento, conferenciaStatus, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteNome')) as gempClienteNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempFornecedorNome')) as gempFornecedorNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.origemSistema')) as origemSistema, JSON_EXTRACT(metadata, '$.manualOverride') as manualOverride, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.conferencia.origem')) as conferenciaOrigem, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.conferencia.empresaDestinoSugerida')) as conferenciaEmpresaDestino";
       let selectQuery = `SELECT ${tfCols} FROM TransacoesFinanceiras ORDER BY dataVencimento DESC`;
       let selectParams: any[] = [];
       if (empresa) {
@@ -5108,6 +5365,7 @@ export async function getAllTransacoes(empresa?: string) {
 export async function upsertTransacao(t: any, connection?: any) {
   const currentPool = getDbPool();
   if (!currentPool && !connection) throw new Error("MySQL Connection pool is offline.");
+  if (!connection) await ensureConferenciaColumn();
   const dbConfig = connection || currentPool;
 
   const idToUse = t.id || `trans_${Date.now()}_${Math.random().toString(36).substring(2,7)}`;
@@ -5183,6 +5441,18 @@ export async function upsertTransacao(t: any, connection?: any) {
     ? Number(t.valorLiquido)
     : (t.status === 'pago' ? Number((valorPagoNum - taxaGwNum).toFixed(2)) : null);
 
+  let metaObj: Record<string, any> | null = null;
+  if (metaToSave && typeof metaToSave === 'object') {
+    metaObj = metaToSave;
+  } else if (typeof metaToSave === 'string') {
+    try { metaObj = JSON.parse(metaToSave); } catch { metaObj = null; }
+  }
+  const hasExplicitConferenciaStatus = Object.prototype.hasOwnProperty.call(t, 'conferenciaStatus');
+  const resolvedConferenciaStatus = hasExplicitConferenciaStatus
+    ? (t.conferenciaStatus || null)
+    : (metaObj?.conferencia?.status || null);
+  const normalizedEmpresa = t.empresa === 'Marina' ? 'Marina Velho Chico' : (t.empresa || 'Marina Velho Chico');
+
   await dbConfig.query(
     `INSERT INTO TransacoesFinanceiras (
       id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta,
@@ -5191,9 +5461,9 @@ export async function upsertTransacao(t: any, connection?: any) {
       clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl,
       reservaId, tipoDocumento, metodoPagamento, operador, metadata, empresa, contaBancariaId,
       planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas,
-      gempConciliacaoStatus, origemPagamento
+      gempConciliacaoStatus, origemPagamento, conferenciaStatus
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        tipo=VALUES(tipo), categoria=VALUES(categoria), valor=VALUES(valor),
        valorOriginal=COALESCE(TransacoesFinanceiras.valorOriginal, VALUES(valorOriginal)),
@@ -5215,7 +5485,8 @@ export async function upsertTransacao(t: any, connection?: any) {
        grupoParcelamentoId=VALUES(grupoParcelamentoId), numeroParcela=VALUES(numeroParcela),
        totalParcelas=VALUES(totalParcelas),
        gempConciliacaoStatus=COALESCE(VALUES(gempConciliacaoStatus), TransacoesFinanceiras.gempConciliacaoStatus),
-       origemPagamento=COALESCE(VALUES(origemPagamento), TransacoesFinanceiras.origemPagamento)`,
+       origemPagamento=COALESCE(VALUES(origemPagamento), TransacoesFinanceiras.origemPagamento),
+       conferenciaStatus=${hasExplicitConferenciaStatus ? 'VALUES(conferenciaStatus)' : 'COALESCE(VALUES(conferenciaStatus), TransacoesFinanceiras.conferenciaStatus)'}`,
     [
       idToUse, t.tipo, t.categoria, valorNum, valorOrigNum, valorDescNum, valorJurosNum, valorMultaNum,
       valorPagoNum, valorSaldoNum, taxaGwNum, valorLiqNum, t.dataEmissao || null,
@@ -5223,9 +5494,9 @@ export async function upsertTransacao(t: any, connection?: any) {
       t.status, cleanedDesc, t.clienteId || null, t.embarcacaoId || null, t.comprovante || t.comprovanteUrl || null, createdAtToUse,
       t.asaasPaymentId || null, t.asaasPaymentUrl || null, t.reservaId || null, t.tipoDocumento || null, t.metodoPagamento || null,
       t.operador || null, metaToSave ? (typeof metaToSave === 'string' ? metaToSave : JSON.stringify(metaToSave)) : null,
-      t.empresa || 'Marina', t.contaBancariaId || null, t.planoContasId || null, t.centroCustoId || null, t.fornecedorId || null,
+      normalizedEmpresa, t.contaBancariaId || null, t.planoContasId || null, t.centroCustoId || null, t.fornecedorId || null,
       t.grupoParcelamentoId || null, t.numeroParcela || null, t.totalParcelas || null,
-      resolvedGempConciliacao, resolvedOrigemPagamento
+      resolvedGempConciliacao, resolvedOrigemPagamento, resolvedConferenciaStatus
     ]
   );
 
@@ -5317,16 +5588,16 @@ export async function syncMultipleClientsFinancialStatus(clientIds: string[]) {
   const currentPool = getDbPool();
   if (!currentPool) return;
   const todayStr = getTodayBrasiliaStr();
+  const graceCutoffStr = subtractDaysYMD(todayStr, TAXA_ADM_BLOCK_GRACE_DAYS);
   const chunkSize = 500;
   for (let i = 0; i < uniqueIds.length; i += chunkSize) {
     const chunk = uniqueIds.slice(i, i + chunkSize);
     const [rows]: any = await currentPool.query(
       `SELECT clienteId FROM TransacoesFinanceiras
        WHERE clienteId IN (?) AND tipo = 'receita'
-         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')
-         AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?) OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?)))
+         AND ${SQL_BLOCKING_OVERDUE_CONDITION}
        GROUP BY clienteId`,
-      [chunk, todayStr, todayStr]
+      [chunk, graceCutoffStr, todayStr]
     );
     const overdueSet = new Set<string>((rows || []).map((r: any) => String(r.clienteId)));
     const inadimplentes = chunk.filter(id => overdueSet.has(String(id)));
@@ -5345,13 +5616,13 @@ export async function syncClientFinancialStatus(clienteId: string) {
   if (!currentPool) return;
 
   const todayStr = getTodayBrasiliaStr();
+  const graceCutoffStr = subtractDaysYMD(todayStr, TAXA_ADM_BLOCK_GRACE_DAYS);
 
   const [rows] = await currentPool.query(
     `SELECT COUNT(*) as cnt FROM TransacoesFinanceiras 
      WHERE clienteId = ? AND tipo = 'receita' 
-       AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado') 
-       AND ((dataVencimento IS NOT NULL AND dataVencimento != '' AND SUBSTRING(dataVencimento, 1, 10) < ?) OR (LOWER(COALESCE(status, '')) IN ('vencido', 'atrasado') AND (dataVencimento IS NULL OR dataVencimento = '' OR SUBSTRING(dataVencimento, 1, 10) < ?)))`,
-    [clienteId, todayStr, todayStr]
+       AND ${SQL_BLOCKING_OVERDUE_CONDITION}`,
+    [clienteId, graceCutoffStr, todayStr]
   );
   
   const hasOverdue = ((rows as any[])[0]?.cnt || 0) > 0;
@@ -5813,34 +6084,120 @@ export async function deleteManutencao(id: string) {
   }
 }
 
+function parseFuncionarioRow(f: any) {
+  let parsedTurnos: any[] = [];
+  if (f.turnos) {
+    if (Array.isArray(f.turnos)) {
+      parsedTurnos = f.turnos;
+    } else if (typeof f.turnos === 'string') {
+      try {
+        const parsed = JSON.parse(f.turnos);
+        parsedTurnos = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        parsedTurnos = [];
+      }
+    }
+  }
+  return {
+    ...f,
+    turnos: parsedTurnos,
+    primeiroEmprego: f.primeiroEmprego === 1 || f.primeiroEmprego === true,
+    status: f.status || 'ativo',
+    tipoContrato: f.tipoContrato || 'CLT',
+    escalaTipo: f.escalaTipo || '6x1',
+    dependentes: f.dependentes !== null && f.dependentes !== undefined ? Number(f.dependentes) : 0,
+    limiteDomingosMes: f.limiteDomingosMes !== null && f.limiteDomingosMes !== undefined ? Number(f.limiteDomingosMes) : null,
+    limiteSemanasMes: f.limiteSemanasMes !== null && f.limiteSemanasMes !== undefined ? Number(f.limiteSemanasMes) : null,
+  };
+}
+
 export async function getFuncionarios() {
   const currentPool = getDbPool();
   if (!currentPool) return [];
 
   const [rows] = await currentPool.query("SELECT * FROM Funcionarios ORDER BY createdAt DESC");
-  return (rows as any[]).map(f => ({
-    ...f,
-    turnos: f.turnos ? JSON.parse(f.turnos) : [],
-    primeiroEmprego: f.primeiroEmprego === 1
-  }));
+  return (rows as any[]).map(parseFuncionarioRow);
 }
 
 export async function upsertFuncionario(f: any) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
-  const turnosStr = f.turnos ? JSON.stringify(f.turnos) : null;
+  const turnosStr = f.turnos ? JSON.stringify(f.turnos) : JSON.stringify([]);
   const query = `
-    INSERT INTO Funcionarios (id, nome, cargo, setor, cpf, admissao, usuarioId, turnos, createdAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON DUPLICATE KEY UPDATE nome = VALUES(nome), cargo = VALUES(cargo), setor = VALUES(setor), cpf = VALUES(cpf), admissao = VALUES(admissao), usuarioId = VALUES(usuarioId), turnos = VALUES(turnos)
+    INSERT INTO Funcionarios (
+      id, nome, cargo, setor, cpf, admissao, usuarioId, turnos,
+      rg, rgEmissao, rgOrgao, rgUF, ctps, pis, dataNascimento, estadoCivil,
+      filiacao, conjugue, grauInstrucao, primeiroEmprego, contratoExperiencia,
+      endereco, numero, bairro, cep, cidade, estado, telefone, email, contatoEmergencia,
+      salarioBase, dadosBancarios, chavePix,
+      tamanhoCalca, tamanhoCamisa, tamanhoBota, tamanhoCinto,
+      fotoUrl, status, tipoContrato, dataDesligamento, motivoDesligamento, dependentes,
+      cnhNumero, cnhCategoria, cnhValidade, chaNumero, chaCategoria, chaValidade,
+      asoValidade, escalaTipo, limiteDomingosMes, limiteSemanasMes, observacoes, createdAt
+    )
+    VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?
+    )
+    ON DUPLICATE KEY UPDATE
+      nome = VALUES(nome), cargo = VALUES(cargo), setor = VALUES(setor), cpf = VALUES(cpf),
+      admissao = VALUES(admissao), usuarioId = VALUES(usuarioId), turnos = VALUES(turnos),
+      rg = VALUES(rg), rgEmissao = VALUES(rgEmissao), rgOrgao = VALUES(rgOrgao), rgUF = VALUES(rgUF),
+      ctps = VALUES(ctps), pis = VALUES(pis), dataNascimento = VALUES(dataNascimento), estadoCivil = VALUES(estadoCivil),
+      filiacao = VALUES(filiacao), conjugue = VALUES(conjugue), grauInstrucao = VALUES(grauInstrucao),
+      primeiroEmprego = VALUES(primeiroEmprego), contratoExperiencia = VALUES(contratoExperiencia),
+      endereco = VALUES(endereco), numero = VALUES(numero), bairro = VALUES(bairro), cep = VALUES(cep),
+      cidade = VALUES(cidade), estado = VALUES(estado), telefone = VALUES(telefone), email = VALUES(email),
+      contatoEmergencia = VALUES(contatoEmergencia), salarioBase = VALUES(salarioBase),
+      dadosBancarios = VALUES(dadosBancarios), chavePix = VALUES(chavePix),
+      tamanhoCalca = VALUES(tamanhoCalca), tamanhoCamisa = VALUES(tamanhoCamisa),
+      tamanhoBota = VALUES(tamanhoBota), tamanhoCinto = VALUES(tamanhoCinto),
+      fotoUrl = VALUES(fotoUrl), status = VALUES(status), tipoContrato = VALUES(tipoContrato),
+      dataDesligamento = VALUES(dataDesligamento), motivoDesligamento = VALUES(motivoDesligamento),
+      dependentes = VALUES(dependentes), cnhNumero = VALUES(cnhNumero), cnhCategoria = VALUES(cnhCategoria),
+      cnhValidade = VALUES(cnhValidade), chaNumero = VALUES(chaNumero), chaCategoria = VALUES(chaCategoria),
+      chaValidade = VALUES(chaValidade), asoValidade = VALUES(asoValidade), escalaTipo = VALUES(escalaTipo),
+      limiteDomingosMes = VALUES(limiteDomingosMes), limiteSemanasMes = VALUES(limiteSemanasMes),
+      observacoes = VALUES(observacoes)
   `;
-  await currentPool.query(query, [f.id, f.nome, f.cargo || null, f.setor || null, f.cpf || null, f.admissao || null, f.usuarioId || null, turnosStr, f.createdAt || new Date().toISOString()]);
+  await currentPool.query(query, [
+    f.id, f.nome, f.cargo || null, f.setor || null, f.cpf || null, f.admissao || null, f.usuarioId || null, turnosStr,
+    f.rg || null, f.rgEmissao || null, f.rgOrgao || null, f.rgUF || null,
+    f.ctps || null, f.pis || null, f.dataNascimento || null, f.estadoCivil || null,
+    f.filiacao || null, f.conjugue || null, f.grauInstrucao || null, f.primeiroEmprego ? 1 : 0, f.contratoExperiencia || null,
+    f.endereco || null, f.numero || null, f.bairro || null, f.cep || null, f.cidade || null, f.estado || null,
+    f.telefone || null, f.email || null, f.contatoEmergencia || null,
+    f.salarioBase || null, f.dadosBancarios || null, f.chavePix || null,
+    f.tamanhoCalca || null, f.tamanhoCamisa || null, f.tamanhoBota || null, f.tamanhoCinto || null,
+    f.fotoUrl || null, f.status || 'ativo', f.tipoContrato || 'CLT', f.dataDesligamento || null, f.motivoDesligamento || null,
+    f.dependentes !== undefined && f.dependentes !== null && f.dependentes !== '' ? Number(f.dependentes) : 0,
+    f.cnhNumero || null, f.cnhCategoria || null, f.cnhValidade || null,
+    f.chaNumero || null, f.chaCategoria || null, f.chaValidade || null,
+    f.asoValidade || null, f.escalaTipo || '6x1',
+    f.limiteDomingosMes !== undefined && f.limiteDomingosMes !== null && f.limiteDomingosMes !== '' ? Number(f.limiteDomingosMes) : null,
+    f.limiteSemanasMes !== undefined && f.limiteSemanasMes !== null && f.limiteSemanasMes !== '' ? Number(f.limiteSemanasMes) : null,
+    f.observacoes || null,
+    f.createdAt || new Date().toISOString()
+  ]);
+  invalidateDbCache();
 }
 
 export async function deleteFuncionario(id: string) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await currentPool.query("DELETE FROM FuncionariosDocumentos WHERE funcionarioId = ?", [id]);
+  await currentPool.query("DELETE FROM FuncionariosOcorrencias WHERE funcionarioId = ?", [id]);
+  await currentPool.query("DELETE FROM Folgas WHERE funcionarioId = ?", [id]);
+  await currentPool.query("DELETE FROM FuncionariosEPIs WHERE funcionarioId = ?", [id]);
   await currentPool.query("DELETE FROM Funcionarios WHERE id = ?", [id]);
+  invalidateDbCache();
 }
 
 export async function upsertEPI(funcionarioId: string, e: any) {
@@ -5861,12 +6218,14 @@ export async function upsertEPI(funcionarioId: string, e: any) {
       status = VALUES(status),
       historicoTrocas = VALUES(historicoTrocas)
   `, [e.id, funcionarioId, e.descricao, e.ca, e.quantidade, e.dataEntrega || null, e.dataDevolucao || null, e.status || 'pendente', e.geradoEm || new Date().toISOString(), historicoTrocasStr]);
+  invalidateDbCache();
 }
 
 export async function deleteEPI(id: string) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   await currentPool.query("DELETE FROM FuncionariosEPIs WHERE id = ?", [id]);
+  invalidateDbCache();
 }
 
 export async function saveHistoricoEPI(log: any) {
@@ -5876,24 +6235,151 @@ export async function saveHistoricoEPI(log: any) {
   await currentPool.query(`
     INSERT INTO HistoricoEPIMensal (id, funcionarioId, mesAno, dadosSnapshot, createdAt)
     VALUES (?, ?, ?, ?, ?)
-  `, [log.id, log.funcionarioId, log.mesAno, log.dadosSnapshot, log.createdAt]);
+  `, [log.id, log.funcionarioId, log.mesAno, log.dadosSnapshot, log.createdAt || new Date().toISOString()]);
+  invalidateDbCache();
 }
 
 export async function upsertFolga(f: any) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   const query = `
-    INSERT INTO Folgas (id, funcionarioId, data, tipo, status, motivo, observacao, createdAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON DUPLICATE KEY UPDATE funcionarioId = VALUES(funcionarioId), data = VALUES(data), tipo = VALUES(tipo), status = VALUES(status), motivo = VALUES(motivo), observacao = VALUES(observacao)
+    INSERT INTO Folgas (id, funcionarioId, data, dataFim, tipo, status, feriadoTrabalhado, motivo, observacao, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      funcionarioId = VALUES(funcionarioId),
+      data = VALUES(data),
+      dataFim = VALUES(dataFim),
+      tipo = VALUES(tipo),
+      status = VALUES(status),
+      feriadoTrabalhado = VALUES(feriadoTrabalhado),
+      motivo = VALUES(motivo),
+      observacao = VALUES(observacao)
   `;
-  await currentPool.query(query, [f.id, f.funcionarioId, f.data, f.tipo, f.status, f.motivo || null, f.observacao || null, f.createdAt || new Date().toISOString()]);
+  await currentPool.query(query, [
+    f.id, f.funcionarioId, f.data, f.dataFim || null, f.tipo, f.status,
+    f.feriadoTrabalhado || null, f.motivo || null, f.observacao || null,
+    f.createdAt || new Date().toISOString()
+  ]);
+  invalidateDbCache();
 }
 
 export async function deleteFolga(id: string) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   await currentPool.query("DELETE FROM Folgas WHERE id = ?", [id]);
+  invalidateDbCache();
+}
+
+// ---------------- Funcionarios Documentos & Ocorrencias ----------------
+
+export async function getAllFuncionariosDocumentos() {
+  const currentPool = getDbPool();
+  if (!currentPool) return [];
+  const [rows] = await currentPool.query("SELECT * FROM FuncionariosDocumentos ORDER BY createdAt DESC");
+  return rows as any[];
+}
+
+export async function getDocumentosByFuncionario(funcionarioId: string) {
+  const currentPool = getDbPool();
+  if (!currentPool) return [];
+  const [rows] = await currentPool.query(
+    "SELECT * FROM FuncionariosDocumentos WHERE funcionarioId = ? ORDER BY createdAt DESC",
+    [funcionarioId]
+  );
+  return rows as any[];
+}
+
+export async function upsertFuncionarioDocumento(doc: any) {
+  const currentPool = getDbPool();
+  if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await currentPool.query(
+    `INSERT INTO FuncionariosDocumentos (id, funcionarioId, titulo, categoria, url, nomeArquivo, mimeType, dataEmissao, dataValidade, observacao, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       titulo = VALUES(titulo),
+       categoria = VALUES(categoria),
+       url = VALUES(url),
+       nomeArquivo = VALUES(nomeArquivo),
+       mimeType = VALUES(mimeType),
+       dataEmissao = VALUES(dataEmissao),
+       dataValidade = VALUES(dataValidade),
+       observacao = VALUES(observacao)`,
+    [
+      doc.id,
+      doc.funcionarioId,
+      doc.titulo,
+      doc.categoria || 'Outros',
+      doc.url,
+      doc.nomeArquivo || null,
+      doc.mimeType || null,
+      doc.dataEmissao || null,
+      doc.dataValidade || null,
+      doc.observacao || null,
+      doc.createdAt || new Date().toISOString(),
+    ]
+  );
+  invalidateDbCache();
+}
+
+export async function deleteFuncionarioDocumento(id: string) {
+  const currentPool = getDbPool();
+  if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await currentPool.query("DELETE FROM FuncionariosDocumentos WHERE id = ?", [id]);
+  invalidateDbCache();
+}
+
+export async function getAllFuncionariosOcorrencias() {
+  const currentPool = getDbPool();
+  if (!currentPool) return [];
+  const [rows] = await currentPool.query("SELECT * FROM FuncionariosOcorrencias ORDER BY data DESC, createdAt DESC");
+  return rows as any[];
+}
+
+export async function getOcorrenciasByFuncionario(funcionarioId: string) {
+  const currentPool = getDbPool();
+  if (!currentPool) return [];
+  const [rows] = await currentPool.query(
+    "SELECT * FROM FuncionariosOcorrencias WHERE funcionarioId = ? ORDER BY data DESC, createdAt DESC",
+    [funcionarioId]
+  );
+  return rows as any[];
+}
+
+export async function upsertFuncionarioOcorrencia(oco: any) {
+  const currentPool = getDbPool();
+  if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await currentPool.query(
+    `INSERT INTO FuncionariosOcorrencias (id, funcionarioId, tipo, titulo, data, dataFim, descricao, anexoUrl, registradoPor, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       tipo = VALUES(tipo),
+       titulo = VALUES(titulo),
+       data = VALUES(data),
+       dataFim = VALUES(dataFim),
+       descricao = VALUES(descricao),
+       anexoUrl = VALUES(anexoUrl),
+       registradoPor = VALUES(registradoPor)`,
+    [
+      oco.id,
+      oco.funcionarioId,
+      oco.tipo,
+      oco.titulo,
+      oco.data,
+      oco.dataFim || null,
+      oco.descricao || null,
+      oco.anexoUrl || null,
+      oco.registradoPor || null,
+      oco.createdAt || new Date().toISOString(),
+    ]
+  );
+  invalidateDbCache();
+}
+
+export async function deleteFuncionarioOcorrencia(id: string) {
+  const currentPool = getDbPool();
+  if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await currentPool.query("DELETE FROM FuncionariosOcorrencias WHERE id = ?", [id]);
+  invalidateDbCache();
 }
 
 // ---------------- Leads (Quiz Captura) ----------------
@@ -5943,12 +6429,14 @@ export async function upsertCatalogoEPI(item: any) {
       nome = VALUES(nome),
       caPadrao = VALUES(caPadrao)
   `, [item.id, item.nome, item.caPadrao || item.ca || null, item.createdAt || new Date().toISOString()]);
+  invalidateDbCache();
 }
 
 export async function deleteCatalogoEPI(id: string) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
   await currentPool.query("DELETE FROM CatalogoEPIs WHERE id = ?", [id]);
+  invalidateDbCache();
 }
 
 // ---------------- User Preferences ----------------
@@ -6037,34 +6525,118 @@ export async function saveFuelInventoryInDb(inv: any): Promise<void> {
   await setConfigValue("marina_fuel_inventory", JSON.stringify(inv));
 }
 
-export async function getFuelHistoryFromDb(): Promise<any[]> {
+export interface FuelHistoryQueryOptions {
+  dataInicio?: string; // YYYY-MM-DD (Brasília)
+  dataFim?: string; // YYYY-MM-DD (Brasília)
+  desdeIso?: string; // ISO datetime exato (ex.: desde última compra)
+  ateIso?: string; // ISO datetime exato
+  tipo?: string;
+  limit?: number;
+}
+
+function matchesFuelHistoryTypeFilter(itemTipo: string, filterTipo?: string): boolean {
+  if (!filterTipo || filterTipo === 'todos' || filterTipo === 'all') return true;
+  const t = String(itemTipo || '').toLowerCase().trim();
+  const f = String(filterTipo || '').toLowerCase().trim();
+  if (f === 'compras') return t.startsWith('compra');
+  if (f === 'transferencias') return t === 'transferencia_tanque_pier';
+  if (f === 'abastecimentos') return t === 'abastecimento_embarcacao';
+  if (f === 'estornos') return t === 'estorno_abastecimento';
+  if (f === 'conferencias') return t === 'abertura_dia' || t === 'fechamento_turno';
+  if (f === 'ajustes') return t === 'ajuste_manual';
+  return t === f;
+}
+
+export async function getFuelHistoryFromDb(options?: FuelHistoryQueryOptions): Promise<any[]> {
+  const dataInicio = options?.dataInicio && /^\d{4}-\d{2}-\d{2}$/.test(options.dataInicio) ? options.dataInicio : undefined;
+  const dataFim = options?.dataFim && /^\d{4}-\d{2}-\d{2}$/.test(options.dataFim) ? options.dataFim : undefined;
+  const desdeMs = options?.desdeIso && !Number.isNaN(Date.parse(options.desdeIso)) ? Date.parse(options.desdeIso) : undefined;
+  const ateMs = options?.ateIso && !Number.isNaN(Date.parse(options.ateIso)) ? Date.parse(options.ateIso) : undefined;
+  const tipoFilter = options?.tipo;
+
   const pool = getDbPool();
   if (!pool) {
     const jsonStr = await getConfigValue("marina_fuel_history");
-    return jsonStr ? JSON.parse(jsonStr) : [];
+    const parsed: any[] = jsonStr ? JSON.parse(jsonStr) : [];
+    return parsed.filter((h: any) => {
+      const ymd = getBrasiliaDateYMD(h.dataHoraIso || h.dataHora);
+      if (dataInicio && ymd < dataInicio) return false;
+      if (dataFim && ymd > dataFim) return false;
+      if (desdeMs !== undefined && h.dataHoraIso && Date.parse(h.dataHoraIso) < desdeMs) return false;
+      if (ateMs !== undefined && h.dataHoraIso && Date.parse(h.dataHoraIso) > ateMs) return false;
+      if (!matchesFuelHistoryTypeFilter(h.tipo, tipoFilter)) return false;
+      return true;
+    });
   }
 
-  const [rows] = await pool.query(`SELECT * FROM CombustivelMovimentacoes ORDER BY data_hora DESC LIMIT 500`) as any;
-  
-  return rows.map((r: any) => {
-    const dateObj = r.data_hora ? new Date(r.data_hora) : new Date();
-    const dateStr = dateObj.toLocaleDateString('pt-BR') + ' ' + dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    
-    return {
-      id: r.id,
-      tipo: r.tipo,
-      litros: Number(r.litros),
-      galoes: Number(r.galoes),
-      fornecedor: r.fornecedor,
-      notaFiscal: r.nota_fiscal,
-      valorTotal: r.valor_total ? Number(r.valor_total) : undefined,
-      barcoNome: r.barco_nome,
-      operador: r.operador,
-      dataHora: Number.isNaN(dateObj.getTime()) ? String(r.data_hora) : dateStr, 
-      detalhes: r.detalhes,
-      diferencaLitros: r.diferenca_litros ? Number(r.diferenca_litros) : undefined
-    };
-  });
+  const where: string[] = [];
+  const params: any[] = [];
+  if (desdeMs !== undefined) {
+    where.push("data_hora >= ?");
+    params.push(new Date(desdeMs - 1000));
+  } else if (dataInicio) {
+    const startUtc = new Date(`${dataInicio}T00:00:00Z`);
+    startUtc.setUTCHours(startUtc.getUTCHours() - 36);
+    where.push("data_hora >= ?");
+    params.push(startUtc);
+  }
+  if (ateMs !== undefined) {
+    where.push("data_hora <= ?");
+    params.push(new Date(ateMs + 1000));
+  } else if (dataFim) {
+    const endUtc = new Date(`${dataFim}T23:59:59Z`);
+    endUtc.setUTCHours(endUtc.getUTCHours() + 36);
+    where.push("data_hora <= ?");
+    params.push(endUtc);
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const hasDateBound = Boolean(dataInicio || dataFim || desdeMs !== undefined || ateMs !== undefined);
+  const safeLimit = hasDateBound
+    ? Math.min(50000, Math.max(1, Number(options?.limit || 50000)))
+    : Math.min(50000, Math.max(1, Number(options?.limit || 5000)));
+
+  const [rows] = await pool.query(
+    `SELECT * FROM CombustivelMovimentacoes ${whereSql} ORDER BY data_hora DESC LIMIT ?`,
+    [...params, safeLimit]
+  ) as any;
+
+  return rows
+    .map((r: any) => {
+      const dateObj = r.data_hora ? new Date(r.data_hora) : new Date();
+      const validDate = !Number.isNaN(dateObj.getTime());
+      const dateStr = validDate
+        ? dateObj.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
+          ' ' +
+          dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+        : String(r.data_hora || '');
+
+      return {
+        id: r.id,
+        tipo: r.tipo,
+        litros: Number(r.litros),
+        galoes: Number(r.galoes),
+        fornecedor: r.fornecedor,
+        notaFiscal: r.nota_fiscal,
+        valorTotal: r.valor_total ? Number(r.valor_total) : undefined,
+        barcoNome: r.barco_nome,
+        operador: r.operador,
+        dataHora: dateStr,
+        dataHoraIso: validDate ? dateObj.toISOString() : undefined,
+        detalhes: r.detalhes,
+        diferencaLitros: r.diferenca_litros !== null && r.diferenca_litros !== undefined ? Number(r.diferenca_litros) : undefined
+      };
+    })
+    .filter((item: any) => {
+      const itemMs = item.dataHoraIso ? Date.parse(item.dataHoraIso) : NaN;
+      if (desdeMs !== undefined && !Number.isNaN(itemMs) && itemMs < desdeMs) return false;
+      if (ateMs !== undefined && !Number.isNaN(itemMs) && itemMs > ateMs) return false;
+      const ymd = getBrasiliaDateYMD(item.dataHoraIso || item.dataHora);
+      if (dataInicio && ymd < dataInicio) return false;
+      if (dataFim && ymd > dataFim) return false;
+      if (!matchesFuelHistoryTypeFilter(item.tipo, tipoFilter)) return false;
+      return true;
+    });
 }
 
 export async function saveFuelHistoryInDb(history: any[]): Promise<void> {
@@ -6917,15 +7489,16 @@ export async function restoreFuelAtomicDb(litros: number, motivo: string, operad
     
     await connection.query(`
       INSERT INTO CombustivelMovimentacoes (
-        id, tipo, litros, operador, data_hora, detalhes
-      ) VALUES (?, ?, ?, ?, ?, ?)
+        id, tipo, litros, operador, data_hora, detalhes, diferenca_litros
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `, [
        idHist,
-       'ajuste_manual',
+       'estorno_abastecimento',
        litros,
        operador || "",
        new Date(),
-       `Estorno de combustível: ${motivo} (+${litros}L devolvidos aos galões do píer)`
+       `Estorno de combustível: ${motivo} (+${litros}L devolvidos aos galões do píer)`,
+       litros
     ]);
 
     await connection.commit();
@@ -6938,6 +7511,451 @@ export async function restoreFuelAtomicDb(litros: number, motivo: string, operad
   } finally {
     connection.release();
   }
+}
+
+export async function appendFuelMovementAtomicDb(entry: any): Promise<any> {
+  const pool = getDbPool();
+  const id = entry?.id ? String(entry.id) : `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const now = entry?.dataHoraIso ? new Date(entry.dataHoraIso) : new Date();
+  const safeNow = Number.isNaN(now.getTime()) ? new Date() : now;
+
+  if (!pool) {
+    const existing = await getFuelHistoryFromDb();
+    const formatted = {
+      ...entry,
+      id,
+      dataHora: safeNow.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' ' + safeNow.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }),
+      dataHoraIso: safeNow.toISOString(),
+    };
+    await setConfigValue("marina_fuel_history", JSON.stringify([formatted, ...existing]));
+    return formatted;
+  }
+
+  await pool.query(
+    `INSERT INTO CombustivelMovimentacoes (
+      id, tipo, litros, galoes, fornecedor, nota_fiscal, valor_total, barco_nome, operador, data_hora, detalhes, diferenca_litros
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      litros = VALUES(litros),
+      galoes = VALUES(galoes),
+      fornecedor = VALUES(fornecedor),
+      nota_fiscal = VALUES(nota_fiscal),
+      valor_total = VALUES(valor_total),
+      barco_nome = VALUES(barco_nome),
+      operador = VALUES(operador),
+      detalhes = VALUES(detalhes),
+      diferenca_litros = VALUES(diferenca_litros)`,
+    [
+      id,
+      String(entry?.tipo || 'ajuste_manual'),
+      Number(entry?.litros || 0),
+      Number(entry?.galoes || 0),
+      entry?.fornecedor || null,
+      entry?.notaFiscal || null,
+      entry?.valorTotal !== undefined && entry?.valorTotal !== null ? Number(entry.valorTotal) : null,
+      entry?.barcoNome || null,
+      entry?.operador || 'Sistema',
+      safeNow,
+      entry?.detalhes || null,
+      entry?.diferencaLitros !== undefined && entry?.diferencaLitros !== null ? Number(entry.diferencaLitros) : 0,
+    ]
+  );
+
+  invalidateDbCache();
+  return {
+    ...entry,
+    id,
+    dataHora: safeNow.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' ' + safeNow.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }),
+    dataHoraIso: safeNow.toISOString(),
+  };
+}
+
+export async function getFuelMovementsByBrasiliaDate(dataYmd: string): Promise<{
+  movements: any[];
+  precoMedioLitro: number;
+}> {
+  const pool = getDbPool();
+  if (!pool) {
+    const all = await getFuelHistoryFromDb();
+    const movements = all
+      .filter((h: any) => getBrasiliaDateYMD(h.dataHoraIso || h.dataHora) === dataYmd)
+      .reverse();
+    return { movements, precoMedioLitro: 10.5 };
+  }
+
+  const baseDate = new Date(`${dataYmd}T12:00:00Z`);
+  const startWindow = new Date(baseDate.getTime() - 36 * 60 * 60 * 1000);
+  const endWindow = new Date(baseDate.getTime() + 36 * 60 * 60 * 1000);
+
+  const [[movRows], [priceRows]]: any = await Promise.all([
+    pool.query(
+      `SELECT * FROM CombustivelMovimentacoes
+       WHERE data_hora >= ? AND data_hora <= ?
+       ORDER BY data_hora ASC`,
+      [startWindow, endWindow]
+    ),
+    pool.query(
+      `SELECT litros, valor_total FROM CombustivelMovimentacoes
+       WHERE tipo IN ('compra_tanque', 'compra_galoes') AND valor_total > 0 AND litros > 0
+       ORDER BY data_hora DESC
+       LIMIT 5`
+    ),
+  ]);
+
+  let totalValor = 0;
+  let totalLitrosCompra = 0;
+  for (const pr of priceRows || []) {
+    totalValor += Number(pr.valor_total || 0);
+    totalLitrosCompra += Number(pr.litros || 0);
+  }
+  const precoMedioLitro = totalLitrosCompra > 0
+    ? Math.round((totalValor / totalLitrosCompra) * 100) / 100
+    : 10.5;
+
+  const movements = (movRows || [])
+    .filter((r: any) => getBrasiliaDateYMD(r.data_hora) === dataYmd)
+    .map((r: any) => {
+      const dateObj = r.data_hora ? new Date(r.data_hora) : new Date();
+      const valid = !Number.isNaN(dateObj.getTime());
+      return {
+        id: r.id,
+        tipo: r.tipo,
+        litros: Number(r.litros || 0),
+        galoes: Number(r.galoes || 0),
+        fornecedor: r.fornecedor,
+        notaFiscal: r.nota_fiscal,
+        valorTotal: r.valor_total ? Number(r.valor_total) : undefined,
+        barcoNome: r.barco_nome,
+        operador: r.operador,
+        dataHora: valid
+          ? dateObj.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
+            ' ' +
+            dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+          : String(r.data_hora || ''),
+        dataHoraIso: valid ? dateObj.toISOString() : undefined,
+        detalhes: r.detalhes,
+        diferencaLitros: r.diferenca_litros !== null && r.diferenca_litros !== undefined ? Number(r.diferenca_litros) : 0,
+      };
+    });
+
+  return { movements, precoMedioLitro };
+}
+
+export async function getFuelSalesCrossCheckByDate(dataYmd: string): Promise<{
+  totalLitrosFaturados: number;
+  qtdRegistros: number;
+  registros: Array<{ id: string; barcoNome: string; litros: number; origem: 'transacao' | 'reserva'; operador?: string }>;
+}> {
+  const pool = getDbPool();
+  if (!pool) {
+    return { totalLitrosFaturados: 0, qtdRegistros: 0, registros: [] };
+  }
+
+  const [[txRows], [resRows], [boatRows]]: any = await Promise.all([
+    pool.query(
+      `SELECT id, descricao, embarcacaoId, reservaId, operador, metadata, dataVencimento, dataPagamento, createdAt, status
+       FROM TransacoesFinanceiras
+       WHERE (categoria = 'combustivel' OR LOWER(descricao) LIKE '%abastecimento%')
+         AND status != 'cancelado'
+         AND (
+           LEFT(COALESCE(dataVencimento, ''), 10) = ?
+           OR LEFT(COALESCE(dataPagamento, ''), 10) = ?
+           OR LEFT(COALESCE(createdAt, ''), 10) = ?
+         )`,
+      [dataYmd, dataYmd, dataYmd]
+    ),
+    pool.query(
+      `SELECT r.id, r.embarcacaoId, r.abastecimentoLitros, r.abastecimentoOperador, r.data, e.nome AS embarcacaoNome
+       FROM Reservas r
+       LEFT JOIN Embarcacoes e ON r.embarcacaoId = e.id
+       WHERE LEFT(COALESCE(r.data, ''), 10) = ?
+         AND CAST(COALESCE(r.abastecimentoLitros, '0') AS DECIMAL(10,2)) > 0`,
+      [dataYmd]
+    ),
+    pool.query(`SELECT id, nome, numero FROM Embarcacoes`),
+  ]);
+
+  const boatMap = new Map<string, string>();
+  for (const b of boatRows || []) {
+    boatMap.set(String(b.id), b.numero ? `${b.nome} (${b.numero})` : b.nome);
+  }
+
+  const registros: Array<{ id: string; barcoNome: string; litros: number; origem: 'transacao' | 'reserva'; operador?: string }> = [];
+  const seenReservaIds = new Set<string>();
+  const seenBoatIds = new Set<string>();
+
+  for (const tx of txRows || []) {
+    let meta: any = tx.metadata;
+    if (typeof meta === 'string') {
+      try { meta = JSON.parse(meta); } catch { meta = null; }
+    }
+    const metaLitros = Number(meta?.litros || meta?.conferencia?.litros || 0);
+    let parsedLitros = metaLitros;
+    if (!parsedLitros && tx.descricao) {
+      const m = String(tx.descricao).match(/:\s*([0-9.,]+)\s*L/i) || String(tx.descricao).match(/([0-9.,]+)\s*L/i);
+      if (m) parsedLitros = parseFloat(m[1].replace(',', '.')) || 0;
+    }
+    if (parsedLitros <= 0) continue;
+
+    if (tx.reservaId) seenReservaIds.add(String(tx.reservaId));
+    if (tx.embarcacaoId) seenBoatIds.add(String(tx.embarcacaoId));
+
+    registros.push({
+      id: String(tx.id),
+      barcoNome: boatMap.get(String(tx.embarcacaoId || '')) || 'Avulso / Externo',
+      litros: Math.round(parsedLitros * 100) / 100,
+      origem: 'transacao',
+      operador: tx.operador || undefined,
+    });
+  }
+
+  for (const r of resRows || []) {
+    const rid = String(r.id);
+    const bid = String(r.embarcacaoId || '');
+    if (seenReservaIds.has(rid) || (bid && seenBoatIds.has(bid))) continue;
+    const litros = Number(r.abastecimentoLitros || 0);
+    if (litros <= 0) continue;
+
+    registros.push({
+      id: `res_${rid}`,
+      barcoNome: r.embarcacaoNome || boatMap.get(bid) || 'Embarcação',
+      litros: Math.round(litros * 100) / 100,
+      origem: 'reserva',
+      operador: r.abastecimentoOperador || undefined,
+    });
+  }
+
+  const totalLitrosFaturados = Math.round(registros.reduce((acc, x) => acc + x.litros, 0) * 100) / 100;
+  return {
+    totalLitrosFaturados,
+    qtdRegistros: registros.length,
+    registros,
+  };
+}
+
+function mapFuelConferenceRow(r: any) {
+  if (!r) return null;
+  let diagnosticos: any[] = [];
+  if (r.diagnosticosJson) {
+    try { diagnosticos = JSON.parse(r.diagnosticosJson); } catch { diagnosticos = []; }
+  }
+  const toNumOrNull = (v: any) => (v === null || v === undefined ? null : Number(v));
+
+  return {
+    id: r.id,
+    data: r.data,
+    status: r.status || 'aberta',
+    classificacao: r.classificacao || 'em_aberto',
+    aberturaTanqueLitros: toNumOrNull(r.aberturaTanqueLitros),
+    aberturaGaloesCheios: toNumOrNull(r.aberturaGaloesCheios),
+    aberturaGalaoParcialLitros: toNumOrNull(r.aberturaGalaoParcialLitros),
+    aberturaPierLitros: toNumOrNull(r.aberturaPierLitros),
+    aberturaTotalLitros: toNumOrNull(r.aberturaTotalLitros),
+    aberturaOperador: r.aberturaOperador || null,
+    aberturaHora: r.aberturaHora || null,
+    aberturaObservacao: r.aberturaObservacao || null,
+    quebraNoturnaTanqueLitros: Number(r.quebraNoturnaTanqueLitros || 0),
+    quebraNoturnaPierLitros: Number(r.quebraNoturnaPierLitros || 0),
+    quebraNoturnaTotalLitros: Number(r.quebraNoturnaTotalLitros || 0),
+    entradasTanqueLitros: Number(r.entradasTanqueLitros || 0),
+    entradasGaloesLitros: Number(r.entradasGaloesLitros || 0),
+    transferenciasTanquePierLitros: Number(r.transferenciasTanquePierLitros || 0),
+    saidasAbastecimentoLitros: Number(r.saidasAbastecimentoLitros || 0),
+    estornosLitros: Number(r.estornosLitros || 0),
+    saidasLiquidasLitros: Number(r.saidasLiquidasLitros || 0),
+    vendasCruzadasLitros: Number(r.vendasCruzadasLitros || 0),
+    esperadoTanqueLitros: toNumOrNull(r.esperadoTanqueLitros),
+    esperadoPierLitros: toNumOrNull(r.esperadoPierLitros),
+    esperadoTotalLitros: toNumOrNull(r.esperadoTotalLitros),
+    fechamentoTanqueLitros: toNumOrNull(r.fechamentoTanqueLitros),
+    fechamentoGaloesCheios: toNumOrNull(r.fechamentoGaloesCheios),
+    fechamentoGalaoParcialLitros: toNumOrNull(r.fechamentoGalaoParcialLitros),
+    fechamentoPierLitros: toNumOrNull(r.fechamentoPierLitros),
+    fechamentoTotalLitros: toNumOrNull(r.fechamentoTotalLitros),
+    fechamentoOperador: r.fechamentoOperador || null,
+    fechamentoHora: r.fechamentoHora || null,
+    fechamentoObservacao: r.fechamentoObservacao || null,
+    diferencaTanqueLitros: Number(r.diferencaTanqueLitros || 0),
+    diferencaPierLitros: Number(r.diferencaPierLitros || 0),
+    diferencaTotalLitros: Number(r.diferencaTotalLitros || 0),
+    perdaLitros: Number(r.perdaLitros || 0),
+    sobraLitros: Number(r.sobraLitros || 0),
+    percentualDivergencia: Number(r.percentualDivergencia || 0),
+    precoMedioLitro: Number(r.precoMedioLitro || 10.5),
+    custoEstimadoPerda: Number(r.custoEstimadoPerda || 0),
+    localProvavelPerda: r.localProvavelPerda || 'nenhum',
+    toleranciaLitros: Number(r.toleranciaLitros || 2),
+    diagnosticos,
+    updatedAt: r.updatedAt || null,
+  };
+}
+
+export async function getFuelDailyConferenceByDate(data: string): Promise<any | null> {
+  const pool = getDbPool();
+  if (!pool) return null;
+  await ensureCombustivelConferenciasTable();
+  const [rows]: any = await pool.query(
+    `SELECT * FROM CombustivelConferenciasDiarias WHERE data = ? LIMIT 1`,
+    [data]
+  );
+  return rows?.length ? mapFuelConferenceRow(rows[0]) : null;
+}
+
+export async function getPreviousClosedFuelConference(data: string): Promise<any | null> {
+  const pool = getDbPool();
+  if (!pool) return null;
+  await ensureCombustivelConferenciasTable();
+  const [rows]: any = await pool.query(
+    `SELECT * FROM CombustivelConferenciasDiarias
+     WHERE data < ? AND status = 'fechada' AND fechamentoTotalLitros IS NOT NULL
+     ORDER BY data DESC
+     LIMIT 1`,
+    [data]
+  );
+  return rows?.length ? mapFuelConferenceRow(rows[0]) : null;
+}
+
+export async function upsertFuelDailyConference(conf: any): Promise<any> {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+  await ensureCombustivelConferenciasTable();
+
+  const id = conf.id || `conf_comb_${conf.data}`;
+  const updatedAt = new Date().toISOString();
+  const diagJson = conf.diagnosticos ? JSON.stringify(conf.diagnosticos) : null;
+
+  await pool.query(
+    `INSERT INTO CombustivelConferenciasDiarias (
+      id, data, status, classificacao,
+      aberturaTanqueLitros, aberturaGaloesCheios, aberturaGalaoParcialLitros, aberturaPierLitros, aberturaTotalLitros,
+      aberturaOperador, aberturaHora, aberturaObservacao,
+      quebraNoturnaTanqueLitros, quebraNoturnaPierLitros, quebraNoturnaTotalLitros,
+      entradasTanqueLitros, entradasGaloesLitros, transferenciasTanquePierLitros,
+      saidasAbastecimentoLitros, estornosLitros, saidasLiquidasLitros, vendasCruzadasLitros,
+      esperadoTanqueLitros, esperadoPierLitros, esperadoTotalLitros,
+      fechamentoTanqueLitros, fechamentoGaloesCheios, fechamentoGalaoParcialLitros, fechamentoPierLitros, fechamentoTotalLitros,
+      fechamentoOperador, fechamentoHora, fechamentoObservacao,
+      diferencaTanqueLitros, diferencaPierLitros, diferencaTotalLitros,
+      perdaLitros, sobraLitros, percentualDivergencia, precoMedioLitro, custoEstimadoPerda,
+      localProvavelPerda, toleranciaLitros, diagnosticosJson, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      status = VALUES(status),
+      classificacao = VALUES(classificacao),
+      aberturaTanqueLitros = VALUES(aberturaTanqueLitros),
+      aberturaGaloesCheios = VALUES(aberturaGaloesCheios),
+      aberturaGalaoParcialLitros = VALUES(aberturaGalaoParcialLitros),
+      aberturaPierLitros = VALUES(aberturaPierLitros),
+      aberturaTotalLitros = VALUES(aberturaTotalLitros),
+      aberturaOperador = VALUES(aberturaOperador),
+      aberturaHora = VALUES(aberturaHora),
+      aberturaObservacao = VALUES(aberturaObservacao),
+      quebraNoturnaTanqueLitros = VALUES(quebraNoturnaTanqueLitros),
+      quebraNoturnaPierLitros = VALUES(quebraNoturnaPierLitros),
+      quebraNoturnaTotalLitros = VALUES(quebraNoturnaTotalLitros),
+      entradasTanqueLitros = VALUES(entradasTanqueLitros),
+      entradasGaloesLitros = VALUES(entradasGaloesLitros),
+      transferenciasTanquePierLitros = VALUES(transferenciasTanquePierLitros),
+      saidasAbastecimentoLitros = VALUES(saidasAbastecimentoLitros),
+      estornosLitros = VALUES(estornosLitros),
+      saidasLiquidasLitros = VALUES(saidasLiquidasLitros),
+      vendasCruzadasLitros = VALUES(vendasCruzadasLitros),
+      esperadoTanqueLitros = VALUES(esperadoTanqueLitros),
+      esperadoPierLitros = VALUES(esperadoPierLitros),
+      esperadoTotalLitros = VALUES(esperadoTotalLitros),
+      fechamentoTanqueLitros = VALUES(fechamentoTanqueLitros),
+      fechamentoGaloesCheios = VALUES(fechamentoGaloesCheios),
+      fechamentoGalaoParcialLitros = VALUES(fechamentoGalaoParcialLitros),
+      fechamentoPierLitros = VALUES(fechamentoPierLitros),
+      fechamentoTotalLitros = VALUES(fechamentoTotalLitros),
+      fechamentoOperador = VALUES(fechamentoOperador),
+      fechamentoHora = VALUES(fechamentoHora),
+      fechamentoObservacao = VALUES(fechamentoObservacao),
+      diferencaTanqueLitros = VALUES(diferencaTanqueLitros),
+      diferencaPierLitros = VALUES(diferencaPierLitros),
+      diferencaTotalLitros = VALUES(diferencaTotalLitros),
+      perdaLitros = VALUES(perdaLitros),
+      sobraLitros = VALUES(sobraLitros),
+      percentualDivergencia = VALUES(percentualDivergencia),
+      precoMedioLitro = VALUES(precoMedioLitro),
+      custoEstimadoPerda = VALUES(custoEstimadoPerda),
+      localProvavelPerda = VALUES(localProvavelPerda),
+      toleranciaLitros = VALUES(toleranciaLitros),
+      diagnosticosJson = VALUES(diagnosticosJson),
+      updatedAt = VALUES(updatedAt)`,
+    [
+      id,
+      conf.data,
+      conf.status || 'aberta',
+      conf.classificacao || 'em_aberto',
+      conf.aberturaTanqueLitros ?? null,
+      conf.aberturaGaloesCheios ?? null,
+      conf.aberturaGalaoParcialLitros ?? null,
+      conf.aberturaPierLitros ?? null,
+      conf.aberturaTotalLitros ?? null,
+      conf.aberturaOperador || null,
+      conf.aberturaHora || null,
+      conf.aberturaObservacao || null,
+      Number(conf.quebraNoturnaTanqueLitros || 0),
+      Number(conf.quebraNoturnaPierLitros || 0),
+      Number(conf.quebraNoturnaTotalLitros || 0),
+      Number(conf.entradasTanqueLitros || 0),
+      Number(conf.entradasGaloesLitros || 0),
+      Number(conf.transferenciasTanquePierLitros || 0),
+      Number(conf.saidasAbastecimentoLitros || 0),
+      Number(conf.estornosLitros || 0),
+      Number(conf.saidasLiquidasLitros || 0),
+      Number(conf.vendasCruzadasLitros || 0),
+      conf.esperadoTanqueLitros ?? null,
+      conf.esperadoPierLitros ?? null,
+      conf.esperadoTotalLitros ?? null,
+      conf.fechamentoTanqueLitros ?? null,
+      conf.fechamentoGaloesCheios ?? null,
+      conf.fechamentoGalaoParcialLitros ?? null,
+      conf.fechamentoPierLitros ?? null,
+      conf.fechamentoTotalLitros ?? null,
+      conf.fechamentoOperador || null,
+      conf.fechamentoHora || null,
+      conf.fechamentoObservacao || null,
+      Number(conf.diferencaTanqueLitros || 0),
+      Number(conf.diferencaPierLitros || 0),
+      Number(conf.diferencaTotalLitros || 0),
+      Number(conf.perdaLitros || 0),
+      Number(conf.sobraLitros || 0),
+      Number(conf.percentualDivergencia || 0),
+      Number(conf.precoMedioLitro || 10.5),
+      Number(conf.custoEstimadoPerda || 0),
+      conf.localProvavelPerda || 'nenhum',
+      Number(conf.toleranciaLitros || 2),
+      diagJson,
+      updatedAt,
+    ]
+  );
+
+  invalidateDbCache();
+  return getFuelDailyConferenceByDate(conf.data);
+}
+
+export async function listFuelDailyConferences(dataInicio?: string, dataFim?: string): Promise<any[]> {
+  const pool = getDbPool();
+  if (!pool) return [];
+  await ensureCombustivelConferenciasTable();
+  const where: string[] = [];
+  const params: any[] = [];
+  if (dataInicio) {
+    where.push("data >= ?");
+    params.push(dataInicio);
+  }
+  if (dataFim) {
+    where.push("data <= ?");
+    params.push(dataFim);
+  }
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const [rows]: any = await pool.query(
+    `SELECT * FROM CombustivelConferenciasDiarias ${whereSql} ORDER BY data DESC LIMIT 365`,
+    params
+  );
+  return (rows || []).map(mapFuelConferenceRow);
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -1,22 +1,50 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from "react";
 import {
   Calculator,
-  Wrench,
   Clock,
   Gauge,
-  Percent,
-  DollarSign,
   Save,
   CheckCircle,
   AlertTriangle,
   History,
   Trash2,
-  Calendar,
-  FileText
-} from 'lucide-react';
-import { UtvVeiculo, UtvManutencao } from '../../types';
-import { fetchWithAuth } from '../../utils/apiAuth';
-import { formatCurrencyBRL, formatHorimetroDecimal, formatKm, formatDateBR } from '../../utils/utvUtils';
+} from "lucide-react";
+import { UtvVeiculo, UtvManutencao } from "../../types";
+import { fetchWithAuth } from "../../utils/apiAuth";
+import {
+  formatCurrencyBRL,
+  formatHorimetroDecimal,
+  formatKm,
+  formatDateBR,
+} from "../../utils/utvUtils";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  Button,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Badge,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  EmptyState,
+  useConfirm,
+  toast,
+} from "@/components/ui";
 
 interface UtvRateioTabProps {
   veiculos: UtvVeiculo[];
@@ -24,37 +52,43 @@ interface UtvRateioTabProps {
 }
 
 export default function UtvRateioTab({ veiculos, ano }: UtvRateioTabProps) {
-  // Estados do formulário de rateio
-  const [selectedVeiculoId, setSelectedVeiculoId] = useState('');
-  const [dataManutencao, setDataManutencao] = useState(() => new Date().toISOString().split('T')[0]);
-  const [descricao, setDescricao] = useState('');
-  const [valorTotalInput, setValorTotalInput] = useState<number | ''>('');
-  const [criterioRateio, setCriterioRateio] = useState<'horas' | 'km'>('horas');
+  const [selectedVeiculoId, setSelectedVeiculoId] = useState("");
+  const [dataManutencao, setDataManutencao] = useState(
+    () => new Date().toISOString().split("T")[0]
+  );
+  const [descricao, setDescricao] = useState("");
+  const [valorTotalInput, setValorTotalInput] = useState<number | "">("");
+  const [criterioRateio, setCriterioRateio] = useState<"horas" | "km">(
+    "horas"
+  );
 
-  // Resultado do cálculo
   const [calculoResultado, setCalculoResultado] = useState<any | null>(null);
   const [isCalculando, setIsCalculando] = useState(false);
   const [isSalvando, setIsSalvando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Lista de manutenções já salvas
   const [manutencoes, setManutencoes] = useState<UtvManutencao[]>([]);
   const [loadingManutencoes, setLoadingManutencoes] = useState(false);
+
+  const { confirm, ConfirmDialogElement } = useConfirm();
 
   useEffect(() => {
     if (veiculos.length > 0 && !selectedVeiculoId) {
       setSelectedVeiculoId(veiculos[0].id);
     }
-  }, [veiculos]);
+  }, [veiculos, selectedVeiculoId]);
 
   useEffect(() => {
     loadManutencoes();
   }, []);
 
-  // Recalcular sempre que mudar veículo, valor, critério ou ano
   useEffect(() => {
-    if (selectedVeiculoId && valorTotalInput !== '' && Number(valorTotalInput) > 0) {
+    if (
+      selectedVeiculoId &&
+      valorTotalInput !== "" &&
+      Number(valorTotalInput) > 0
+    ) {
       handleCalcular();
     } else {
       setCalculoResultado(null);
@@ -64,51 +98,61 @@ export default function UtvRateioTab({ veiculos, ano }: UtvRateioTabProps) {
   const loadManutencoes = async () => {
     setLoadingManutencoes(true);
     try {
-      const res = await fetchWithAuth('/api/utv/manutencoes');
+      const res = await fetchWithAuth("/api/utv/manutencoes");
       if (res.ok) {
         const data = await res.json();
         setManutencoes(data.manutencoes || []);
       }
     } catch (e) {
-      console.warn('Erro ao carregar manutenções:', e);
+      console.warn("Erro ao carregar manutenções:", e);
     } finally {
       setLoadingManutencoes(false);
     }
   };
 
   const handleCalcular = async () => {
-    if (!selectedVeiculoId || valorTotalInput === '' || Number(valorTotalInput) <= 0) return;
+    if (
+      !selectedVeiculoId ||
+      valorTotalInput === "" ||
+      Number(valorTotalInput) <= 0
+    )
+      return;
     setIsCalculando(true);
     setError(null);
 
     try {
-      const res = await fetchWithAuth('/api/utv/manutencoes/calcular', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetchWithAuth("/api/utv/manutencoes/calcular", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           veiculoId: selectedVeiculoId,
           valorTotal: Number(valorTotalInput),
           criterioRateio,
-          ano
-        })
+          ano,
+        }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
         setCalculoResultado(data.calculo);
       } else {
-        setError(data.message || 'Erro ao calcular rateio.');
+        setError(data.message || "Erro ao calcular rateio.");
       }
     } catch (err: any) {
-      setError(err.message || 'Erro de conexão ao calcular rateio.');
+      setError(err.message || "Erro de conexão ao calcular rateio.");
     } finally {
       setIsCalculando(false);
     }
   };
 
   const handleSalvarRateio = async () => {
-    if (!selectedVeiculoId || !descricao || valorTotalInput === '' || !calculoResultado) {
-      setError('Preencha a descrição, valor e gere o cálculo antes de salvar.');
+    if (
+      !selectedVeiculoId ||
+      !descricao ||
+      valorTotalInput === "" ||
+      !calculoResultado
+    ) {
+      setError("Preencha a descrição, valor e gere o cálculo antes de salvar.");
       return;
     }
 
@@ -117,325 +161,367 @@ export default function UtvRateioTab({ veiculos, ano }: UtvRateioTabProps) {
     setSuccessMessage(null);
 
     try {
-      const res = await fetchWithAuth('/api/utv/manutencoes/salvar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetchWithAuth("/api/utv/manutencoes/salvar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           veiculoId: selectedVeiculoId,
           data: dataManutencao,
           descricao,
           valorTotal: Number(valorTotalInput),
           criterioRateio,
-          detalhesRateio: calculoResultado.detalhes
-        })
+          detalhesRateio: calculoResultado.detalhes,
+        }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setSuccessMessage('Rateio de manutenção registrado com sucesso!');
-        setDescricao('');
-        setValorTotalInput('');
+        const msg = "Rateio de manutenção registrado com sucesso!";
+        setSuccessMessage(msg);
+        toast.success(msg);
+        setDescricao("");
+        setValorTotalInput("");
         setCalculoResultado(null);
         loadManutencoes();
       } else {
-        setError(data.message || 'Erro ao salvar rateio.');
+        const errMsg = data.message || "Erro ao salvar rateio.";
+        setError(errMsg);
+        toast.error(errMsg);
       }
     } catch (err: any) {
-      setError(err.message || 'Erro ao registrar rateio.');
+      const errMsg = err.message || "Erro ao registrar rateio.";
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setIsSalvando(false);
     }
   };
 
   const handleDeleteManutencao = async (id: string) => {
-    if (!confirm('Deseja excluir este registro de manutenção?')) return;
+    const ok = await confirm({
+      title: "Excluir manutenção",
+      description: "Deseja excluir este registro de manutenção e rateio?",
+      confirmLabel: "Excluir",
+      variant: "destructive",
+    });
+    if (!ok) return;
+
     try {
-      const res = await fetchWithAuth(`/api/utv/manutencoes/${id}`, { method: 'DELETE' });
+      const res = await fetchWithAuth(`/api/utv/manutencoes/${id}`, {
+        method: "DELETE",
+      });
       if (res.ok) {
+        toast.success("Registro de manutenção excluído.");
         loadManutencoes();
       } else {
         const data = await res.json();
-        alert(data.message || 'Erro ao excluir manutenção.');
+        toast.error(data.message || "Erro ao excluir manutenção.");
       }
     } catch (e: any) {
-      alert('Erro: ' + e.message);
+      toast.error("Erro: " + e.message);
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {ConfirmDialogElement}
 
-      {/* ── CARD PRINCIPAL: SIMULADOR DE RATEIO ── */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-6">
-
-        {/* Cabeçalho */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-amber-500/10 text-amber-600 rounded-2xl">
-              <Calculator className="w-6 h-6" />
+      {/* SIMULADOR DE RATEIO */}
+      <Card>
+        <CardHeader className="border-b border-border/70 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-accent text-accent-foreground border border-primary/15">
+              <Calculator className="size-5" />
             </div>
             <div>
-              <h3 className="text-base font-black text-slate-800">
-                Rateio Proporcional de Manutenção UTV
-              </h3>
-              <p className="text-xs text-slate-500">
-                Apoio a rateios com base no acúmulo real de KM rodados ou Horas de motor (utv.md)
-              </p>
+              <CardTitle>Rateio Proporcional de Manutenção UTV</CardTitle>
+              <CardDescription>
+                Apoio a rateios com base no acúmulo real de KM rodados ou Horas
+                de motor
+              </CardDescription>
             </div>
           </div>
-        </div>
+        </CardHeader>
 
-        {error && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start space-x-2 text-red-700 text-xs">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <CardContent className="space-y-5">
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
 
-        {successMessage && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start space-x-2 text-emerald-800 text-xs font-bold">
-            <CheckCircle className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
-            <span>{successMessage}</span>
-          </div>
-        )}
+          {successMessage && (
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300">
+              <CheckCircle className="size-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{successMessage}</span>
+            </div>
+          )}
 
-        {/* Formulário de Configuração do Rateio */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 bg-slate-50 border border-slate-200/80 rounded-2xl">
-
-          {/* Veículo */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-              Veículo UTV
-            </label>
-            <select
-              value={selectedVeiculoId}
-              onChange={(e) => setSelectedVeiculoId(e.target.value)}
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-            >
-              {veiculos.map(v => (
-                <option key={v.id} value={v.id}>{v.nome}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Data */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-              Data da Despesa
-            </label>
-            <input
-              type="date"
-              value={dataManutencao}
-              onChange={(e) => setDataManutencao(e.target.value)}
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-            />
-          </div>
-
-          {/* Valor Total */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-              Valor Total da Despesa (R$)
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={valorTotalInput}
-              onChange={(e) => setValorTotalInput(e.target.value === '' ? '' : Number(e.target.value))}
-              placeholder="0,00"
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-black text-amber-700"
-            />
-          </div>
-
-          {/* Critério de Rateio */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-              Critério Proporcional
-            </label>
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-white border border-slate-200 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setCriterioRateio('horas')}
-                className={`py-1 rounded-lg text-xs font-bold transition-all flex items-center justify-center space-x-1 cursor-pointer ${
-                  criterioRateio === 'horas'
-                    ? 'bg-amber-600 text-white shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
+          {/* Formulário */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 rounded-xl border border-border/80 bg-muted/40 p-4">
+            <div className="space-y-1.5">
+              <Label>Veículo UTV</Label>
+              <Select
+                value={selectedVeiculoId || undefined}
+                onValueChange={setSelectedVeiculoId}
               >
-                <Clock className="w-3.5 h-3.5" />
-                <span>Horímetro</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCriterioRateio('km')}
-                className={`py-1 rounded-lg text-xs font-bold transition-all flex items-center justify-center space-x-1 cursor-pointer ${
-                  criterioRateio === 'km'
-                    ? 'bg-amber-600 text-white shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Gauge className="w-3.5 h-3.5" />
-                <span>KM</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Descrição da Manutenção */}
-          <div className="md:col-span-4">
-            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-              Descrição do Serviço / Peças Trocadas
-            </label>
-            <input
-              type="text"
-              value={descricao}
-              onChange={(e) => setDescricao(e.target.value)}
-              placeholder="Ex: Troca de correia dentada CVT, pastilhas de freio dianteiras e troca de óleo do motor..."
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
-            />
-          </div>
-
-        </div>
-
-        {/* Tabela de Rateio Calculada em Tempo Real */}
-        {calculoResultado ? (
-          <div className="space-y-4 pt-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                  Partilha Calculada por Cotista (Critério: {criterioRateio === 'horas' ? 'Horas de Motor' : 'Quilometragem'})
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  Total acumulado considerado: {criterioRateio === 'horas' ? formatHorimetroDecimal(calculoResultado.totalUsoGeral) : formatKm(calculoResultado.totalUsoGeral)}
-                </p>
-              </div>
-
-              <span className="text-sm font-black text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-xl">
-                Total: {formatCurrencyBRL(calculoResultado.valorTotal)}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-200/80 rounded-2xl overflow-hidden">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 text-[11px] font-black uppercase tracking-wider text-slate-500 border-b border-slate-200">
-                    <th className="py-2.5 px-3">Cota</th>
-                    <th className="py-2.5 px-3">Cotista</th>
-                    <th className="py-2.5 px-3 text-right">Uso Acumulado Real</th>
-                    <th className="py-2.5 px-3 text-right">Participação (%)</th>
-                    <th className="py-2.5 px-3 text-right">Valor a Pagar</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {calculoResultado.detalhes.map((d: any) => (
-                    <tr key={d.cotistaId} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="py-2.5 px-3 font-bold text-amber-700 uppercase">
-                        {d.cotaNumero}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-800">
-                        {d.cotistaNome}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-medium text-slate-700">
-                        {criterioRateio === 'horas' ? formatHorimetroDecimal(d.usoAcumulado) : formatKm(d.usoAcumulado)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-black text-slate-700">
-                        {d.percentual.toFixed(1)}%
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-black text-emerald-700">
-                        {formatCurrencyBRL(d.valorRateado)}
-                      </td>
-                    </tr>
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione o veículo..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {veiculos.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>
+                      {v.nome}
+                    </SelectItem>
                   ))}
-                </tbody>
-              </table>
+                </SelectContent>
+              </Select>
             </div>
 
-            {/* Botão Salvar Rateio */}
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={handleSalvarRateio}
-                disabled={isSalvando || !descricao.trim()}
-                className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center space-x-2 disabled:opacity-50 cursor-pointer"
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-rat-data">Data da Despesa</Label>
+              <Input
+                id="utv-rat-data"
+                type="date"
+                value={dataManutencao}
+                onChange={(e) => setDataManutencao(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-rat-valor">Valor Total da Despesa (R$)</Label>
+              <Input
+                id="utv-rat-valor"
+                type="number"
+                step="0.01"
+                value={valorTotalInput}
+                onChange={(e) =>
+                  setValorTotalInput(
+                    e.target.value === "" ? "" : Number(e.target.value)
+                  )
+                }
+                placeholder="0,00"
+                className="font-bold text-primary tabular-nums"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Critério Proporcional</Label>
+              <Tabs
+                value={criterioRateio}
+                onValueChange={(val) =>
+                  setCriterioRateio(val as "horas" | "km")
+                }
+                className="gap-0"
               >
-                {isSalvando ? (
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4" />
-                )}
-                <span>Gravar Histórico de Rateio</span>
-              </button>
+                <TabsList className="w-full grid grid-cols-2">
+                  <TabsTrigger value="horas">
+                    <Clock className="size-3.5" />
+                    <span>Horímetro</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="km">
+                    <Gauge className="size-3.5" />
+                    <span>KM</span>
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
+            <div className="md:col-span-4 space-y-1.5">
+              <Label htmlFor="utv-rat-desc">
+                Descrição do Serviço / Peças Trocadas
+              </Label>
+              <Input
+                id="utv-rat-desc"
+                type="text"
+                value={descricao}
+                onChange={(e) => setDescricao(e.target.value)}
+                placeholder="Ex: Troca de correia dentada CVT, pastilhas de freio dianteiras e troca de óleo do motor..."
+              />
+            </div>
           </div>
-        ) : (
-          <div className="text-center py-6 text-slate-400 text-xs italic">
-            Insira o valor da manutenção acima para gerar a simulação do rateio proporcional.
-          </div>
-        )}
 
-      </div>
-
-      {/* ── HISTÓRICO DE RATEIOS SALVOS ── */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
-
-        <div className="flex items-center space-x-2 border-b border-slate-100 pb-3">
-          <History className="w-5 h-5 text-slate-600" />
-          <h3 className="text-base font-black text-slate-800">
-            Histórico de Manutenções & Rateios Registrados ({manutencoes.length})
-          </h3>
-        </div>
-
-        {manutencoes.length === 0 ? (
-          <div className="text-center py-8 text-slate-400 text-xs">
-            Nenhuma manutenção registrada anteriormente.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {manutencoes.map(m => (
-              <div key={m.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/60 pb-2">
-                  <div>
-                    <h4 className="font-black text-sm text-slate-800">{m.descricao}</h4>
-                    <span className="text-xs text-slate-500">
-                      {formatDateBR(m.data)} • Critério: {m.criterioRateio === 'horas' ? 'Horímetro Decimal' : 'Quilometragem (KM)'}
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-3">
-                    <span className="font-black text-emerald-700 text-sm">
-                      {formatCurrencyBRL(m.valorTotal)}
-                    </span>
-                    <button
-                      onClick={() => handleDeleteManutencao(m.id)}
-                      className="p-1 text-slate-400 hover:text-red-600 transition-colors"
-                      title="Excluir manutenção"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+          {/* Tabela Calculada */}
+          {calculoResultado ? (
+            <div className="space-y-4 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    Partilha Calculada por Cotista (Critério:{" "}
+                    {criterioRateio === "horas"
+                      ? "Horas de Motor"
+                      : "Quilometragem"}
+                    )
+                  </h4>
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Total acumulado considerado:{" "}
+                    {criterioRateio === "horas"
+                      ? formatHorimetroDecimal(calculoResultado.totalUsoGeral)
+                      : formatKm(calculoResultado.totalUsoGeral)}
+                  </p>
                 </div>
 
-                {/* Detalhes do Rateio */}
-                {m.detalhesRateio && m.detalhesRateio.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                    {m.detalhesRateio.map(d => (
-                      <div key={d.cotistaId} className="p-2 bg-white rounded-xl border border-slate-200 text-xs flex items-center justify-between shadow-2xs">
-                        <div>
-                          <span className="font-bold text-slate-800 block truncate">{d.cotistaNome}</span>
-                          <span className="text-[10px] text-amber-700 font-medium">{d.cotaNumero} • {d.percentual}%</span>
-                        </div>
-                        <span className="font-black text-slate-900">
-                          {formatCurrencyBRL(d.valorRateado)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <Badge variant="mx" size="md" className="text-xs tabular-nums">
+                  Total: {formatCurrencyBRL(calculoResultado.valorTotal)}
+                </Badge>
               </div>
-            ))}
+
+              <div className="overflow-hidden rounded-xl border border-border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Cota</TableHead>
+                      <TableHead>Cotista</TableHead>
+                      <TableHead className="text-right">
+                        Uso Acumulado Real
+                      </TableHead>
+                      <TableHead className="text-right">
+                        Participação (%)
+                      </TableHead>
+                      <TableHead className="text-right">
+                        Valor a Pagar
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {calculoResultado.detalhes.map((d: any) => (
+                      <TableRow key={d.cotistaId}>
+                        <TableCell className="font-semibold uppercase text-primary">
+                          {d.cotaNumero}
+                        </TableCell>
+                        <TableCell className="font-semibold">
+                          {d.cotistaNome}
+                        </TableCell>
+                        <TableCell className="text-right text-muted-foreground tabular-nums">
+                          {criterioRateio === "horas"
+                            ? formatHorimetroDecimal(d.usoAcumulado)
+                            : formatKm(d.usoAcumulado)}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums">
+                          {d.percentual.toFixed(1)}%
+                        </TableCell>
+                        <TableCell className="text-right font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          {formatCurrencyBRL(d.valorRateado)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <Button
+                  type="button"
+                  onClick={handleSalvarRateio}
+                  isLoading={isSalvando}
+                  disabled={!descricao.trim() || isCalculando}
+                >
+                  <Save className="size-4" />
+                  <span>Gravar Histórico de Rateio</span>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="py-6 text-center text-xs italic text-muted-foreground">
+              {isCalculando
+                ? "Calculando partilha proporcional..."
+                : "Insira o valor da manutenção acima para gerar a simulação do rateio proporcional."}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* HISTÓRICO DE RATEIOS SALVOS */}
+      <Card>
+        <CardHeader className="border-b border-border/70 pb-4">
+          <div className="flex items-center gap-2">
+            <History className="size-4 text-muted-foreground" />
+            <CardTitle>
+              Histórico de Manutenções & Rateios Registrados (
+              {manutencoes.length})
+            </CardTitle>
           </div>
-        )}
+        </CardHeader>
 
-      </div>
+        <CardContent>
+          {loadingManutencoes && manutencoes.length === 0 ? (
+            <div className="py-8 text-center text-xs text-muted-foreground">
+              Carregando histórico de manutenções...
+            </div>
+          ) : manutencoes.length === 0 ? (
+            <EmptyState
+              icon={<History />}
+              title="Nenhuma manutenção registrada"
+              description="As despesas e partilhas gravadas no simulador acima aparecerão aqui."
+            />
+          ) : (
+            <div className="space-y-3">
+              {manutencoes.map((m) => (
+                <div
+                  key={m.id}
+                  className="space-y-3 rounded-xl border border-border/80 bg-muted/35 p-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+                    <div>
+                      <h4 className="text-sm font-semibold text-foreground">
+                        {m.descricao}
+                      </h4>
+                      <span className="text-xs text-muted-foreground">
+                        {formatDateBR(m.data)} • Critério:{" "}
+                        {m.criterioRateio === "horas"
+                          ? "Horímetro Decimal"
+                          : "Quilometragem (KM)"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant="success"
+                        size="md"
+                        className="tabular-nums font-bold"
+                      >
+                        {formatCurrencyBRL(m.valorTotal)}
+                      </Badge>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => handleDeleteManutencao(m.id)}
+                        title="Excluir manutenção"
+                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
 
+                  {m.detalhesRateio && m.detalhesRateio.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                      {m.detalhesRateio.map((d) => (
+                        <div
+                          key={d.cotistaId}
+                          className="flex items-center justify-between rounded-lg border border-border/80 bg-card p-2.5 text-xs shadow-2xs"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="block truncate font-semibold text-foreground">
+                              {d.cotistaNome}
+                            </span>
+                            <span className="text-[11px] font-medium text-primary tabular-nums">
+                              {d.cotaNumero} • {d.percentual}%
+                            </span>
+                          </div>
+                          <span className="font-bold text-foreground tabular-nums shrink-0">
+                            {formatCurrencyBRL(d.valorRateado)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

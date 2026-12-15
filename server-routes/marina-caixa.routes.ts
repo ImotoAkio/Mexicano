@@ -21,13 +21,15 @@ async function handleUpsert(item: any) {
   const currentPool = getDbPool();
   if (!currentPool) return;
 
+  const isFaturado = item.formaPagamento === 'faturado';
   const tfId = `tf_cx_${item.id}`;
-  const tfStatus = item.formaPagamento === 'faturado' ? 'lancado' : 'realizado';
-  const tfDataPagamento = item.formaPagamento === 'faturado' ? null : (item.data || new Date().toISOString().split('T')[0]);
+  const tfStatus = isFaturado ? 'aguardando_aprovacao' : 'realizado';
+  const tfConferenciaStatus = isFaturado ? 'pendente' : null;
+  const tfDataPagamento = isFaturado ? null : (item.data || new Date().toISOString().split('T')[0]);
   const tfTipo = item.tipo === 'entrada' ? 'receita' : 'despesa';
   
   let desc = item.descricao || 'Operação de Caixa Marina';
-  if (item.formaPagamento === 'faturado') {
+  if (isFaturado) {
       desc += ' (Pendurado)';
   } else {
       desc += ` (${item.formaPagamento})`;
@@ -36,24 +38,45 @@ async function handleUpsert(item: any) {
   const categoriaStr = item.categoria || 'Caixa Marina';
   const vencimento = item.dataVencimento || item.data || new Date().toISOString().split('T')[0];
   const createdAt = new Date().toISOString();
+  const empresaDestino = isFaturado && categoriaStr === 'combustivel' ? 'Vale Administradora' : 'Marina Velho Chico';
+  const metaJson = isFaturado
+    ? JSON.stringify({
+        ...(item.combustivelLitros ? { litros: Number(item.combustivelLitros) } : {}),
+        sendToGempRequested: true,
+        conferencia: {
+          status: 'pendente',
+          origem: categoriaStr === 'combustivel' ? 'MARINA_COMBUSTIVEL' : 'MARINA_CAIXA',
+          empresaOrigem: 'Marina Velho Chico',
+          empresaDestinoSugerida: empresaDestino,
+          enviarAoGempAposAprovacao: true,
+          solicitadoPor: item.registradoPor || 'Caixa Marina',
+          solicitadoEm: createdAt,
+          ...(item.combustivelLitros ? { litros: Number(item.combustivelLitros) } : {}),
+        },
+      })
+    : null;
 
   await (currentPool as any).query(
     `INSERT INTO TransacoesFinanceiras (
-      id, tipo, categoria, descricao, valor, dataVencimento, dataPagamento, status, clienteId, embarcacaoId, empresa, createdAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Marina Velho Chico', ?)
+      id, tipo, categoria, descricao, valor, dataVencimento, dataPagamento, status, metodoPagamento, conferenciaStatus, metadata, clienteId, embarcacaoId, empresa, createdAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       descricao = VALUES(descricao),
       valor = VALUES(valor),
       clienteId = VALUES(clienteId),
       embarcacaoId = VALUES(embarcacaoId),
       dataPagamento = VALUES(dataPagamento),
-      status = VALUES(status),
+      metodoPagamento = VALUES(metodoPagamento),
+      status = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.status ELSE VALUES(status) END,
+      conferenciaStatus = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.conferenciaStatus ELSE VALUES(conferenciaStatus) END,
+      metadata = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.metadata ELSE COALESCE(VALUES(metadata), TransacoesFinanceiras.metadata) END,
       tipo = VALUES(tipo)`,
     [
       tfId, tfTipo, categoriaStr, desc, item.valor, 
-      vencimento, tfDataPagamento, tfStatus, 
+      vencimento, tfDataPagamento, tfStatus, item.formaPagamento || null, tfConferenciaStatus, metaJson,
       item.clienteId || null, 
       item.embarcacaoId || null, 
+      empresaDestino,
       createdAt
     ]
   );
@@ -103,7 +126,17 @@ router.post("/transacoes/save", requireMarinaManagerOrAdminAuth, sensitiveLimite
     }
 
     const io = (req.app as any).locals.io;
-    if (io) io.emit('marina_caixa_update', { action, data });
+    if (io) {
+      io.emit('marina_caixa_update', { action, data });
+      const hasFaturado = Array.isArray(data)
+        ? data.some((d: any) => d?.formaPagamento === 'faturado')
+        : data?.formaPagamento === 'faturado';
+      if (action === 'upsert' && hasFaturado) {
+        io.emit('finance_conferencia_updated', { action: 'queued', source: 'caixa_marina' });
+        io.emit('finance_updated', { source: 'caixa_marina' });
+      }
+    }
+    invalidateDbCache();
     res.json({ success: true });
   } catch (err: any) {
     console.error("[Caixa Marina Save Error]", err);
@@ -261,6 +294,10 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
         }
       });
       io.emit('marina_caixa_update', { action: 'upsert', data: caixaTransacao });
+      if (finalFormaPagamento === 'faturado') {
+        io.emit('finance_conferencia_updated', { action: 'queued', source: 'caixa_marina_abastecimento' });
+        io.emit('finance_updated', { source: 'caixa_marina_abastecimento' });
+      }
     }
 
     res.json({ success: true, transacao: caixaTransacao });

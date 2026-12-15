@@ -8,7 +8,6 @@ import {
   Plus,
   FileText,
   TrendingUp,
-  CalendarClock,
   Receipt,
   FileSearch,
   CheckCheck,
@@ -22,6 +21,7 @@ import {
   LayoutDashboard,
   Wallet
 } from 'lucide-react';
+import { WhatsAppIcon } from '../icons/WhatsAppIcon';
 import UserAvatarMenu from '../header/UserAvatarMenu';
 import FinanceiroSidebar from './FinanceiroSidebar';
 import FinanceDashboardPage from './FinanceDashboardPage';
@@ -33,7 +33,6 @@ import { Cliente, Embarcacao, TransacaoFinanceira } from '../../types';
 
 // Lazy-loaded secondary pages
 const FinanceFluxoCaixa = lazy(() => import('./FinanceFluxoCaixa'));
-const FinanceParcelasFixas = lazy(() => import('./FinanceParcelasFixas'));
 const BoletosPage = lazy(() => import('./BoletosPage'));
 const FinanceRepassesAsaas = lazy(() => import('./FinanceRepassesAsaas'));
 const FinanceClientesPage = lazy(() => import('./FinanceClientesPage'));
@@ -41,8 +40,10 @@ const FinanceRelatorios = lazy(() => import('./FinanceRelatorios'));
 const FinanceCadastroConfigs = lazy(() => import('./FinanceCadastroConfigs'));
 const FinanceGempMigrationPage = lazy(() => import('./FinanceGempMigrationPage'));
 const FinanceReservasPage = lazy(() => import('./FinanceReservasPage'));
+const FinanceConferenciaPage = lazy(() => import('./FinanceConferenciaPage'));
 const FinanceAgendamentosReportPage = lazy(() => import('./FinanceAgendamentosReportPage'));
 const AdminFuelPage = lazy(() => import('../MarinaFuelView'));
+const MarinaTanksView = lazy(() => import('../MarinaTanksView'));
 const FinanceWhatsAppPage = lazy(() => import('../FinanceWhatsAppPage'));
 
 function FinanceWhatsAppView() {
@@ -93,9 +94,9 @@ const COMPANIES = ['Todos', 'Marina Velho Chico', 'Vale Administradora', 'Mexica
 
 const FINANCE_MOBILE_NAV_ITEMS = [
   { id: 'dashboard', label: 'Resumo' },
+  { id: 'conferencia', label: 'Conferência' },
   { id: 'lancamentos', label: 'Lançamentos' },
   { id: 'fluxo', label: 'Fluxo' },
-  { id: 'parcelas', label: 'Parcelas' },
   { id: 'boletos', label: 'Boletos' },
   { id: 'repasses_asaas', label: 'Repasses' },
   { id: 'clientes', label: 'Clientes' },
@@ -104,14 +105,17 @@ const FINANCE_MOBILE_NAV_ITEMS = [
   { id: 'whatsapp', label: 'WhatsApp' },
   { id: 'relatorios', label: 'DRE' },
   { id: 'cadastros', label: 'Cadastros' },
-  { id: 'combustivel', label: 'Combustível' },
+  { id: 'combustivel', label: 'Abastecimentos' },
+  { id: 'tanques', label: 'Tanques' },
   { id: 'gemp', label: 'ERP GEMP' },
 ];
 
 export default function FinanceiroDashboard({ onLogout, operadorNome }: FinanceiroDashboardProps) {
   // Navigation
   const [activeNav, setActiveNav] = useState<string>(() => {
-    return localStorage.getItem('financeiro_active_nav') || 'dashboard';
+    const saved = localStorage.getItem('financeiro_active_nav');
+    if (!saved || saved === 'parcelas') return 'dashboard';
+    return saved;
   });
 
   // Sidebar collapse
@@ -292,14 +296,26 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
 
     try {
       const token = localStorage.getItem('admin_token');
-      await fetch('/api/financeiro/transacoes/save', {
+      const res = await fetch('/api/financeiro/transacoes/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ action: 'upsert', data: withIds })
       });
+      const json = await res.json().catch(() => ({}));
       fetchGlobalData();
       window.dispatchEvent(new CustomEvent('finance_updated'));
-      showToast('Lançamento salvo com sucesso!');
+      if (json?.gempSync) {
+        if (json.gempSync.failed > 0) {
+          const firstErr = json.gempSync.results?.find((r: any) => r.status === 'error')?.message || 'Falha ao enviar ao GEMP.';
+          alert(`Salvo localmente! Porém houve erro no envio ao GEMP (${json.gempSync.sent} enviados, ${json.gempSync.failed} falha): ${firstErr}`);
+        } else if (json.gempSync.sent > 0) {
+          showToast(`Lançamento salvo e enviado ao GEMP (${json.gempSync.sent})!`);
+        } else {
+          showToast('Lançamento salvo com sucesso!');
+        }
+      } else {
+        showToast('Lançamento salvo com sucesso!');
+      }
     } catch {
       alert('Erro ao salvar lançamento financeiro.');
     }
@@ -328,6 +344,23 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
     }> = [];
 
     const todayStr = new Date().toISOString().substring(0, 10);
+    const pendentesConf = transacoes.filter(
+      t =>
+        (t.conferenciaStatus === 'pendente' || t.status === 'aguardando_aprovacao') &&
+        t.status !== 'cancelado'
+    );
+    if (pendentesConf.length > 0) {
+      const totalConf = pendentesConf.reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+      list.push({
+        id: `conferencia-pendentes-${pendentesConf.length}`,
+        type: 'aberto',
+        title: `${pendentesConf.length} lançamento(s) aguardando conferência`,
+        desc: `R$ ${totalConf.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} aguardando aprovação antes do GEMP`,
+        time: 'Conferência',
+        targetNav: 'conferencia'
+      });
+    }
+
     const vencidas = transacoes.filter(
       t => t.tipo === 'receita' && (t.status === 'vencido' || (t.status === 'lancado' && t.dataVencimento < todayStr))
     );
@@ -401,10 +434,6 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
           e.preventDefault();
           handleNavSelect('fluxo');
           showToast('Atalho Alt + F → Fluxo de Caixa');
-        } else if (k === 'p') {
-          e.preventDefault();
-          handleNavSelect('parcelas');
-          showToast('Atalho Alt + P → Gestão de Parcelas');
         } else if (k === 'b') {
           e.preventDefault();
           handleNavSelect('boletos');
@@ -412,7 +441,7 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
         } else if (k === 'w') {
           e.preventDefault();
           handleNavSelect('whatsapp');
-          showToast('Atalho Alt + W → WhatsApp Cobrança');
+          showToast('Atalho Alt + W → WhatsApp');
         } else if (k === 'r') {
           e.preventDefault();
           handleNavSelect('relatorios');
@@ -448,13 +477,14 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
         { id: 'nav-dash', label: 'Ir para Visão Geral (Dashboard)', shortcut: 'Alt + D', nav: 'dashboard' },
         { id: 'nav-lanc', label: 'Ir para Lançamentos (Contas a Pagar/Receber)', shortcut: 'Alt + L', nav: 'lancamentos' },
         { id: 'nav-flux', label: 'Ir para Fluxo de Caixa', shortcut: 'Alt + F', nav: 'fluxo' },
-        { id: 'nav-parc', label: 'Ir para Gestão de Parcelas', shortcut: 'Alt + P', nav: 'parcelas' },
         { id: 'nav-bole', label: 'Ir para Boletos & Cobrança', shortcut: 'Alt + B', nav: 'boletos' },
         { id: 'nav-rep', label: 'Ir para Repasses Asaas', nav: 'repasses_asaas' },
         { id: 'nav-cli', label: 'Ir para Clientes & Cotistas', shortcut: 'Alt + C', nav: 'clientes' },
-        { id: 'nav-wa', label: 'Ir para WhatsApp Cobrança', shortcut: 'Alt + W', nav: 'whatsapp' },
+        { id: 'nav-wa', label: 'Ir para WhatsApp', shortcut: 'Alt + W', nav: 'whatsapp' },
         { id: 'nav-res', label: 'Ir para Consulta de Reservas', nav: 'reservas' },
         { id: 'nav-agrep', label: 'Ir para Relatórios & Agendamentos', nav: 'agendamentos_relatorios' },
+        { id: 'nav-comb', label: 'Ir para Abastecimentos', nav: 'combustivel' },
+        { id: 'nav-tanq', label: 'Ir para Controle de Tanques (Combustível)', nav: 'tanques' },
         { id: 'nav-rela', label: 'Ir para Relatórios & DRE', shortcut: 'Alt + R', nav: 'relatorios' },
         { id: 'nav-novo', label: 'Cadastrar Novo Lançamento', shortcut: 'Alt + N', action: () => setNovoLancamentoDrawerOpen(true) },
       ] };
@@ -475,11 +505,12 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
       { id: 'nav-dash', label: 'Ir para Visão Geral (Dashboard)', shortcut: 'Alt + D', nav: 'dashboard' },
       { id: 'nav-lanc', label: 'Ir para Lançamentos', shortcut: 'Alt + L', nav: 'lancamentos' },
       { id: 'nav-flux', label: 'Ir para Fluxo de Caixa', shortcut: 'Alt + F', nav: 'fluxo' },
-      { id: 'nav-parc', label: 'Ir para Gestão de Parcelas', shortcut: 'Alt + P', nav: 'parcelas' },
       { id: 'nav-bole', label: 'Ir para Boletos & Cobrança', shortcut: 'Alt + B', nav: 'boletos' },
       { id: 'nav-rep', label: 'Ir para Repasses Asaas', nav: 'repasses_asaas' },
       { id: 'nav-cli', label: 'Ir para Clientes & Cotistas', shortcut: 'Alt + C', nav: 'clientes' },
-      { id: 'nav-wa', label: 'Ir para WhatsApp Cobrança', shortcut: 'Alt + W', nav: 'whatsapp' },
+      { id: 'nav-wa', label: 'Ir para WhatsApp', shortcut: 'Alt + W', nav: 'whatsapp' },
+      { id: 'nav-comb', label: 'Ir para Abastecimentos', nav: 'combustivel' },
+      { id: 'nav-tanq', label: 'Ir para Controle de Tanques (Combustível)', nav: 'tanques' },
       { id: 'nav-rela', label: 'Ir para Relatórios & DRE', shortcut: 'Alt + R', nav: 'relatorios' },
     ].filter(a => a.label.toLowerCase().includes(q));
 
@@ -696,18 +727,24 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
         <div className="lg:hidden shrink-0 bg-white border-b border-stone-200/80 px-3 py-2 space-y-1.5">
           <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar">
             {FINANCE_MOBILE_NAV_ITEMS.map(item => {
-              const isActive = activeNav === item.id || (item.id === 'whatsapp' && activeNav === 'finance-whatsapp');
+              const isWhatsApp = item.id === 'whatsapp';
+              const isActive = activeNav === item.id || (isWhatsApp && activeNav === 'finance-whatsapp');
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleNavSelect(item.id)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-mx-ink text-white border-mx-ink shadow-2xs'
-                      : 'bg-stone-50 text-stone-600 border-stone-200/80 hover:bg-stone-100'
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                    isWhatsApp
+                      ? isActive
+                        ? 'bg-[#25D366] text-white border-[#25D366] shadow-2xs'
+                        : 'bg-[#25D366]/10 text-[#128C7E] border-[#25D366]/30 hover:bg-[#25D366]/15'
+                      : isActive
+                        ? 'bg-mx-ink text-white border-mx-ink shadow-2xs'
+                        : 'bg-stone-50 text-stone-600 border-stone-200/80 hover:bg-stone-100'
                   }`}
                 >
+                  {isWhatsApp && <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />}
                   {item.label}
                 </button>
               );
@@ -761,7 +798,16 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
                   empresaFiltro={empresaFiltro}
                   privacyMode={privacyMode}
                   onOpenNovoLancamento={() => setNovoLancamentoDrawerOpen(true)}
+                  onOpenConferencia={() => handleNavSelect('conferencia')}
                   hideTopHeader={false}
+                />
+              )}
+
+              {activeNav === 'conferencia' && (
+                <FinanceConferenciaPage
+                  empresaFiltro={empresaFiltro}
+                  privacyMode={privacyMode}
+                  operadorNome={resolvedOperadorNome}
                 />
               )}
 
@@ -775,7 +821,6 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
               )}
 
               {activeNav === 'fluxo' && <FinanceFluxoCaixa />}
-              {activeNav === 'parcelas' && <FinanceParcelasFixas />}
               {activeNav === 'boletos' && <BoletosPage />}
               {activeNav === 'repasses_asaas' && (
                 <FinanceRepassesAsaas
@@ -790,7 +835,13 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
               {activeNav === 'relatorios' && <FinanceRelatorios />}
               {activeNav === 'cadastros' && <FinanceCadastroConfigs />}
               {activeNav === 'gemp' && <FinanceGempMigrationPage />}
-              {activeNav === 'combustivel' && <FuelWrapper operadorNome={operadorNome} />}
+              {activeNav === 'combustivel' && <FuelWrapper operadorNome={resolvedOperadorNome} />}
+              {activeNav === 'tanques' && (
+                <MarinaTanksView
+                  operadorNome={resolvedOperadorNome}
+                  showToast={(msg) => showToast(msg)}
+                />
+              )}
             </Suspense>
           </div>
         </main>
@@ -954,7 +1005,7 @@ export default function FinanceiroDashboard({ onLogout, operadorNome }: Financei
             setNovoLancamentoDrawerOpen(true);
           } else if (target === 'search') {
             setQuickSearchOpen(true);
-          } else if (['dashboard', 'lancamentos', 'fluxo', 'parcelas', 'boletos', 'repasses_asaas', 'relatorios', 'reservas', 'agendamentos_relatorios'].includes(target)) {
+          } else if (['dashboard', 'lancamentos', 'fluxo', 'boletos', 'repasses_asaas', 'relatorios', 'reservas', 'agendamentos_relatorios', 'combustivel', 'tanques'].includes(target)) {
             handleNavSelect(target);
           }
         }}

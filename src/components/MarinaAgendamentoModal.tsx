@@ -8,6 +8,7 @@ import { boatDB, clientDB } from '../db';
 import { isInternalMexicano } from '../utils/constants';
 import { Embarcacao, Cliente } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
+import { parseAcessoriosSolicitados } from '../utils/acessoriosUtils';
 import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
 
 interface MarinaAgendamentoModalProps {
@@ -54,16 +55,28 @@ export default function MarinaAgendamentoModal({
   const [litrosAbastecer, setLitrosAbastecer] = useState('');
 
   // Accessories & Notes
-  const [acessorios, setAcessorios] = useState({
+  const [acessorios, setAcessorios] = useState<{
+    levarAcessorios?: boolean;
+    gelo: boolean;
+    churrasqueira: boolean;
+    tenda: boolean;
+    mesa: boolean;
+    bancos: number;
+  }>({
     gelo: false,
     churrasqueira: false,
     tenda: false,
-    mesa: false
+    mesa: false,
+    bancos: 0
   });
   const [observacoesDescida, setObservacoesDescida] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
+    byBoatId: {},
+    byBoatClient: {},
+  });
 
   // Load boats and clients from local DB
   const [boats, setBoats] = useState<Embarcacao[]>([]);
@@ -75,6 +88,18 @@ export default function MarinaAgendamentoModal({
       const allClients = clientDB.getAll() || [];
       setBoats(allBoats);
       setClients(allClients);
+
+      const token = localStorage.getItem('admin_token');
+      if (token) {
+        fetch('/api/marina/bloqueios-financeiros', {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then(d => {
+            if (d) setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
+          })
+          .catch(() => {});
+      }
 
       if (editingAgendamento) {
         const isAv = editingAgendamento.origem === 'avulso';
@@ -93,7 +118,16 @@ export default function MarinaAgendamentoModal({
         setPessoasABordo(editingAgendamento.pessoasABordo?.toString() || '');
         setCombustivelModo(editingAgendamento.combustivelInicial === 'tanque_cheio' ? 'tanque_cheio' : editingAgendamento.litrosAbastecerPrevio ? 'especifico' : 'nivel_atual');
         setLitrosAbastecer(editingAgendamento.litrosAbastecerPrevio || '');
-        setObservacoesDescida(editingAgendamento.observacoesDescida || editingAgendamento.observacoes || '');
+        setObservacoesDescida(editingAgendamento.observacoesDescida || editingAgendamento.observacoes || editingAgendamento.observações || '');
+        const parsedAc = parseAcessoriosSolicitados(editingAgendamento.acessoriosSolicitados);
+        setAcessorios({
+          levarAcessorios: parsedAc?.levarAcessorios,
+          gelo: Boolean(parsedAc?.gelo),
+          churrasqueira: Boolean(parsedAc?.churrasqueira),
+          tenda: Boolean(parsedAc?.tenda),
+          mesa: Boolean(parsedAc?.mesa),
+          bancos: Number(parsedAc?.bancos) || 0
+        });
       } else {
         setTipoAgendamento('marina');
         setSelectedBoatId('');
@@ -111,7 +145,7 @@ export default function MarinaAgendamentoModal({
         setCombustivelModo('nivel_atual');
         setLitrosAbastecer('');
         setObservacoesDescida('');
-        setAcessorios({ gelo: false, churrasqueira: false, tenda: false, mesa: false });
+        setAcessorios({ gelo: false, churrasqueira: false, tenda: false, mesa: false, bancos: 0 });
       }
       setErrorMsg('');
     }
@@ -161,9 +195,25 @@ export default function MarinaAgendamentoModal({
 
   const selectedBoat = boats.find(b => b.id === selectedBoatId);
 
+  const activeBlockInfo = useMemo(() => {
+    if (tipoAgendamento !== 'marina' || !selectedBoatId) return null;
+    if (selectedClientId && boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClientId}`]?.blocked) {
+      return boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClientId}`];
+    }
+    if (boatBlocks.byBoatId[selectedBoatId]?.isBoatWideBlock) {
+      return boatBlocks.byBoatId[selectedBoatId];
+    }
+    return null;
+  }, [tipoAgendamento, selectedBoatId, selectedClientId, boatBlocks]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+
+    if (activeBlockInfo?.blocked) {
+      setErrorMsg(activeBlockInfo.motivo || 'Embarcação bloqueada por pendência financeira.');
+      return;
+    }
 
     if (tipoAgendamento === 'marina' && !selectedBoatId) {
       setErrorMsg('Por favor, selecione uma embarcação da marina.');
@@ -204,8 +254,23 @@ export default function MarinaAgendamentoModal({
       pessoasABordo: pessoasABordo ? parseInt(pessoasABordo, 10) : null,
       combustivelInicial: combustivelModo === 'tanque_cheio' ? 'tanque_cheio' : combustivelModo === 'especifico' ? 'abastecer_previamente' : 'descer_como_esta',
       litrosAbastecerPrevio: combustivelModo === 'especifico' && litrosAbastecer ? litrosAbastecer : null,
-      acessoriosSolicitados: acessorios,
-      observacoesDescida: observacoesDescida.trim() || null
+      acessoriosSolicitados: (() => {
+        const hasAny =
+          acessorios.gelo ||
+          acessorios.churrasqueira ||
+          acessorios.tenda ||
+          acessorios.mesa ||
+          (acessorios.bancos || 0) > 0;
+        if (!hasAny && editingAgendamento && !editingAgendamento.acessoriosSolicitados) {
+          return null;
+        }
+        return {
+          ...acessorios,
+          levarAcessorios: hasAny || acessorios.levarAcessorios === false ? hasAny : undefined
+        };
+      })(),
+      observacoesDescida: observacoesDescida.trim() || null,
+      observacoes: observacoesDescida.trim() || null
     };
 
     try {
@@ -357,33 +422,45 @@ export default function MarinaAgendamentoModal({
                     </div>
                     <div className="max-h-56 overflow-y-auto p-1 space-y-0.5 subtle-scrollbar">
                       {filteredBoats.length > 0 ? (
-                        filteredBoats.map((b) => (
-                          <button
-                            key={b.id}
-                            type="button"
-                            onClick={() => handleSelectBoat(b)}
-                            className={`w-full flex items-center justify-between p-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
-                              b.id === selectedBoatId ? 'bg-blue-50 text-blue-900 font-bold' : 'hover:bg-slate-50 text-slate-700'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 truncate">
-                              <span className="font-bold">{b.nome}</span>
-                              <span className="text-[11px] text-slate-400">({b.modelo || b.tipo})</span>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {b.vaga && (
-                                <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
-                                  Vaga {b.vaga}
-                                </span>
-                              )}
-                              {b.empresas?.includes('MARINA') && (
-                                <span className="text-[9px] font-extrabold bg-blue-100 text-blue-700 px-1 py-0.2 rounded uppercase">
-                                  Marina
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        ))
+                        filteredBoats.map((b) => {
+                          const bBlock = boatBlocks.byBoatId[b.id];
+                          return (
+                            <button
+                              key={b.id}
+                              type="button"
+                              onClick={() => handleSelectBoat(b)}
+                              className={`w-full flex items-center justify-between p-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                                bBlock?.isBoatWideBlock
+                                  ? 'bg-rose-50/70 text-rose-900 hover:bg-rose-50'
+                                  : b.id === selectedBoatId
+                                  ? 'bg-blue-50 text-blue-900 font-bold'
+                                  : 'hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 truncate">
+                                <span className="font-bold">{b.nome}</span>
+                                <span className="text-[11px] text-slate-400">({b.modelo || b.tipo})</span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {bBlock?.isBoatWideBlock && (
+                                  <span className="text-[9px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded uppercase">
+                                    Bloqueada
+                                  </span>
+                                )}
+                                {b.vaga && (
+                                  <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                                    Vaga {b.vaga}
+                                  </span>
+                                )}
+                                {b.empresas?.includes('MARINA') && (
+                                  <span className="text-[9px] font-extrabold bg-blue-100 text-blue-700 px-1 py-0.2 rounded uppercase">
+                                    Marina
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
                       ) : (
                         <p className="p-3 text-center text-xs text-slate-400">Nenhuma embarcação vinculada à Marina encontrada.</p>
                       )}
@@ -724,6 +801,34 @@ export default function MarinaAgendamentoModal({
             />
           </div>
 
+          {activeBlockInfo?.blocked && (
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
+                    Bloqueio Financeiro Ativo — Agendamento Impedido
+                  </div>
+                  <p className="text-xs font-medium text-rose-800 mt-0.5">{activeBlockInfo.motivo}</p>
+                </div>
+              </div>
+              {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
+                <div className="pl-6 space-y-1">
+                  {activeBlockInfo.titulos.slice(0, 4).map((t: any) => (
+                    <div key={t.id} className="text-[11px] bg-white/80 border border-rose-200/80 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-rose-950">
+                        {t.descricao} <span className="text-rose-600 font-normal">({t.empresa || 'Financeiro'})</span>
+                      </span>
+                      <span className="shrink-0 font-mono font-bold text-rose-700">
+                        Venc. {t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '—'} • R$ {Number(t.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Modal Footer */}
           <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
             <button
@@ -736,8 +841,8 @@ export default function MarinaAgendamentoModal({
             </button>
             <button
               type="submit"
-              disabled={loading}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-md shadow-blue-600/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+              disabled={loading || Boolean(activeBlockInfo?.blocked)}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-md shadow-blue-600/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />

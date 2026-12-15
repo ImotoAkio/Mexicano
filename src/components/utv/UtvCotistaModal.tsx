@@ -1,8 +1,26 @@
-import React, { useState, useEffect } from 'react';
-import { X, User, Phone, Mail, FileText, CheckCircle, AlertTriangle } from 'lucide-react';
-import { UtvCotista, Cliente } from '../../types';
-import { fetchWithAuth } from '../../utils/apiAuth';
-import { clientDB } from '../../db';
+import React, { useState, useEffect, useMemo } from "react";
+import { User, AlertTriangle, CheckCircle } from "lucide-react";
+import { UtvCotista, Cliente } from "../../types";
+import { fetchWithAuth } from "../../utils/apiAuth";
+import { clientDB } from "../../db";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Button,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Combobox,
+  toast,
+} from "@/components/ui";
 
 interface UtvCotistaModalProps {
   isOpen: boolean;
@@ -15,17 +33,19 @@ export default function UtvCotistaModal({
   isOpen,
   onClose,
   onSuccess,
-  cotistaToEdit
+  cotistaToEdit,
 }: UtvCotistaModalProps) {
-  const [nome, setNome] = useState('');
-  const [cotaNumero, setCotaNumero] = useState('');
-  const [telefone, setTelefone] = useState('');
-  const [email, setEmail] = useState('');
-  const [cpf, setCpf] = useState('');
+  const [nome, setNome] = useState("");
+  const [cotaNumero, setCotaNumero] = useState("");
+  const [telefone, setTelefone] = useState("");
+  const [email, setEmail] = useState("");
+  const [cpf, setCpf] = useState("");
   const [limiteDiasAnual, setLimiteDiasAnual] = useState<number>(30);
-  const [anoExercicio, setAnoExercicio] = useState<number>(new Date().getFullYear());
-  const [status, setStatus] = useState<'ativo' | 'inativo'>('ativo');
-  const [selectedClienteId, setSelectedClienteId] = useState('');
+  const [anoExercicio, setAnoExercicio] = useState<number>(
+    new Date().getFullYear()
+  );
+  const [status, setStatus] = useState<"ativo" | "inativo">("ativo");
+  const [selectedClienteId, setSelectedClienteId] = useState("");
 
   const [clientesBase, setClientesBase] = useState<Cliente[]>([]);
   const [loading, setLoading] = useState(false);
@@ -37,36 +57,51 @@ export default function UtvCotistaModal({
       setClientesBase(clientDB.getAll() || []);
 
       if (cotistaToEdit) {
-        setNome(cotistaToEdit.nome || '');
-        setCotaNumero(cotistaToEdit.cotaNumero || '');
-        setTelefone(cotistaToEdit.telefone || '');
-        setEmail(cotistaToEdit.email || '');
-        setCpf(cotistaToEdit.cpf || '');
-        setLimiteDiasAnual(cotistaToEdit.limiteDiasAnual !== undefined ? cotistaToEdit.limiteDiasAnual : 30);
-        setAnoExercicio(cotistaToEdit.anoExercicio || new Date().getFullYear());
-        setStatus(cotistaToEdit.status || 'ativo');
-        setSelectedClienteId(cotistaToEdit.clienteId || '');
+        setNome(cotistaToEdit.nome || "");
+        setCotaNumero(cotistaToEdit.cotaNumero || "");
+        setTelefone(cotistaToEdit.telefone || "");
+        setEmail(cotistaToEdit.email || "");
+        setCpf(cotistaToEdit.cpf || "");
+        setLimiteDiasAnual(
+          cotistaToEdit.limiteDiasAnual !== undefined
+            ? cotistaToEdit.limiteDiasAnual
+            : 30
+        );
+        setAnoExercicio(
+          cotistaToEdit.anoExercicio || new Date().getFullYear()
+        );
+        setStatus(cotistaToEdit.status || "ativo");
+        setSelectedClienteId(cotistaToEdit.clienteId || "");
       } else {
-        setNome('');
-        setCotaNumero('Cota 01');
-        setTelefone('');
-        setEmail('');
-        setCpf('');
+        setNome("");
+        setCotaNumero("Cota 01");
+        setTelefone("");
+        setEmail("");
+        setCpf("");
         setLimiteDiasAnual(30);
         setAnoExercicio(new Date().getFullYear());
-        setStatus('ativo');
-        setSelectedClienteId('');
+        setStatus("ativo");
+        setSelectedClienteId("");
       }
     }
   }, [isOpen, cotistaToEdit]);
 
-  if (!isOpen) return null;
+  const clienteOptions = useMemo(
+    () =>
+      clientesBase.map((cli) => ({
+        value: cli.id,
+        label: cli.nome,
+        sublabel: cli.cpf ? `CPF: ${cli.cpf}` : cli.telefone || undefined,
+        keywords: `${cli.nome} ${cli.cpf || ""} ${cli.telefone || ""}`,
+      })),
+    [clientesBase]
+  );
 
   // Quando seleciona um cliente da base náutica existente, preenche os dados automaticamente
   const handleSelectClienteExistente = (clienteId: string) => {
     setSelectedClienteId(clienteId);
     if (!clienteId) return;
-    const cli = clientesBase.find(c => c.id === clienteId);
+    const cli = clientesBase.find((c) => c.id === clienteId);
     if (cli) {
       setNome(cli.nome);
       if (cli.telefone) setTelefone(cli.telefone);
@@ -78,7 +113,7 @@ export default function UtvCotistaModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nome || !cotaNumero) {
-      setError('Nome e número da cota são obrigatórios.');
+      setError("Nome e número da cota são obrigatórios.");
       return;
     }
 
@@ -86,9 +121,9 @@ export default function UtvCotistaModal({
     setError(null);
 
     try {
-      const res = await fetchWithAuth('/api/utv/cotistas/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetchWithAuth("/api/utv/cotistas/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: cotistaToEdit?.id,
           clienteId: selectedClienteId || null,
@@ -99,228 +134,208 @@ export default function UtvCotistaModal({
           cpf,
           limiteDiasAnual: Number(limiteDiasAnual) || 30,
           anoExercicio: Number(anoExercicio) || new Date().getFullYear(),
-          status
-        })
+          status,
+        }),
       });
 
       const data = await res.json();
       if (!res.ok || data.error) {
-        setError(data.message || 'Erro ao salvar cotista.');
+        setError(data.message || "Erro ao salvar cotista.");
       } else {
+        toast.success(
+          cotistaToEdit
+            ? "Cotista UTV atualizado com sucesso!"
+            : "Cotista UTV cadastrado com sucesso!"
+        );
         onSuccess();
         onClose();
       }
     } catch (err: any) {
-      setError(err.message || 'Erro de comunicação ao salvar cotista.');
+      setError(err.message || "Erro de comunicação ao salvar cotista.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-
-        {/* Header */}
-        <div className="px-6 py-5 bg-gradient-to-r from-amber-600 to-amber-700 text-white flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-white/10 rounded-xl">
-              <User className="w-5 h-5 text-white" />
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto light-scrollbar">
+        <DialogHeader>
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground border border-primary/15">
+              <User className="size-5" />
             </div>
             <div>
-              <h3 className="font-bold text-lg text-white">
-                {cotistaToEdit ? 'Editar Cotista UTV' : 'Novo Cotista UTV'}
-              </h3>
-              <p className="text-xs text-amber-100">Controle de franquia anual (30 dias) e cotas</p>
+              <DialogTitle>
+                {cotistaToEdit ? "Editar Cotista UTV" : "Novo Cotista UTV"}
+              </DialogTitle>
+              <DialogDescription>
+                Controle de franquia anual (30 dias) e cotas
+              </DialogDescription>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        </DialogHeader>
 
-        {/* Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
-
+        <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start space-x-2 text-red-700 text-xs">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {/* Importar de Cliente Existente */}
           {clientesBase.length > 0 && !cotistaToEdit && (
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+            <div className="space-y-1.5 rounded-xl border border-border/80 bg-muted/50 p-3">
+              <Label>
                 Vincular a Cliente Existente da Base Náutica (Opcional)
-              </label>
-              <select
+              </Label>
+              <Combobox
+                options={clienteOptions}
                 value={selectedClienteId}
-                onChange={(e) => handleSelectClienteExistente(e.target.value)}
-                className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700"
-              >
-                <option value="">Nenhum (Cadastrar cotista avulso)</option>
-                {clientesBase.map(cli => (
-                  <option key={cli.id} value={cli.id}>
-                    {cli.nome} {cli.cpf ? `(CPF: ${cli.cpf})` : ''}
-                  </option>
-                ))}
-              </select>
+                onValueChange={handleSelectClienteExistente}
+                placeholder="Nenhum (Cadastrar cotista avulso)"
+                searchPlaceholder="Buscar cliente por nome ou CPF..."
+                emptyText="Nenhum cliente encontrado."
+                clearable
+              />
             </div>
           )}
 
           {/* Nome e Cota */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Nome do Cotista
-              </label>
-              <input
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-cot-nome">Nome do Cotista</Label>
+              <Input
+                id="utv-cot-nome"
                 type="text"
                 value={nome}
                 onChange={(e) => setNome(e.target.value)}
                 required
                 placeholder="Ex: João da Silva"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Identificação da Cota
-              </label>
-              <input
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-cot-cota">Identificação da Cota</Label>
+              <Input
+                id="utv-cot-cota"
                 type="text"
                 value={cotaNumero}
                 onChange={(e) => setCotaNumero(e.target.value)}
                 required
                 placeholder="Ex: Cota 01, Cota A..."
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
               />
             </div>
           </div>
 
           {/* Telefone e Email */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                Telefone / WhatsApp
-              </label>
-              <input
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-cot-tel">Telefone / WhatsApp</Label>
+              <Input
+                id="utv-cot-tel"
                 type="text"
                 value={telefone}
                 onChange={(e) => setTelefone(e.target.value)}
                 placeholder="(00) 00000-0000"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                E-mail
-              </label>
-              <input
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-cot-email">E-mail</Label>
+              <Input
+                id="utv-cot-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="cliente@email.com"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
               />
             </div>
           </div>
 
           {/* CPF */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-              CPF
-            </label>
-            <input
+          <div className="space-y-1.5">
+            <Label htmlFor="utv-cot-cpf">CPF</Label>
+            <Input
+              id="utv-cot-cpf"
               type="text"
               value={cpf}
               onChange={(e) => setCpf(e.target.value)}
               placeholder="000.000.000-00"
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
             />
           </div>
 
           {/* Franquia de Dias e Ano de Exercício */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-amber-50/60 rounded-2xl border border-amber-200">
-            <div>
-              <label className="block text-xs font-bold text-amber-900 uppercase mb-1">
-                Limite Anual de Dias
-              </label>
-              <input
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-primary/15 bg-accent/50 p-3.5">
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-cot-limite">Limite Anual de Dias</Label>
+              <Input
+                id="utv-cot-limite"
                 type="number"
                 value={limiteDiasAnual}
                 onChange={(e) => setLimiteDiasAnual(Number(e.target.value))}
                 required
-                className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-black text-amber-900"
+                className="font-bold tabular-nums"
               />
-              <span className="text-[10px] text-amber-700 mt-1 block">
+              <span className="block text-[11px] text-muted-foreground">
                 Padrão operacional: 30 dias por ano
               </span>
             </div>
-            <div>
-              <label className="block text-xs font-bold text-amber-900 uppercase mb-1">
-                Ano de Exercício
-              </label>
-              <input
+            <div className="space-y-1.5">
+              <Label htmlFor="utv-cot-ano">Ano de Exercício</Label>
+              <Input
+                id="utv-cot-ano"
                 type="number"
                 value={anoExercicio}
                 onChange={(e) => setAnoExercicio(Number(e.target.value))}
                 required
-                className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-black text-amber-900"
+                className="font-bold tabular-nums"
               />
-              <span className="text-[10px] text-amber-700 mt-1 block">
+              <span className="block text-[11px] text-muted-foreground">
                 Ano vigente da cota
               </span>
             </div>
           </div>
 
           {/* Status */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-              Status do Cotista
-            </label>
-            <select
+          <div className="space-y-1.5">
+            <Label>Status do Cotista</Label>
+            <Select
               value={status}
-              onChange={(e) => setStatus(e.target.value as any)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
+              onValueChange={(val) => setStatus(val as "ativo" | "inativo")}
             >
-              <option value="ativo">Ativo (Habilitado para reservas)</option>
-              <option value="inativo">Inativo (Bloqueado)</option>
-            </select>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ativo">
+                  Ativo (Habilitado para reservas)
+                </SelectItem>
+                <SelectItem value="inativo">Inativo (Bloqueado)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
-          {/* Botões */}
-          <div className="pt-2 flex items-center justify-end space-x-3 border-t border-slate-100">
-            <button
+          <DialogFooter className="pt-2 border-t border-border/80">
+            <Button
               type="button"
+              variant="outline"
               onClick={onClose}
               disabled={loading}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-100 transition-colors"
             >
               Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center space-x-2 cursor-pointer"
-            >
-              {loading ? (
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <CheckCircle className="w-4 h-4" />
-              )}
+            </Button>
+            <Button type="submit" isLoading={loading}>
+              <CheckCircle className="size-4" />
               <span>Salvar Cotista</span>
-            </button>
-          </div>
-
+            </Button>
+          </DialogFooter>
         </form>
-
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

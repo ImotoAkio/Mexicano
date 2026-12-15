@@ -48,7 +48,7 @@ import {
   syncAsaasRepassesWithApi
 } from "../server-asaas-repasse";
 import { reconcileAsaasPaidPayment } from "./webhook.routes";
-import { getDbPool, setConfigValue } from "../server-db";
+import { getDbPool, setConfigValue, ensureConferenciaColumn } from "../server-db";
 import {
   fetchGempPreview,
   importGempItemsToDb,
@@ -59,6 +59,9 @@ import {
   repairAsaasGempProtection,
   getGempConciliacaoQueue,
   marcarConciliadoGemp,
+  fetchGempClientesPreview,
+  importGempClientesSelected,
+  pushTransacoesToGemp,
   GempEmpresaKey
 } from "../server-gemp";
 import { getTransacoesResumo, getTransacoesPaginated, getTransacaoById } from "../server-finance-queries";
@@ -66,6 +69,7 @@ import {
   getTodayBrasiliaStr,
   normalizeDueDateYMD,
   isTransactionStrictlyOverdue,
+  isTransactionBlockingClient,
   isBlockingReservationTransaction
 } from "../src/utils/financeOverdue";
 
@@ -75,6 +79,20 @@ function getGlobalEmpresaFromRole(role: string): string | null {
   if (['pecas_servicos'].includes(r)) return 'Vale Administradora';
   if (['comercial'].includes(r)) return 'Mexicano';
   return 'Marina Velho Chico'; // fallback for all others (marina_gerente, marinheiro operador, etc)
+}
+
+function isAdminOrFinanceiroRole(role: string): boolean {
+  const r = String(role || '').toLowerCase().trim();
+  return r === 'admin' || r === 'financeiro';
+}
+
+function parseJsonSafe(raw: any): any {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  return null;
 }
 
 const router = Router();
@@ -217,9 +235,15 @@ router.get("/transacoes", requireAdminAuth, async (req, res) => {
 });
 
 router.post("/transacoes/save", requireAdminAuth, sensitiveLimiter, async (req, res) => {
-  const { action, data } = req.body;
+  const { action, data, enviarParaGemp } = req.body;
   try {
-    const allowedEmpresa = getGlobalEmpresaFromRole((req as any).user?.role || '');
+    const user = (req as any).user;
+    const userRole = String(user?.role || '').toLowerCase().trim();
+    const operadorNome = user?.nome || user?.name || user?.username || 'Sistema';
+    const allowedEmpresa = getGlobalEmpresaFromRole(userRole);
+    let gempSync: any = null;
+    let queuedForConferenceCount = 0;
+
     if (action === 'delete') {
       if (Array.isArray(data)) {
         const ids = data.map(item => (typeof item === 'object' && item?.id ? item.id : item)).filter(Boolean);
@@ -237,24 +261,90 @@ router.post("/transacoes/save", requireAdminAuth, sensitiveLimiter, async (req, 
     } else if (action === 'delete_by_clients') {
       await deleteTransacoesByClientIds(data.clientIds || data);
     } else if (action === 'upsert') {
-      if (Array.isArray(data)) {
-        for (const item of data) {
-          if (allowedEmpresa && !item.empresa) item.empresa = allowedEmpresa;
-          await upsertTransacao(item);
-          // Dispara notificação financeira automática em background
-          triggerFinancialNotification(item).catch(() => {});
+      const itemsToSave = Array.isArray(data) ? data : [data];
+      const idsToPushToGemp: string[] = [];
+      const isMarinaRole = userRole === 'marina_gerente' || userRole === 'marina_operador';
+      const canDirectPushGemp = isAdminOrFinanceiroRole(userRole);
+
+      for (const item of itemsToSave) {
+        if (!item) continue;
+        if (item.empresa === 'Marina') item.empresa = 'Marina Velho Chico';
+        if (allowedEmpresa && !item.empresa) item.empresa = allowedEmpresa;
+
+        const existingMeta = parseJsonSafe(item.metadata) || {};
+        const explicitPending =
+          item.conferenciaStatus === 'pendente' ||
+          item.status === 'aguardando_aprovacao' ||
+          existingMeta?.conferencia?.status === 'pendente';
+        const wantsGemp = Boolean(
+          enviarParaGemp === true ||
+          item?.enviarParaGemp === true ||
+          existingMeta?.sendToGempRequested === true
+        );
+        const isMarinaFaturadoToAdmin =
+          String(item.metodoPagamento || '').toLowerCase().trim() === 'faturado' &&
+          (isMarinaRole || String(item.categoria || '').toLowerCase().trim() === 'combustivel');
+
+        if (explicitPending || (isMarinaRole && (wantsGemp || isMarinaFaturadoToAdmin))) {
+          const prevConf = existingMeta.conferencia || {};
+          item.conferenciaStatus = 'pendente';
+          item.status = 'aguardando_aprovacao';
+          item.metadata = {
+            ...existingMeta,
+            sendToGempRequested: wantsGemp || prevConf.enviarAoGempAposAprovacao !== false,
+            conferencia: {
+              ...prevConf,
+              status: 'pendente',
+              origem: prevConf.origem || (String(item.categoria || '').toLowerCase() === 'combustivel' ? 'MARINA_COMBUSTIVEL' : 'MARINA_MANUAL'),
+              empresaOrigem: prevConf.empresaOrigem || 'Marina Velho Chico',
+              empresaDestinoSugerida: prevConf.empresaDestinoSugerida || item.empresa || 'Vale Administradora',
+              enviarAoGempAposAprovacao: prevConf.enviarAoGempAposAprovacao !== undefined ? Boolean(prevConf.enviarAoGempAposAprovacao) : true,
+              solicitadoPor: prevConf.solicitadoPor || item.operador || item.operadorMarina || operadorNome,
+              solicitadoPorRole: prevConf.solicitadoPorRole || userRole || 'marina',
+              solicitadoEm: prevConf.solicitadoEm || new Date().toISOString(),
+            },
+          };
+          queuedForConferenceCount++;
         }
-      } else {
-        if (allowedEmpresa && !data.empresa) data.empresa = allowedEmpresa;
-        await upsertTransacao(data);
+
+        await upsertTransacao(item);
         // Dispara notificação financeira automática em background
-        triggerFinancialNotification(data).catch(() => {});
+        triggerFinancialNotification(item).catch(() => {});
+
+        if (wantsGemp && item?.id && canDirectPushGemp && item.conferenciaStatus !== 'pendente' && item.status !== 'aguardando_aprovacao') {
+          idsToPushToGemp.push(String(item.id));
+        }
+      }
+
+      if (idsToPushToGemp.length > 0) {
+        try {
+          gempSync = await pushTransacoesToGemp(idsToPushToGemp, operadorNome);
+        } catch (gempErr: any) {
+          console.error("[Transacao Save -> GEMP Push Error]", gempErr);
+          gempSync = {
+            success: false,
+            sent: 0,
+            skipped: 0,
+            failed: idsToPushToGemp.length,
+            results: idsToPushToGemp.map(id => ({
+              transacaoId: id,
+              status: 'error',
+              message: gempErr?.message || 'Erro ao enviar lançamento ao GEMP.',
+            })),
+          };
+        }
+      }
+
+      const io = (req.app as any)?.locals?.io;
+      if (io && queuedForConferenceCount > 0) {
+        io.emit("finance_conferencia_updated", { action: "queued", count: queuedForConferenceCount });
+        io.emit("finance_updated", { source: "conferencia_queue", queued: queuedForConferenceCount });
       }
     } else {
       return res.status(400).json({ error: true, message: `Unsupported action: ${action}` });
     }
     invalidateDbCache();
-    res.json({ success: true });
+    res.json({ success: true, gempSync, queuedForConference: queuedForConferenceCount });
   } catch (err: any) {
     console.error("[Transacao Save Error]", err);
     res.status(500).json({ error: true, message: err.message || "Failed to save transacao" });
@@ -536,7 +626,7 @@ router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (r
     if (Boolean(onlyOverdue)) {
       const overdueEligible = allOpenTxs.filter(
         (t) =>
-          isTransactionStrictlyOverdue(t, todayStr) ||
+          isTransactionBlockingClient(t, todayStr) ||
           isBlockingReservationTransaction(t, reservaId, todayStr)
       );
       if (Array.isArray(transacoesIds) && transacoesIds.length > 0 && !reservaId) {
@@ -562,8 +652,8 @@ router.post("/fatura/gerar-asaas", requireClientAuth, sensitiveLimiter, async (r
         });
       }
     } else {
-      // Fallback seguro (inclusive para clientes com PWA antigo em cache): cobra APENAS títulos vencidos
-      txs = allOpenTxs.filter((t) => isTransactionStrictlyOverdue(t, todayStr));
+      // Fallback seguro (inclusive para clientes com PWA antigo em cache): cobra APENAS títulos bloqueantes
+      txs = allOpenTxs.filter((t) => isTransactionBlockingClient(t, todayStr));
       if (txs.length === 0) {
         return res.status(400).json({
           error: true,
@@ -1066,17 +1156,19 @@ router.post("/gemp/auto-sync", requireAdminAuth, async (req, res) => {
 router.get("/gemp/preview", requireAdminAuth, async (req, res) => {
   try {
     const allowedEmpresa = getGlobalEmpresaFromRole((req as any).user?.role || "");
-    let empresas: GempEmpresaKey[] = ["MEXICANO", "VALE_ADMINISTRADORA"];
+    let empresas: GempEmpresaKey[] = ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"];
 
     if (allowedEmpresa === "Mexicano") {
       empresas = ["MEXICANO"];
     } else if (allowedEmpresa === "Vale Administradora") {
       empresas = ["VALE_ADMINISTRADORA"];
+    } else if (allowedEmpresa === "Marina Velho Chico") {
+      empresas = ["MARINA"];
     } else if (req.query.empresas) {
       const raw = String(req.query.empresas)
         .split(",")
         .map((s) => s.trim().toUpperCase())
-        .filter((s): s is GempEmpresaKey => s === "MEXICANO" || s === "VALE_ADMINISTRADORA");
+        .filter((s): s is GempEmpresaKey => s === "MEXICANO" || s === "VALE_ADMINISTRADORA" || s === "MARINA");
       if (raw.length > 0) empresas = raw;
     }
 
@@ -1196,7 +1288,13 @@ router.post("/gemp/clear", requireAdminAuth, sensitiveLimiter, async (req, res) 
       target = "MEXICANO";
     } else if (allowedEmpresa === "Vale Administradora") {
       target = "VALE_ADMINISTRADORA";
-    } else if (req.body?.origemEmpresa === "MEXICANO" || req.body?.origemEmpresa === "VALE_ADMINISTRADORA") {
+    } else if (allowedEmpresa === "Marina Velho Chico") {
+      target = "MARINA";
+    } else if (
+      req.body?.origemEmpresa === "MEXICANO" ||
+      req.body?.origemEmpresa === "VALE_ADMINISTRADORA" ||
+      req.body?.origemEmpresa === "MARINA"
+    ) {
       target = req.body.origemEmpresa;
     }
 
@@ -1301,6 +1399,573 @@ router.post("/gemp/conciliacao/:id/marcar-conciliado", requireAdminAuth, async (
       error: true,
       message: err.message || "Falha ao marcar título como conciliado no GEMP."
     });
+  }
+});
+
+// ----------------------------------------------------------------------
+// GEMP CLIENTES (IMPORTAÇÃO SELETIVA) & ENVIO DE LANÇAMENTOS AO GEMP
+// ----------------------------------------------------------------------
+router.get("/gemp/clientes-preview", requireAdminAuth, async (req, res) => {
+  try {
+    const allowedEmpresa = getGlobalEmpresaFromRole((req as any).user?.role || "");
+    let empresaKey: GempEmpresaKey = "MARINA";
+    if (allowedEmpresa === "Mexicano") empresaKey = "MEXICANO";
+    else if (allowedEmpresa === "Vale Administradora") empresaKey = "VALE_ADMINISTRADORA";
+    else if (allowedEmpresa === "Marina Velho Chico") empresaKey = "MARINA";
+    else {
+      const q = String(req.query.empresa || "MARINA").trim().toUpperCase();
+      if (q === "MEXICANO" || q === "VALE_ADMINISTRADORA" || q === "MARINA") {
+        empresaKey = q;
+      }
+    }
+
+    const result = await fetchGempClientesPreview(empresaKey);
+    return res.json(result);
+  } catch (err: any) {
+    console.error("[GEMP Clientes Preview Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao consultar clientes no ERP GEMP."
+    });
+  }
+});
+
+router.post("/gemp/clientes-import", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const allowedEmpresa = getGlobalEmpresaFromRole((req as any).user?.role || "");
+    let empresaKey: GempEmpresaKey = "MARINA";
+    const reqEmp = String(req.body?.empresaKey || "MARINA").trim().toUpperCase();
+    if (allowedEmpresa === "Mexicano") empresaKey = "MEXICANO";
+    else if (allowedEmpresa === "Vale Administradora") empresaKey = "VALE_ADMINISTRADORA";
+    else if (allowedEmpresa === "Marina Velho Chico") empresaKey = "MARINA";
+    else if (reqEmp === "MEXICANO" || reqEmp === "VALE_ADMINISTRADORA" || reqEmp === "MARINA") {
+      empresaKey = reqEmp;
+    }
+
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) {
+      return res.status(400).json({ error: true, message: "Selecione ao menos um cliente para importar ou vincular." });
+    }
+
+    const result = await importGempClientesSelected({ empresaKey, items });
+
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("db_updated", { source: "gemp_clientes_import" });
+      io.emit("marina_update", { action: "gemp_clientes_import" });
+    }
+
+    return res.json(result);
+  } catch (err: any) {
+    console.error("[GEMP Clientes Import Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao importar clientes do ERP GEMP."
+    });
+  }
+});
+
+router.post("/gemp/enviar-lancamento", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const userRole = String((req as any).user?.role || "");
+    if (!isAdminOrFinanceiroRole(userRole)) {
+      return res.status(403).json({
+        error: true,
+        message: "Apenas Administrador ou Financeiro pode enviar lançamentos diretamente ao GEMP. Utilize a fila de conferência."
+      });
+    }
+    const allowedEmpresa = getGlobalEmpresaFromRole(userRole);
+    const rawIds: string[] = [];
+    if (typeof req.body?.transacaoId === "string" && req.body.transacaoId) {
+      rawIds.push(req.body.transacaoId);
+    }
+    if (Array.isArray(req.body?.transacaoIds)) {
+      for (const id of req.body.transacaoIds) {
+        if (typeof id === "string" && id) rawIds.push(id);
+      }
+    }
+    if (rawIds.length === 0) {
+      return res.status(400).json({ error: true, message: "Informe ao menos uma transação para envio ao GEMP." });
+    }
+
+    const pool = getDbPool();
+    if (allowedEmpresa && pool) {
+      const [rows]: any = await pool.query("SELECT id, empresa FROM TransacoesFinanceiras WHERE id IN (?)", [rawIds]);
+      const unauthorized = (rows || []).find((r: any) => r.empresa && r.empresa !== allowedEmpresa);
+      if (unauthorized) {
+        return res.status(403).json({ error: true, message: "Acesso negado para enviar lançamentos de outra empresa." });
+      }
+    }
+
+    const user = (req as any).user;
+    const operadorNome = user?.nome || user?.name || user?.username || "Sistema";
+    const result = await pushTransacoesToGemp(rawIds, operadorNome);
+
+    const io = (req.app as any)?.locals?.io;
+    if (io && result.sent > 0) {
+      io.emit("finance_updated", { source: "gemp_push", sent: result.sent });
+    }
+
+    return res.json(result);
+  } catch (err: any) {
+    console.error("[GEMP Enviar Lancamento Error]", err);
+    return res.status(500).json({
+      error: true,
+      message: err.message || "Falha ao enviar lançamento para o ERP GEMP."
+    });
+  }
+});
+
+// ----------------------------------------------------------------------
+// CONFERÊNCIA & APROVAÇÕES ANTES DO ENVIO AO ERP GEMP
+// ----------------------------------------------------------------------
+
+function detectConferenciaOrigem(row: any, meta: any): 'MARINA_COMBUSTIVEL' | 'MARINA_CAIXA' | 'MARINA_MANUAL' | 'OUTROS' {
+  const explicit = String(meta?.conferencia?.origem || '').toUpperCase().trim();
+  if (explicit === 'MARINA_COMBUSTIVEL' || explicit === 'MARINA_CAIXA' || explicit === 'MARINA_MANUAL' || explicit === 'OUTROS') {
+    return explicit;
+  }
+  if (String(row?.categoria || '').toLowerCase() === 'combustivel') return 'MARINA_COMBUSTIVEL';
+  if (String(row?.id || '').startsWith('tf_cx_')) return 'MARINA_CAIXA';
+  if (meta?.conferencia?.empresaOrigem === 'Marina Velho Chico') return 'MARINA_MANUAL';
+  return 'OUTROS';
+}
+
+router.get("/conferencia/resumo", requireAdminAuth, async (req, res) => {
+  try {
+    const userRole = String((req as any).user?.role || '');
+    if (!isAdminOrFinanceiroRole(userRole)) {
+      return res.status(403).json({ error: true, message: "Acesso restrito ao Administrador e Financeiro." });
+    }
+    const pool = getDbPool();
+    if (!pool) return res.status(500).json({ error: true, message: "Banco de dados offline." });
+    await ensureConferenciaColumn();
+
+    const [rows]: any = await pool.query(
+      `SELECT id, tipo, categoria, valor, dataVencimento, status, descricao, clienteId, embarcacaoId, empresa, operador, metodoPagamento, conferenciaStatus, metadata, createdAt
+       FROM TransacoesFinanceiras
+       WHERE (conferenciaStatus = 'pendente' OR status = 'aguardando_aprovacao')
+         AND status != 'cancelado'
+       ORDER BY createdAt DESC`
+    );
+
+    const pendingRows = (rows || []) as any[];
+    let totalValorPendente = 0;
+    const porOrigem = { combustivelMarina: 0, caixaMarina: 0, outros: 0 };
+
+    const topIdsClientes = new Set<string>();
+    const topIdsBoats = new Set<string>();
+    const top5 = pendingRows.slice(0, 5);
+
+    for (const r of pendingRows) {
+      totalValorPendente += Number(r.valor || 0);
+      const meta = parseJsonSafe(r.metadata) || {};
+      const origem = detectConferenciaOrigem(r, meta);
+      if (origem === 'MARINA_COMBUSTIVEL') porOrigem.combustivelMarina++;
+      else if (origem === 'MARINA_CAIXA') porOrigem.caixaMarina++;
+      else porOrigem.outros++;
+    }
+    for (const r of top5) {
+      if (r.clienteId) topIdsClientes.add(String(r.clienteId));
+      if (r.embarcacaoId) topIdsBoats.add(String(r.embarcacaoId));
+    }
+
+    const clienteNomeMap = new Map<string, string>();
+    const boatNomeMap = new Map<string, string>();
+
+    if (topIdsClientes.size > 0) {
+      const [cRows]: any = await pool.query("SELECT id, nome FROM Clientes WHERE id IN (?)", [Array.from(topIdsClientes)]);
+      for (const c of cRows || []) clienteNomeMap.set(String(c.id), c.nome);
+    }
+    if (topIdsBoats.size > 0) {
+      const [bRows]: any = await pool.query("SELECT id, nome, numero FROM Embarcacoes WHERE id IN (?)", [Array.from(topIdsBoats)]);
+      for (const b of bRows || []) boatNomeMap.set(String(b.id), b.numero ? `${b.nome} (${b.numero})` : b.nome);
+    }
+
+    const recentes = top5.map(r => {
+      const meta = parseJsonSafe(r.metadata) || {};
+      const conf = meta.conferencia || {};
+      const origem = detectConferenciaOrigem(r, meta);
+      return {
+        id: r.id,
+        tipo: r.tipo,
+        categoria: r.categoria,
+        origem,
+        valor: Number(r.valor || 0),
+        dataVencimento: r.dataVencimento,
+        descricao: r.descricao,
+        empresa: r.empresa,
+        empresaDestinoSugerida: conf.empresaDestinoSugerida || r.empresa || 'Vale Administradora',
+        litros: conf.litros || meta.litros || null,
+        clienteId: r.clienteId,
+        clienteNome: clienteNomeMap.get(String(r.clienteId || '')) || null,
+        embarcacaoId: r.embarcacaoId,
+        embarcacaoNome: boatNomeMap.get(String(r.embarcacaoId || '')) || null,
+        solicitadoPor: conf.solicitadoPor || r.operador || 'Marina',
+        solicitadoEm: conf.solicitadoEm || r.createdAt,
+      };
+    });
+
+    return res.json({
+      success: true,
+      pendentesCount: pendingRows.length,
+      totalValorPendente: Number(totalValorPendente.toFixed(2)),
+      porOrigem,
+      recentes,
+    });
+  } catch (err: any) {
+    console.error("[Conferencia Resumo Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao carregar resumo da conferência." });
+  }
+});
+
+router.get("/conferencia/pendentes", requireAdminAuth, async (req, res) => {
+  try {
+    const userRole = String((req as any).user?.role || '');
+    if (!isAdminOrFinanceiroRole(userRole)) {
+      return res.status(403).json({ error: true, message: "Acesso restrito ao Administrador e Financeiro." });
+    }
+    const pool = getDbPool();
+    if (!pool) return res.status(500).json({ error: true, message: "Banco de dados offline." });
+    await ensureConferenciaColumn();
+
+    const filterStatus = String(req.query.status || 'pendente').toLowerCase().trim();
+    const filterOrigem = String(req.query.origem || '').toUpperCase().trim();
+    const filterEmpresa = String(req.query.empresa || '').trim();
+
+    const [
+      [rows],
+      [clientesRows],
+      [boatsRows],
+      planos,
+      contas,
+      centros,
+    ]: any = await Promise.all([
+      pool.query(
+        `SELECT * FROM TransacoesFinanceiras
+         WHERE conferenciaStatus IS NOT NULL OR status = 'aguardando_aprovacao'
+         ORDER BY createdAt DESC
+         LIMIT 500`
+      ),
+      pool.query("SELECT id, nome, cpf FROM Clientes"),
+      pool.query("SELECT id, nome, numero, modelo, tipo FROM Embarcacoes"),
+      getAllPlanosDeContas(),
+      getAllContasBancarias(),
+      getAllCentrosDeCusto(),
+    ]);
+
+    const clienteMap = new Map<string, any>();
+    for (const c of clientesRows || []) clienteMap.set(String(c.id), c);
+
+    const boatMap = new Map<string, any>();
+    for (const b of boatsRows || []) boatMap.set(String(b.id), b);
+
+    const planoMap = new Map<string, any>();
+    for (const p of planos || []) planoMap.set(String(p.id), p);
+
+    const contaMap = new Map<string, any>();
+    for (const cb of contas || []) contaMap.set(String(cb.id), cb);
+
+    const centroMap = new Map<string, any>();
+    for (const cc of centros || []) centroMap.set(String(cc.id), cc);
+
+    const counts = { pendente: 0, aprovado: 0, rejeitado: 0 };
+    let totalPendenteValor = 0;
+
+    const enrichedAll = (rows || []).map((r: any) => {
+      const meta = parseJsonSafe(r.metadata) || {};
+      const conf = meta.conferencia || {};
+      const effectiveConfStatus: 'pendente' | 'aprovado' | 'rejeitado' =
+        r.conferenciaStatus === 'aprovado' || conf.status === 'aprovado'
+          ? 'aprovado'
+          : (r.conferenciaStatus === 'rejeitado' || conf.status === 'rejeitado')
+            ? 'rejeitado'
+            : (r.status === 'cancelado' ? 'rejeitado' : 'pendente');
+
+      if (effectiveConfStatus === 'pendente') {
+        counts.pendente++;
+        totalPendenteValor += Number(r.valor || 0);
+      } else if (effectiveConfStatus === 'aprovado') {
+        counts.aprovado++;
+      } else {
+        counts.rejeitado++;
+      }
+
+      const cli = clienteMap.get(String(r.clienteId || ''));
+      const boat = boatMap.get(String(r.embarcacaoId || ''));
+      const plano = planoMap.get(String(r.planoContasId || ''));
+      const conta = contaMap.get(String(r.contaBancariaId || ''));
+      const centro = centroMap.get(String(r.centroCustoId || ''));
+      const origem = detectConferenciaOrigem(r, meta);
+
+      return {
+        ...r,
+        metadata: meta,
+        conferenciaStatus: effectiveConfStatus,
+        conferenciaOrigem: origem,
+        clienteNome: cli?.nome || meta?.gempClienteNome || null,
+        clienteCpf: cli?.cpf || null,
+        embarcacaoNome: boat ? (boat.numero ? `${boat.nome} (${boat.numero})` : boat.nome) : null,
+        embarcacaoTipo: boat?.tipo || null,
+        embarcacaoEmpresa: null,
+        planoContasDescricao: plano ? (plano.codigo ? `${plano.codigo} - ${plano.descricao}` : plano.descricao) : null,
+        contaBancariaNome: conta?.nome || null,
+        centroCustoNome: centro?.nome || null,
+      };
+    });
+
+    const items = enrichedAll.filter((item: any) => {
+      if (filterStatus !== 'todos' && item.conferenciaStatus !== filterStatus) return false;
+      if (filterOrigem && filterOrigem !== 'TODAS' && item.conferenciaOrigem !== filterOrigem) return false;
+      if (filterEmpresa && filterEmpresa !== 'Todos' && item.empresa !== filterEmpresa) return false;
+      return true;
+    });
+
+    return res.json({
+      success: true,
+      counts,
+      totalPendenteValor: Number(totalPendenteValor.toFixed(2)),
+      items,
+    });
+  } catch (err: any) {
+    console.error("[Conferencia List Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao listar itens de conferência." });
+  }
+});
+
+async function approveSingleTransactionForConference(
+  existing: any,
+  overrides: any,
+  operadorNome: string,
+  todayStr: string
+) {
+  const meta = parseJsonSafe(existing.metadata) || {};
+  const prevConf = meta.conferencia || {};
+  const nextEmpresa = overrides.empresa === 'Marina'
+    ? 'Marina Velho Chico'
+    : (overrides.empresa || existing.empresa || prevConf.empresaDestinoSugerida || 'Vale Administradora');
+  const nextValor = overrides.valor !== undefined && overrides.valor !== null && Number(overrides.valor) >= 0
+    ? Number(overrides.valor)
+    : Number(existing.valor || 0);
+  const nextVenc = overrides.dataVencimento
+    ? normalizeDueDateYMD(overrides.dataVencimento) || existing.dataVencimento
+    : existing.dataVencimento;
+  const marcarComoPago = Boolean(overrides.marcarComoPago);
+  const nextStatus = marcarComoPago
+    ? 'pago'
+    : (nextVenc && nextVenc < todayStr ? 'vencido' : 'lancado');
+  const nextDataPagamento = marcarComoPago ? todayStr : (existing.dataPagamento || null);
+
+  const nowIso = new Date().toISOString();
+  const nextMeta = {
+    ...meta,
+    conferencia: {
+      ...prevConf,
+      status: 'aprovado',
+      aprovadoPor: operadorNome,
+      aprovadoEm: nowIso,
+      observacaoConferencia: overrides.observacao !== undefined ? overrides.observacao : (prevConf.observacaoConferencia || null),
+      empresaAprovada: nextEmpresa,
+    },
+  };
+
+  const updatedTx = {
+    ...existing,
+    empresa: nextEmpresa,
+    valor: nextValor,
+    valorOriginal: existing.valorOriginal ?? nextValor,
+    dataVencimento: nextVenc,
+    dataPagamento: nextDataPagamento,
+    status: nextStatus,
+    descricao: overrides.descricao !== undefined ? String(overrides.descricao).trim() : existing.descricao,
+    clienteId: overrides.clienteId !== undefined ? (overrides.clienteId || null) : existing.clienteId,
+    embarcacaoId: overrides.embarcacaoId !== undefined ? (overrides.embarcacaoId || null) : existing.embarcacaoId,
+    planoContasId: overrides.planoContasId !== undefined ? (overrides.planoContasId || null) : existing.planoContasId,
+    contaBancariaId: overrides.contaBancariaId !== undefined ? (overrides.contaBancariaId || null) : existing.contaBancariaId,
+    centroCustoId: overrides.centroCustoId !== undefined ? (overrides.centroCustoId || null) : existing.centroCustoId,
+    conferenciaStatus: 'aprovado',
+    metadata: nextMeta,
+  };
+
+  await upsertTransacao(updatedTx);
+  return updatedTx;
+}
+
+router.post("/conferencia/:id/aprovar", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    if (!isAdminOrFinanceiroRole(user?.role || '')) {
+      return res.status(403).json({ error: true, message: "Apenas Administrador ou Financeiro pode aprovar conferências." });
+    }
+    const { id } = req.params;
+    const existing = await getTransacaoById(id);
+    if (!existing) {
+      return res.status(404).json({ error: true, message: "Lançamento não encontrado." });
+    }
+
+    const operadorNome = user?.nome || user?.name || user?.username || 'Administrador';
+    const todayStr = getTodayBrasiliaStr();
+    const body = req.body || {};
+
+    const updatedTx = await approveSingleTransactionForConference(existing, body, operadorNome, todayStr);
+    const metaConf = updatedTx.metadata?.conferencia || {};
+    const shouldPushGemp = body.enviarParaGemp !== undefined
+      ? Boolean(body.enviarParaGemp)
+      : (metaConf.enviarAoGempAposAprovacao !== false);
+
+    let gempSync: any = null;
+    if (shouldPushGemp) {
+      try {
+        gempSync = await pushTransacoesToGemp([id], operadorNome);
+        const firstResult = gempSync?.results?.[0] || null;
+        const fresh = await getTransacaoById(id);
+        if (fresh) {
+          const freshMeta = parseJsonSafe(fresh.metadata) || {};
+          await upsertTransacao({
+            ...fresh,
+            conferenciaStatus: 'aprovado',
+            metadata: {
+              ...freshMeta,
+              conferencia: {
+                ...(freshMeta.conferencia || {}),
+                gempEnviadoNaAprovacao: firstResult?.status === 'sent' || firstResult?.status === 'skipped',
+                gempResultado: firstResult,
+              },
+            },
+          });
+        }
+      } catch (gempErr: any) {
+        console.error("[Conferencia Aprovar -> GEMP Error]", gempErr);
+        gempSync = {
+          success: false,
+          sent: 0,
+          skipped: 0,
+          failed: 1,
+          results: [{ transacaoId: id, status: 'error', message: gempErr?.message || 'Erro ao enviar ao GEMP.' }],
+        };
+      }
+    }
+
+    invalidateDbCache();
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_conferencia_updated", { action: "approved", id });
+      io.emit("finance_updated", { source: "conferencia_aprovada", id });
+    }
+
+    const finalTx = await getTransacaoById(id);
+    return res.json({ success: true, transacao: finalTx || updatedTx, gempSync });
+  } catch (err: any) {
+    console.error("[Conferencia Aprovar Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao aprovar lançamento." });
+  }
+});
+
+router.post("/conferencia/aprovar-lote", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    if (!isAdminOrFinanceiroRole(user?.role || '')) {
+      return res.status(403).json({ error: true, message: "Apenas Administrador ou Financeiro pode aprovar conferências em lote." });
+    }
+    const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: any) => typeof x === 'string' && x) : [];
+    if (ids.length === 0) {
+      return res.status(400).json({ error: true, message: "Selecione ao menos um lançamento para aprovar." });
+    }
+
+    const operadorNome = user?.nome || user?.name || user?.username || 'Administrador';
+    const todayStr = getTodayBrasiliaStr();
+    const empresaOverride = req.body?.empresaOverride || undefined;
+    const enviarParaGemp = req.body?.enviarParaGemp !== false;
+
+    const approvedIds: string[] = [];
+    for (const id of ids) {
+      const existing = await getTransacaoById(id);
+      if (!existing) continue;
+      await approveSingleTransactionForConference(
+        existing,
+        empresaOverride ? { empresa: empresaOverride } : {},
+        operadorNome,
+        todayStr
+      );
+      approvedIds.push(id);
+    }
+
+    let gempSync: any = null;
+    if (enviarParaGemp && approvedIds.length > 0) {
+      try {
+        gempSync = await pushTransacoesToGemp(approvedIds, operadorNome);
+      } catch (gempErr: any) {
+        console.error("[Conferencia Aprovar Lote -> GEMP Error]", gempErr);
+        gempSync = {
+          success: false,
+          sent: 0,
+          skipped: 0,
+          failed: approvedIds.length,
+          results: approvedIds.map(id => ({ transacaoId: id, status: 'error', message: gempErr?.message || 'Erro ao enviar ao GEMP.' })),
+        };
+      }
+    }
+
+    invalidateDbCache();
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_conferencia_updated", { action: "batch_approved", count: approvedIds.length });
+      io.emit("finance_updated", { source: "conferencia_lote", approvedCount: approvedIds.length });
+    }
+
+    return res.json({ success: true, approvedCount: approvedIds.length, approvedIds, gempSync });
+  } catch (err: any) {
+    console.error("[Conferencia Aprovar Lote Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao aprovar lançamentos em lote." });
+  }
+});
+
+router.post("/conferencia/:id/rejeitar", requireAdminAuth, sensitiveLimiter, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    if (!isAdminOrFinanceiroRole(user?.role || '')) {
+      return res.status(403).json({ error: true, message: "Apenas Administrador ou Financeiro pode rejeitar conferências." });
+    }
+    const { id } = req.params;
+    const existing = await getTransacaoById(id);
+    if (!existing) {
+      return res.status(404).json({ error: true, message: "Lançamento não encontrado." });
+    }
+
+    const operadorNome = user?.nome || user?.name || user?.username || 'Administrador';
+    const motivo = String(req.body?.motivo || '').trim() || 'Rejeitado na conferência administrativa';
+    const meta = parseJsonSafe(existing.metadata) || {};
+    const prevConf = meta.conferencia || {};
+
+    const updatedTx = {
+      ...existing,
+      status: 'cancelado',
+      conferenciaStatus: 'rejeitado',
+      metadata: {
+        ...meta,
+        conferencia: {
+          ...prevConf,
+          status: 'rejeitado',
+          rejeitadoPor: operadorNome,
+          rejeitadoEm: new Date().toISOString(),
+          motivoRejeicao: motivo,
+        },
+      },
+    };
+
+    await upsertTransacao(updatedTx);
+    invalidateDbCache();
+
+    const io = (req.app as any)?.locals?.io;
+    if (io) {
+      io.emit("finance_conferencia_updated", { action: "rejected", id });
+      io.emit("finance_updated", { source: "conferencia_rejeitada", id });
+    }
+
+    return res.json({ success: true, transacao: updatedTx });
+  } catch (err: any) {
+    console.error("[Conferencia Rejeitar Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao rejeitar lançamento." });
   }
 });
 

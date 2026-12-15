@@ -45,6 +45,21 @@ export const GEMP_TIPO_DOC_MAP: Record<string, string> = {
   NG: "Negociado",
 };
 
+export function getGempEmpresaPrefix(empKey: GempEmpresaKey): string {
+  if (empKey === "MEXICANO") return "mex";
+  if (empKey === "MARINA") return "marina";
+  return "vale";
+}
+
+export function resolveGempEmpresaKeyFromSistema(empresa?: string | null): GempEmpresaKey | null {
+  const norm = normalizeName(empresa);
+  if (!norm) return null;
+  if (norm.includes("MARINA")) return "MARINA";
+  if (norm.includes("VALE")) return "VALE_ADMINISTRADORA";
+  if (norm.includes("MEXICANO")) return "MEXICANO";
+  return null;
+}
+
 export function getGempConfigs(): Record<GempEmpresaKey, GempDbConfig> {
   const host = process.env.GEMP_FB_HOST || "200.150.193.41";
   const port = parseInt(process.env.GEMP_FB_PORT || "3050", 10);
@@ -73,6 +88,17 @@ export function getGempConfigs(): Record<GempEmpresaKey, GempDbConfig> {
       user,
       password,
       database: process.env.GEMP_FB_PATH_VALE || "/opt/database/MEXICANO/VTDADOS2.FDB",
+    },
+    MARINA: {
+      key: "MARINA",
+      label: "Marina Velho Chico (C L S de Castro Marina Club)",
+      empresaSistema: "Marina Velho Chico",
+      cnpj: "65.614.161/0001-10",
+      host,
+      port,
+      user,
+      password,
+      database: process.env.GEMP_FB_PATH_MARINA || "/opt/database/MEXICANO/VTDADOS1.FDB",
     },
   };
 }
@@ -182,6 +208,9 @@ function mapGempPlanoTipo(raw?: string | null): "receita" | "despesa" | "sem_flu
 function inferEmpresaFromBanco(row: any, fallbackEmpresa: string): string {
   const cnpj = onlyDigits(row.BANCO_CNPJ);
   const combined = normalizeName(`${row.TITULAR || ""} ${row.BANCO || ""}`);
+  if (cnpj === "65614161000110") {
+    return "Marina Velho Chico";
+  }
   if (cnpj === "42206594000131" || combined.includes("MEXICANO")) {
     return "Mexicano";
   }
@@ -253,13 +282,14 @@ function parseParcelaInfo(
 
 async function fetchRawGempCatalogs() {
   const configs = getGempConfigs();
-  const keys: GempEmpresaKey[] = ["MEXICANO", "VALE_ADMINISTRADORA"];
+  const keys: GempEmpresaKey[] = ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"];
   const result: Record<
     GempEmpresaKey,
     { planos: any[]; bancos: any[]; centros: any[]; fornecedores: any[]; errors: string[] }
   > = {
     MEXICANO: { planos: [], bancos: [], centros: [], fornecedores: [], errors: [] },
     VALE_ADMINISTRADORA: { planos: [], bancos: [], centros: [], fornecedores: [], errors: [] },
+    MARINA: { planos: [], bancos: [], centros: [], fornecedores: [], errors: [] },
   };
 
   await Promise.all(
@@ -367,8 +397,11 @@ export async function fetchGempStructurePreview() {
   }
 
   return {
-    success: raw.MEXICANO.errors.length === 0 || raw.VALE_ADMINISTRADORA.errors.length === 0,
-    errors: [...raw.MEXICANO.errors, ...raw.VALE_ADMINISTRADORA.errors],
+    success:
+      raw.MEXICANO.errors.length === 0 ||
+      raw.VALE_ADMINISTRADORA.errors.length === 0 ||
+      raw.MARINA.errors.length === 0,
+    errors: [...raw.MEXICANO.errors, ...raw.VALE_ADMINISTRADORA.errors, ...raw.MARINA.errors],
     firebird: {
       MEXICANO: {
         planos: raw.MEXICANO.planos.length,
@@ -381,6 +414,12 @@ export async function fetchGempStructurePreview() {
         bancos: raw.VALE_ADMINISTRADORA.bancos.length,
         centros: raw.VALE_ADMINISTRADORA.centros.length,
         fornecedores: raw.VALE_ADMINISTRADORA.fornecedores.length,
+      },
+      MARINA: {
+        planos: raw.MARINA.planos.length,
+        bancos: raw.MARINA.bancos.length,
+        centros: raw.MARINA.centros.length,
+        fornecedores: raw.MARINA.fornecedores.length,
       },
     },
     local: localStats,
@@ -400,6 +439,14 @@ export async function fetchGempStructurePreview() {
         conta: b.CONTA,
         titular: b.TITULAR,
         empresaInferida: inferEmpresaFromBanco(b, "Vale Administradora"),
+      })),
+      MARINA: raw.MARINA.bancos.map((b) => ({
+        codigo: b.CODIGO,
+        banco: b.BANCO,
+        agencia: b.AGENCIA,
+        conta: b.CONTA,
+        titular: b.TITULAR,
+        empresaInferida: inferEmpresaFromBanco(b, "Marina Velho Chico"),
       })),
     },
   };
@@ -530,7 +577,7 @@ export async function syncGempStructuralCatalogs() {
     });
   };
 
-  for (const empKey of ["VALE_ADMINISTRADORA", "MEXICANO"] as GempEmpresaKey[]) {
+  for (const empKey of ["VALE_ADMINISTRADORA", "MEXICANO", "MARINA"] as GempEmpresaKey[]) {
     for (const row of raw[empKey].planos) {
       const codStr = String(row.PLANO_COD || "").trim();
       const desc = String(row.PLANO_DESCRICAO || "").trim() || `Plano ${codStr || row.PLANO_REDUZIDO}`;
@@ -601,6 +648,18 @@ export async function syncGempStructuralCatalogs() {
         registerAnalytic("gemp_pc_2_00_000", "2.00.000", desc, tipo, 3, red, empKey, codStr, desc);
         continue;
       }
+      if (empKey === "MARINA" && red === 170) {
+        registerAnalytic("gemp_pc_3_00_010", "3.00.010", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
+      if (empKey === "MARINA" && red === 172) {
+        registerAnalytic("gemp_pc_marina_172", "3.00.011", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
+      if (empKey === "MARINA" && red === 176) {
+        registerAnalytic("gemp_pc_2_00_000", "2.00.000", desc, tipo, 3, red, empKey, codStr, desc);
+        continue;
+      }
 
       // Regra geral: chave por código contábil se padronizado, senão reduzido
       const slugCod = codStr ? codStr.replace(/[^a-zA-Z0-9]/g, "_") : `red_${red}`;
@@ -609,7 +668,7 @@ export async function syncGempStructuralCatalogs() {
       // Se já houver outro registro com mesmo targetId porém descrição totalmente diferente, separar por empresa/reduzido
       const existingNode = analyticNodes.get(targetId);
       if (existingNode && normalizeName(existingNode.descricao) !== normalizeName(desc)) {
-        const empPrefix = empKey === "MEXICANO" ? "mex" : "vale";
+        const empPrefix = getGempEmpresaPrefix(empKey);
         targetId = `gemp_pc_${empPrefix}_${red}`.slice(0, 50);
       }
 
@@ -671,7 +730,7 @@ export async function syncGempStructuralCatalogs() {
   // 2. BANCO -> ContasBancarias (sem sobrescrever Asaas/Split/Saldo) + Mapa
   // -----------------------------------------------------------------------
   const syncedContas = new Set<string>();
-  for (const empKey of ["VALE_ADMINISTRADORA", "MEXICANO"] as GempEmpresaKey[]) {
+  for (const empKey of ["VALE_ADMINISTRADORA", "MEXICANO", "MARINA"] as GempEmpresaKey[]) {
     const cfg = configs[empKey];
     for (const row of raw[empKey].bancos) {
       const gempCodigo = Number(row.CODIGO);
@@ -744,7 +803,7 @@ export async function syncGempStructuralCatalogs() {
     { id: string; nome: string; empresas: Set<string>; gempCodigo: number; mappings: Array<{ empKey: GempEmpresaKey; code: number; orig: string }> }
   >();
 
-  for (const empKey of ["MEXICANO", "VALE_ADMINISTRADORA"] as GempEmpresaKey[]) {
+  for (const empKey of ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"] as GempEmpresaKey[]) {
     const cfg = configs[empKey];
     for (const row of raw[empKey].centros) {
       const ccCod = Number(row.CC_CODIGO);
@@ -810,7 +869,7 @@ export async function syncGempStructuralCatalogs() {
   }
 
   const syncedForns = new Set<string>();
-  for (const empKey of ["MEXICANO", "VALE_ADMINISTRADORA"] as GempEmpresaKey[]) {
+  for (const empKey of ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"] as GempEmpresaKey[]) {
     const cfg = configs[empKey];
     for (const row of raw[empKey].fornecedores) {
       const fCod = Number(row.CODIGO);
@@ -841,7 +900,7 @@ export async function syncGempStructuralCatalogs() {
       } else if (cnpjDigits.length === 11 || cnpjDigits.length === 14) {
         localId = `gemp_forn_${cnpjDigits}`.slice(0, 50);
       } else {
-        const empPrefix = empKey === "MEXICANO" ? "mex" : "vale";
+        const empPrefix = getGempEmpresaPrefix(empKey);
         localId = `gemp_forn_${empPrefix}_${fCod}`.slice(0, 50);
       }
 
@@ -943,7 +1002,7 @@ export async function syncGempStructuralCatalogs() {
 
   return {
     success: true,
-    errors: [...raw.MEXICANO.errors, ...raw.VALE_ADMINISTRADORA.errors],
+    errors: [...raw.MEXICANO.errors, ...raw.VALE_ADMINISTRADORA.errors, ...raw.MARINA.errors],
     planosSincronizados: allPlanoNodes.length,
     contasSincronizadas: syncedContas.size,
     centrosSincronizados: ccByNorm.size,
@@ -1033,7 +1092,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
   const empresasToQuery: GempEmpresaKey[] =
     options.empresas && options.empresas.length > 0
       ? options.empresas
-      : ["MEXICANO", "VALE_ADMINISTRADORA"];
+      : ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"];
 
   const tiposToQuery: ("receita" | "despesa")[] =
     options.tipos && options.tipos.length > 0
@@ -1065,12 +1124,18 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
   const centroByEmpresa = new Map<string, any>();
   const centrosAll = new Map<string, any>();
   const existingTxMap = new Map<string, any>();
+  const existingByGempRef = new Map<string, any>();
 
   // Mapas De-Para GempCadastrosMap
   const gempPlanoMap = new Map<string, string>();
   const gempBancoMap = new Map<string, string>();
   const gempCcMap = new Map<string, string>();
   const gempFornMap = new Map<string, string>();
+  const gempClienteMap = new Map<string, string>();
+  const clientEmpresasMap = new Map<string, Set<string>>();
+  const boatEmpresasMap = new Map<string, Set<string>>();
+  const marinaBoatsList: any[] = [];
+  const clientById = new Map<string, any>();
 
   const vendaPadraoPlanoId = (await getConfigValue("venda_padrao_plano_contas_id")) || "";
   const vendaPadraoCentroId = (await getConfigValue("venda_padrao_centro_custo_id")) || "";
@@ -1085,20 +1150,48 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
     mexicanoPag: 0,
     valeRec: 0,
     valePag: 0,
+    marinaRec: 0,
+    marinaPag: 0,
   };
 
   if (pool) {
+    try {
+      const [ceRows] = await pool.query("SELECT clienteId, empresa FROM ClienteEmpresas");
+      for (const r of ceRows as any[]) {
+        if (!clientEmpresasMap.has(r.clienteId)) clientEmpresasMap.set(r.clienteId, new Set());
+        clientEmpresasMap.get(r.clienteId)!.add(String(r.empresa || "").toUpperCase());
+      }
+    } catch {}
+    try {
+      const [beRows] = await pool.query("SELECT embarcacaoId, empresa FROM EmbarcacaoEmpresas");
+      for (const r of beRows as any[]) {
+        if (!boatEmpresasMap.has(r.embarcacaoId)) boatEmpresasMap.set(r.embarcacaoId, new Set());
+        boatEmpresasMap.get(r.embarcacaoId)!.add(String(r.empresa || "").toUpperCase());
+      }
+    } catch {}
+
     const [clientRows] = await pool.query("SELECT id, nome, cpf, embarcacaoId, embarcacoes FROM Clientes");
     for (const c of clientRows as any[]) {
+      if (typeof c.embarcacoes === "string") {
+        try { c.embarcacoes = JSON.parse(c.embarcacoes); } catch { c.embarcacoes = []; }
+      }
+      clientById.set(c.id, c);
       const cleanDoc = onlyDigits(c.cpf);
       if (cleanDoc.length >= 11) clientByCpf.set(cleanDoc, c);
       const normName = normalizeName(c.nome);
       if (normName) clientByName.set(normName, c);
     }
 
-    const [boatRows] = await pool.query("SELECT id, nome, numero, modelo, vaga FROM Embarcacoes");
+    const [boatRows] = await pool.query("SELECT id, nome, numero, modelo, vaga, donos FROM Embarcacoes");
     for (const b of boatRows as any[]) {
+      if (typeof b.donos === "string") {
+        try { b.donos = JSON.parse(b.donos); } catch { b.donos = []; }
+      }
       boatById.set(b.id, b);
+      const bEmps = boatEmpresasMap.get(b.id);
+      if (bEmps?.has("MARINA")) {
+        marinaBoatsList.push(b);
+      }
       if (b.numero) {
         const numClean = String(b.numero).replace(/\D/g, "");
         if (numClean) {
@@ -1173,11 +1266,12 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
         else if (m.entidade === "BANCO") gempBancoMap.set(key, m.localId);
         else if (m.entidade === "CENTRO_CUSTO") gempCcMap.set(key, m.localId);
         else if (m.entidade === "FORNECEDOR") gempFornMap.set(key, m.localId);
+        else if (m.entidade === "CLIENTE") gempClienteMap.set(key, m.localId);
       }
     } catch {}
 
     const [txRows] = await pool.query(
-      `SELECT id, tipo, empresa, categoria, descricao, status, valor, valorOriginal, valorPago, valorSaldo, valorJuros, valorDesconto,
+      `SELECT id, tipo, empresa, origem_empresa, categoria, descricao, status, valor, valorOriginal, valorPago, valorSaldo, valorJuros, valorDesconto,
               dataVencimento, dataPagamento, tipoDocumento, metodoPagamento, asaasPaymentId,
               gempConciliacaoStatus, origemPagamento,
               clienteId, embarcacaoId, fornecedorId, planoContasId, contaBancariaId, centroCustoId,
@@ -1185,18 +1279,28 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
               JSON_EXTRACT(metadata, '$.manualOverride') AS manualOverride,
               JSON_EXTRACT(metadata, '$.paidViaAsaas') AS paidViaAsaas
        FROM TransacoesFinanceiras
-       WHERE id LIKE 'gemp_%'`
+       WHERE id LIKE 'gemp_%'
+          OR JSON_EXTRACT(metadata, '$.gempId') IS NOT NULL`
     );
     for (const tx of txRows as any[]) {
       if (typeof tx.metadata === "string") {
         try { tx.metadata = JSON.parse(tx.metadata); } catch { tx.metadata = {}; }
       }
       existingTxMap.set(tx.id, tx);
-      alreadyImportedStats.totalImported++;
-      if (tx.id.startsWith("gemp_rec_mex_")) alreadyImportedStats.mexicanoRec++;
-      else if (tx.id.startsWith("gemp_pag_mex_")) alreadyImportedStats.mexicanoPag++;
-      else if (tx.id.startsWith("gemp_rec_vale_")) alreadyImportedStats.valeRec++;
-      else if (tx.id.startsWith("gemp_pag_vale_")) alreadyImportedStats.valePag++;
+      const metaGempId = tx.metadata?.gempId ? Number(tx.metadata.gempId) : 0;
+      const metaEmpKey = tx.metadata?.gempEmpresaKey || tx.metadata?.origem_empresa || tx.origem_empresa || "";
+      if (metaGempId > 0 && metaEmpKey) {
+        existingByGempRef.set(`${metaEmpKey}_${tx.tipo}_${metaGempId}`, tx);
+      }
+      if (String(tx.id).startsWith("gemp_")) {
+        alreadyImportedStats.totalImported++;
+        if (tx.id.startsWith("gemp_rec_mex_")) alreadyImportedStats.mexicanoRec++;
+        else if (tx.id.startsWith("gemp_pag_mex_")) alreadyImportedStats.mexicanoPag++;
+        else if (tx.id.startsWith("gemp_rec_vale_")) alreadyImportedStats.valeRec++;
+        else if (tx.id.startsWith("gemp_pag_vale_")) alreadyImportedStats.valePag++;
+        else if (tx.id.startsWith("gemp_rec_marina_")) alreadyImportedStats.marinaRec++;
+        else if (tx.id.startsWith("gemp_pag_marina_")) alreadyImportedStats.marinaPag++;
+      }
     }
   }
 
@@ -1320,7 +1424,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
   for (const empKey of empresasToQuery) {
     const cfg = configs[empKey];
     if (!cfg) continue;
-    const prefixEmp = empKey === "MEXICANO" ? "mex" : "vale";
+    const prefixEmp = getGempEmpresaPrefix(empKey);
 
     // A) CONTAS A RECEBER
     if (tiposToQuery.includes("receita")) {
@@ -1493,9 +1597,12 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
               ? valorSaldoGemp
               : valorOriginal;
 
+          const cliGempIdForLookup = Number(r.CLIENTE_ID || 0);
+          const mappedClientId = cliGempIdForLookup > 0 ? gempClienteMap.get(`${empKey}_${cliGempIdForLookup}`) : undefined;
           const cleanCpfCnpj = onlyDigits(r.CLIENTE_CPF_CNPJ);
           const normCliName = normalizeName(r.CLIENTE_NOME);
           const matchedClient =
+            (mappedClientId ? clientById.get(mappedClientId) : null) ||
             (cleanCpfCnpj.length >= 11 ? clientByCpf.get(cleanCpfCnpj) : null) ||
             (normCliName ? clientByName.get(normCliName) : null) ||
             null;
@@ -1528,8 +1635,50 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
               boatByCode.get(`M${numPart.padStart(2, "0")}`) ||
               null;
           }
-          if (!matchedBoat && matchedClient?.embarcacaoId) {
-            matchedBoat = boatById.get(matchedClient.embarcacaoId) || null;
+          if (!matchedBoat && empKey === "MARINA" && embVagaStr) {
+            const normEmbVaga = normalizeName(embVagaStr);
+            const matchingMarina = marinaBoatsList.filter((b) => {
+              const nb = normalizeName(b.nome);
+              return nb && nb.length >= 3 && normEmbVaga.includes(nb);
+            });
+            if (matchingMarina.length === 1) {
+              matchedBoat = matchingMarina[0];
+            }
+          }
+          if (!matchedBoat && matchedClient) {
+            const targetEmpresaTag = empKey === "MARINA" ? "MARINA" : "VALE";
+            const candidateIds = new Set<string>();
+            if (matchedClient.embarcacaoId) candidateIds.add(matchedClient.embarcacaoId);
+            if (Array.isArray(matchedClient.embarcacoes)) {
+              for (const eb of matchedClient.embarcacoes) {
+                if (eb?.embarcacaoId) candidateIds.add(eb.embarcacaoId);
+              }
+            }
+            for (const b of boatById.values()) {
+              if (Array.isArray(b.donos) && b.donos.includes(matchedClient.id)) {
+                candidateIds.add(b.id);
+              }
+            }
+            const scopedBoats = Array.from(candidateIds)
+              .map((bid) => boatById.get(bid))
+              .filter((b): b is any => {
+                if (!b) return false;
+                const bEmps = boatEmpresasMap.get(b.id);
+                const effEmps = bEmps && bEmps.size > 0 ? bEmps : new Set(["VALE"]);
+                return effEmps.has(targetEmpresaTag);
+              });
+
+            if (scopedBoats.length === 1) {
+              matchedBoat = scopedBoats[0];
+            } else if (scopedBoats.length > 1 && searchBoatText.trim()) {
+              const normSearch = normalizeName(searchBoatText);
+              const byText = scopedBoats.filter((b) => {
+                const nb = normalizeName(b.nome);
+                const nm = normalizeName(b.modelo);
+                return (nb && nb.length >= 3 && normSearch.includes(nb)) || (nm && nm.length >= 4 && normSearch.includes(nm));
+              });
+              if (byText.length === 1) matchedBoat = byText[0];
+            }
           }
 
           const parsedParc = parseParcelaInfo(refParcStr, descCobStr, r.PARCELA);
@@ -1582,7 +1731,10 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           const rawTipoDoc = String(rpgAgg?.tipo || r.TIPO_DOC || r.TIPO_PAG || "").trim().toUpperCase() || null;
           const metodoPagamento = (rawTipoDoc && GEMP_TIPO_DOC_MAP[rawTipoDoc]) || rawTipoDoc || nomeBanco || null;
 
-          const existing = existingTxMap.get(txId);
+          const existing =
+            existingTxMap.get(txId) ||
+            existingByGempRef.get(`${empKey}_receita_${idReceber}`);
+          const resolvedTxId = existing ? existing.id : txId;
           const isPaidViaAsaas = Boolean(
             existing &&
               (existing.origemPagamento === "ASAAS" ||
@@ -1640,6 +1792,11 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempNomeBanco: nomeBanco,
             gempOperadorOriginal: r.OPERADOR_GEMP || "",
             gempRegraClassificacao: regraClassificacao,
+            ...(baseExistingMeta.gempPushedFromSystem ? {
+              gempPushedFromSystem: true,
+              gempPushedAt: baseExistingMeta.gempPushedAt || null,
+              gempEmpresaKey: baseExistingMeta.gempEmpresaKey || empKey,
+            } : {}),
           };
 
           const hasLegacyBadDesc = Boolean(existing && isLegacyConfusingGempDescription(existing.descricao));
@@ -1705,8 +1862,8 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
               const samePlano = (existing.planoContasId || null) === (accLinks.planoContasId || null);
               const sameConta = (existing.contaBancariaId || null) === (accLinks.contaBancariaId || null);
               const sameCc = (existing.centroCustoId || null) === (accLinks.centroCustoId || null);
-              const sameCli = (existing.clienteId || null) === (matchedClient?.id || null);
-              const sameEmb = (existing.embarcacaoId || null) === (matchedBoat?.id || null);
+              const sameCli = (existing.clienteId || null) === ((matchedClient?.id || existing.clienteId) || null);
+              const sameEmb = (existing.embarcacaoId || null) === ((matchedBoat?.id || existing.embarcacaoId) || null);
               const sameTipoDoc = (existing.tipoDocumento || null) === (rawTipoDoc || null);
               const sameDesc = String(existing.descricao || "").trim() === descricaoFinal.trim();
               const sameCat = String(existing.categoria || "").trim() === categoriaCanon.trim();
@@ -1734,7 +1891,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           }
 
           items.push({
-            id: txId,
+            id: resolvedTxId,
             gempId: idReceber,
             origemEmpresa: empKey,
             empresa: cfg.empresaSistema,
@@ -1980,7 +2137,10 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           const rawTipoDoc = String(ppgAgg?.tipo || p.TIPO_DOC || p.TIPO_PAG || "").trim().toUpperCase() || null;
           const metodoPagamento = (rawTipoDoc && GEMP_TIPO_DOC_MAP[rawTipoDoc]) || rawTipoDoc || nomeBanco || null;
 
-          const existing = existingTxMap.get(txId);
+          const existing =
+            existingTxMap.get(txId) ||
+            existingByGempRef.get(`${empKey}_despesa_${idPagar}`);
+          const resolvedTxId = existing ? existing.id : txId;
           const isManualOverride = Boolean(existing && isTruthyMeta(existing.manualOverride));
 
           const accLinks = resolveAccountingLinks(
@@ -2023,6 +2183,11 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             gempCodCc: codCc,
             gempNomeBanco: nomeBanco,
             gempOperadorOriginal: p.OPERADOR_GEMP || "",
+            ...(existing?.metadata?.gempPushedFromSystem ? {
+              gempPushedFromSystem: true,
+              gempPushedAt: existing.metadata.gempPushedAt || null,
+              gempEmpresaKey: existing.metadata.gempEmpresaKey || empKey,
+            } : {}),
           };
 
           const outDataPagamento = statusGemp === "pago" ? dataPagamento || dataVencimento : null;
@@ -2064,7 +2229,7 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
           }
 
           items.push({
-            id: txId,
+            id: resolvedTxId,
             gempId: idPagar,
             origemEmpresa: empKey,
             empresa: cfg.empresaSistema,
@@ -2593,6 +2758,8 @@ export async function clearGempImportedItems(origemEmpresa?: GempEmpresaKey | "T
     whereSql = "WHERE (id LIKE 'gemp_rec_mex_%' OR id LIKE 'gemp_pag_mex_%' OR origem_empresa = 'MEXICANO')";
   } else if (origemEmpresa === "VALE_ADMINISTRADORA") {
     whereSql = "WHERE (id LIKE 'gemp_rec_vale_%' OR id LIKE 'gemp_pag_vale_%' OR origem_empresa = 'VALE_ADMINISTRADORA')";
+  } else if (origemEmpresa === "MARINA") {
+    whereSql = "WHERE (id LIKE 'gemp_rec_marina_%' OR id LIKE 'gemp_pag_marina_%' OR origem_empresa = 'MARINA')";
   }
 
   const [clientRows] = await pool.query(
@@ -2635,7 +2802,7 @@ export async function syncGempDailyIncremental(): Promise<{
     const dataCorte = d.toISOString().split("T")[0];
 
     const preview = await fetchGempPreview({
-      empresas: ["MEXICANO", "VALE_ADMINISTRADORA"],
+      empresas: ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"],
       tipos: ["receita", "despesa"],
       escopo: "abertos_e_quitados_corte",
       dataCorteQuitados: dataCorte,
@@ -2703,4 +2870,1115 @@ export async function syncGempDailyIncremental(): Promise<{
       errors: [err.message || String(err)],
     };
   }
+}
+
+// =========================================================================
+// IMPORTAÇÃO SELETIVA DE CLIENTES (E EMBARCAÇÕES) DO GEMP PARA O SISTEMA
+// =========================================================================
+
+export interface GempClienteBoatPreview {
+  gempCodigo: number;
+  nome: string;
+  tipo: "lancha" | "jet";
+  tamanho: string;
+  fabricante: string;
+  modelo: string;
+  ano: string;
+  inscricao: string;
+  valorContrato: number;
+  alreadyExistsLocalId: string | null;
+  alreadyExistsLocalName: string | null;
+}
+
+export interface GempClientePreviewItem {
+  gempCodigo: number;
+  empresaKey: GempEmpresaKey;
+  nome: string;
+  cpfCnpj: string;
+  cpfDigits: string;
+  telefone: string;
+  email: string;
+  endereco: string;
+  cidade: string;
+  uf: string;
+  ativo: boolean;
+  totalTitulos: number;
+  titulosAbertos: number;
+  titulosVencidos: number;
+  valorEmAberto: number;
+  valorVencido: number;
+  temTaxaAdm: boolean;
+  statusLocal: "novo" | "existe_outra_empresa" | "ja_vinculado";
+  localClientId: string | null;
+  localClientNome: string | null;
+  localClientEmpresas: string[];
+  embarcacoesGemp: GempClienteBoatPreview[];
+}
+
+function getLocalEmpresaTagFromGempKey(empKey: GempEmpresaKey): "MARINA" | "VALE" | "MEXICANO" {
+  if (empKey === "MARINA") return "MARINA";
+  if (empKey === "MEXICANO") return "MEXICANO";
+  return "VALE";
+}
+
+export async function fetchGempClientesPreview(empresaKey: GempEmpresaKey = "MARINA") {
+  const configs = getGempConfigs();
+  const cfg = configs[empresaKey];
+  if (!cfg) throw new Error(`Empresa GEMP inválida: ${empresaKey}`);
+
+  const todayStr = new Date().toISOString().split("T")[0];
+  const targetTag = getLocalEmpresaTagFromGempKey(empresaKey);
+
+  const [cliRows, recAggRows, embRows] = await Promise.all([
+    queryFirebirdReadOnly(
+      cfg,
+      `SELECT CODIGO, TRIM(COALESCE(NOME, '')) AS NOME, TRIM(COALESCE(CPFCNPJ, '')) AS CPFCNPJ,
+              TRIM(COALESCE(CELULAR, '')) AS CELULAR, TRIM(COALESCE(FONE1, '')) AS FONE1,
+              TRIM(COALESCE(EMAIL, '')) AS EMAIL, TRIM(COALESCE(ENDERECO, '')) AS ENDERECO,
+              TRIM(COALESCE(NUMERO, '')) AS NUMERO, TRIM(COALESCE(COMPLEMENTO, '')) AS COMPLEMENTO,
+              TRIM(COALESCE(BAIRRO, '')) AS BAIRRO, TRIM(COALESCE(CIDADE, '')) AS CIDADE,
+              TRIM(COALESCE(UF, '')) AS UF, TRIM(COALESCE(CEP, '')) AS CEP,
+              DTNASC, DTCAD, TRIM(COALESCE(ATIVO, 'S')) AS ATIVO
+       FROM CLIENTE
+       ORDER BY NOME ASC`
+    ),
+    queryFirebirdReadOnly(
+      cfg,
+      `SELECT CODCLIENTE,
+              COUNT(*) AS TOTAL_TITULOS,
+              SUM(CASE WHEN SIT = 'A' THEN 1 ELSE 0 END) AS TITULOS_ABERTOS,
+              SUM(CASE WHEN SIT = 'A' AND DATAVENC < ? THEN 1 ELSE 0 END) AS TITULOS_VENCIDOS,
+              CAST(SUM(CASE WHEN SIT = 'A' THEN COALESCE(NULLIF(DIFERENCA, 0), VALOR) ELSE 0 END) AS DOUBLE PRECISION) AS VALOR_ABERTO,
+              CAST(SUM(CASE WHEN SIT = 'A' AND DATAVENC < ? THEN COALESCE(NULLIF(DIFERENCA, 0), VALOR) ELSE 0 END) AS DOUBLE PRECISION) AS VALOR_VENCIDO,
+              SUM(CASE WHEN CODPLANO = 5 OR UPPER(COALESCE(DESCRICAO, '')) LIKE '%TAXA%' THEN 1 ELSE 0 END) AS TAXA_CNT
+       FROM RECEBER
+       WHERE SIT IN ('A', 'Q', 'N')
+       GROUP BY CODCLIENTE`,
+      [todayStr, todayStr]
+    ),
+    queryFirebirdReadOnly(
+      cfg,
+      `SELECT CODIGO, CODCLIENTE_EMBARCACAO,
+              TRIM(COALESCE(NOME_EMBARCACAO, '')) AS NOME_EMBARCACAO,
+              TRIM(COALESCE(TAM_EMBARCACAO, '')) AS TAM_EMBARCACAO,
+              TRIM(COALESCE(FABRICANTE_EMBARCACAO, '')) AS FABRICANTE_EMBARCACAO,
+              TRIM(COALESCE(MODELO_EMBARCACAO, '')) AS MODELO_EMBARCACAO,
+              TRIM(COALESCE(ANO_EMBARCACAO, '')) AS ANO_EMBARCACAO,
+              TRIM(COALESCE(INSCRICAO_EMBARCACAO, '')) AS INSCRICAO_EMBARCACAO,
+              CAST(COALESCE(VALOR_CONTRATO, 0) AS DOUBLE PRECISION) AS VALOR_CONTRATO
+       FROM EMBARCACAO
+       ORDER BY CODIGO ASC`
+    ).catch(() => []),
+  ]);
+
+  const recAggByCli = new Map<number, any>();
+  for (const r of recAggRows) {
+    recAggByCli.set(Number(r.CODCLIENTE), r);
+  }
+
+  const pool = getDbPool();
+  const localById = new Map<string, any>();
+  const localByCpf = new Map<string, any>();
+  const localByName = new Map<string, any>();
+  const clientEmpMap = new Map<string, string[]>();
+  const gempClientMap = new Map<number, string>();
+  const localBoatsByNormName = new Map<string, any>();
+  const localBoatsByInsc = new Map<string, any>();
+
+  if (pool) {
+    const [[cRows], [ceRows], [bRows], [beRows], [mapRows]] = await Promise.all([
+      pool.query("SELECT id, nome, cpf, telefone, email FROM Clientes"),
+      pool.query("SELECT clienteId, empresa FROM ClienteEmpresas"),
+      pool.query("SELECT id, nome, inscricao FROM Embarcacoes"),
+      pool.query("SELECT embarcacaoId, empresa FROM EmbarcacaoEmpresas"),
+      pool.query("SELECT gempCodigo, localId FROM GempCadastrosMap WHERE entidade = 'CLIENTE' AND origemEmpresa = ?", [empresaKey]).catch(() => [[]]),
+    ]);
+
+    for (const ce of ceRows as any[]) {
+      if (!clientEmpMap.has(ce.clienteId)) clientEmpMap.set(ce.clienteId, []);
+      clientEmpMap.get(ce.clienteId)!.push(String(ce.empresa || "").toUpperCase());
+    }
+    for (const c of cRows as any[]) {
+      localById.set(c.id, c);
+      const d = onlyDigits(c.cpf);
+      if (d.length >= 11) localByCpf.set(d, c);
+      const nn = normalizeName(c.nome);
+      if (nn) localByName.set(nn, c);
+    }
+    for (const m of mapRows as any[]) {
+      gempClientMap.set(Number(m.gempCodigo), m.localId);
+    }
+    const boatEmpSet = new Map<string, Set<string>>();
+    for (const be of beRows as any[]) {
+      if (!boatEmpSet.has(be.embarcacaoId)) boatEmpSet.set(be.embarcacaoId, new Set());
+      boatEmpSet.get(be.embarcacaoId)!.add(String(be.empresa || "").toUpperCase());
+    }
+    for (const b of bRows as any[]) {
+      const emps = boatEmpSet.get(b.id);
+      if (targetTag === "MARINA" && emps && !emps.has("MARINA")) continue;
+      const nb = normalizeName(b.nome);
+      if (nb && !localBoatsByNormName.has(nb)) localBoatsByNormName.set(nb, b);
+      const ni = normalizeName(b.inscricao);
+      if (ni && !localBoatsByInsc.has(ni)) localBoatsByInsc.set(ni, b);
+    }
+  }
+
+  const embByCli = new Map<number, GempClienteBoatPreview[]>();
+  for (const e of embRows as any[]) {
+    const cliCod = Number(e.CODCLIENTE_EMBARCACAO || 0);
+    if (!cliCod) continue;
+    const nomeEmb = String(e.NOME_EMBARCACAO || "").trim() || `Embarcação #${e.CODIGO}`;
+    const tam = String(e.TAM_EMBARCACAO || "").trim();
+    const fab = String(e.FABRICANTE_EMBARCACAO || "").trim();
+    const mod = String(e.MODELO_EMBARCACAO || "").trim();
+    const insc = String(e.INSCRICAO_EMBARCACAO || "").trim();
+    const textForType = normalizeName(`${tam} ${mod} ${nomeEmb}`);
+    const tipo: "lancha" | "jet" = textForType.includes("JET") || textForType.includes("SEADOO") || textForType.includes("SEA DOO") ? "jet" : "lancha";
+
+    const matchedLocalBoat =
+      (insc ? localBoatsByInsc.get(normalizeName(insc)) : null) ||
+      localBoatsByNormName.get(normalizeName(nomeEmb)) ||
+      null;
+
+    if (!embByCli.has(cliCod)) embByCli.set(cliCod, []);
+    embByCli.get(cliCod)!.push({
+      gempCodigo: Number(e.CODIGO),
+      nome: nomeEmb,
+      tipo,
+      tamanho: tam,
+      fabricante: fab,
+      modelo: mod,
+      ano: String(e.ANO_EMBARCACAO || "").trim(),
+      inscricao: insc,
+      valorContrato: Number(e.VALOR_CONTRATO || 0),
+      alreadyExistsLocalId: matchedLocalBoat ? matchedLocalBoat.id : null,
+      alreadyExistsLocalName: matchedLocalBoat ? matchedLocalBoat.nome : null,
+    });
+  }
+
+  const clientes: GempClientePreviewItem[] = [];
+  for (const c of cliRows as any[]) {
+    const cod = Number(c.CODIGO);
+    const nome = String(c.NOME || "").trim();
+    if (!nome) continue;
+    const cpfDigits = onlyDigits(c.CPFCNPJ);
+    const normCli = normalizeName(nome);
+    if (cpfDigits === "06530608400" || normCli.includes("AURELIO")) continue;
+
+    const mappedId = gempClientMap.get(cod);
+    const matchedLocal =
+      (mappedId ? localById.get(mappedId) : null) ||
+      (cpfDigits.length >= 11 ? localByCpf.get(cpfDigits) : null) ||
+      (normCli ? localByName.get(normCli) : null) ||
+      null;
+
+    const emps = matchedLocal ? (clientEmpMap.get(matchedLocal.id) || ["VALE"]) : [];
+    let statusLocal: GempClientePreviewItem["statusLocal"] = "novo";
+    if (matchedLocal) {
+      statusLocal = emps.includes(targetTag) ? "ja_vinculado" : "existe_outra_empresa";
+    }
+
+    const agg = recAggByCli.get(cod);
+    const addrParts = [c.ENDERECO, c.NUMERO, c.BAIRRO].map((s) => String(s || "").trim()).filter(Boolean);
+
+    clientes.push({
+      gempCodigo: cod,
+      empresaKey,
+      nome,
+      cpfCnpj: String(c.CPFCNPJ || "").trim(),
+      cpfDigits,
+      telefone: String(c.CELULAR || c.FONE1 || "").trim(),
+      email: String(c.EMAIL || "").trim(),
+      endereco: addrParts.join(", "),
+      cidade: String(c.CIDADE || "").trim(),
+      uf: String(c.UF || "").trim(),
+      ativo: String(c.ATIVO || "S").toUpperCase() !== "N",
+      totalTitulos: Number(agg?.TOTAL_TITULOS || 0),
+      titulosAbertos: Number(agg?.TITULOS_ABERTOS || 0),
+      titulosVencidos: Number(agg?.TITULOS_VENCIDOS || 0),
+      valorEmAberto: Number(Number(agg?.VALOR_ABERTO || 0).toFixed(2)),
+      valorVencido: Number(Number(agg?.VALOR_VENCIDO || 0).toFixed(2)),
+      temTaxaAdm: Number(agg?.TAXA_CNT || 0) > 0,
+      statusLocal,
+      localClientId: matchedLocal ? matchedLocal.id : null,
+      localClientNome: matchedLocal ? matchedLocal.nome : null,
+      localClientEmpresas: emps,
+      embarcacoesGemp: embByCli.get(cod) || [],
+    });
+  }
+
+  return {
+    success: true,
+    empresaKey,
+    empresaLabel: cfg.label,
+    summary: {
+      total: clientes.length,
+      novos: clientes.filter((c) => c.statusLocal === "novo").length,
+      existeOutraEmpresa: clientes.filter((c) => c.statusLocal === "existe_outra_empresa").length,
+      jaVinculados: clientes.filter((c) => c.statusLocal === "ja_vinculado").length,
+      comTaxaAdm: clientes.filter((c) => c.temTaxaAdm).length,
+      comAbertos: clientes.filter((c) => c.titulosAbertos > 0).length,
+      comVencidos: clientes.filter((c) => c.titulosVencidos > 0).length,
+      comEmbarcacao: clientes.filter((c) => c.embarcacoesGemp.length > 0).length,
+    },
+    clientes,
+  };
+}
+
+export interface ImportGempClientesPayload {
+  empresaKey?: GempEmpresaKey;
+  items: Array<{
+    gempCodigo: number;
+    action: "import_new" | "link_existing";
+    existingClientId?: string | null;
+    importBoats?: boolean;
+    selectedBoatCodes?: number[];
+  }>;
+}
+
+export async function importGempClientesSelected(payload: ImportGempClientesPayload) {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+
+  const empKey: GempEmpresaKey = payload.empresaKey || "MARINA";
+  const configs = getGempConfigs();
+  const cfg = configs[empKey];
+  if (!cfg) throw new Error(`Empresa GEMP inválida: ${empKey}`);
+
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  if (items.length === 0) {
+    return { success: true, importedCount: 0, linkedCount: 0, boatsCreated: 0, txLinked: 0 };
+  }
+
+  const targetTag = getLocalEmpresaTagFromGempKey(empKey);
+  const prefix = getGempEmpresaPrefix(empKey);
+
+  const [fbClientes, fbEmbs] = await Promise.all([
+    queryFirebirdReadOnly(
+      cfg,
+      `SELECT CODIGO, TRIM(COALESCE(NOME, '')) AS NOME, TRIM(COALESCE(CPFCNPJ, '')) AS CPFCNPJ,
+              TRIM(COALESCE(CELULAR, '')) AS CELULAR, TRIM(COALESCE(FONE1, '')) AS FONE1,
+              TRIM(COALESCE(EMAIL, '')) AS EMAIL, TRIM(COALESCE(ENDERECO, '')) AS ENDERECO,
+              TRIM(COALESCE(NUMERO, '')) AS NUMERO, TRIM(COALESCE(COMPLEMENTO, '')) AS COMPLEMENTO,
+              TRIM(COALESCE(BAIRRO, '')) AS BAIRRO, TRIM(COALESCE(CIDADE, '')) AS CIDADE,
+              TRIM(COALESCE(UF, '')) AS UF, TRIM(COALESCE(CEP, '')) AS CEP,
+              DTNASC, DTCAD, TRIM(COALESCE(ATIVO, 'S')) AS ATIVO
+       FROM CLIENTE`
+    ),
+    queryFirebirdReadOnly(
+      cfg,
+      `SELECT CODIGO, CODCLIENTE_EMBARCACAO,
+              TRIM(COALESCE(NOME_EMBARCACAO, '')) AS NOME_EMBARCACAO,
+              TRIM(COALESCE(TAM_EMBARCACAO, '')) AS TAM_EMBARCACAO,
+              TRIM(COALESCE(FABRICANTE_EMBARCACAO, '')) AS FABRICANTE_EMBARCACAO,
+              TRIM(COALESCE(MODELO_EMBARCACAO, '')) AS MODELO_EMBARCACAO,
+              TRIM(COALESCE(ANO_EMBARCACAO, '')) AS ANO_EMBARCACAO,
+              TRIM(COALESCE(INSCRICAO_EMBARCACAO, '')) AS INSCRICAO_EMBARCACAO
+       FROM EMBARCACAO`
+    ).catch(() => []),
+  ]);
+
+  const fbCliMap = new Map<number, any>();
+  for (const c of fbClientes as any[]) fbCliMap.set(Number(c.CODIGO), c);
+
+  const fbEmbsByCli = new Map<number, any[]>();
+  for (const e of fbEmbs as any[]) {
+    const cliCod = Number(e.CODCLIENTE_EMBARCACAO || 0);
+    if (!cliCod) continue;
+    if (!fbEmbsByCli.has(cliCod)) fbEmbsByCli.set(cliCod, []);
+    fbEmbsByCli.get(cliCod)!.push(e);
+  }
+
+  const connection = await pool.getConnection();
+  let importedCount = 0;
+  let linkedCount = 0;
+  let boatsCreated = 0;
+  let txLinked = 0;
+  const affectedClientIds = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  try {
+    await connection.beginTransaction();
+
+    const [existingClientsRows] = await connection.query("SELECT id, nome, cpf, embarcacaoId, embarcacoes FROM Clientes");
+    const existingByCpf = new Map<string, any>();
+    const existingById = new Map<string, any>();
+    for (const ec of existingClientsRows as any[]) {
+      if (typeof ec.embarcacoes === "string") {
+        try { ec.embarcacoes = JSON.parse(ec.embarcacoes); } catch { ec.embarcacoes = []; }
+      }
+      if (!Array.isArray(ec.embarcacoes)) ec.embarcacoes = [];
+      existingById.set(ec.id, ec);
+      const d = onlyDigits(ec.cpf);
+      if (d.length >= 11) existingByCpf.set(d, ec);
+    }
+
+    const [existingBoatsRows] = await connection.query("SELECT id, nome, inscricao, donos FROM Embarcacoes");
+    const existingBoatsByName = new Map<string, any>();
+    const existingBoatsByInsc = new Map<string, any>();
+    for (const eb of existingBoatsRows as any[]) {
+      if (typeof eb.donos === "string") {
+        try { eb.donos = JSON.parse(eb.donos); } catch { eb.donos = []; }
+      }
+      if (!Array.isArray(eb.donos)) eb.donos = [];
+      const nn = normalizeName(eb.nome);
+      if (nn) existingBoatsByName.set(nn, eb);
+      const ni = normalizeName(eb.inscricao);
+      if (ni) existingBoatsByInsc.set(ni, eb);
+    }
+
+    for (const reqItem of items) {
+      const fbCli = fbCliMap.get(Number(reqItem.gempCodigo));
+      if (!fbCli) continue;
+
+      const cpfDigits = onlyDigits(fbCli.CPFCNPJ);
+      let localClientId: string;
+      let localClientObj: any = null;
+
+      if (reqItem.action === "link_existing" && reqItem.existingClientId && existingById.has(reqItem.existingClientId)) {
+        localClientObj = existingById.get(reqItem.existingClientId);
+        localClientId = localClientObj.id;
+        linkedCount++;
+      } else if (cpfDigits.length >= 11 && existingByCpf.has(cpfDigits)) {
+        localClientObj = existingByCpf.get(cpfDigits);
+        localClientId = localClientObj.id;
+        linkedCount++;
+      } else {
+        localClientId = `cli_gemp_${prefix}_${reqItem.gempCodigo}`.slice(0, 50);
+        const existingWithSameId = existingById.get(localClientId);
+        if (existingWithSameId) {
+          localClientObj = existingWithSameId;
+          linkedCount++;
+        } else {
+          const telefone = String(fbCli.CELULAR || fbCli.FONE1 || "").trim();
+          const dataCadastro = formatDateISO(fbCli.DTCAD) || nowIso.slice(0, 10);
+          const dataNascimento = formatDateISO(fbCli.DTNASC) || null;
+          const status = String(fbCli.ATIVO || "S").toUpperCase() === "N" ? "inativo" : "ativo";
+
+          await connection.query(
+            `INSERT INTO Clientes (
+               id, nome, telefone, email, cpf, dataCadastro, cep, logradouro, numeroEnd, complemento,
+               bairro, cidade, estado, dataNascimento, statusFinanceiro, status, embarcacoes
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'em_dia', ?, '[]')`,
+            [
+              localClientId,
+              String(fbCli.NOME || "").trim(),
+              telefone || null,
+              String(fbCli.EMAIL || "").trim() || null,
+              String(fbCli.CPFCNPJ || "").trim() || null,
+              dataCadastro,
+              String(fbCli.CEP || "").trim() || null,
+              String(fbCli.ENDERECO || "").trim() || null,
+              String(fbCli.NUMERO || "").trim() || null,
+              String(fbCli.COMPLEMENTO || "").trim() || null,
+              String(fbCli.BAIRRO || "").trim() || null,
+              String(fbCli.CIDADE || "").trim() || null,
+              String(fbCli.UF || "").trim() || null,
+              dataNascimento,
+              status,
+            ]
+          );
+
+          localClientObj = {
+            id: localClientId,
+            nome: String(fbCli.NOME || "").trim(),
+            cpf: String(fbCli.CPFCNPJ || "").trim(),
+            embarcacaoId: null,
+            embarcacoes: [],
+          };
+          existingById.set(localClientId, localClientObj);
+          if (cpfDigits.length >= 11) existingByCpf.set(cpfDigits, localClientObj);
+          importedCount++;
+        }
+      }
+
+      affectedClientIds.add(localClientId);
+
+      // Vincular empresa sem apagar vínculos pré-existentes (preserva Ambas!)
+      await connection.query(
+        "INSERT IGNORE INTO ClienteEmpresas (clienteId, empresa) VALUES (?, ?)",
+        [localClientId, targetTag]
+      );
+
+      // Registrar mapeamento GempCadastrosMap
+      await connection.query(
+        `INSERT INTO GempCadastrosMap (entidade, origemEmpresa, gempCodigo, localId, gempCodigoStr, gempNomeOriginal, updatedAt)
+         VALUES ('CLIENTE', ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE localId=VALUES(localId), gempCodigoStr=VALUES(gempCodigoStr), gempNomeOriginal=VALUES(gempNomeOriginal), updatedAt=VALUES(updatedAt)`,
+        [empKey, Number(reqItem.gempCodigo), localClientId, String(fbCli.CPFCNPJ || reqItem.gempCodigo).slice(0, 50), String(fbCli.NOME || "").slice(0, 255), nowIso]
+      );
+
+      // Importar embarcações vinculadas se solicitado
+      const createdBoatIds: string[] = [];
+      if (reqItem.importBoats !== false) {
+        const cliEmbs = fbEmbsByCli.get(Number(reqItem.gempCodigo)) || [];
+        const selectedCodes = Array.isArray(reqItem.selectedBoatCodes) && reqItem.selectedBoatCodes.length > 0
+          ? new Set(reqItem.selectedBoatCodes.map(Number))
+          : null;
+
+        for (const emb of cliEmbs) {
+          if (selectedCodes && !selectedCodes.has(Number(emb.CODIGO))) continue;
+          const nomeEmb = String(emb.NOME_EMBARCACAO || "").trim() || `Embarcação #${emb.CODIGO}`;
+          const insc = String(emb.INSCRICAO_EMBARCACAO || "").trim();
+          const existingBoat =
+            (insc ? existingBoatsByInsc.get(normalizeName(insc)) : null) ||
+            existingBoatsByName.get(normalizeName(nomeEmb)) ||
+            null;
+
+          let boatId: string;
+          if (existingBoat) {
+            boatId = existingBoat.id;
+            if (!existingBoat.donos.includes(localClientId)) {
+              existingBoat.donos.push(localClientId);
+              await connection.query("UPDATE Embarcacoes SET donos = ? WHERE id = ?", [
+                JSON.stringify(existingBoat.donos),
+                boatId,
+              ]);
+            }
+            await connection.query(
+              "INSERT IGNORE INTO EmbarcacaoEmpresas (embarcacaoId, empresa) VALUES (?, ?)",
+              [boatId, targetTag]
+            );
+          } else {
+            boatId = `boat_gemp_${prefix}_${emb.CODIGO}`.slice(0, 50);
+            const textType = normalizeName(`${emb.TAM_EMBARCACAO} ${emb.MODELO_EMBARCACAO} ${nomeEmb}`);
+            const tipo = textType.includes("JET") || textType.includes("SEADOO") || textType.includes("SEA DOO") ? "jet" : "lancha";
+            const anoNum = parseInt(String(emb.ANO_EMBARCACAO || "").replace(/\D/g, ""), 10);
+
+            await connection.query(
+              `INSERT INTO Embarcacoes (id, tipo, nome, modelo, fabricante, ano, inscricao, donos)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON DUPLICATE KEY UPDATE donos = VALUES(donos)`,
+              [
+                boatId,
+                tipo,
+                nomeEmb,
+                String(emb.MODELO_EMBARCACAO || "").trim() || null,
+                String(emb.FABRICANTE_EMBARCACAO || "").trim() || null,
+                !isNaN(anoNum) && anoNum > 1900 ? anoNum : null,
+                insc || null,
+                JSON.stringify([localClientId]),
+              ]
+            );
+            await connection.query(
+              "INSERT IGNORE INTO EmbarcacaoEmpresas (embarcacaoId, empresa) VALUES (?, ?)",
+              [boatId, targetTag]
+            );
+            const newBoatObj = { id: boatId, nome: nomeEmb, inscricao: insc, donos: [localClientId] };
+            existingBoatsByName.set(normalizeName(nomeEmb), newBoatObj);
+            if (insc) existingBoatsByInsc.set(normalizeName(insc), newBoatObj);
+            boatsCreated++;
+          }
+
+          createdBoatIds.push(boatId);
+          // Preservar todas as embarcações existentes do cliente e adicionar esta se ainda não constar
+          const alreadyHas = localClientObj.embarcacoes.some((x: any) => x?.embarcacaoId === boatId);
+          if (!alreadyHas) {
+            localClientObj.embarcacoes.push({
+              embarcacaoId: boatId,
+              cota: targetTag === "MARINA" ? "Particular" : "Cota",
+              plano: "normal",
+            });
+          }
+        }
+
+        if (createdBoatIds.length > 0) {
+          const primaryBoat = localClientObj.embarcacaoId || createdBoatIds[0];
+          localClientObj.embarcacaoId = primaryBoat;
+          await connection.query(
+            "UPDATE Clientes SET embarcacaoId = ?, embarcacoes = ? WHERE id = ?",
+            [primaryBoat, JSON.stringify(localClientObj.embarcacoes), localClientId]
+          );
+        }
+      }
+
+      // Auto-vincular transações GEMP já importadas deste cliente
+      const [updTxRes]: any = await connection.query(
+        `UPDATE TransacoesFinanceiras
+         SET clienteId = ?
+         WHERE origem_empresa = ?
+           AND (clienteId IS NULL OR clienteId = '')
+           AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteId')) = ?`,
+        [localClientId, empKey, String(reqItem.gempCodigo)]
+      );
+      txLinked += Number(updTxRes?.affectedRows || 0);
+
+      if (createdBoatIds.length === 1) {
+        await connection.query(
+          `UPDATE TransacoesFinanceiras
+           SET embarcacaoId = ?
+           WHERE origem_empresa = ?
+             AND clienteId = ?
+             AND (embarcacaoId IS NULL OR embarcacaoId = '')`,
+          [createdBoatIds[0], empKey, localClientId]
+        );
+      }
+    }
+
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
+
+  if (affectedClientIds.size > 0) {
+    await syncMultipleClientsFinancialStatus(Array.from(affectedClientIds));
+  }
+  invalidateDbCache();
+
+  return {
+    success: true,
+    importedCount,
+    linkedCount,
+    boatsCreated,
+    txLinked,
+  };
+}
+
+// =========================================================================
+// ESCRITA BIDIRECIONAL NO GEMP (ENVIO DE LANÇAMENTOS DO SISTEMA AO FIREBIRD)
+// =========================================================================
+
+function executeFirebirdReadWrite<T>(
+  config: GempDbConfig,
+  fn: (query: (sql: string, params?: any[]) => Promise<any[]>) => Promise<T>
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const options: any = {
+      host: config.host,
+      port: config.port,
+      database: config.database,
+      user: config.user,
+      password: config.password,
+      lowercase_keys: false,
+      encoding: "WIN1252",
+      timeout: 25000,
+    };
+
+    Firebird.attach(options, (err: any, db: any) => {
+      if (err) {
+        return reject(new Error(`Falha ao conectar no Firebird (${config.label}): ${err.message || err}`));
+      }
+
+      db.transaction(Firebird.ISOLATION_READ_COMMITTED, async (txErr: any, transaction: any) => {
+        if (txErr) {
+          try { db.detach(); } catch {}
+          return reject(new Error(`Falha ao iniciar transação R/W (${config.label}): ${txErr.message || txErr}`));
+        }
+
+        const runQuery = (sql: string, params: any[] = []): Promise<any[]> =>
+          new Promise((qRes, qRej) => {
+            transaction.query(sql, params, (qErr: any, result: any[]) => {
+              if (qErr) return qRej(qErr);
+              qRes(result || []);
+            });
+          });
+
+        try {
+          const out = await fn(runQuery);
+          transaction.commit((cErr: any) => {
+            try { db.detach(); } catch {}
+            if (cErr) return reject(new Error(`Erro ao commitar no Firebird (${config.label}): ${cErr.message || cErr}`));
+            resolve(out);
+          });
+        } catch (execErr: any) {
+          transaction.rollback(() => {
+            try { db.detach(); } catch {}
+            reject(execErr);
+          });
+        }
+      });
+    });
+  });
+}
+
+function sanitizeGempString(val: string | null | undefined, maxLen: number): string {
+  if (!val) return "";
+  const cleaned = String(val)
+    .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}]/gu, "")
+    .replace(/[^\x20-\xFF]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.slice(0, maxLen);
+}
+
+async function allocateSafeFirebirdId(
+  runQuery: (sql: string, params?: any[]) => Promise<any[]>,
+  generatorName: string,
+  tableName: string,
+  pkCol: string
+): Promise<number> {
+  const [genRows, maxRows] = await Promise.all([
+    runQuery(`SELECT GEN_ID(${generatorName}, 1) AS G FROM RDB$DATABASE`),
+    runQuery(`SELECT COALESCE(MAX(${pkCol}), 0) AS M FROM ${tableName}`),
+  ]);
+  let nextVal = Number(genRows[0]?.G || 1);
+  const currentMax = Number(maxRows[0]?.M || 0);
+  if (nextVal <= currentMax) {
+    const delta = currentMax - nextVal + 1;
+    const adjRows = await runQuery(`SELECT GEN_ID(${generatorName}, ${delta}) AS G FROM RDB$DATABASE`);
+    nextVal = Number(adjRows[0]?.G || currentMax + 1);
+  }
+  return nextVal;
+}
+
+function mapMetodoPagamentoToGempTipo(metodo?: string | null, tipoDoc?: string | null): string {
+  if (tipoDoc && tipoDoc.trim().length >= 2) {
+    return tipoDoc.trim().toUpperCase().slice(0, 2);
+  }
+  const m = normalizeName(metodo);
+  if (m.includes("PIX")) return "PX";
+  if (m.includes("DINHEIRO")) return "DN";
+  if (m.includes("DEBITO")) return "CD";
+  if (m.includes("CARTAO")) return "CT";
+  if (m.includes("TRANSFER")) return "TR";
+  if (m.includes("CHEQUE")) return "CH";
+  if (m.includes("DUPLICATA")) return "DP";
+  return "BL";
+}
+
+export interface PushGempResultItem {
+  transacaoId: string;
+  status: "sent" | "skipped" | "error";
+  gempId?: number;
+  empresaKey?: GempEmpresaKey;
+  message?: string;
+}
+
+export async function pushTransacoesToGemp(transacaoIds: string[], operadorNome?: string) {
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados MySQL está offline.");
+
+  const uniqueIds = Array.from(new Set((transacaoIds || []).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { success: true, sent: 0, skipped: 0, failed: 0, results: [] as PushGempResultItem[] };
+  }
+
+  const [txRows]: any = await pool.query(
+    "SELECT * FROM TransacoesFinanceiras WHERE id IN (?)",
+    [uniqueIds]
+  );
+  const txList = (txRows || []) as any[];
+  const configs = getGempConfigs();
+
+  const [
+    [clienteRows],
+    [fornRows],
+    [boatRows],
+    [contaRows],
+    [mapRows],
+  ]: any = await Promise.all([
+    pool.query("SELECT * FROM Clientes"),
+    pool.query("SELECT * FROM Fornecedores"),
+    pool.query("SELECT id, nome, numero, modelo FROM Embarcacoes"),
+    pool.query("SELECT id, nome, banco, agencia, conta, codBancoFebraban, gempBancoId FROM ContasBancarias"),
+    pool.query("SELECT entidade, origemEmpresa, gempCodigo, localId FROM GempCadastrosMap").catch(() => [[]]),
+  ]);
+
+  const clienteById = new Map<string, any>();
+  for (const c of clienteRows || []) clienteById.set(c.id, c);
+
+  const fornById = new Map<string, any>();
+  for (const f of fornRows || []) fornById.set(f.id, f);
+
+  const boatById = new Map<string, any>();
+  for (const b of boatRows || []) boatById.set(b.id, b);
+
+  const contaById = new Map<string, any>();
+  for (const cb of contaRows || []) contaById.set(cb.id, cb);
+
+  // Lookup reverso: entidade_origemEmpresa_localId -> gempCodigo
+  const reverseMap = new Map<string, number>();
+  for (const m of mapRows || []) {
+    const k = `${m.entidade}_${m.origemEmpresa}_${m.localId}`;
+    if (!reverseMap.has(k)) reverseMap.set(k, Number(m.gempCodigo));
+  }
+
+  const results: PushGempResultItem[] = [];
+  const byEmp = new Map<GempEmpresaKey, any[]>();
+
+  for (const tx of txList) {
+    let meta: any = tx.metadata;
+    if (typeof meta === "string") {
+      try { meta = JSON.parse(meta); } catch { meta = {}; }
+    }
+    if (!meta || typeof meta !== "object") meta = {};
+    tx.metadata = meta;
+
+    if (
+      String(tx.conferenciaStatus || "").toLowerCase() === "pendente" ||
+      String(tx.conferenciaStatus || "").toLowerCase() === "rejeitado" ||
+      String(tx.status || "").toLowerCase() === "aguardando_aprovacao" ||
+      String(meta?.conferencia?.status || "").toLowerCase() === "pendente"
+    ) {
+      results.push({
+        transacaoId: tx.id,
+        status: "skipped",
+        message: "Lançamento aguardando conferência/aprovação do administrador antes do envio ao GEMP.",
+      });
+      continue;
+    }
+
+    if (String(tx.id).startsWith("gemp_") || meta.gempId) {
+      results.push({
+        transacaoId: tx.id,
+        status: "skipped",
+        gempId: meta.gempId ? Number(meta.gempId) : undefined,
+        message: "Lançamento já possui vínculo com o ERP GEMP.",
+      });
+      continue;
+    }
+
+    const empKey = resolveGempEmpresaKeyFromSistema(tx.empresa);
+    if (!empKey) {
+      results.push({
+        transacaoId: tx.id,
+        status: "error",
+        message: `Empresa "${tx.empresa}" não mapeada para uma base GEMP.`,
+      });
+      continue;
+    }
+
+    if (!byEmp.has(empKey)) byEmp.set(empKey, []);
+    byEmp.get(empKey)!.push(tx);
+  }
+
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+
+  for (const [empKey, empTxs] of byEmp.entries()) {
+    const cfg = configs[empKey];
+    const doc1ByGroup = new Map<string, number>();
+
+    try {
+      await executeFirebirdReadWrite(cfg, async (runQuery) => {
+        for (const tx of empTxs) {
+          const tipoTx = tx.tipo === "despesa" ? "despesa" : "receita";
+          const valor = Number(tx.valor || 0);
+          const valorOrig = Number(tx.valorOriginal ?? valor);
+          const valorDesc = Number(tx.valorDesconto || 0);
+          const valorJuros = Number(tx.valorJuros || 0);
+          const isPaid = String(tx.status || "").toLowerCase() === "pago";
+          const valorPag = isPaid ? Number(tx.valorPago || valor) : 0;
+          const diferenca = isPaid ? 0 : Math.max(0, Number((valor - valorPag).toFixed(2)));
+          const sit = isPaid ? "Q" : "A";
+          const dataEmis = formatDateISO(tx.dataEmissao || tx.createdAt) || todayStr;
+          const dataVenc = formatDateISO(tx.dataVencimento) || todayStr;
+          const dataPag = isPaid ? (formatDateISO(tx.dataPagamento) || dataVenc) : null;
+          const prc = Math.max(1, Number(tx.numeroParcela || 1));
+          const totParc = Math.max(prc, Number(tx.totalParcelas || 1));
+          const tipoDoc2 = mapMetodoPagamentoToGempTipo(tx.metodoPagamento, tx.tipoDocumento);
+
+          let codPlano = tx.planoContasId ? (reverseMap.get(`PLANO_${empKey}_${tx.planoContasId}`) || 0) : 0;
+          if (!codPlano && tipoTx === "receita") {
+            const normCat = normalizeName(tx.categoria);
+            if (normCat.includes("TAXA")) codPlano = 5;
+            else if (empKey === "MARINA" && normCat.includes("ABAST")) codPlano = 170;
+            else if (empKey === "MARINA" && normCat.includes("DESCIDA")) codPlano = 172;
+          }
+
+          const contaLocal = tx.contaBancariaId ? contaById.get(tx.contaBancariaId) : null;
+          const codBanco = tx.contaBancariaId
+            ? (reverseMap.get(`BANCO_${empKey}_${tx.contaBancariaId}`) || Number(contaLocal?.gempBancoId || 0) || 0)
+            : 0;
+          const codCc = tx.centroCustoId ? (reverseMap.get(`CENTRO_CUSTO_${empKey}_${tx.centroCustoId}`) || 0) : 0;
+          const febrabanStr = contaLocal?.codBancoFebraban ? String(contaLocal.codBancoFebraban).replace(/\D/g, "") : "";
+          const agStr = contaLocal?.agencia ? String(contaLocal.agencia).split("-")[0].trim() : "";
+          const ccStr = contaLocal?.conta ? String(contaLocal.conta).replace(/-/g, "").trim() : "";
+          const nomeBancoStr = contaLocal?.banco || contaLocal?.nome || "";
+
+          if (tipoTx === "receita") {
+            if (!tx.clienteId) {
+              results.push({
+                transacaoId: tx.id,
+                status: "error",
+                empresaKey: empKey,
+                message: "Receita sem cliente vinculado. Selecione um cliente antes de enviar ao GEMP.",
+              });
+              continue;
+            }
+            const cli = clienteById.get(tx.clienteId);
+            if (!cli) {
+              results.push({
+                transacaoId: tx.id,
+                status: "error",
+                empresaKey: empKey,
+                message: "Cliente vinculado não encontrado no cadastro local.",
+              });
+              continue;
+            }
+
+            // Resolver CODCLIENTE no Firebird
+            let codClienteFb = reverseMap.get(`CLIENTE_${empKey}_${cli.id}`) || 0;
+            if (!codClienteFb) {
+              const cliCpfDigits = onlyDigits(cli.cpf);
+              if (cliCpfDigits.length >= 11) {
+                const fbByCpf = await runQuery(
+                  `SELECT FIRST 1 CODIGO, TRIM(COALESCE(CPFCNPJ, '')) AS CPFCNPJ FROM CLIENTE WHERE REPLACE(REPLACE(REPLACE(CPFCNPJ, '.', ''), '-', ''), '/', '') = ?`,
+                  [cliCpfDigits]
+                );
+                if (fbByCpf.length > 0) codClienteFb = Number(fbByCpf[0].CODIGO);
+              }
+              if (!codClienteFb && cli.nome) {
+                const fbByName = await runQuery(
+                  `SELECT FIRST 1 CODIGO FROM CLIENTE WHERE UPPER(TRIM(NOME)) = ?`,
+                  [sanitizeGempString(normalizeName(cli.nome), 60)]
+                );
+                if (fbByName.length > 0) codClienteFb = Number(fbByName[0].CODIGO);
+              }
+              if (!codClienteFb) {
+                codClienteFb = await allocateSafeFirebirdId(runQuery, "CODIGO_CLIENTE", "CLIENTE", "CODIGO");
+                await runQuery(
+                  `INSERT INTO CLIENTE (
+                     CODIGO, NOME, CPFCNPJ, CELULAR, FONE1, EMAIL, ENDERECO, NUMERO, COMPLEMENTO,
+                     BAIRRO, CIDADE, UF, CEP, ATIVO, ID_EMPRESA, OPERADOR
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'S', 1, ?)`,
+                  [
+                    codClienteFb,
+                    sanitizeGempString(cli.nome, 60),
+                    sanitizeGempString(cli.cpf, 19) || null,
+                    sanitizeGempString(cli.telefone, 14) || null,
+                    sanitizeGempString(cli.telefone, 15) || null,
+                    sanitizeGempString(cli.email, 55) || null,
+                    sanitizeGempString(cli.logradouro, 50) || null,
+                    sanitizeGempString(cli.numeroEnd, 10) || null,
+                    sanitizeGempString(cli.complemento, 30) || null,
+                    sanitizeGempString(cli.bairro, 40) || null,
+                    sanitizeGempString(cli.cidade, 30) || null,
+                    sanitizeGempString(cli.estado, 2).toUpperCase() || null,
+                    sanitizeGempString(cli.cep, 10) || null,
+                    sanitizeGempString(operadorNome || "SISTEMA", 50),
+                  ]
+                );
+              }
+              reverseMap.set(`CLIENTE_${empKey}_${cli.id}`, codClienteFb);
+              await pool.query(
+                `INSERT INTO GempCadastrosMap (entidade, origemEmpresa, gempCodigo, localId, gempCodigoStr, gempNomeOriginal, updatedAt)
+                 VALUES ('CLIENTE', ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE localId=VALUES(localId), updatedAt=VALUES(updatedAt)`,
+                [empKey, codClienteFb, cli.id, sanitizeGempString(cli.cpf || String(codClienteFb), 50), sanitizeGempString(cli.nome, 255), nowIso]
+              );
+            }
+
+            const codRec = await allocateSafeFirebirdId(runQuery, "CODIGO_RECEBER", "RECEBER", "CODREC");
+            let doc1 = 0;
+            const grpKey = tx.grupoParcelamentoId ? String(tx.grupoParcelamentoId) : "";
+            if (grpKey && doc1ByGroup.has(grpKey)) {
+              doc1 = doc1ByGroup.get(grpKey)!;
+            } else {
+              const docRows = await runQuery(`SELECT GEN_ID(GEN_SEQ_RECEBER_DOC_AVULSO, 1) AS D FROM RDB$DATABASE`);
+              doc1 = Number(docRows[0]?.D || codRec);
+              if (grpKey) doc1ByGroup.set(grpKey, doc1);
+            }
+
+            const boat = tx.embarcacaoId ? boatById.get(tx.embarcacaoId) : null;
+            const rawDesc = String(tx.descricao || tx.categoria || "Lançamento Sistema").trim();
+            const descWithBoat =
+              boat && !normalizeName(rawDesc).includes(normalizeName(boat.nome))
+                ? `${rawDesc} - ${boat.nome}`
+                : rawDesc;
+            const blObs = totParc > 1 ? `Ref a Parcela ${prc}/${totParc}` : "";
+
+            await runQuery(
+              `INSERT INTO RECEBER (
+                 CODREC, TIPO, DOC, DOC1, PRC, VALOR, VALORDESC, VALORREAL, VALORPAG, DIFERENCA,
+                 SIT, CODCLIENTE, CODVENDEDOR, VEND, DESCRICAO, BL_OBS, JUROS,
+                 DATAEMIS, DATAVENC, DTPAG, CODPLANO, CODBANCO, ID_CC,
+                 BANCO, AGENCIA, CONTA, NOMEBANCO, CAIXA, IDCAIXA, ID_EMPRESA, OPERADOR, BL_VALOR_ORIGINAL
+               ) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?)`,
+              [
+                codRec,
+                tipoDoc2,
+                doc1,
+                prc,
+                valor,
+                valorDesc,
+                valorOrig,
+                valorPag,
+                diferenca,
+                sit,
+                codClienteFb,
+                sanitizeGempString(descWithBoat, 60),
+                sanitizeGempString(blObs, 100) || null,
+                valorJuros,
+                dataEmis,
+                dataVenc,
+                dataPag,
+                codPlano || null,
+                codBanco || null,
+                codCc || null,
+                febrabanStr ? sanitizeGempString(febrabanStr.padStart(3, "0"), 4) : null,
+                agStr ? sanitizeGempString(agStr, 6) : null,
+                ccStr ? sanitizeGempString(ccStr, 12) : null,
+                nomeBancoStr ? sanitizeGempString(nomeBancoStr, 25) : null,
+                sanitizeGempString(operadorNome || tx.operador || "SISTEMA", 40),
+                valorOrig,
+              ]
+            );
+
+            const newMeta = {
+              ...tx.metadata,
+              gempId: codRec,
+              gempTipo: "RECEBER",
+              gempEmpresaKey: empKey,
+              gempClienteId: codClienteFb,
+              gempPushedFromSystem: true,
+              gempPushedAt: nowIso,
+            };
+            delete newMeta.sendToGempRequested;
+
+            await pool.query(
+              "UPDATE TransacoesFinanceiras SET origem_empresa = ?, metadata = ? WHERE id = ?",
+              [empKey, JSON.stringify(newMeta), tx.id]
+            );
+
+            results.push({
+              transacaoId: tx.id,
+              status: "sent",
+              gempId: codRec,
+              empresaKey: empKey,
+              message: `Enviado ao GEMP (${cfg.empresaSistema}) - RECEBER #${codRec}`,
+            });
+          } else {
+            // DESPESA -> PAGAR
+            if (!tx.fornecedorId) {
+              results.push({
+                transacaoId: tx.id,
+                status: "error",
+                empresaKey: empKey,
+                message: "Despesa sem fornecedor vinculado. Selecione um fornecedor antes de enviar ao GEMP.",
+              });
+              continue;
+            }
+            const forn = fornById.get(tx.fornecedorId);
+            if (!forn) {
+              results.push({
+                transacaoId: tx.id,
+                status: "error",
+                empresaKey: empKey,
+                message: "Fornecedor vinculado não encontrado no cadastro local.",
+              });
+              continue;
+            }
+
+            let codFornFb = reverseMap.get(`FORNECEDOR_${empKey}_${forn.id}`) || 0;
+            if (!codFornFb) {
+              const fornDigits = onlyDigits(forn.cnpjCpf);
+              if (fornDigits.length >= 11) {
+                const fbFornByDoc = await runQuery(
+                  `SELECT FIRST 1 CODIGO FROM FORNECEDOR WHERE REPLACE(REPLACE(REPLACE(CNPJ, '.', ''), '-', ''), '/', '') = ?`,
+                  [fornDigits]
+                );
+                if (fbFornByDoc.length > 0) codFornFb = Number(fbFornByDoc[0].CODIGO);
+              }
+              if (!codFornFb) {
+                const fName = sanitizeGempString(normalizeName(forn.nomeFantasia || forn.razaoSocial), 60);
+                if (fName) {
+                  const fbFornByName = await runQuery(
+                    `SELECT FIRST 1 CODIGO FROM FORNECEDOR WHERE UPPER(TRIM(NOME)) = ?`,
+                    [fName]
+                  );
+                  if (fbFornByName.length > 0) codFornFb = Number(fbFornByName[0].CODIGO);
+                }
+              }
+            }
+            if (!codFornFb) {
+              results.push({
+                transacaoId: tx.id,
+                status: "error",
+                empresaKey: empKey,
+                message: `Fornecedor "${forn.nomeFantasia || forn.razaoSocial}" não encontrado no GEMP (${cfg.empresaSistema}). Sincronize a estrutura GEMP ou selecione um fornecedor sincronizado.`,
+              });
+              continue;
+            }
+
+            const codPag = await allocateSafeFirebirdId(runQuery, "CODIGO_PAGAR", "PAGAR", "CODPAG");
+            const docRows = await runQuery(`SELECT GEN_ID(GEN_SEQ_PAGAR_DOC_AVULSO, 1) AS D FROM RDB$DATABASE`);
+            const docNum = Number(docRows[0]?.D || codPag);
+            const bancoInt = febrabanStr && /^\d+$/.test(febrabanStr) ? parseInt(febrabanStr, 10) : null;
+
+            await runQuery(
+              `INSERT INTO PAGAR (
+                 CODPAG, TIPO, DOC, PRC, VALOR, VALORDESC, VALORPAG, DIFERENCA,
+                 SIT, JUROS, DATAEMIS, DATAVENC, DTPAG, CODFORN, DESCRICAO,
+                 CODPLANO, CODBANCO, ID_CC, BANCO, AGENCIA, CONTA, NOMEBANCO,
+                 CAIXA, IDCAIXA, ID_EMPRESA, NEGOCIADO, OPERADOR
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 0, ?)`,
+              [
+                codPag,
+                tipoDoc2,
+                docNum,
+                prc,
+                valor,
+                valorDesc,
+                valorPag,
+                diferenca,
+                sit,
+                valorJuros,
+                dataEmis,
+                dataVenc,
+                dataPag,
+                codFornFb,
+                sanitizeGempString(tx.descricao || tx.categoria || "Despesa Sistema", 60),
+                codPlano || null,
+                codBanco || null,
+                codCc || null,
+                bancoInt,
+                agStr ? sanitizeGempString(agStr, 4) : null,
+                ccStr ? sanitizeGempString(ccStr, 12) : null,
+                nomeBancoStr ? sanitizeGempString(nomeBancoStr, 25) : null,
+                sanitizeGempString(operadorNome || tx.operador || "SISTEMA", 30),
+              ]
+            );
+
+            const newMeta = {
+              ...tx.metadata,
+              gempId: codPag,
+              gempTipo: "PAGAR",
+              gempEmpresaKey: empKey,
+              gempFornecedorId: codFornFb,
+              gempPushedFromSystem: true,
+              gempPushedAt: nowIso,
+            };
+            delete newMeta.sendToGempRequested;
+
+            await pool.query(
+              "UPDATE TransacoesFinanceiras SET origem_empresa = ?, metadata = ? WHERE id = ?",
+              [empKey, JSON.stringify(newMeta), tx.id]
+            );
+
+            results.push({
+              transacaoId: tx.id,
+              status: "sent",
+              gempId: codPag,
+              empresaKey: empKey,
+              message: `Enviado ao GEMP (${cfg.empresaSistema}) - PAGAR #${codPag}`,
+            });
+          }
+        }
+      });
+    } catch (empErr: any) {
+      for (const tx of empTxs) {
+        if (!results.some((r) => r.transacaoId === tx.id)) {
+          results.push({
+            transacaoId: tx.id,
+            status: "error",
+            empresaKey: empKey,
+            message: empErr?.message || String(empErr),
+          });
+        }
+      }
+    }
+  }
+
+  invalidateDbCache();
+  return {
+    success: results.every((r) => r.status !== "error"),
+    sent: results.filter((r) => r.status === "sent").length,
+    skipped: results.filter((r) => r.status === "skipped").length,
+    failed: results.filter((r) => r.status === "error").length,
+    results,
+  };
 }

@@ -13,7 +13,13 @@ import {
   evaluateDateRestrictionsForClient,
   canClientContestExtraReservation
 } from "../src/utils/boatRules";
-import { getTodayBrasiliaStr, isTransactionStrictlyOverdue } from "../src/utils/financeOverdue";
+import {
+  getTodayBrasiliaStr,
+  isTransactionBlockingClient,
+  getBoatFinancialBlockInfo,
+  getBoatLinkedOwnerIds,
+  type BoatFinancialBlockInfo
+} from "../src/utils/financeOverdue";
 import { applyVoteToOS, ApprovalHttpError } from "../server-maintenance-approval";
 import https from "https";
 import http from "http";
@@ -46,13 +52,81 @@ function isHoliday(dateStr: string, holidays: string[]): boolean {
   return holidays.includes(dateStr);
 }
 
-/** Helper: check if a client has overdue unpaid revenue transactions */
+/** Helper: check if a client has blocking overdue unpaid revenue transactions */
 function hasClientOverdueDebt(client: any, transacoes: any[]): boolean {
   if (client?.statusFinanceiro === 'inadimplente') return true;
   const todayStr = getTodayBrasiliaStr();
   return (transacoes || []).some((t: any) =>
-    t.clienteId === client?.id && isTransactionStrictlyOverdue(t, todayStr)
+    t.clienteId === client?.id && isTransactionBlockingClient(t, todayStr)
   );
+}
+
+/** Helper: fetch open overdue transactions relevant to a set of boats (including co-owners) */
+async function fetchBoatScopedOverdueTransactions(boats: any[], clientTransacoes: any[]): Promise<any[]> {
+  const pool = getDbPool();
+  if (!pool || !Array.isArray(boats) || boats.length === 0) {
+    return clientTransacoes || [];
+  }
+  const boatIds = boats.map((b: any) => String(b.id)).filter(Boolean);
+  const ownerIdSet = new Set<string>();
+  for (const b of boats) {
+    for (const oid of getBoatLinkedOwnerIds(b, [])) {
+      ownerIdSet.add(oid);
+    }
+  }
+  const ownerIds = Array.from(ownerIdSet);
+  const conditions: string[] = [];
+  const params: any[] = [];
+  if (boatIds.length > 0) {
+    conditions.push("embarcacaoId IN (?)");
+    params.push(boatIds);
+  }
+  if (ownerIds.length > 0) {
+    conditions.push("clienteId IN (?)");
+    params.push(ownerIds);
+  }
+  if (conditions.length === 0) return clientTransacoes || [];
+
+  try {
+    const [rows]: any = await pool.query(
+      `SELECT id, tipo, categoria, valor, valorPago, valorSaldo, dataVencimento, status, descricao,
+              clienteId, embarcacaoId, empresa, origem_empresa,
+              planoContasId, grupoParcelamentoId, asaasRepasseDestinoId, metadata
+       FROM TransacoesFinanceiras
+       WHERE tipo = 'receita'
+         AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')
+         AND (${conditions.join(" OR ")})`,
+      params
+    );
+    const merged = new Map<string, any>();
+    for (const t of clientTransacoes || []) {
+      if (t?.id) merged.set(String(t.id), t);
+    }
+    for (const t of rows || []) {
+      if (t?.id) merged.set(String(t.id), t);
+    }
+    return Array.from(merged.values());
+  } catch {
+    return clientTransacoes || [];
+  }
+}
+
+function getClientSingleBoatBlockInfo(
+  client: any,
+  boat: any,
+  allBoats: any[],
+  transacoes: any[]
+): BoatFinancialBlockInfo | null {
+  if (!boat) return null;
+  const info = getBoatFinancialBlockInfo({
+    boat,
+    clienteId: client?.id,
+    clients: client ? [client] : [],
+    boats: allBoats || [],
+    transacoes: transacoes || [],
+    todayStr: getTodayBrasiliaStr(),
+  });
+  return info.blocked ? info : null;
 }
 
 function getFirstTwoNames(fullName?: string | null): string {
@@ -167,6 +241,19 @@ clientRoutes.get("/me", requireClientAuth, async (req, res) => {
       try { marinaDatasFechadas = JSON.parse(datasFechadasStr); } catch {}
     }
 
+    const scopedTxs = await fetchBoatScopedOverdueTransactions(boats, rawTransacoes);
+    const boatBlocks: Record<string, BoatFinancialBlockInfo> = {};
+    for (const b of boats || []) {
+      const bInfo = getClientSingleBoatBlockInfo(client, b, boats, scopedTxs);
+      if (bInfo) {
+        // Sanitizar títulos de outros donos para não vazar descrições privadas, mantendo resumo
+        boatBlocks[b.id] = {
+          ...bInfo,
+          titulos: bInfo.titulos.filter((t) => !t.clienteId || t.clienteId === client.id),
+        };
+      }
+    }
+
     res.json({
       client: safeClient,
       boats,
@@ -174,7 +261,8 @@ clientRoutes.get("/me", requireClientAuth, async (req, res) => {
       transacoes: safeTransacoes,
       chamados,
       manutencoes: safeManutencoes,
-      marinaDatasFechadas
+      marinaDatasFechadas,
+      boatBlocks
     });
   } catch (err: any) {
     console.error("Client data fetch error:", err);
@@ -212,10 +300,6 @@ clientRoutes.post("/reserve", requireClientAuth, sensitiveLimiter, async (req, r
       return res.status(404).json({ error: true, message: "Cliente não encontrado." });
     }
 
-    if (hasClientOverdueDebt(client, dbData.transacoes)) {
-      return res.status(403).json({ error: true, message: "Você possui valores em aberto. Regularize sua situação financeira para realizar agendamentos." });
-    }
-
     const clientBoatsList = client.embarcacoes && client.embarcacoes.length > 0
       ? client.embarcacoes.map((eb: any) => eb.embarcacaoId)
       : [client.embarcacaoId];
@@ -225,6 +309,16 @@ clientRoutes.post("/reserve", requireClientAuth, sensitiveLimiter, async (req, r
     }
 
     const boat = dbData.boats.find((b: any) => b.id === embarcacaoId);
+    const scopedTxs = await fetchBoatScopedOverdueTransactions(dbData.boats, dbData.transacoes);
+    const boatBlock = getClientSingleBoatBlockInfo(client, boat, dbData.boats, scopedTxs);
+    if (boatBlock) {
+      return res.status(403).json({
+        error: true,
+        code: "BOAT_FINANCIAL_BLOCK",
+        message: boatBlock.motivo || "Esta embarcação possui valores em aberto. Regularize sua situação financeira para realizar agendamentos."
+      });
+    }
+
     if (boat && boat.emManutencao) {
       return res.status(400).json({ error: true, message: "Esta embarcação está em manutenção. Não é possível realizar reservas no momento." });
     }
@@ -699,8 +793,17 @@ clientRoutes.post("/checkin", requireClientAuth, async (req, res) => {
 
     const dbData = await getClientPortalData(userId);
     const clientCheckin = dbData.client;
-    if (clientCheckin && hasClientOverdueDebt(clientCheckin, dbData.transacoes)) {
-      return res.status(403).json({ error: true, message: "Você possui valores em aberto. Regularize sua situação para confirmar a saída." });
+    const checkinBoat = dbData.boats.find((b: any) => b.id === reserva.embarcacaoId);
+    if (clientCheckin) {
+      const scopedTxs = await fetchBoatScopedOverdueTransactions(dbData.boats, dbData.transacoes);
+      const boatBlock = getClientSingleBoatBlockInfo(clientCheckin, checkinBoat, dbData.boats, scopedTxs);
+      if (boatBlock) {
+        return res.status(403).json({
+          error: true,
+          code: "BOAT_FINANCIAL_BLOCK",
+          message: boatBlock.motivo || "Esta embarcação possui valores em aberto. Regularize sua situação para confirmar a saída."
+        });
+      }
     }
 
     // Verifica se há cobrança avulsa vinculada especificamente a esta reserva ainda pendente de pagamento
@@ -985,10 +1088,6 @@ clientRoutes.post("/contestar", requireClientAuth, sensitiveLimiter, async (req,
     const client = dbData.client;
     if (!client) return res.status(404).json({ error: true, message: "Cliente não encontrado." });
 
-    if (hasClientOverdueDebt(client, dbData.transacoes)) {
-      return res.status(403).json({ error: true, message: "Você possui valores em aberto. Regularize sua situação financeira para contestar reservas." });
-    }
-
     // Verify the client owns this boat
     const clientBoatsList = client.embarcacoes && client.embarcacoes.length > 0
       ? client.embarcacoes.map((eb: any) => eb.embarcacaoId)
@@ -998,6 +1097,16 @@ clientRoutes.post("/contestar", requireClientAuth, sensitiveLimiter, async (req,
     }
 
     const boat = dbData.boats.find((b: any) => b.id === embarcacaoId);
+    const scopedTxs = await fetchBoatScopedOverdueTransactions(dbData.boats, dbData.transacoes);
+    const boatBlock = getClientSingleBoatBlockInfo(client, boat, dbData.boats, scopedTxs);
+    if (boatBlock) {
+      return res.status(403).json({
+        error: true,
+        code: "BOAT_FINANCIAL_BLOCK",
+        message: boatBlock.motivo || "Esta embarcação possui valores em aberto. Regularize sua situação financeira para contestar reservas."
+      });
+    }
+
     if (boat && boat.emManutencao) {
       return res.status(400).json({ error: true, message: "Esta embarcação está em manutenção. Não é possível contestar reservas no momento." });
     }

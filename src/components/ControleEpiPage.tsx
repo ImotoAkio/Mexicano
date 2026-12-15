@@ -1,44 +1,102 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Funcionario, CatalogoEpi, EpiEntrega } from '../types';
-import { funcionarioDB, epiDB, catalogoEpiDB, historicoEpiDB } from '../db';
-import { Shield, Printer, Plus, Trash2, Calendar, FileText, Briefcase, User, Settings, X, CheckSquare, Clock, Check } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Briefcase,
+  Calendar,
+  Check,
+  CheckSquare,
+  Clock,
+  FileText,
+  Plus,
+  Printer,
+  Settings,
+  Shield,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
+import { catalogoEpiDB, epiDB, funcionarioDB, historicoEpiDB, isDbLoaded, onDbUpdate, syncWithRemote } from '../db';
+import { CatalogoEpi, EpiEntrega, Funcionario } from '../types';
+import { formatDateBR, getTodayLocalISO } from '../utils/dpUtils';
 
-export default function ControleEpiPage() {
+interface ControleEpiPageProps {
+  embedded?: boolean;
+  initialFuncionarioId?: string;
+}
+
+type EpiActionModalState =
+  | { type: 'entregar'; epi: EpiEntrega }
+  | { type: 'devolver'; epi: EpiEntrega }
+  | { type: 'substituir'; epi: EpiEntrega }
+  | null;
+
+export default function ControleEpiPage({
+  embedded = false,
+  initialFuncionarioId,
+}: ControleEpiPageProps = {}) {
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
-  const [selectedFuncId, setSelectedFuncId] = useState<string>('');
+  const [selectedFuncId, setSelectedFuncId] = useState<string>(initialFuncionarioId || '');
   const [epiList, setEpiList] = useState<EpiEntrega[]>([]);
   const [catalogItems, setCatalogItems] = useState<CatalogoEpi[]>([]);
   const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
   const [isAddEpiModalOpen, setIsAddEpiModalOpen] = useState(false);
-  
-  // For Catalog management modal
+
+  // Catalog management modal
   const [newCatalogName, setNewCatalogName] = useState('');
   const [newCatalogCA, setNewCatalogCA] = useState('');
-  
-  // For Add EPIs modal
+
+  // Add EPIs modal
   const [selectedCatalogIds, setSelectedCatalogIds] = useState<Set<string>>(new Set());
 
-  // For History modal
+  // History modal
   const [epiWithHistory, setEpiWithHistory] = useState<EpiEntrega | null>(null);
 
-  // Dados fixos da empresa
-  const EMPRESA = "C L S DE CASTRO VILA NÁUTICA VELHO CHICO";
-  const CNPJ = "65.614.161/0001-10";
+  // Clean action modal (replaces window.prompt)
+  const [actionModal, setActionModal] = useState<EpiActionModalState>(null);
+  const [actionDate1, setActionDate1] = useState(getTodayLocalISO());
+  const [actionDate2, setActionDate2] = useState(getTodayLocalISO());
+  const [actionCA, setActionCA] = useState('');
 
-  useEffect(() => {
-    loadFuncionarios();
-  }, []);
+  // Dados fixos da empresa
+  const EMPRESA = 'C L S DE CASTRO VILA NÁUTICA VELHO CHICO';
+  const CNPJ = '65.614.161/0001-10';
 
   const loadFuncionarios = () => {
-    const list = funcionarioDB.getAll();
-    setFuncionarios(list);
+    setFuncionarios(funcionarioDB.getAll());
     setCatalogItems(catalogoEpiDB.getAll());
   };
 
   useEffect(() => {
+    if (initialFuncionarioId) {
+      setSelectedFuncId(initialFuncionarioId);
+    }
+  }, [initialFuncionarioId]);
+
+  useEffect(() => {
+    let mounted = true;
+    loadFuncionarios();
+    const unsub = onDbUpdate(() => {
+      if (!mounted) return;
+      loadFuncionarios();
+      if (selectedFuncId) {
+        setEpiList(epiDB.getByFuncionarioId(selectedFuncId));
+      }
+    });
+
+    if (!isDbLoaded) {
+      syncWithRemote().then(() => {
+        if (mounted) loadFuncionarios();
+      });
+    }
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [selectedFuncId]);
+
+  useEffect(() => {
     if (selectedFuncId) {
-      const savedEpis = epiDB.getByFuncionarioId(selectedFuncId);
-      setEpiList(savedEpis || []);
+      setEpiList(epiDB.getByFuncionarioId(selectedFuncId) || []);
     } else {
       setEpiList([]);
     }
@@ -54,7 +112,7 @@ export default function ControleEpiPage() {
   };
 
   const handleDeleteCatalogItem = async (id: string) => {
-    if(confirm('Tem certeza que deseja remover este EPI do catálogo?')) {
+    if (confirm('Tem certeza que deseja remover este EPI do catálogo?')) {
       await catalogoEpiDB.delete(id);
       setCatalogItems(catalogoEpiDB.getAll());
     }
@@ -75,7 +133,7 @@ export default function ControleEpiPage() {
 
   const selectAllCatalog = () => {
     if (selectedCatalogIds.size === catalogItems.length) {
-      setSelectedCatalogIds(new Set()); // deselect all
+      setSelectedCatalogIds(new Set());
     } else {
       setSelectedCatalogIds(new Set(catalogItems.map(c => c.id)));
     }
@@ -84,11 +142,11 @@ export default function ControleEpiPage() {
   const handleAddSelectedEpis = async () => {
     if (!selectedFuncId) return;
     const newEpis: EpiEntrega[] = [];
-    
+
     for (const catId of Array.from(selectedCatalogIds)) {
       const catItem = catalogItems.find(c => c.id === catId);
       if (!catItem) continue;
-      
+
       const newEpi: any = {
         id: `epi_${Date.now()}_${Math.random().toString(36).substring(2)}`,
         funcionarioId: selectedFuncId,
@@ -98,145 +156,110 @@ export default function ControleEpiPage() {
         dataEntrega: '',
         dataDevolucao: '',
         status: 'pendente',
-        geradoEm: new Date().toISOString()
+        geradoEm: new Date().toISOString(),
       };
-      
+
       const saved = await epiDB.create(selectedFuncId, newEpi);
       if (saved) newEpis.push(saved);
     }
-    
+
     setEpiList([...epiList, ...newEpis]);
     setIsAddEpiModalOpen(false);
   };
 
   const handleRemoveEpi = async (id: string) => {
-    if(confirm('Remover este item da lista do funcionário?')) {
+    if (confirm('Remover este item da lista do funcionário?')) {
       await epiDB.delete(id);
       setEpiList(epiList.filter(item => item.id !== id));
     }
   };
 
-  const handleEntregar = async (epi: EpiEntrega) => {
-    const dataEntrega = prompt('Data de Entrega (DD/MM/AAAA):', new Date().toLocaleDateString('pt-BR'));
-    if (!dataEntrega) return;
-    
-    let formattedDate = dataEntrega;
-    if (dataEntrega.includes('/')) {
-      const [d, m, y] = dataEntrega.split('/');
-      formattedDate = `${y}-${m}-${d}`;
-    }
-
-    const ca = prompt('C.A. do Equipamento:', epi.ca);
-    
-    const updatedEpi = {
-      ...epi,
-      dataEntrega: formattedDate,
-      ca: ca || epi.ca,
-      status: 'em_uso' as const
-    };
-
-    const saved = await epiDB.create(selectedFuncId, updatedEpi);
-    if (saved) {
-      setEpiList(epiList.map(item => item.id === epi.id ? saved : item));
-    }
+  const openActionModal = (type: 'entregar' | 'devolver' | 'substituir', epi: EpiEntrega) => {
+    const today = getTodayLocalISO();
+    setActionDate1(today);
+    setActionDate2(today);
+    setActionCA(epi.ca || '');
+    setActionModal({ type, epi });
   };
 
-  const handleDevolver = async (epi: EpiEntrega) => {
-    const dataDevolucao = prompt('Data de Devolução (DD/MM/AAAA):', new Date().toLocaleDateString('pt-BR'));
-    if (!dataDevolucao) return;
+  const handleConfirmActionModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionModal || !selectedFuncId) return;
+    const { type, epi } = actionModal;
 
-    let formattedDate = dataDevolucao;
-    if (dataDevolucao.includes('/')) {
-      const [d, m, y] = dataDevolucao.split('/');
-      formattedDate = `${y}-${m}-${d}`;
+    let updatedEpi: EpiEntrega;
+    if (type === 'entregar') {
+      updatedEpi = {
+        ...epi,
+        dataEntrega: actionDate1,
+        dataDevolucao: '',
+        ca: actionCA || epi.ca,
+        status: 'em_uso',
+      };
+    } else if (type === 'devolver') {
+      updatedEpi = {
+        ...epi,
+        dataDevolucao: actionDate1,
+        status: 'devolvido',
+      };
+    } else {
+      const trocaRecord = {
+        ca: epi.ca,
+        dataEntrega: epi.dataEntrega,
+        dataDevolucao: actionDate1,
+      };
+      updatedEpi = {
+        ...epi,
+        dataEntrega: actionDate2,
+        dataDevolucao: '',
+        ca: actionCA || epi.ca,
+        status: 'em_uso',
+        historicoTrocas: [...(epi.historicoTrocas || []), trocaRecord],
+      };
     }
-
-    const updatedEpi = {
-      ...epi,
-      dataDevolucao: formattedDate,
-      status: 'devolvido' as const
-    };
 
     const saved = await epiDB.create(selectedFuncId, updatedEpi);
     if (saved) {
-      setEpiList(epiList.map(item => item.id === epi.id ? saved : item));
+      setEpiList(epiList.map(item => (item.id === epi.id ? saved : item)));
     }
-  };
-
-  const handleSubstituir = async (epi: EpiEntrega) => {
-    const dataDevolucao = prompt('Qual a data que o equipamento VELHO foi devolvido? (DD/MM/AAAA):', new Date().toLocaleDateString('pt-BR'));
-    if (!dataDevolucao) return;
-
-    const dataEntrega = prompt('Qual a data que o NOVO equipamento está sendo entregue? (DD/MM/AAAA):', new Date().toLocaleDateString('pt-BR'));
-    if (!dataEntrega) return;
-
-    const ca = prompt('Qual o C.A. do NOVO Equipamento:', epi.ca);
-
-    let formatDev = dataDevolucao;
-    if (dataDevolucao.includes('/')) formatDev = dataDevolucao.split('/').reverse().join('-');
-    
-    let formatEnt = dataEntrega;
-    if (dataEntrega.includes('/')) formatEnt = dataEntrega.split('/').reverse().join('-');
-
-    const trocaRecord = {
-      ca: epi.ca,
-      dataEntrega: epi.dataEntrega,
-      dataDevolucao: formatDev
-    };
-
-    const updatedEpi = {
-      ...epi,
-      dataEntrega: formatEnt,
-      dataDevolucao: '',
-      ca: ca || epi.ca,
-      status: 'em_uso' as const,
-      historicoTrocas: [...(epi.historicoTrocas || []), trocaRecord]
-    };
-
-    const saved = await epiDB.create(selectedFuncId, updatedEpi);
-    if (saved) {
-      setEpiList(epiList.map(item => item.id === epi.id ? saved : item));
-    }
+    setActionModal(null);
   };
 
   const selectedFunc = funcionarios.find(f => f.id === selectedFuncId);
-
   const [isSaving, setIsSaving] = useState(false);
 
   const handlePrint = async () => {
     if (!selectedFunc || epiList.length === 0) {
-      alert("Selecione um funcionário e adicione EPIs na lista dele primeiro.");
+      alert('Selecione um funcionário e adicione EPIs na lista dele primeiro.');
       return;
     }
-    
+
     setIsSaving(true);
     try {
-      // Save Monthly Log
-      const mesAno = new Date().toISOString().substring(0, 7); // YYYY-MM
+      const mesAno = new Date().toISOString().substring(0, 7);
       await historicoEpiDB.create(selectedFuncId, {
         id: `hist_epi_${Date.now()}`,
         mesAno,
-        dadosSnapshot: JSON.stringify(epiList)
+        dadosSnapshot: JSON.stringify(epiList),
       });
-      
-    } catch(e) {
+    } catch (e) {
       console.error('Error saving EPI log', e);
     }
     setIsSaving(false);
 
     const element = document.getElementById('print-section');
     if (!element) return;
-    
+
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       alert('Por favor, permita popups neste site para imprimir.');
       return;
     }
-    
+
     const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
       .map(style => style.outerHTML)
       .join('\n');
-      
+
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
@@ -272,238 +295,293 @@ export default function ControleEpiPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-full bg-slate-50 relative">
-      {/* Header visível apenas na tela */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-sm z-10">
+    <div className={embedded ? 'space-y-4 relative' : 'flex-1 flex flex-col min-h-full relative'}>
+      {/* Header */}
+      <div className="bg-white border border-stone-200/80 rounded-xl px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-800 flex items-center gap-2">
-            <Shield className="w-6 h-6 text-emerald-600 shrink-0" />
+          <h2 className="text-lg font-bold text-stone-900 flex items-center gap-2">
+            <Shield className="w-5 h-5 text-emerald-600 shrink-0" />
             Controle de Entrega de EPI
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">Gerencie a posse de EPIs e imprima a ficha mensal do funcionário.</p>
+          </h2>
+          <p className="text-xs text-stone-500 mt-0.5">
+            Gerencie a posse de equipamentos e emita a ficha mensal em A4 do colaborador.
+          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <a
             href="/simulador-epi"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2.5 rounded-xl font-medium transition-all shadow-sm border border-slate-200"
+            className="h-9 px-3.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold inline-flex items-center border border-stone-200/80 transition-colors"
           >
             Fichas Antigas (Simulador)
           </a>
-          <button 
-          onClick={handlePrint}
-          disabled={!selectedFunc || isSaving || epiList.length === 0}
-          className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white px-5 py-2.5 rounded-xl font-medium transition-all shadow-md hover:shadow-lg active:scale-95"
-        >
-          <Printer className="w-4 h-4" />
-          {isSaving ? 'Registrando Log...' : 'Gerar Ficha Mensal'}
-        </button>
-      </div>
-    </div>
-
-      {/* Conteúdo principal na tela */}
-      <div className="flex-1 overflow-y-auto p-3 sm:p-6 z-10">
-        <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6">
-          
-          {/* Seleção de Funcionário */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 overflow-hidden relative">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
-            
-            <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
-              <User className="w-5 h-5 text-emerald-500" />
-              Selecione o Colaborador
-            </h2>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <select 
-                  value={selectedFuncId} 
-                  onChange={e => setSelectedFuncId(e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none text-slate-700 font-medium transition-shadow"
-                >
-                  <option value="">Selecione um colaborador...</option>
-                  {funcionarios.map(f => (
-                    <option key={f.id} value={f.id}>{f.nome} - {f.cargo}</option>
-                  ))}
-                </select>
-              </div>
-
-              {selectedFunc && (
-                <>
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 flex items-center gap-3">
-                    <div className="bg-white p-2 rounded-lg shadow-sm border border-slate-200"><FileText className="w-4 h-4 text-slate-400"/></div>
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">CPF</div>
-                      <div className="text-sm font-medium text-slate-700">{selectedFunc.cpf || 'Não informado'}</div>
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 flex items-center gap-3">
-                    <div className="bg-white p-2 rounded-lg shadow-sm border border-slate-200"><Briefcase className="w-4 h-4 text-slate-400"/></div>
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Cargo</div>
-                      <div className="text-sm font-medium text-slate-700">{selectedFunc.cargo || 'Não informado'}</div>
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 flex items-center gap-3">
-                    <div className="bg-white p-2 rounded-lg shadow-sm border border-slate-200"><Calendar className="w-4 h-4 text-slate-400"/></div>
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Admissão</div>
-                      <div className="text-sm font-medium text-slate-700">{selectedFunc.admissao ? selectedFunc.admissao.split('-').reverse().join('/') : 'Não informada'}</div>
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 flex items-center gap-3">
-                    <div className="bg-white p-2 rounded-lg shadow-sm border border-slate-200"><User className="w-4 h-4 text-slate-400"/></div>
-                    <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Setor</div>
-                      <div className="text-sm font-medium text-slate-700">{selectedFunc.setor || 'Não informado'}</div>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Lista de EPIs do Funcionário */}
-          {selectedFuncId && (
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 relative overflow-hidden">
-               <div className="absolute top-0 right-0 w-32 h-32 bg-blue-50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
-               
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-                <div>
-                  <h2 className="text-lg font-semibold text-slate-800 flex items-center gap-2">
-                    <Shield className="w-5 h-5 text-blue-500 shrink-0" />
-                    Lista Fixa de EPIs (Histórico)
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-1">Gerencie os equipamentos exigidos para o setor deste colaborador.</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button 
-                    onClick={() => setIsCatalogModalOpen(true)}
-                    className="flex items-center gap-1.5 text-sm font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-2 rounded-lg transition-colors"
-                  >
-                    <Settings className="w-4 h-4" /> Catálogo Geral
-                  </button>
-                  <button 
-                    onClick={openAddEpiModal}
-                    className="flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 shadow-sm px-4 py-2 rounded-lg transition-all"
-                  >
-                    <Plus className="w-4 h-4" /> Adicionar Equipamentos
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {epiList.map((epi) => (
-                  <div key={epi.id} className="grid grid-cols-12 gap-3 sm:gap-4 items-center bg-slate-50 border border-slate-200 rounded-xl p-3.5 sm:p-4 hover:border-blue-200 transition-colors group">
-                    <div className="col-span-12 sm:col-span-4">
-                      <div className="text-[10px] font-bold text-slate-400 uppercase mb-0.5">Descrição do EPI</div>
-                      <div className="text-sm font-semibold text-slate-800">{epi.descricao}</div>
-                    </div>
-                    
-                    <div className="col-span-6 sm:col-span-2">
-                      <div className="text-[10px] font-bold text-slate-400 uppercase mb-0.5">C.A.</div>
-                      <div className="text-sm text-slate-600">{epi.ca || '-'}</div>
-                    </div>
-
-                    <div className="col-span-6 sm:col-span-2">
-                      <div className="text-[10px] font-bold text-slate-400 uppercase mb-0.5">Status</div>
-                      <div className="flex items-center">
-                        {epi.status === 'pendente' && <span className="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-md text-[10px] font-bold flex items-center gap-1"><Clock className="w-3 h-3"/> Pendente</span>}
-                        {epi.status === 'em_uso' && <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-md text-[10px] font-bold flex items-center gap-1"><Check className="w-3 h-3"/> Em Uso</span>}
-                        {epi.status === 'devolvido' && <span className="px-2 py-0.5 bg-amber-100 text-amber-700 rounded-md text-[10px] font-bold flex items-center gap-1"><CheckSquare className="w-3 h-3"/> Devolvido</span>}
-                      </div>
-                    </div>
-
-                    <div className="col-span-10 sm:col-span-3 flex flex-wrap justify-start sm:justify-end gap-2">
-                      {epi.status === 'pendente' && (
-                        <button onClick={() => handleEntregar(epi)} className="text-xs font-medium bg-emerald-600 text-white px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
-                          Registrar Entrega
-                        </button>
-                      )}
-                      {epi.status === 'em_uso' && (
-                        <>
-                          <button onClick={() => handleSubstituir(epi)} className="text-xs font-medium bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 transition-colors shadow-sm">
-                            Substituir
-                          </button>
-                          <button onClick={() => handleDevolver(epi)} className="text-xs font-medium bg-amber-500 text-white px-3 py-1.5 rounded-lg hover:bg-amber-600 transition-colors shadow-sm">
-                            Devolver
-                          </button>
-                        </>
-                      )}
-                      {epi.status === 'devolvido' && (
-                        <button onClick={() => handleEntregar(epi)} className="text-xs font-medium bg-emerald-600 text-white px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm" title="Entregar novo item">
-                          Nova Entrega
-                        </button>
-                      )}
-                    </div>
-                    
-                    <div className="col-span-2 sm:col-span-1 flex justify-end">
-                      <button onClick={() => handleRemoveEpi(epi.id)} className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                    
-                    {/* Linha de Datas (Embaixo) se já entregou */}
-                    {(epi.dataEntrega || epi.dataDevolucao || (epi.historicoTrocas && epi.historicoTrocas.length > 0)) && (
-                      <div className="col-span-12 flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-200">
-                        <div className="flex flex-wrap gap-3 sm:gap-6">
-                          {epi.dataEntrega && (
-                            <div className="text-xs text-slate-500">
-                              <span className="font-semibold text-slate-700">Entregue em:</span> {epi.dataEntrega.split('-').reverse().join('/')}
-                            </div>
-                          )}
-                          {epi.dataDevolucao && (
-                            <div className="text-xs text-slate-500">
-                              <span className="font-semibold text-slate-700">Devolvido em:</span> {epi.dataDevolucao.split('-').reverse().join('/')}
-                            </div>
-                          )}
-                        </div>
-                        {epi.historicoTrocas && epi.historicoTrocas.length > 0 && (
-                          <button onClick={() => setEpiWithHistory(epi)} className="text-xs font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1">
-                            <Clock className="w-3 h-3" /> Ver Histórico ({epi.historicoTrocas.length})
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-                
-                {epiList.length === 0 && (
-                  <div className="text-center py-10 bg-slate-50 border-2 border-dashed border-slate-200 rounded-xl">
-                    <Shield className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                    <h3 className="text-sm font-medium text-slate-600 mb-1">A lista está vazia</h3>
-                    <p className="text-xs text-slate-400 max-w-sm mx-auto mb-4">Adicione os EPIs necessários para o setor deste colaborador para iniciar o controle.</p>
-                    <button onClick={openAddEpiModal} className="text-sm font-medium text-blue-600 bg-blue-50 px-4 py-2 rounded-lg hover:bg-blue-100 transition-colors">
-                      Adicionar Equipamentos
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={handlePrint}
+            disabled={!selectedFunc || isSaving || epiList.length === 0}
+            className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 disabled:bg-stone-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            {isSaving ? 'Registrando...' : 'Gerar Ficha Mensal'}
+          </button>
         </div>
       </div>
 
-      {/* VIEW DE IMPRESSÃO (Oculta na tela normal, visível apenas no @media print) */}
-      <div id="print-section" className="absolute left-[-9999px] top-0 w-[794px] bg-white p-8 font-sans text-black z-[-10] print:!text-black" style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
-        {/* Cabeçalho */}
+      {/* Seleção de Funcionário */}
+      <div className="bg-white rounded-xl border border-stone-200/80 p-4 sm:p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <User className="w-4 h-4 text-mx-ink" />
+          <h3 className="text-sm font-bold text-stone-900">Selecione o Colaborador</h3>
+        </div>
+
+        <select
+          value={selectedFuncId}
+          onChange={e => setSelectedFuncId(e.target.value)}
+          className="w-full h-10 px-3.5 bg-stone-50 border border-stone-200 rounded-lg focus:ring-2 focus:ring-mx-ink/20 focus:border-mx-ink outline-none text-xs font-semibold text-stone-900"
+        >
+          <option value="">Selecione um colaborador...</option>
+          {funcionarios.map(f => (
+            <option key={f.id} value={f.id}>
+              {f.nome} — {f.cargo} ({f.setor})
+            </option>
+          ))}
+        </select>
+
+        {selectedFunc && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="bg-stone-50 rounded-lg p-3 border border-stone-200/70 flex items-center gap-2.5">
+              <FileText className="w-4 h-4 text-stone-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase text-stone-400">CPF</div>
+                <div className="text-xs font-semibold text-stone-800 truncate tabular-nums">
+                  {selectedFunc.cpf || 'Não informado'}
+                </div>
+              </div>
+            </div>
+            <div className="bg-stone-50 rounded-lg p-3 border border-stone-200/70 flex items-center gap-2.5">
+              <Briefcase className="w-4 h-4 text-stone-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase text-stone-400">Cargo</div>
+                <div className="text-xs font-semibold text-stone-800 truncate">
+                  {selectedFunc.cargo || 'Não informado'}
+                </div>
+              </div>
+            </div>
+            <div className="bg-stone-50 rounded-lg p-3 border border-stone-200/70 flex items-center gap-2.5">
+              <Calendar className="w-4 h-4 text-stone-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase text-stone-400">Admissão</div>
+                <div className="text-xs font-semibold text-stone-800 tabular-nums">
+                  {formatDateBR(selectedFunc.admissao)}
+                </div>
+              </div>
+            </div>
+            <div className="bg-stone-50 rounded-lg p-3 border border-stone-200/70 flex items-center gap-2.5">
+              <User className="w-4 h-4 text-stone-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase text-stone-400">Setor</div>
+                <div className="text-xs font-semibold text-stone-800 truncate">
+                  {selectedFunc.setor || 'Não informado'}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Lista de EPIs do Funcionário */}
+      {selectedFuncId && (
+        <div className="bg-white rounded-xl border border-stone-200/80 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-mx-ink shrink-0" />
+                Lista Fixa de EPIs
+              </h3>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Gerencie entregas, devoluções e trocas de equipamentos do colaborador.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCatalogModalOpen(true)}
+                className="h-9 px-3 rounded-lg text-xs font-semibold text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                Catálogo Geral
+              </button>
+              <button
+                type="button"
+                onClick={openAddEpiModal}
+                className="h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-mx-ink hover:bg-mx-ink-700 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Adicionar Equipamentos
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {epiList.map(epi => (
+              <div
+                key={epi.id}
+                className="grid grid-cols-12 gap-3 items-center bg-stone-50/70 border border-stone-200/80 rounded-xl p-3.5"
+              >
+                <div className="col-span-12 sm:col-span-4">
+                  <div className="text-[10px] font-semibold text-stone-400 uppercase">Descrição do EPI</div>
+                  <div className="text-xs font-bold text-stone-900 mt-0.5">{epi.descricao}</div>
+                </div>
+
+                <div className="col-span-6 sm:col-span-2">
+                  <div className="text-[10px] font-semibold text-stone-400 uppercase">C.A.</div>
+                  <div className="text-xs font-medium text-stone-700 mt-0.5 tabular-nums">{epi.ca || '—'}</div>
+                </div>
+
+                <div className="col-span-6 sm:col-span-2">
+                  <div className="text-[10px] font-semibold text-stone-400 uppercase">Status</div>
+                  <div className="mt-0.5">
+                    {epi.status === 'pendente' && (
+                      <span className="px-2 py-0.5 bg-red-50 text-red-700 border border-red-200 rounded-full text-[10px] font-semibold inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> Pendente
+                      </span>
+                    )}
+                    {epi.status === 'em_uso' && (
+                      <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-semibold inline-flex items-center gap-1">
+                        <Check className="w-3 h-3" /> Em Uso
+                      </span>
+                    )}
+                    {epi.status === 'devolvido' && (
+                      <span className="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-[10px] font-semibold inline-flex items-center gap-1">
+                        <CheckSquare className="w-3 h-3" /> Devolvido
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="col-span-10 sm:col-span-3 flex flex-wrap justify-start sm:justify-end gap-1.5">
+                  {epi.status === 'pendente' && (
+                    <button
+                      type="button"
+                      onClick={() => openActionModal('entregar', epi)}
+                      className="h-8 px-3 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      Registrar Entrega
+                    </button>
+                  )}
+                  {epi.status === 'em_uso' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openActionModal('substituir', epi)}
+                        className="h-8 px-3 rounded-lg text-xs font-semibold bg-mx-ink text-white hover:bg-mx-ink-700 cursor-pointer"
+                      >
+                        Substituir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openActionModal('devolver', epi)}
+                        className="h-8 px-3 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                      >
+                        Devolver
+                      </button>
+                    </>
+                  )}
+                  {epi.status === 'devolvido' && (
+                    <button
+                      type="button"
+                      onClick={() => openActionModal('entregar', epi)}
+                      className="h-8 px-3 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      Nova Entrega
+                    </button>
+                  )}
+                </div>
+
+                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveEpi(epi.id)}
+                    className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                    title="Remover item"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {(epi.dataEntrega || epi.dataDevolucao || (epi.historicoTrocas && epi.historicoTrocas.length > 0)) && (
+                  <div className="col-span-12 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70 text-[11px] text-stone-500">
+                    <div className="flex flex-wrap gap-4 tabular-nums">
+                      {epi.dataEntrega && (
+                        <span>
+                          <strong className="text-stone-700">Entregue em:</strong> {formatDateBR(epi.dataEntrega)}
+                        </span>
+                      )}
+                      {epi.dataDevolucao && (
+                        <span>
+                          <strong className="text-stone-700">Devolvido em:</strong> {formatDateBR(epi.dataDevolucao)}
+                        </span>
+                      )}
+                    </div>
+                    {epi.historicoTrocas && epi.historicoTrocas.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEpiWithHistory(epi)}
+                        className="text-xs font-semibold text-mx-ink hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Clock className="w-3 h-3" />
+                        Ver Histórico ({epi.historicoTrocas.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+
+            {epiList.length === 0 && (
+              <div className="text-center py-10 bg-stone-50 border border-dashed border-stone-200 rounded-xl space-y-2">
+                <Shield className="w-9 h-9 text-stone-300 mx-auto" />
+                <div className="text-xs font-semibold text-stone-700">Nenhum EPI vinculado a este colaborador</div>
+                <p className="text-xs text-stone-500 max-w-sm mx-auto">
+                  Adicione os equipamentos do catálogo geral para controlar entregas e gerar a ficha A4.
+                </p>
+                <button
+                  type="button"
+                  onClick={openAddEpiModal}
+                  className="h-9 px-4 rounded-lg text-xs font-semibold text-white bg-mx-ink hover:bg-mx-ink-700 cursor-pointer"
+                >
+                  Adicionar Equipamentos
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VIEW DE IMPRESSÃO A4 */}
+      <div
+        id="print-section"
+        className="absolute left-[-9999px] top-0 w-[794px] bg-white p-8 font-sans text-black z-[-10] print:!text-black"
+        style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+      >
         <div className="flex items-center justify-between mb-4 border-b-2 border-emerald-700 pb-3">
           <div className="w-24">
-            <img src="/cipa.png" alt="CIPA" className="w-16 h-16 object-contain" onError={(e) => e.currentTarget.style.display = 'none'} />
+            <img src="/cipa.png" alt="CIPA" className="w-16 h-16 object-contain" onError={e => (e.currentTarget.style.display = 'none')} />
           </div>
           <div className="text-center flex-1 px-2">
-            <h1 className="text-xl font-bold uppercase mb-1 tracking-wider text-emerald-800">Ficha de Controle e Termo de Posse Mensal de EPI</h1>
+            <h1 className="text-xl font-bold uppercase mb-1 tracking-wider text-emerald-800">
+              Ficha de Controle e Termo de Posse Mensal de EPI
+            </h1>
             <p className="text-[10px] font-bold uppercase bg-emerald-700 text-white inline-block px-3 py-0.5 mt-1">
               (Com base na CLT e nas Normas Regulamentadoras NR 01 e NR 16, do MTE)
             </p>
           </div>
           <div className="w-24 flex justify-end">
-            <img src="/assets/vale_nauticos_logo_1780256879963-XjhI_CnN.png" alt="Logo" className="w-16 h-16 object-contain" onError={(e) => e.currentTarget.style.display = 'none'} />
+            <img src="/assets/vale_nauticos_logo_1780256879963-XjhI_CnN.png" alt="Logo" className="w-16 h-16 object-contain" onError={e => (e.currentTarget.style.display = 'none')} />
           </div>
         </div>
 
-        {/* Dados da Empresa e Colaborador */}
         <div className="border-2 border-emerald-700 mb-4 rounded-sm overflow-hidden">
           <div className="grid grid-cols-12 border-b border-emerald-700">
             <div className="col-span-8 p-1.5 border-r border-emerald-700 flex items-center bg-emerald-50/30">
@@ -537,7 +615,6 @@ export default function ControleEpiPage() {
           </div>
         </div>
 
-        {/* Tabela de EPIs */}
         <table className="w-full border-2 border-emerald-700 mb-4 text-sm rounded-sm">
           <thead>
             <tr className="bg-emerald-700 text-white">
@@ -568,11 +645,9 @@ export default function ControleEpiPage() {
           </tbody>
         </table>
 
-        {/* Termo de Responsabilidade */}
         <div className="text-[9px] leading-tight text-justify space-y-1 mb-6 mt-2">
           <h3 className="font-bold text-center text-[11px] mb-2">Declaro estar de posse e ter recebido treinamento quanto ao uso dos EPIs listados como "Em Uso".</h3>
           <p className="font-bold uppercase mb-2 text-[8px]">DECLARO PARA TODOS EFEITOS LEGAIS QUE ESTOU EM POSSE E/OU RECEBI OS EQUIPAMENTOS DE PROTEÇÃO INDIVIDUAL CONSTANTES NA LISTA ACIMA COMO "EM USO", EM PERFEITAS CONDIÇÕES DE USO, E QUE ESTOU CIENTE DAS OBRIGAÇÕES DESCRITAS NA NR 06, BAIXADA PELA PORTARIA MTB 3214/78, SUB-ITEM 6.7, A SABER:</p>
-          
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="font-bold mb-1">NR 06: 6.6 Responsabilidades do trabalhador.</p>
@@ -591,81 +666,157 @@ export default function ControleEpiPage() {
               <p>1.4.2.1 Constitui ato faltoso a recusa injustificada do empregado.</p>
             </div>
           </div>
-
           <p className="mt-2 font-medium">Declaro, também, que estou ciente das disposições do Art. 462 e § 1º da CLT, e autorizo o desconto salarial proporcional aos custos de reparação do dano que os EPI's aos meus cuidados venham apresentar. (CLT, Art. 462 e § 1º - em caso de dano causado pelo empregado, o desconto será lícito).</p>
         </div>
 
-        {/* Assinaturas */}
         <div className="mt-12 pt-6">
           <div className="flex justify-between items-end px-8">
             <div className="w-[40%] text-center border-t border-emerald-700 pt-1">
               <span className="font-bold uppercase text-[10px] text-emerald-900">(Assinatura do colaborador)</span>
             </div>
-            
             <div className="w-[40%] text-center border-t border-emerald-700 pt-1">
               <span className="font-bold uppercase text-[10px] text-emerald-900">(Assinatura do responsável)</span>
             </div>
           </div>
           <div className="text-center mt-8 text-emerald-900">
-             <span className="text-[11px] font-medium">_____________________________ de ___________________________________ de 20________</span>
+            <span className="text-[11px] font-medium">_____________________________ de ___________________________________ de 20________</span>
           </div>
         </div>
       </div>
-      
-      {/* Modal Adicionar EPIs da Lista */}
-      {isAddEpiModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden flex flex-col shadow-2xl">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div>
-                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-blue-500" />
-                  Adicionar à Lista Fixa
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">Selecione os EPIs necessários para este funcionário.</p>
-              </div>
-              <button onClick={() => setIsAddEpiModalOpen(false)} className="p-2 text-slate-400 hover:bg-white hover:text-slate-600 rounded-lg transition-colors">
-                <X className="w-5 h-5" />
+
+      {/* Modal Ação de EPI (Entrega / Devolução / Substituição) */}
+      {actionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/60 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl w-full max-w-md border border-stone-200/90 shadow-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-stone-200/80 bg-stone-50/70 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-stone-900">
+                {actionModal.type === 'entregar'
+                  ? 'Registrar Entrega de EPI'
+                  : actionModal.type === 'devolver'
+                  ? 'Registrar Devolução de EPI'
+                  : 'Substituir EPI'}
+              </h3>
+              <button type="button" onClick={() => setActionModal(null)} className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer">
+                <X className="w-4 h-4" />
               </button>
             </div>
-            
-            <div className="p-6 overflow-y-auto max-h-[60vh]">
-              <div className="flex justify-between items-center mb-4">
-                <span className="text-sm font-medium text-slate-700">{selectedCatalogIds.size} selecionados</span>
-                <button onClick={selectAllCatalog} className="text-xs font-semibold text-blue-600 hover:text-blue-800">
+            <form onSubmit={handleConfirmActionModal} className="p-5 space-y-4">
+              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/80 text-xs font-semibold text-stone-800">
+                {actionModal.epi.descricao}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                  {actionModal.type === 'entregar'
+                    ? 'Data de Entrega *'
+                    : actionModal.type === 'devolver'
+                    ? 'Data de Devolução *'
+                    : 'Data de Devolução do Item Antigo *'}
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={actionDate1}
+                  onChange={e => setActionDate1(e.target.value)}
+                  className="w-full h-9 px-3 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-900"
+                />
+              </div>
+
+              {actionModal.type === 'substituir' && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                    Data de Entrega do Novo Item *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={actionDate2}
+                    onChange={e => setActionDate2(e.target.value)}
+                    className="w-full h-9 px-3 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-900"
+                  />
+                </div>
+              )}
+
+              {actionModal.type !== 'devolver' && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                    {actionModal.type === 'substituir' ? 'C.A. do Novo Equipamento' : 'C.A. do Equipamento'}
+                  </label>
+                  <input
+                    type="text"
+                    value={actionCA}
+                    onChange={e => setActionCA(e.target.value)}
+                    placeholder="Ex: 12345"
+                    className="w-full h-9 px-3 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-900"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setActionModal(null)} className="h-9 px-3.5 rounded-lg border border-stone-200 text-xs font-semibold text-stone-700 cursor-pointer">
+                  Cancelar
+                </button>
+                <button type="submit" className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                  <Check className="w-3.5 h-3.5" />
+                  Confirmar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Adicionar EPIs da Lista */}
+      {isAddEpiModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/60 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden flex flex-col border border-stone-200/90 shadow-xl">
+            <div className="p-5 border-b border-stone-200/80 flex items-center justify-between bg-stone-50/70">
+              <div>
+                <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-mx-ink" />
+                  Adicionar à Lista Fixa
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">Selecione os EPIs necessários para este colaborador.</p>
+              </div>
+              <button type="button" onClick={() => setIsAddEpiModalOpen(false)} className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto max-h-[60vh]">
+              <div className="flex justify-between items-center mb-3">
+                <span className="text-xs font-semibold text-stone-700 tabular-nums">{selectedCatalogIds.size} selecionados</span>
+                <button type="button" onClick={selectAllCatalog} className="text-xs font-semibold text-mx-ink hover:underline cursor-pointer">
                   {selectedCatalogIds.size === catalogItems.length ? 'Desmarcar Todos' : 'Selecionar Todos'}
                 </button>
               </div>
-              
               <div className="space-y-2">
                 {catalogItems.map(item => (
-                  <label key={item.id} className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer transition-colors">
-                    <input 
-                      type="checkbox" 
+                  <label key={item.id} className="flex items-center gap-3 p-3 rounded-lg border border-stone-200 hover:bg-stone-50 cursor-pointer">
+                    <input
+                      type="checkbox"
                       checked={selectedCatalogIds.has(item.id)}
                       onChange={() => toggleCatalogSelection(item.id)}
-                      className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                      className="w-4 h-4 text-mx-ink rounded border-stone-300"
                     />
                     <div>
-                      <div className="text-sm font-semibold text-slate-800">{item.nome}</div>
-                      {item.caPadrao && <div className="text-xs text-slate-500">C.A. Padrão: {item.caPadrao}</div>}
+                      <div className="text-xs font-semibold text-stone-900">{item.nome}</div>
+                      {item.caPadrao && <div className="text-[11px] text-stone-500">C.A. Padrão: {item.caPadrao}</div>}
                     </div>
                   </label>
                 ))}
               </div>
             </div>
-            
-            <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
-              <button 
-                onClick={() => setIsAddEpiModalOpen(false)}
-                className="px-4 py-2 bg-white border border-slate-300 text-slate-700 font-medium rounded-lg hover:bg-slate-50 transition-colors text-sm"
-              >
+
+            <div className="p-4 border-t border-stone-200/80 bg-stone-50/70 flex justify-end gap-2">
+              <button type="button" onClick={() => setIsAddEpiModalOpen(false)} className="h-9 px-4 bg-white border border-stone-200 text-stone-700 font-semibold rounded-lg text-xs cursor-pointer">
                 Cancelar
               </button>
-              <button 
+              <button
+                type="button"
                 onClick={handleAddSelectedEpis}
                 disabled={selectedCatalogIds.size === 0}
-                className="px-5 py-2 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors text-sm"
+                className="h-9 px-4 bg-mx-ink text-white font-semibold rounded-lg hover:bg-mx-ink-700 disabled:opacity-50 text-xs cursor-pointer"
               >
                 Adicionar Selecionados
               </button>
@@ -676,78 +827,80 @@ export default function ControleEpiPage() {
 
       {/* Modal Gerenciar Catálogo EPI */}
       {isCatalogModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[92dvh] overflow-hidden flex flex-col shadow-2xl">
-            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
-              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <Settings className="w-5 h-5 text-emerald-500" />
-                Gerenciar Catálogo Geral de EPIs
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/60 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[92dvh] overflow-hidden flex flex-col border border-stone-200/90 shadow-xl">
+            <div className="p-4 sm:p-5 border-b border-stone-200/80 flex items-center justify-between bg-stone-50/70 shrink-0">
+              <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
+                <Settings className="w-4 h-4 text-mx-ink" />
+                Catálogo Geral de EPIs
               </h2>
-              <button onClick={() => setIsCatalogModalOpen(false)} className="p-2 text-slate-400 hover:bg-white hover:text-slate-600 rounded-lg transition-colors">
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setIsCatalogModalOpen(false)} className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg cursor-pointer">
+                <X className="w-4 h-4" />
               </button>
             </div>
-            
-            <div className="p-4 sm:p-6 overflow-y-auto flex-1">
-              <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-4 mb-6">
-                <h3 className="text-sm font-semibold text-emerald-800 mb-3">Adicionar Novo EPI ao Catálogo</h3>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-5">
+              <div className="bg-stone-50 border border-stone-200/80 rounded-xl p-4">
+                <h3 className="text-xs font-bold text-stone-800 mb-3">Adicionar Novo EPI ao Catálogo</h3>
                 <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                  <div className="flex-1 w-full">
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Nome / Descrição</label>
-                    <input 
-                      type="text" 
+                  <div className="flex-1">
+                    <label className="block text-[11px] font-semibold text-stone-600 mb-1">Nome / Descrição</label>
+                    <input
+                      type="text"
                       value={newCatalogName}
                       onChange={e => setNewCatalogName(e.target.value)}
                       placeholder="Ex: Luva de Raspa"
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none text-sm"
+                      className="w-full h-9 px-3 bg-white border border-stone-200 rounded-lg text-xs"
                     />
                   </div>
-                  <div className="w-full sm:w-1/3">
-                    <label className="block text-xs font-medium text-slate-600 mb-1">CA Padrão (Opcional)</label>
-                    <input 
-                      type="text" 
+                  <div className="w-full sm:w-40">
+                    <label className="block text-[11px] font-semibold text-stone-600 mb-1">C.A. Padrão</label>
+                    <input
+                      type="text"
                       value={newCatalogCA}
                       onChange={e => setNewCatalogCA(e.target.value)}
                       placeholder="Ex: 12345"
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none text-sm"
+                      className="w-full h-9 px-3 bg-white border border-stone-200 rounded-lg text-xs"
                     />
                   </div>
-                  <button 
+                  <button
+                    type="button"
                     onClick={handleAddCatalogItem}
                     disabled={!newCatalogName}
-                    className="px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                    className="h-9 px-4 bg-mx-ink text-white text-xs font-semibold rounded-lg hover:bg-mx-ink-700 disabled:opacity-50 cursor-pointer"
                   >
                     Salvar
                   </button>
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold text-slate-800 mb-2">EPIs Cadastrados ({catalogItems.length})</h3>
+              <div>
+                <h3 className="text-xs font-bold text-stone-800 mb-2">EPIs Cadastrados ({catalogItems.length})</h3>
                 {catalogItems.length === 0 ? (
-                  <p className="text-sm text-slate-500 text-center py-4 bg-slate-50 rounded-lg border border-slate-100">Nenhum EPI cadastrado.</p>
+                  <p className="text-xs text-stone-500 text-center py-4 bg-stone-50 rounded-lg">Nenhum EPI cadastrado.</p>
                 ) : (
-                  <div className="border border-slate-200 rounded-lg overflow-hidden">
-                    <table className="w-full text-sm text-left">
-                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                  <div className="border border-stone-200/80 rounded-xl overflow-hidden">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-stone-50 text-stone-500 text-[11px] uppercase border-b border-stone-200/80">
                         <tr>
-                          <th className="px-4 py-3 font-medium">Nome / Descrição</th>
-                          <th className="px-4 py-3 font-medium">CA Padrão</th>
-                          <th className="px-4 py-3 text-right font-medium">Ações</th>
+                          <th className="px-4 py-2.5 font-semibold">Nome / Descrição</th>
+                          <th className="px-4 py-2.5 font-semibold">C.A. Padrão</th>
+                          <th className="px-4 py-2.5 text-right font-semibold">Ações</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-stone-100">
                         {catalogItems.map(item => (
-                          <tr key={item.id} className="hover:bg-slate-50">
-                            <td className="px-4 py-3 font-medium text-slate-800">{item.nome}</td>
-                            <td className="px-4 py-3 text-slate-600">{item.caPadrao || '-'}</td>
-                            <td className="px-4 py-3 text-right">
-                              <button 
+                          <tr key={item.id} className="hover:bg-stone-50/70">
+                            <td className="px-4 py-2.5 font-semibold text-stone-900">{item.nome}</td>
+                            <td className="px-4 py-2.5 text-stone-600 tabular-nums">{item.caPadrao || '—'}</td>
+                            <td className="px-4 py-2.5 text-right">
+                              <button
+                                type="button"
                                 onClick={() => handleDeleteCatalogItem(item.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                                className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
                                 title="Remover"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </td>
                           </tr>
@@ -758,12 +911,9 @@ export default function ControleEpiPage() {
                 )}
               </div>
             </div>
-            
-            <div className="p-4 border-t border-slate-100 bg-slate-50 text-right">
-              <button 
-                onClick={() => setIsCatalogModalOpen(false)}
-                className="px-5 py-2 bg-white border border-slate-300 text-slate-700 font-medium rounded-lg hover:bg-slate-50 transition-colors text-sm"
-              >
+
+            <div className="p-4 border-t border-stone-200/80 bg-stone-50/70 text-right">
+              <button type="button" onClick={() => setIsCatalogModalOpen(false)} className="h-9 px-4 bg-white border border-stone-200 text-stone-700 font-semibold rounded-lg text-xs cursor-pointer">
                 Fechar
               </button>
             </div>
@@ -773,55 +923,42 @@ export default function ControleEpiPage() {
 
       {/* Modal Histórico de Trocas */}
       {epiWithHistory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden flex flex-col shadow-2xl">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/60 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden flex flex-col border border-stone-200/90 shadow-xl">
+            <div className="p-5 border-b border-stone-200/80 flex items-center justify-between bg-stone-50/70">
               <div>
-                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-blue-500" />
+                <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-mx-ink" />
                   Histórico de Trocas
                 </h2>
-                <p className="text-xs text-slate-500 mt-1">{epiWithHistory.descricao}</p>
+                <p className="text-xs text-stone-500 mt-0.5">{epiWithHistory.descricao}</p>
               </div>
-              <button onClick={() => setEpiWithHistory(null)} className="p-2 text-slate-400 hover:bg-white hover:text-slate-600 rounded-lg transition-colors">
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setEpiWithHistory(null)} className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg cursor-pointer">
+                <X className="w-4 h-4" />
               </button>
             </div>
-            
-            <div className="p-6 overflow-y-auto max-h-[60vh]">
-              <div className="space-y-4 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-slate-300 before:to-transparent">
-                {epiWithHistory.historicoTrocas?.map((troca, index) => (
-                  <div key={index} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
-                    <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-slate-200 text-slate-500 shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 relative z-10">
-                      <CheckSquare className="w-4 h-4" />
-                    </div>
-                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="text-[10px] font-bold uppercase text-slate-400">C.A. {troca.ca || 'N/A'}</div>
-                        <div className="text-xs font-medium text-slate-500">Troca #{index + 1}</div>
-                      </div>
-                      <div className="text-sm text-slate-700">
-                        <p><span className="font-semibold">Entregue:</span> {troca.dataEntrega ? troca.dataEntrega.split('-').reverse().join('/') : '?'}</p>
-                        <p><span className="font-semibold">Devolvido:</span> {troca.dataDevolucao ? troca.dataDevolucao.split('-').reverse().join('/') : '?'}</p>
-                      </div>
+
+            <div className="p-5 overflow-y-auto max-h-[60vh] space-y-3">
+              {epiWithHistory.historicoTrocas?.map((troca, index) => (
+                <div key={index} className="bg-stone-50 p-3.5 rounded-xl border border-stone-200/80 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-stone-900">Troca #{index + 1} · C.A. {troca.ca || 'N/A'}</div>
+                    <div className="text-[11px] text-stone-600 mt-0.5 tabular-nums">
+                      Entregue: {formatDateBR(troca.dataEntrega)} · Devolvido: {formatDateBR(troca.dataDevolucao)}
                     </div>
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
             </div>
-            
-            <div className="p-4 border-t border-slate-100 bg-slate-50 text-right">
-              <button 
-                onClick={() => setEpiWithHistory(null)}
-                className="px-5 py-2 bg-white border border-slate-300 text-slate-700 font-medium rounded-lg hover:bg-slate-50 transition-colors text-sm"
-              >
+
+            <div className="p-4 border-t border-stone-200/80 bg-stone-50/70 text-right">
+              <button type="button" onClick={() => setEpiWithHistory(null)} className="h-9 px-4 bg-white border border-stone-200 text-stone-700 font-semibold rounded-lg text-xs cursor-pointer">
                 Fechar
               </button>
             </div>
           </div>
         </div>
       )}
-
     </div>
   );
 }

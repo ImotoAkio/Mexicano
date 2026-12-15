@@ -1,4 +1,4 @@
-import { getDbPool } from "./server-db";
+import { getDbPool, ensureConferenciaColumn } from "./server-db";
 
 export interface TransacoesPaginatedParams {
   empresa?: string;
@@ -27,7 +27,7 @@ const LITE_TF_SELECT = `
   tf.reservaId, tf.tipoDocumento, tf.metodoPagamento, tf.operador, tf.empresa,
   tf.contaBancariaId, tf.planoContasId, tf.centroCustoId, tf.fornecedorId,
   tf.grupoParcelamentoId, tf.numeroParcela, tf.totalParcelas,
-  tf.notificacaoEnviada, tf.origem_empresa, tf.gempConciliacaoStatus, tf.origemPagamento,
+  tf.notificacaoEnviada, tf.origem_empresa, tf.gempConciliacaoStatus, tf.origemPagamento, tf.conferenciaStatus,
   JSON_UNQUOTE(JSON_EXTRACT(tf.metadata, '$.gempClienteNome')) AS gempClienteNome,
   JSON_UNQUOTE(JSON_EXTRACT(tf.metadata, '$.gempFornecedorNome')) AS gempFornecedorNome,
   JSON_UNQUOTE(JSON_EXTRACT(tf.metadata, '$.origemSistema')) AS origemSistema,
@@ -67,6 +67,7 @@ function mapLiteRow(r: any) {
 export async function getTransacoesResumo(empresa?: string) {
   const pool = getDbPool();
   if (!pool) throw new Error("MySQL Connection pool is offline.");
+  await ensureConferenciaColumn();
 
   const todayStr = new Date().toISOString().split("T")[0];
   const whereClauses: string[] = [];
@@ -87,10 +88,12 @@ export async function getTransacoesResumo(empresa?: string) {
     `SELECT
        COUNT(*) AS totalCount,
        SUM(CASE WHEN tipo = 'receita' AND (status = 'vencido' OR (status = 'lancado' AND dataVencimento < ?)) THEN 1 ELSE 0 END) AS vencidosCount,
-       SUM(CASE WHEN tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'negociado') THEN valor ELSE 0 END) AS aReceber,
-       SUM(CASE WHEN tipo = 'despesa' AND status NOT IN ('pago', 'cancelado', 'negociado') THEN valor ELSE 0 END) AS aPagar,
+       SUM(CASE WHEN tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN valor ELSE 0 END) AS aReceber,
+       SUM(CASE WHEN tipo = 'despesa' AND status NOT IN ('pago', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN valor ELSE 0 END) AS aPagar,
        SUM(CASE WHEN tipo = 'receita' AND status = 'pago' THEN valor ELSE 0 END) AS totalRecebido,
-       SUM(CASE WHEN tipo = 'despesa' AND status = 'pago' THEN valor ELSE 0 END) AS totalPago
+       SUM(CASE WHEN tipo = 'despesa' AND status = 'pago' THEN valor ELSE 0 END) AS totalPago,
+       SUM(CASE WHEN (conferenciaStatus = 'pendente' OR status = 'aguardando_aprovacao') AND status != 'cancelado' THEN 1 ELSE 0 END) AS pendentesConferenciaCount,
+       SUM(CASE WHEN (conferenciaStatus = 'pendente' OR status = 'aguardando_aprovacao') AND status != 'cancelado' THEN valor ELSE 0 END) AS pendentesConferenciaTotal
      FROM TransacoesFinanceiras
      ${whereSql}`,
     [todayStr, ...params]
@@ -104,6 +107,8 @@ export async function getTransacoesResumo(empresa?: string) {
     aPagar: Number(row.aPagar || 0),
     totalRecebido: Number(row.totalRecebido || 0),
     totalPago: Number(row.totalPago || 0),
+    pendentesConferenciaCount: Number(row.pendentesConferenciaCount || 0),
+    pendentesConferenciaTotal: Number(row.pendentesConferenciaTotal || 0),
   };
 }
 
@@ -129,6 +134,7 @@ export async function getTransacaoById(id: string) {
 export async function getTransacoesPaginated(input: TransacoesPaginatedParams) {
   const pool = getDbPool();
   if (!pool) throw new Error("MySQL Connection pool is offline.");
+  await ensureConferenciaColumn();
 
   const todayStr = new Date().toISOString().split("T")[0];
   const where: string[] = [];

@@ -60,6 +60,10 @@ export default function AdicionarFilaModal({
   const [loading, setLoading] = useState(false);
   const [loadingAction, setLoadingAction] = useState<'save' | 'print' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
+    byBoatId: {},
+    byBoatClient: {},
+  });
 
   const [boats, setBoats] = useState<Embarcacao[]>([]);
   const [clients, setClients] = useState<Cliente[]>([]);
@@ -90,6 +94,18 @@ export default function AdicionarFilaModal({
 
       const returnTime = new Date(now.getTime() + 4 * 60 * 60 * 1000);
       setPrevisaoChegada(returnTime.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+
+      const token = localStorage.getItem('admin_token');
+      if (token) {
+        fetch('/api/marina/bloqueios-financeiros', {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then(d => {
+            if (d) setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
+          })
+          .catch(() => {});
+      }
     }
   }, [isOpen]);
 
@@ -165,8 +181,24 @@ export default function AdicionarFilaModal({
 
   const selectedClient = clients.find(c => c.id === selectedClienteId);
 
+  const activeBlockInfo = useMemo(() => {
+    if (tipo !== 'marina' || !selectedBoatId) return null;
+    if (selectedClienteId && boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClienteId}`]?.blocked) {
+      return boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClienteId}`];
+    }
+    if (boatBlocks.byBoatId[selectedBoatId]?.isBoatWideBlock) {
+      return boatBlocks.byBoatId[selectedBoatId];
+    }
+    return null;
+  }, [tipo, selectedBoatId, selectedClienteId, boatBlocks]);
+
   const handleSubmit = async (action: 'save' | 'print') => {
     setErrorMsg('');
+
+    if (activeBlockInfo?.blocked) {
+      setErrorMsg(activeBlockInfo.motivo || 'Embarcação bloqueada por pendência financeira.');
+      return;
+    }
 
     if (tipo === 'marina' && !selectedBoatId) {
       setErrorMsg('Selecione uma embarcação da marina.');
@@ -400,22 +432,34 @@ export default function AdicionarFilaModal({
                     </div>
                     <div className="max-h-48 overflow-y-auto p-1 space-y-0.5 subtle-scrollbar">
                       {filteredBoats.length > 0 ? (
-                        filteredBoats.map(b => (
-                          <button
-                            key={b.id}
-                            type="button"
-                            onClick={() => handleSelectBoat(b)}
-                            className={`w-full flex items-center justify-between p-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
-                              b.id === selectedBoatId ? 'bg-[#B69D74]/10 text-slate-900 font-bold' : 'hover:bg-slate-50 text-slate-700'
-                            }`}
-                          >
-                            <div className="truncate font-semibold">{b.nome}</div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {b.vaga && <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-bold">Vaga {b.vaga}</span>}
-                              <span className="text-[9px] font-extrabold bg-[#B69D74]/15 text-[#8f774e] px-1.5 py-0.5 rounded uppercase">Marina</span>
-                            </div>
-                          </button>
-                        ))
+                        filteredBoats.map(b => {
+                          const bBlock = boatBlocks.byBoatId[b.id];
+                          return (
+                            <button
+                              key={b.id}
+                              type="button"
+                              onClick={() => handleSelectBoat(b)}
+                              className={`w-full flex items-center justify-between p-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                                bBlock?.isBoatWideBlock
+                                  ? 'bg-rose-50/70 text-rose-900 hover:bg-rose-50'
+                                  : b.id === selectedBoatId
+                                  ? 'bg-[#B69D74]/10 text-slate-900 font-bold'
+                                  : 'hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <div className="truncate font-semibold">{b.nome}</div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {bBlock?.isBoatWideBlock && (
+                                  <span className="text-[9px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded uppercase">
+                                    Bloqueada
+                                  </span>
+                                )}
+                                {b.vaga && <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-bold">Vaga {b.vaga}</span>}
+                                <span className="text-[9px] font-extrabold bg-[#B69D74]/15 text-[#8f774e] px-1.5 py-0.5 rounded uppercase">Marina</span>
+                              </div>
+                            </button>
+                          );
+                        })
                       ) : (
                         <div className="p-3 text-center text-xs text-slate-400">
                           Nenhuma embarcação vinculada à Marina encontrada.
@@ -759,6 +803,34 @@ export default function AdicionarFilaModal({
           </div>
         </div>
 
+          {activeBlockInfo?.blocked && (
+            <div className="mx-6 mb-3 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
+                    Bloqueio Financeiro — Descida Impedida
+                  </div>
+                  <p className="text-xs font-medium text-rose-800 mt-0.5">{activeBlockInfo.motivo}</p>
+                </div>
+              </div>
+              {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
+                <div className="pl-6 space-y-1">
+                  {activeBlockInfo.titulos.slice(0, 4).map((t: any) => (
+                    <div key={t.id} className="text-[11px] bg-white/80 border border-rose-200/80 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-rose-950">
+                        {t.descricao} <span className="text-rose-600 font-normal">({t.empresa || 'Financeiro'})</span>
+                      </span>
+                      <span className="shrink-0 font-mono font-bold text-rose-700">
+                        Venc. {t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '—'} • R$ {Number(t.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
         {/* Footer Actions */}
         <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <button
@@ -774,8 +846,8 @@ export default function AdicionarFilaModal({
             <button
               type="button"
               onClick={() => handleSubmit('save')}
-              disabled={loading}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-xs disabled:opacity-50"
+              disabled={loading || Boolean(activeBlockInfo?.blocked)}
+              className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && loadingAction === 'save' ? (
                 <div className="w-4 h-4 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
@@ -788,8 +860,8 @@ export default function AdicionarFilaModal({
             <button
               type="button"
               onClick={() => handleSubmit('print')}
-              disabled={loading}
-              className="px-4 py-2.5 rounded-xl bg-[#B69D74] hover:bg-[#a38b63] text-white text-xs font-bold flex items-center gap-2 shadow-md shadow-[#B69D74]/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+              disabled={loading || Boolean(activeBlockInfo?.blocked)}
+              className="px-4 py-2.5 rounded-xl bg-[#B69D74] hover:bg-[#a38b63] text-white text-xs font-bold flex items-center gap-2 shadow-md shadow-[#B69D74]/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && loadingAction === 'print' ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />

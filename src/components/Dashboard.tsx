@@ -4,6 +4,8 @@ import { fetchGoogleCalendarEvents, fetchGoogleCalendarEventsRange, deleteGoogle
 import { Reserva, Embarcacao, Cliente } from '../types';
 import ReservationModal from './ReservationModal';
 import { Calendar, Ship, Trash2, Anchor, RefreshCw, Plus, Users, Shield, Radio, Sparkles, CheckCircle2, CloudSun, Compass, HelpCircle, ShieldAlert, Clock, ExternalLink, Database, Download, Upload, Briefcase, LayoutDashboard, Calculator, UserCheck } from 'lucide-react';
+import ApprovalsNotificationCard from './finance/ApprovalsNotificationCard';
+import InsuranceAlertsBanner from './shared/InsuranceAlertsBanner';
 
 export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) => void }) {
   const getLocalDateStr = (d: Date = new Date()) => {
@@ -59,6 +61,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
   };
   
   // Stats counters
+  const [fleetBoats, setFleetBoats] = useState<Embarcacao[]>(() => boatDB.getAll());
   const [boatsCount, setBoatsCount] = useState(0);
 
   const [employeesCount, setEmployeesCount] = useState(0);
@@ -122,7 +125,8 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     // Update local variables in sync with fetched DB
     const boats = boatDB.getAll();
     const clients = clientDB.getAll();
-    setBoatsCount(boats.length);
+    setFleetBoats([...boats]);
+    setBoatsCount(boats.filter(b => b.status !== 'inativo').length);
     setClientsCount(clients.length);
   };
 
@@ -173,8 +177,17 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     };
 
     window.addEventListener('message', handlePopupMessage);
+    const handleBoatsSync = () => {
+      const currentBoats = boatDB.getAll();
+      setFleetBoats([...currentBoats]);
+      setBoatsCount(currentBoats.filter(b => b.status !== 'inativo').length);
+    };
+    window.addEventListener('db_updated', handleBoatsSync);
+    window.addEventListener('db_synced', handleBoatsSync);
     return () => {
       window.removeEventListener('message', handlePopupMessage);
+      window.removeEventListener('db_updated', handleBoatsSync);
+      window.removeEventListener('db_synced', handleBoatsSync);
     };
   }, []);
 
@@ -236,7 +249,8 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
       setRangeReservations(localResRange);
 
       // Stats
-      setBoatsCount(boats.length);
+      setFleetBoats([...boats]);
+      setBoatsCount(boats.filter(b => b.status !== 'inativo').length);
       setClientsCount(clients.length);
     } catch (err) {
       console.error('Falha ao processar sincronização automática.', err);
@@ -634,6 +648,19 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
           </div>
         </div>
       )}
+
+      {/* Approvals & Conference Notification Card */}
+      <ApprovalsNotificationCard
+        variant="admin"
+        onOpenConferencia={() => onNavigate?.('finance-aprovacoes')}
+      />
+
+      {/* Alertas de Seguros Vencidos e Próximos de Vencer */}
+      <InsuranceAlertsBanner
+        boats={fleetBoats}
+        variant="dashboard"
+        onNavigateToBoats={() => onNavigate?.('boats')}
+      />
 
       {/* Main Dynamic Day Summary Card Report */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">

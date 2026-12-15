@@ -1176,7 +1176,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               id: `trans_fuel_${Date.now()}`,
               tipo: 'receita',
               categoria: 'combustivel',
-              empresa: 'Marina',
+              empresa: 'Marina Velho Chico',
               valor: fuelData.liters * price,
               dataVencimento: new Date().toISOString().split('T')[0],
               dataPagamento: new Date().toISOString().split('T')[0],
@@ -1226,15 +1226,20 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         const existingId = fuelReservaTarget?.isStandalone ? fuelReservaTarget.id : null;
 
         if (fuelData.liters > 0) {
-          const transacao = {
+          const isFaturado = !isPaid && !isSemCobranca && finalPaymentType === 'faturado';
+          const targetEmp = isFaturado && (String(boat?.empresa || '').toUpperCase().includes('VALE') || Boolean(boat?.modeloCota))
+            ? 'Vale Administradora'
+            : (isFaturado ? 'Vale Administradora' : 'Marina Velho Chico');
+          const transacao: any = {
               id: existingId || `trans_standalone_fuel_${Date.now()}`,
               tipo: 'receita',
               categoria: 'combustivel',
-              empresa: 'Marina',
+              empresa: targetEmp,
               valor: fuelData.liters * price,
               dataVencimento: new Date().toISOString().split('T')[0],
               dataPagamento: isPaid ? new Date().toISOString().split('T')[0] : null,
-              status: isPaid ? 'pago' : (isSemCobranca ? 'pendente' : (finalStatusCobranca === 'pendente' ? 'pendente' : 'lancado')),
+              status: isPaid ? 'pago' : (isFaturado ? 'aguardando_aprovacao' : (isSemCobranca ? 'pendente' : (finalStatusCobranca === 'pendente' ? 'pendente' : 'lancado'))),
+              ...(isFaturado ? { conferenciaStatus: 'pendente' } : {}),
               metodoPagamento: finalPaymentType || null,
               descricao: isSemCobranca
                 ? `Abastecimento Registrado (Conferência Gerente): ${fuelData.liters}L - ${targetName}`
@@ -1244,7 +1249,25 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               operador: currentUser.nome,
               comprovanteUrl: fuelData.comprovanteUrl || null,
               createdAt: new Date().toISOString(),
-              metadata: { litros: fuelData.liters }
+              metadata: {
+                litros: fuelData.liters,
+                ...(isFaturado
+                  ? {
+                      sendToGempRequested: true,
+                      conferencia: {
+                        status: 'pendente',
+                        origem: 'MARINA_COMBUSTIVEL',
+                        empresaOrigem: 'Marina Velho Chico',
+                        empresaDestinoSugerida: targetEmp,
+                        enviarAoGempAposAprovacao: true,
+                        solicitadoPor: currentUser.nome,
+                        solicitadoEm: new Date().toISOString(),
+                        litros: fuelData.liters,
+                        precoPorLitro: price,
+                      },
+                    }
+                  : {}),
+              }
           };
 
           setData((prev: any) => {

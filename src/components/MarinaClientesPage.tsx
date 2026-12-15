@@ -40,6 +40,8 @@ interface MarinaClientesPageProps {
   showToast?: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
+const MARINA_DEFAULT_EMPRESAS = ['MARINA'];
+
 export default function MarinaClientesPage({
   operadorNome,
   showToast: propShowToast
@@ -49,9 +51,13 @@ export default function MarinaClientesPage({
   const [isLoading, setIsLoading] = useState(() => !isDbLoaded && clientDB.getAll().length === 0);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  // ─── ABA PRINCIPAL: Separação Marina Club vs Vale Administradora vs Todas ───
+  // ─── ABA PRINCIPAL: Separação Marina Club vs Só Marina vs Ambas vs Vale Administradora vs Todas ───
   // Padrão: 'MARINA' (foco nos clientes da Marina)
-  const [companyTab, setCompanyTab] = useState<'MARINA' | 'VALE' | 'ALL'>('MARINA');
+  const [companyTab, setCompanyTab] = useState<'MARINA' | 'SO_MARINA' | 'AMBAS' | 'VALE' | 'ALL'>('MARINA');
+  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
+    byBoatId: {},
+    byBoatClient: {},
+  });
 
   // Filtros rápidos
   const [search, setSearch] = useState('');
@@ -77,6 +83,20 @@ export default function MarinaClientesPage({
     }
   };
 
+  const fetchBoatBlocks = async () => {
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) return;
+      const res = await fetch('/api/marina/bloqueios-financeiros', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
+      }
+    } catch {}
+  };
+
   // Carregar dados locais
   const loadData = () => {
     const cl = clientDB.getAll() || [];
@@ -86,6 +106,7 @@ export default function MarinaClientesPage({
     if (cl.length > 0 || isDbLoaded) {
       setIsLoading(false);
     }
+    fetchBoatBlocks();
   };
 
   useEffect(() => {
@@ -209,9 +230,18 @@ export default function MarinaClientesPage({
     return emps.has('VALE');
   };
 
+  const isClientSoMarina = (c: Cliente): boolean => isClientMarina(c) && !isClientVale(c);
+  const isClientAmbas = (c: Cliente): boolean => isClientMarina(c) && isClientVale(c);
+
   // Contagens para as abas (ignorando a entidade interna El Mexicano)
-  const countMarina = useMemo(() => clients.filter(c => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome) && isClientMarina(c)).length, [clients, clientBoatsMap]);
-  const countVale = useMemo(() => clients.filter(c => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome) && isClientVale(c)).length, [clients, clientBoatsMap]);
+  const realClients = useMemo(
+    () => clients.filter(c => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome)),
+    [clients]
+  );
+  const countMarina = useMemo(() => realClients.filter(isClientMarina).length, [realClients, clientBoatsMap]);
+  const countSoMarina = useMemo(() => realClients.filter(isClientSoMarina).length, [realClients, clientBoatsMap]);
+  const countAmbas = useMemo(() => realClients.filter(isClientAmbas).length, [realClients, clientBoatsMap]);
+  const countVale = useMemo(() => realClients.filter(c => isClientVale(c) && !isClientMarina(c)).length, [realClients, clientBoatsMap]);
 
   // ─── FILTRAGEM DE CLIENTES ───
   const filteredClients = useMemo(() => {
@@ -221,9 +251,11 @@ export default function MarinaClientesPage({
       if (isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return false;
       const linked = clientBoatsMap.get(c.id) || [];
 
-      // 1. Aba de Empresa: Marina vs Vale vs Todas
+      // 1. Aba de Empresa: Marina vs Só Marina vs Ambas vs Vale vs Todas
       if (companyTab === 'MARINA' && !isClientMarina(c)) return false;
-      if (companyTab === 'VALE' && !isClientVale(c)) return false;
+      if (companyTab === 'SO_MARINA' && !isClientSoMarina(c)) return false;
+      if (companyTab === 'AMBAS' && !isClientAmbas(c)) return false;
+      if (companyTab === 'VALE' && !(isClientVale(c) && !isClientMarina(c))) return false;
 
       // 2. Filtro por Tipo de Embarcação
       if (filterBoatType === 'lancha') {
@@ -281,9 +313,11 @@ export default function MarinaClientesPage({
 
   // Estatísticas da categoria ativa
   const stats = useMemo(() => {
-    const base = clients.filter(c => {
+    const base = realClients.filter(c => {
       if (companyTab === 'MARINA') return isClientMarina(c);
-      if (companyTab === 'VALE') return isClientVale(c);
+      if (companyTab === 'SO_MARINA') return isClientSoMarina(c);
+      if (companyTab === 'AMBAS') return isClientAmbas(c);
+      if (companyTab === 'VALE') return isClientVale(c) && !isClientMarina(c);
       return true;
     });
 
@@ -393,21 +427,21 @@ export default function MarinaClientesPage({
         </div>
       </div>
 
-      {/* ─── 2. SEPARAÇÃO PRINCIPAL: MARINA vs VALE ADMINISTRADORA ─── */}
+      {/* ─── 2. SEPARAÇÃO PRINCIPAL: MARINA vs SÓ MARINA vs AMBAS vs VALE vs TODOS ─── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-        <div className="inline-flex p-1 bg-slate-100 rounded-xl text-xs font-bold w-full sm:w-auto">
-          {/* Aba 1: Clientes Marina Club */}
+        <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-xl text-xs font-bold w-full sm:w-auto gap-1">
+          {/* Aba 1: Todos da Marina (Inclui Ambas) */}
           <button
             type="button"
             onClick={() => setCompanyTab('MARINA')}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               companyTab === 'MARINA'
                 ? 'bg-blue-600 text-white shadow-xs font-extrabold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Ship className="w-4 h-4" />
-            <span>Clientes Marina Club</span>
+            <Ship className="w-3.5 h-3.5" />
+            <span>Marina Club</span>
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
               companyTab === 'MARINA' ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-700'
             }`}>
@@ -415,41 +449,79 @@ export default function MarinaClientesPage({
             </span>
           </button>
 
-          {/* Aba 2: Vale Administradora */}
+          {/* Aba 2: Só Marina */}
+          <button
+            type="button"
+            onClick={() => setCompanyTab('SO_MARINA')}
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              companyTab === 'SO_MARINA'
+                ? 'bg-cyan-700 text-white shadow-xs font-extrabold'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Anchor className="w-3.5 h-3.5" />
+            <span>Só Marina</span>
+            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
+              companyTab === 'SO_MARINA' ? 'bg-cyan-900 text-white' : 'bg-slate-200 text-slate-700'
+            }`}>
+              {countSoMarina}
+            </span>
+          </button>
+
+          {/* Aba 3: Ambas (Marina + Administradora) */}
+          <button
+            type="button"
+            onClick={() => setCompanyTab('AMBAS')}
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              companyTab === 'AMBAS'
+                ? 'bg-purple-700 text-white shadow-xs font-extrabold'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Ambas</span>
+            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
+              companyTab === 'AMBAS' ? 'bg-purple-900 text-white' : 'bg-slate-200 text-slate-700'
+            }`}>
+              {countAmbas}
+            </span>
+          </button>
+
+          {/* Aba 4: Só Vale Administradora */}
           <button
             type="button"
             onClick={() => setCompanyTab('VALE')}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               companyTab === 'VALE'
                 ? 'bg-slate-900 text-white shadow-xs font-extrabold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Building2 className="w-4 h-4" />
-            <span>Vale Administradora</span>
+            <Building2 className="w-3.5 h-3.5" />
+            <span>Só Administradora</span>
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'VALE' ? 'bg-slate-800 text-white' : 'bg-slate-200 text-slate-700'
+              companyTab === 'VALE' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
             }`}>
               {countVale}
             </span>
           </button>
 
-          {/* Aba 3: Todos os Clientes */}
+          {/* Aba 5: Todos os Clientes */}
           <button
             type="button"
             onClick={() => setCompanyTab('ALL')}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               companyTab === 'ALL'
                 ? 'bg-slate-900 text-white shadow-xs font-extrabold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>Todos os Clientes</span>
+            <Users className="w-3.5 h-3.5" />
+            <span>Todos</span>
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'ALL' ? 'bg-slate-800 text-white' : 'bg-slate-200 text-slate-700'
+              companyTab === 'ALL' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
             }`}>
-              {clients.length}
+              {realClients.length}
             </span>
           </button>
         </div>
@@ -718,22 +790,42 @@ export default function MarinaClientesPage({
                       {linked.map((item, idx) => {
                         const code = getBoatCode(item.boat);
                         const isJet = item.boat.tipo === 'jet';
+                        const bEmps = Array.isArray(item.boat.empresas) && item.boat.empresas.length > 0 ? item.boat.empresas : ['VALE'];
+                        const isBoatMarinaOnly = bEmps.includes('MARINA') && !bEmps.includes('VALE');
+                        const blockInfo =
+                          boatBlocks.byBoatClient[`${item.boat.id}::${client.id}`] ||
+                          (isBoatMarinaOnly ? boatBlocks.byBoatId[item.boat.id] : null) ||
+                          (boatBlocks.byBoatId[item.boat.id]?.isBoatWideBlock ? boatBlocks.byBoatId[item.boat.id] : null);
 
                         return (
                           <div
                             key={idx}
-                            className="bg-white p-2 rounded-lg border border-slate-200/80 flex items-center justify-between gap-2 shadow-2xs"
+                            className={`p-2 rounded-lg border flex items-center justify-between gap-2 shadow-2xs ${
+                              blockInfo?.blocked ? 'bg-rose-50/60 border-rose-200' : 'bg-white border-slate-200/80'
+                            }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="px-2 py-0.5 bg-slate-900 text-white rounded text-[10px] font-black shrink-0">
                                 {code}
                               </span>
                               <div className="min-w-0">
-                                <span className="text-xs font-bold text-slate-800 truncate block">
-                                  {formatBoatName(item.boat.nome)}
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-bold text-slate-800 truncate">
+                                    {formatBoatName(item.boat.nome)}
+                                  </span>
+                                  <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
+                                    isBoatMarinaOnly ? 'bg-cyan-50 text-cyan-700 border border-cyan-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                  }`}>
+                                    {isBoatMarinaOnly ? 'Particular • Marina' : 'Cota • Vale'}
+                                  </span>
+                                </div>
                                 <span className="text-[10px] text-slate-400 font-medium block">
                                   {item.cota ? `Cota: ${item.cota}` : (isJet ? 'Jet Ski' : 'Lancha')}
+                                  {blockInfo?.blocked && (
+                                    <span className="text-rose-600 font-bold ml-1.5">
+                                      • Bloqueada (R$ {Number(blockInfo.totalVencido || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })})
+                                    </span>
+                                  )}
                                 </span>
                               </div>
                             </div>
@@ -1053,7 +1145,7 @@ export default function MarinaClientesPage({
           boats={boats}
           lockEmpresa="MARINA"
           userRole="marina_gerente"
-          defaultEmpresas={['MARINA']}
+          defaultEmpresas={MARINA_DEFAULT_EMPRESAS}
         />
       )}
 

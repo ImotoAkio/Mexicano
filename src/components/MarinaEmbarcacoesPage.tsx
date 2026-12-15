@@ -12,6 +12,8 @@ import { getBoatCode } from '../utils/boatUtils';
 import { isInternalMexicano } from '../utils/constants';
 import { formatBoatName } from '../utils/constants';
 import MarinaBoatModal from './MarinaBoatModal';
+import InsuranceAlertsBanner from './shared/InsuranceAlertsBanner';
+import { getDaysUntilDate, getBoatInsuranceAlert, formatDateBr } from '../utils/insuranceAlerts';
 
 import defaultJetImg from '../assets/images/jet.webp';
 import defaultLanchaImg from '../assets/images/lancha.webp';
@@ -38,7 +40,12 @@ export default function MarinaEmbarcacoesPage({
   // Filtros rápidos adicionais
   const [search, setSearch] = useState('');
   const [filterTipo, setFilterTipo] = useState<'all' | 'lancha' | 'jet'>('all');
-  const [filterDoc, setFilterDoc] = useState<'all' | 'com_seguro' | 'com_tie' | 'com_extintor' | 'vencidos'>('all');
+  const [filterDoc, setFilterDoc] = useState<'all' | 'com_seguro' | 'com_tie' | 'com_extintor' | 'vencidos' | 'seguro_vencido' | 'seguro_proximo'>('all');
+  const [onlyBlockedFinance, setOnlyBlockedFinance] = useState(false);
+  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
+    byBoatId: {},
+    byBoatClient: {},
+  });
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
   // Modais de Criação e Edição
@@ -57,6 +64,20 @@ export default function MarinaEmbarcacoesPage({
     }
   };
 
+  const fetchBoatBlocks = async () => {
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) return;
+      const res = await fetch('/api/marina/bloqueios-financeiros', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
+      }
+    } catch {}
+  };
+
   // Carregamento de dados
   const loadData = () => {
     const bt = boatDB.getAll() || [];
@@ -66,6 +87,7 @@ export default function MarinaEmbarcacoesPage({
     if (bt.length > 0 || isDbLoaded) {
       setIsLoading(false);
     }
+    fetchBoatBlocks();
   };
 
   useEffect(() => {
@@ -171,18 +193,27 @@ export default function MarinaEmbarcacoesPage({
     return emp.includes('VALE') || emp.length === 0;
   };
 
-  // Contagem para as abas
-  const countMarina = useMemo(() => boats.filter(b => isBoatMarina(b)).length, [boats]);
-  const countVale = useMemo(() => boats.filter(b => isBoatVale(b)).length, [boats]);
+  // Contagem para as abas (apenas embarcações ativas)
+  const activeBoatsList = useMemo(() => boats.filter(b => b.status !== 'inativo'), [boats]);
+  const countMarina = useMemo(() => activeBoatsList.filter(b => isBoatMarina(b)).length, [activeBoatsList]);
+  const countVale = useMemo(() => activeBoatsList.filter(b => isBoatVale(b)).length, [activeBoatsList]);
+  const fleetTabBoats = useMemo(() => {
+    return activeBoatsList.filter(b => {
+      if (fleetTab === 'MARINA' && !isBoatMarina(b)) return false;
+      if (fleetTab === 'VALE' && !isBoatVale(b)) return false;
+      return true;
+    });
+  }, [activeBoatsList, fleetTab]);
+  const countBlockedInFleet = useMemo(() => {
+    return fleetTabBoats.filter(b => Boolean(boatBlocks.byBoatId[b.id]?.blocked)).length;
+  }, [fleetTabBoats, boatBlocks]);
 
   // Embarcações Filtradas
   const filteredBoats = useMemo(() => {
     const term = search.toLowerCase().trim();
 
-    return boats.filter(b => {
-      // 1. Aba de Frota (Marina vs Vale vs Todas)
-      if (fleetTab === 'MARINA' && !isBoatMarina(b)) return false;
-      if (fleetTab === 'VALE' && !isBoatVale(b)) return false;
+    return fleetTabBoats.filter(b => {
+      if (onlyBlockedFinance && !boatBlocks.byBoatId[b.id]?.blocked) return false;
 
       // 2. Tipo
       if (filterTipo !== 'all' && b.tipo !== filterTipo) return false;
@@ -191,9 +222,17 @@ export default function MarinaEmbarcacoesPage({
       if (filterDoc === 'com_tie' && (!b.inscricao || !b.inscricao.trim()) && (!b.validadeDocumento || !b.validadeDocumento.trim())) return false;
       if (filterDoc === 'com_extintor' && (!b.validadeExtintor || !b.validadeExtintor.trim())) return false;
       if (filterDoc === 'vencidos') {
-        const today = new Date(); today.setHours(0,0,0,0);
-        const isExpired = (d?: string) => Boolean(d && new Date(d).setHours(0,0,0,0) < today.getTime());
+        const isExpired = (d?: string) => {
+          const diff = getDaysUntilDate(d);
+          return diff !== null && diff < 0;
+        };
         if (!isExpired(b.validadeSeguro) && !isExpired(b.validadeDocumento) && !isExpired(b.validadeExtintor)) return false;
+      }
+      if (filterDoc === 'seguro_vencido') {
+        if (getBoatInsuranceAlert(b).status !== 'vencido') return false;
+      }
+      if (filterDoc === 'seguro_proximo') {
+        if (getBoatInsuranceAlert(b).status !== 'proximo') return false;
       }
       if (filterDoc === 'com_seguro' && (!b.validadeSeguro || !b.validadeSeguro.trim())) return false;
 
@@ -220,15 +259,11 @@ export default function MarinaEmbarcacoesPage({
 
       return true;
     }).sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
-  }, [boats, fleetTab, filterTipo, filterDoc, search, boatOwnersMap]);
+  }, [fleetTabBoats, filterTipo, filterDoc, onlyBlockedFinance, boatBlocks, search, boatOwnersMap]);
 
   // Estatísticas Dinâmicas baseadas na Frota Ativa
   const activeFleetStats = useMemo(() => {
-    const baseList = boats.filter(b => {
-      if (fleetTab === 'MARINA') return isBoatMarina(b);
-      if (fleetTab === 'VALE') return isBoatVale(b);
-      return true;
-    });
+    const baseList = fleetTabBoats;
 
     const total = baseList.length;
     const lanchas = baseList.filter(b => b.tipo === 'lancha').length;
@@ -238,7 +273,7 @@ export default function MarinaEmbarcacoesPage({
     const comExtintor = baseList.filter(b => b.validadeExtintor && b.validadeExtintor.trim() !== '').length;
 
     return { total, lanchas, jets, comInscricao, comSeguro, comExtintor };
-  }, [boats, fleetTab]);
+  }, [fleetTabBoats]);
 
   const handleOpenCreate = () => {
     setSelectedBoat(null);
@@ -254,9 +289,10 @@ export default function MarinaEmbarcacoesPage({
     setSearch('');
     setFilterTipo('all');
     setFilterDoc('all');
+    setOnlyBlockedFinance(false);
   };
 
-  const hasActiveFilters = search !== '' || filterTipo !== 'all' || filterDoc !== 'all';
+  const hasActiveFilters = search !== '' || filterTipo !== 'all' || filterDoc !== 'all' || onlyBlockedFinance;
 
   const formatWhatsAppUrl = (phone?: string) => {
     if (!phone) return null;
@@ -283,13 +319,10 @@ export default function MarinaEmbarcacoesPage({
     }
 
     if (boat.validadeSeguro) {
-      const today = new Date(); today.setHours(0,0,0,0);
-      const target = new Date(boat.validadeSeguro); target.setHours(0,0,0,0);
-      const diff = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-      const parts = boat.validadeSeguro.split('-');
-      const formatted = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(2)}` : boat.validadeSeguro;
-      const isExpired = diff < 0;
-      const isExpiring = diff >= 0 && diff <= 30;
+      const diff = getDaysUntilDate(boat.validadeSeguro);
+      const formatted = formatDateBr(boat.validadeSeguro, true);
+      const isExpired = diff !== null && diff < 0;
+      const isExpiring = diff !== null && diff >= 0 && diff <= 30;
 
       badges.push(
         <span 
@@ -301,7 +334,7 @@ export default function MarinaEmbarcacoesPage({
               ? 'bg-amber-50 text-amber-800 border-amber-200' 
               : 'bg-emerald-50 text-emerald-800 border-emerald-200'
           }`}
-          title={`Seguro Náutico válido até ${boat.validadeSeguro}`}
+          title={`Seguro Náutico válido até ${formatDateBr(boat.validadeSeguro)}`}
         >
           <Shield className="w-2.5 h-2.5 shrink-0" />
           <span>Seguro: {formatted}</span>
@@ -310,13 +343,10 @@ export default function MarinaEmbarcacoesPage({
     }
 
     if (boat.validadeDocumento) {
-      const today = new Date(); today.setHours(0,0,0,0);
-      const target = new Date(boat.validadeDocumento); target.setHours(0,0,0,0);
-      const diff = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-      const parts = boat.validadeDocumento.split('-');
-      const formatted = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(2)}` : boat.validadeDocumento;
-      const isExpired = diff < 0;
-      const isExpiring = diff >= 0 && diff <= 30;
+      const diff = getDaysUntilDate(boat.validadeDocumento);
+      const formatted = formatDateBr(boat.validadeDocumento, true);
+      const isExpired = diff !== null && diff < 0;
+      const isExpiring = diff !== null && diff >= 0 && diff <= 30;
 
       badges.push(
         <span 
@@ -328,7 +358,7 @@ export default function MarinaEmbarcacoesPage({
               ? 'bg-amber-50 text-amber-800 border-amber-200' 
               : 'bg-blue-50 text-blue-800 border-blue-200'
           }`}
-          title={`Documento da Marinha (TIE) válido até ${boat.validadeDocumento}`}
+          title={`Documento da Marinha (TIE) válido até ${formatDateBr(boat.validadeDocumento)}`}
         >
           <FileText className="w-2.5 h-2.5 shrink-0" />
           <span>TIE: {formatted}</span>
@@ -337,13 +367,10 @@ export default function MarinaEmbarcacoesPage({
     }
 
     if (boat.validadeExtintor) {
-      const today = new Date(); today.setHours(0,0,0,0);
-      const target = new Date(boat.validadeExtintor); target.setHours(0,0,0,0);
-      const diff = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-      const parts = boat.validadeExtintor.split('-');
-      const formatted = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(2)}` : boat.validadeExtintor;
-      const isExpired = diff < 0;
-      const isExpiring = diff >= 0 && diff <= 30;
+      const diff = getDaysUntilDate(boat.validadeExtintor);
+      const formatted = formatDateBr(boat.validadeExtintor, true);
+      const isExpired = diff !== null && diff < 0;
+      const isExpiring = diff !== null && diff >= 0 && diff <= 30;
 
       badges.push(
         <span 
@@ -355,7 +382,7 @@ export default function MarinaEmbarcacoesPage({
               ? 'bg-amber-50 text-amber-800 border-amber-200' 
               : 'bg-orange-50 text-orange-800 border-orange-200'
           }`}
-          title={`Extintor de Incêndio válido até ${boat.validadeExtintor}`}
+          title={`Extintor de Incêndio válido até ${formatDateBr(boat.validadeExtintor)}`}
         >
           <Flame className="w-2.5 h-2.5 shrink-0 text-orange-600" />
           <span>Extintor: {formatted}</span>
@@ -474,7 +501,7 @@ export default function MarinaEmbarcacoesPage({
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
               fleetTab === 'ALL' ? 'bg-slate-800 text-white' : 'bg-slate-200 text-slate-700'
             }`}>
-              {boats.length}
+              {activeBoatsList.length}
             </span>
           </button>
         </div>
@@ -615,8 +642,26 @@ export default function MarinaEmbarcacoesPage({
               <option value="com_tie">Com Inscrição Marinha</option>
               <option value="com_seguro">Com Seguro Náutico</option>
               <option value="com_extintor">Com Extintor</option>
+              <option value="seguro_vencido">🔴 Seguro Vencido</option>
+              <option value="seguro_proximo">🟡 Seguro Próximo de Vencer (≤ 30d)</option>
               <option value="vencidos">⚠️ Documentos Vencidos</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setOnlyBlockedFinance(prev => !prev)}
+              className={`h-9 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                onlyBlockedFinance
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                  : countBlockedInFleet > 0
+                  ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                  : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+              }`}
+              title="Filtrar embarcações com bloqueio financeiro por títulos vencidos"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Bloqueadas ({countBlockedInFleet})</span>
+            </button>
 
             {/* Alternador Cards vs Tabela */}
             <div className="inline-flex rounded-xl border border-slate-200 p-0.5 bg-slate-50 text-slate-500">
@@ -661,7 +706,17 @@ export default function MarinaEmbarcacoesPage({
               )}
               {filterDoc !== 'all' && (
                 <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">
-                  {filterDoc === 'com_tie' ? 'Com Inscrição / TIE' : filterDoc === 'com_seguro' ? 'Com Seguro' : filterDoc === 'com_extintor' ? 'Com Extintor' : 'Doc. Vencidos'}
+                  {filterDoc === 'com_tie'
+                    ? 'Com Inscrição / TIE'
+                    : filterDoc === 'com_seguro'
+                    ? 'Com Seguro'
+                    : filterDoc === 'com_extintor'
+                    ? 'Com Extintor'
+                    : filterDoc === 'seguro_vencido'
+                    ? 'Seguro Vencido'
+                    : filterDoc === 'seguro_proximo'
+                    ? 'Seguro Próximo de Vencer'
+                    : 'Doc. Vencidos'}
                 </span>
               )}
             </div>
@@ -675,6 +730,19 @@ export default function MarinaEmbarcacoesPage({
           </div>
         )}
       </div>
+
+      {/* Banner de Seguros Vencidos e Próximos de Vencer */}
+      <InsuranceAlertsBanner
+        boats={fleetTabBoats}
+        variant="boats"
+        activeFilter={filterDoc}
+        onFilterClick={(mode) => {
+          if (mode === 'seguro_vencido' || mode === 'seguro_proximo') {
+            setFilterDoc(filterDoc === mode ? 'all' : mode);
+          }
+        }}
+        onSelectBoat={handleOpenEdit}
+      />
 
       {/* ─── 5. LISTAGEM DE EMBARCAÇÕES ─── */}
       {isLoading ? (
@@ -749,6 +817,18 @@ export default function MarinaEmbarcacoesPage({
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/90 text-slate-800 backdrop-blur-xs shadow-xs">
                       {boat.tipo === 'jet' ? 'Jet Ski' : 'Lancha'}
                     </span>
+
+                    {boatBlocks.byBoatId[boat.id]?.blocked && (
+                      <span
+                        className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-600 text-white shadow-xs flex items-center gap-1"
+                        title={boatBlocks.byBoatId[boat.id]?.motivo || 'Bloqueio Financeiro'}
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>
+                          Bloqueio Fin. • R$ {Number(boatBlocks.byBoatId[boat.id]?.totalVencido || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        </span>
+                      </span>
+                    )}
                   </div>
 
                   {/* Horímetro Discreto no Canto Inferior */}
@@ -953,13 +1033,24 @@ export default function MarinaEmbarcacoesPage({
                       </td>
 
                       <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                          isMarina 
-                            ? 'bg-blue-50 text-blue-800 border border-blue-200' 
-                            : 'bg-slate-100 text-slate-700 border border-slate-200'
-                        }`}>
-                          {isMarina ? 'Marina Club' : 'Vale Administradora'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            isMarina 
+                              ? 'bg-blue-50 text-blue-800 border border-blue-200' 
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}>
+                            {isMarina ? 'Marina Club' : 'Vale Administradora'}
+                          </span>
+                          {boatBlocks.byBoatId[boat.id]?.blocked && (
+                            <span
+                              className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200 inline-flex items-center gap-1"
+                              title={boatBlocks.byBoatId[boat.id]?.motivo || 'Bloqueio Financeiro'}
+                            >
+                              <Lock className="w-3 h-3" />
+                              Bloqueio Fin.
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4">

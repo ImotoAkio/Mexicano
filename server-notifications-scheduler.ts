@@ -6,7 +6,7 @@ import { sendPushToClient } from "./server-push";
 import { syncGempDailyIncremental } from "./server-gemp";
 import {
   normalizeDueDateYMD,
-  isTransactionStrictlyOverdue,
+  isTransactionBlockingClient,
   getTransactionBaseAmount,
   parseFinancialRate,
 } from "./src/utils/financeOverdue";
@@ -351,7 +351,8 @@ export async function getClientsOverdueDebtMap(targetTodayStr?: string): Promise
     const taxaMultaAtraso = parseFinancialRate(await getConfigValue("fin_taxa_multa_atraso"), 0);
 
     const [txRows] = await pool.query(
-      `SELECT id, clienteId, valor, valorPago, valorSaldo, dataVencimento, status
+      `SELECT id, clienteId, valor, valorPago, valorSaldo, dataVencimento, status,
+              categoria, descricao, planoContasId, grupoParcelamentoId, asaasRepasseDestinoId, metadata
        FROM TransacoesFinanceiras
        WHERE tipo = 'receita'
          AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')
@@ -364,7 +365,7 @@ export async function getClientsOverdueDebtMap(targetTodayStr?: string): Promise
     const todayRef = new Date(todayStr + "T12:00:00");
 
     for (const tx of txRows as any[]) {
-      if (!isTransactionStrictlyOverdue(tx, todayStr)) continue;
+      if (!isTransactionBlockingClient(tx, todayStr)) continue;
       const cid = String(tx.clienteId);
       const baseVal = getTransactionBaseAmount(tx);
       if (baseVal <= 0) continue;
@@ -1065,7 +1066,7 @@ export async function triggerSameDayReservationNotification(params: {
       tx &&
       txValor > 0 &&
       !["pago", "cancelado", "realizado", "estornado"].includes(txStatus) &&
-      !isTransactionStrictlyOverdue(tx, todayStr)
+      !isTransactionBlockingClient(tx, todayStr)
     );
     const extraFeeVal = isTxUnpaidNonOverdue ? txValor : 0;
     const overdueVal = clientDebtInfo?.totalAberto || 0;

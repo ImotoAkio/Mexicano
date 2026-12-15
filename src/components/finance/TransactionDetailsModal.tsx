@@ -1,6 +1,6 @@
 import React from 'react';
 import { TransacaoFinanceira, Cliente, Embarcacao } from '../../types';
-import { XCircle, Edit, Trash2, CheckCircle, Upload, AlertCircle, Calendar, FileText, Check, ExternalLink, Copy, Download } from 'lucide-react';
+import { XCircle, Edit, Trash2, CheckCircle, Upload, AlertCircle, Calendar, FileText, Check, ExternalLink, Copy, Download, Database, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface TransactionDetailsModalProps {
@@ -35,6 +35,53 @@ export default function TransactionDetailsModal({
   
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [isDragging, setIsDragging] = React.useState(false);
+  const [sendingGemp, setSendingGemp] = React.useState(false);
+  const [gempResult, setGempResult] = React.useState<{ ok: boolean; msg: string; gempId?: number } | null>(null);
+
+  const parsedMeta = React.useMemo(() => {
+    const raw = (transacao as any)?.metadata;
+    if (!raw) return {};
+    if (typeof raw === 'string') {
+      try { return JSON.parse(raw); } catch { return {}; }
+    }
+    return raw;
+  }, [transacao]);
+
+  const isFromGemp = String(transacao.id || '').startsWith('gemp_');
+  const gempIdLinked = gempResult?.gempId || parsedMeta?.gempId;
+  const isPushedGemp = Boolean(parsedMeta?.gempPushedFromSystem || gempResult?.ok);
+  const isAwaitingConference =
+    transacao.conferenciaStatus === 'pendente' ||
+    transacao.status === 'aguardando_aprovacao' ||
+    parsedMeta?.conferencia?.status === 'pendente';
+
+  const handleEnviarAoGemp = async () => {
+    setSendingGemp(true);
+    setGempResult(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await fetch('/api/financeiro/gemp/enviar-lancamento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ transacaoId: transacao.id }),
+      });
+      const json = await res.json();
+      const first = json?.results?.[0];
+      if (!res.ok || json.error || first?.status === 'error') {
+        throw new Error(first?.message || json.message || 'Falha ao enviar lançamento ao GEMP.');
+      }
+      setGempResult({
+        ok: true,
+        gempId: first?.gempId,
+        msg: first?.message || `Enviado ao GEMP (#${first?.gempId || ''})`,
+      });
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+    } catch (err: any) {
+      setGempResult({ ok: false, msg: err?.message || 'Erro ao enviar lançamento ao GEMP.' });
+    } finally {
+      setSendingGemp(false);
+    }
+  };
 
   React.useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
@@ -518,7 +565,32 @@ export default function TransactionDetailsModal({
 
           <div className="p-3.5 border-t border-slate-100 bg-slate-50/50 shrink-0">
             <h4 className="text-[10px] font-bold text-slate-400 mb-2 uppercase tracking-wider">Ações Disponíveis</h4>
+            {gempResult && !gempResult.ok && (
+              <div className="mb-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                {gempResult.msg}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
+              {isAwaitingConference ? (
+                <div className="w-full px-2.5 py-1.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg font-bold text-[11px] flex items-center justify-center text-center">
+                  Aguardando Conferência do Administrador antes do envio ao GEMP
+                </div>
+              ) : !isFromGemp && !gempIdLinked ? (
+                <button
+                  type="button"
+                  disabled={sendingGemp}
+                  onClick={handleEnviarAoGemp}
+                  className="w-full px-2.5 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg font-bold text-[11px] transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {sendingGemp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Database className="w-3.5 h-3.5 text-amber-400" />}
+                  <span>{sendingGemp ? 'Enviando ao GEMP...' : 'Enviar ao ERP GEMP'}</span>
+                </button>
+              ) : (
+                <div className="w-full px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5">
+                  <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{isPushedGemp ? `Enviado ao GEMP #${gempIdLinked}` : `Sincronizado GEMP #${gempIdLinked || transacao.id}`}</span>
+                </div>
+              )}
               {isUnpaid && (
                 <button 
                   onClick={() => { onConfirmPayment(); onClose(); }}

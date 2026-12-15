@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Droplets, ChevronLeft, ChevronRight, FileText, User as UserIcon, CheckCircle2, Clock, Info, ChevronDown, ChevronUp, Plus, Loader2, Save, Upload, Ship, Search, SlidersHorizontal, MoreVertical, ArrowUpRight, ArrowDownRight, X, Download, Building2, CreditCard, DollarSign, Send, Calendar, Filter, RefreshCw, Check, SquarePen, Trash2, Banknote, QrCode, Zap, Wallet, User } from 'lucide-react';
+import { Droplets, ChevronLeft, ChevronRight, FileText, User as UserIcon, CheckCircle2, Clock, Info, ChevronDown, ChevronUp, Plus, Loader2, Save, Upload, Ship, Search, SlidersHorizontal, MoreVertical, ArrowUpRight, ArrowDownRight, X, Download, Building2, CreditCard, DollarSign, Send, Calendar, Filter, RefreshCw, Check, SquarePen, Trash2, Banknote, QrCode, Zap, Wallet, User, FileSpreadsheet } from 'lucide-react';
 import { Cliente, Embarcacao } from '../types';
 import { getBoatCode, matchesBoatSearch } from '../utils/boatUtils';
 import { getFuelPrice, getFuelPaymentLabel } from '../utils/constants';
@@ -40,6 +40,14 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportKind, setExportKind] = useState<'abastecimentos' | 'consolidado' | 'pdf'>('abastecimentos');
+  const [exportPeriodMode, setExportPeriodMode] = useState<'screen' | 'single_day' | 'range' | 'today' | 'yesterday' | '7days' | '30days' | 'this_month' | 'last_month' | 'all'>('screen');
+  const [exportSingleDate, setExportSingleDate] = useState<string>(getTodayStr());
+  const [exportStartDate, setExportStartDate] = useState<string>(getTodayStr());
+  const [exportEndDate, setExportEndDate] = useState<string>(getTodayStr());
+  const [exportKeepFilters, setExportKeepFilters] = useState<boolean>(true);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
 
   const [modalComprovante, setModalComprovante] = useState<string | null>(null);
 
@@ -191,6 +199,17 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
   const getEmbarcacao = (id: string) => data?.boats?.find(b => b.id === id);
   const getCliente = (id: string) => data?.clients?.find(c => c.id === id);
 
+  const resolveFuelTargetCompany = (boat: any): string => {
+    const empStr = String(boat?.empresa || '').toUpperCase();
+    if (empStr.includes('VALE') || Boolean(boat?.modeloCota)) {
+      return 'Vale Administradora';
+    }
+    if (empStr.includes('MARINA')) {
+      return 'Marina Velho Chico';
+    }
+    return 'Vale Administradora';
+  };
+
   // Filter fuel transactions from financial transactions based on period date range
   const directTransactions = (data?.transacoes || [])
     .filter(t => {
@@ -246,7 +265,8 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
     })
     .map((r: any) => {
       const litros = Number(r.abastecimentoLitros) || 0;
-      const isCobrado = r.abastecimentoStatusCobranca === 'pago';
+      const rawResStatus = String(r.abastecimentoStatusCobranca || '').toLowerCase().trim();
+      const isCobrado = rawResStatus === 'pago' || rawResStatus === 'cobrado';
       const rawPm = (r.abastecimentoFormaPagamento || '').toLowerCase();
       const isSemCobranca = !isCobrado && (!rawPm || rawPm === 'sem_cobranca');
       const pm = isSemCobranca ? 'sem_cobranca' : (rawPm || 'pix');
@@ -322,7 +342,9 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
     }
 
     // Status filter match
-    const isCobradoItem = t.status === 'pago' || t.status === 'lancado' || t.metodoPagamento === 'faturado' || t.reservationRef?.abastecimentoStatusCobranca === 'pago';
+    const stLower = String(t.status || '').toLowerCase().trim();
+    const resStLower = String(t.reservationRef?.abastecimentoStatusCobranca || '').toLowerCase().trim();
+    const isCobradoItem = stLower === 'pago' || stLower === 'lancado' || stLower === 'cobrado' || resStLower === 'pago' || resStLower === 'cobrado';
     if (statusFilter === 'pago' && !isCobradoItem) return false;
     if (statusFilter === 'pendente' && isCobradoItem) return false;
 
@@ -372,7 +394,9 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
   let totalAdmin = 0;
 
   fuelTransactions.forEach(t => {
-    const isCobradoItem = t.status === 'pago' || t.status === 'lancado' || t.metodoPagamento === 'faturado' || t.reservationRef?.abastecimentoStatusCobranca === 'pago';
+    const stLower = String(t.status || '').toLowerCase().trim();
+    const resStLower = String(t.reservationRef?.abastecimentoStatusCobranca || '').toLowerCase().trim();
+    const isCobradoItem = stLower === 'pago' || stLower === 'lancado' || stLower === 'cobrado' || resStLower === 'pago' || resStLower === 'cobrado';
     const pm = (t.metodoPagamento || t.reservationRef?.abastecimentoFormaPagamento || '').toLowerCase();
     const desc = (t.descricao || '').toLowerCase();
     const valor = Number(t.valor || 0);
@@ -480,31 +504,54 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
     const identificacao = avulsoIdentificacao.trim() || 'Visitante Externo';
 
     const todayStr = getTodayStr();
+    const targetCompany = isPendente ? resolveFuelTargetCompany(boat) : 'Marina Velho Chico';
 
     const descricao = isAvulso
-      ? `Abastecimento Avulso (${identificacao}): ${litrosNum}L a R${precoPorLitro.toFixed(2)}/L (${paymentLabel})`
+      ? `Abastecimento Avulso (${identificacao}): ${litrosNum}L a R$${precoPorLitro.toFixed(2)}/L (${paymentLabel})`
       : isPendente
-        ? `Abastecimento Marina (Lançado na Administradora): ${litrosNum}L a R${precoPorLitro.toFixed(2)}/L`
-        : `Abastecimento Marina (${paymentLabel}): ${litrosNum}L a R${precoPorLitro.toFixed(2)}/L`;
+        ? `Abastecimento Marina (Lançado na Administradora): ${litrosNum}L a R$${precoPorLitro.toFixed(2)}/L`
+        : `Abastecimento Marina (${paymentLabel}): ${litrosNum}L a R$${precoPorLitro.toFixed(2)}/L`;
 
-    const newTransacao = {
+    const newTransacao: any = {
       id: `trans_${Date.now()}`,
       tipo: 'receita',
       categoria: 'combustivel',
       descricao,
       valor: valorTotal,
-      status: effectiveStatus,
+      status: isPendente ? 'aguardando_aprovacao' : effectiveStatus,
+      conferenciaStatus: isPendente ? 'pendente' : null,
       metodoPagamento: effectivePaymentType,
       data: todayStr,
       dataVencimento: todayStr, // Validade no dia!
       dataPagamento: isPendente ? null : todayStr,
       clienteId: clientId,
       embarcacaoId: isAvulso ? '' : selectedBoatId,
-      empresa: 'Marina Velho Chico',
+      empresa: targetCompany,
       isAvulso,
       identificacaoAvulso: isAvulso ? identificacao : undefined,
       comprovanteUrl,
       operadorMarina: operadorNome || 'Operador',
+      operador: operadorNome || 'Operador',
+      metadata: {
+        litros: litrosNum,
+        precoPorLitro,
+        ...(isPendente
+          ? {
+              sendToGempRequested: true,
+              conferencia: {
+                status: 'pendente',
+                origem: 'MARINA_COMBUSTIVEL',
+                empresaOrigem: 'Marina Velho Chico',
+                empresaDestinoSugerida: targetCompany,
+                enviarAoGempAposAprovacao: true,
+                solicitadoPor: operadorNome || 'Operador Marina',
+                solicitadoEm: new Date().toISOString(),
+                litros: litrosNum,
+                precoPorLitro,
+              },
+            }
+          : {}),
+      },
       createdAt: new Date().toISOString()
     };
 
@@ -539,7 +586,11 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
         operadorNome
       );
       setIsFuelModalOpen(false);
-      alert('Abastecimento registrado com sucesso!');
+      alert(
+        isPendente
+          ? 'Abastecimento enviado para a fila de Conferência do Administrador/Financeiro antes do lançamento no GEMP!'
+          : 'Abastecimento registrado com sucesso!'
+      );
       if (reloadData) reloadData();
     } catch (err) {
       alert('Erro ao salvar abastecimento.');
@@ -557,12 +608,13 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       return;
     }
 
-    const pricePerLiter = 13.0;
+    const pricePerLiter = getFuelPrice('faturado');
     const totalValue = litrosNum * pricePerLiter;
     const boat = getEmbarcacao(t.embarcacaoId);
     const boatName = getBoatCode(boat);
+    const targetCompany = resolveFuelTargetCompany(boat);
 
-    if (!confirm(`Confirmar envio de ${litrosNum}L (${boatName}) para a Administradora a R$ 13,00/L?\nValor Total: R$ ${totalValue.toFixed(2)}`)) {
+    if (!confirm(`Confirmar envio de ${litrosNum}L (${boatName}) para conferência do Administrador (${targetCompany}) a R$ ${pricePerLiter.toFixed(2)}/L?\nValor Total: R$ ${totalValue.toFixed(2)}\n\nO título passará pela página de Conferência antes de ir ao GEMP.`)) {
       return;
     }
 
@@ -572,19 +624,36 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       reservaId: t.reservaId || t.reservationRef?.id || null,
       tipo: 'receita',
       categoria: 'combustivel',
-      empresa: 'Marina Velho Chico',
+      empresa: targetCompany,
       contaBancariaId: undefined,
       planoContasId: undefined,
       valor: totalValue,
       data: t.data || getTodayStr(),
       dataVencimento: t.data || getTodayStr(),
       dataPagamento: null,
-      status: 'lancado',
+      status: 'aguardando_aprovacao',
+      conferenciaStatus: 'pendente',
       metodoPagamento: 'faturado',
-      descricao: `Abastecimento Faturado Administradora: ${litrosNum}L a R$13,00/L`,
+      descricao: `Abastecimento Faturado Administradora: ${litrosNum}L a R$${pricePerLiter.toFixed(2)}/L`,
       clienteId: t.clienteId,
       embarcacaoId: t.embarcacaoId,
       operador: operadorNome || 'Gerente',
+      metadata: {
+        litros: litrosNum,
+        precoPorLitro: pricePerLiter,
+        sendToGempRequested: true,
+        conferencia: {
+          status: 'pendente',
+          origem: 'MARINA_COMBUSTIVEL',
+          empresaOrigem: 'Marina Velho Chico',
+          empresaDestinoSugerida: targetCompany,
+          enviarAoGempAposAprovacao: true,
+          solicitadoPor: operadorNome || 'Gerente',
+          solicitadoEm: new Date().toISOString(),
+          litros: litrosNum,
+          precoPorLitro: pricePerLiter,
+        },
+      },
       createdAt: new Date().toISOString()
     };
 
@@ -615,8 +684,8 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
         });
       }
 
-      await logAction('Abastecimento Administradora', `Enviou ${litrosNum}L de ${boatName} para Administradora (R$ ${totalValue.toFixed(2)})`, t.embarcacaoId, operadorNome);
-      alert('Abastecimento enviado para a Administradora com sucesso!');
+      await logAction('Abastecimento Administradora', `Enviou ${litrosNum}L de ${boatName} para conferência (${targetCompany} - R$ ${totalValue.toFixed(2)})`, t.embarcacaoId, operadorNome);
+      alert('Abastecimento enviado para a fila de Conferência do Administrador (aguardando aprovação antes do GEMP)!');
       if (reloadData) reloadData();
     } catch (err: any) {
       alert('Erro ao enviar abastecimento para a administradora.');
@@ -634,20 +703,22 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
     const match = t.descricao ? (t.descricao.match(/:\s*([0-9.,]+)\s*L/i) || t.descricao.match(/([0-9.,]+)\s*L/i)) : null;
     const litrosNum = match ? parseFloat(match[1].replace(',', '.')) : (t.reservationRef?.abastecimentoLitros || 0);
 
-    const pricePerLiter = chargePaymentType === 'faturado' ? getFuelPrice('faturado') : getFuelPrice(chargePaymentType);
-    const paymentLabel = chargePaymentType === 'faturado' ? 'Enviar para a Administradora' : getFuelPaymentLabel(chargePaymentType);
-    const txStatus = chargePaymentType === 'faturado' ? 'pendente' : 'pago';
+    const isFaturadoCharge = chargePaymentType === 'faturado';
+    const pricePerLiter = isFaturadoCharge ? getFuelPrice('faturado') : getFuelPrice(chargePaymentType);
+    const paymentLabel = isFaturadoCharge ? 'Enviar para a Administradora' : getFuelPaymentLabel(chargePaymentType);
+    const txStatus = isFaturadoCharge ? 'aguardando_aprovacao' : 'pago';
 
     const totalValue = litrosNum * pricePerLiter;
     const boat = getEmbarcacao(t.embarcacaoId);
     const boatName = getBoatCode(boat);
+    const targetCompany = isFaturadoCharge ? resolveFuelTargetCompany(boat) : 'Marina Velho Chico';
 
-    const transacao = {
+    const transacao: any = {
       id: t.isFromReservation ? `trx_fuel_${Date.now()}` : t.id,
       reservaId: t.reservaId || t.reservationRef?.id || null,
       tipo: 'receita',
       categoria: 'combustivel',
-      empresa: 'Marina Velho Chico',
+      empresa: targetCompany,
       contaBancariaId: undefined,
       planoContasId: undefined,
       valor: totalValue,
@@ -655,12 +726,33 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       dataVencimento: t.data || getTodayStr(),
       dataPagamento: txStatus === 'pago' ? (t.data || getTodayStr()) : null,
       status: txStatus,
+      conferenciaStatus: isFaturadoCharge ? 'pendente' : null,
       metodoPagamento: chargePaymentType,
       descricao: `Abastecimento Marina (${paymentLabel}): ${litrosNum}L a R$${pricePerLiter.toFixed(2)}/L`,
       clienteId: t.clienteId,
       embarcacaoId: t.embarcacaoId,
       operador: operadorNome || 'Gerente',
       comprovanteUrl: chargeComprovanteUrl || t.comprovanteUrl || null,
+      metadata: {
+        litros: litrosNum,
+        precoPorLitro: pricePerLiter,
+        ...(isFaturadoCharge
+          ? {
+              sendToGempRequested: true,
+              conferencia: {
+                status: 'pendente',
+                origem: 'MARINA_COMBUSTIVEL',
+                empresaOrigem: 'Marina Velho Chico',
+                empresaDestinoSugerida: targetCompany,
+                enviarAoGempAposAprovacao: true,
+                solicitadoPor: operadorNome || 'Gerente',
+                solicitadoEm: new Date().toISOString(),
+                litros: litrosNum,
+                precoPorLitro: pricePerLiter,
+              },
+            }
+          : {}),
+      },
       createdAt: new Date().toISOString()
     };
 
@@ -716,7 +808,11 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
 
       await logAction('Cobrança Combustível', `Registrou cobrança de ${litrosNum}L de ${boatName} via ${paymentLabel} (R$ ${totalValue.toFixed(2)})`, t.embarcacaoId, operadorNome);
       setChargeTargetItem(null);
-      alert('Cobrança realizada com sucesso!');
+      alert(
+        isFaturadoCharge
+          ? 'Abastecimento enviado para a Conferência do Administrador/Financeiro antes do lançamento no GEMP!'
+          : 'Cobrança realizada com sucesso!'
+      );
       if (reloadData) reloadData();
     } catch (err: any) {
       alert('Erro ao salvar cobrança.');
@@ -967,6 +1063,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       ? `Abastecimento Avulso (${editingItem.identificacaoAvulso || 'Visitante Externo'}): ${litrosNum}L a R$${pricePerLiter.toFixed(2)}/L (${paymentLabel})`
       : `Abastecimento Marina (${paymentLabel}): ${litrosNum}L a R$${pricePerLiter.toFixed(2)}/L`;
 
+    const isFaturadoEdit = editPaymentType === 'faturado' && editStatus !== 'pago';
     const updatedTrans = {
       ...editingItem,
       id: editingItem.isFromReservation ? `trx_fuel_${Date.now()}` : editingItem.id,
@@ -977,12 +1074,13 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       data: editDate,
       dataVencimento: editDate,
       dataPagamento: editStatus === 'pago' ? editDate : null,
-      status: editStatus,
+      status: isFaturadoEdit ? 'aguardando_aprovacao' : editStatus,
+      ...(isFaturadoEdit ? { conferenciaStatus: 'pendente' } : {}),
       metodoPagamento: editPaymentType,
       descricao,
       clienteId: isAvulsoItem ? '' : (editClientId || boat?.donos?.[0] || ''),
       embarcacaoId: isAvulsoItem ? '' : editBoatId,
-      empresa: 'Marina Velho Chico',
+      empresa: isFaturadoEdit && !isAvulsoItem ? resolveFuelTargetCompany(boat) : (editingItem.empresa || 'Marina Velho Chico'),
       isAvulso: isAvulsoItem,
       operador: editingItem.operador || operadorNome || 'Gerente',
       comprovanteUrl: editingItem.comprovanteUrl || null,
@@ -1025,6 +1123,105 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
       alert('Erro ao atualizar lançamento.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const resolveExportDates = () => {
+    const today = new Date();
+    const todayStr = getTodayStr();
+    const fmtDate = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    if (exportPeriodMode === 'screen') {
+      return { s: startDate, e: endDate, label: getPeriodLabel() };
+    }
+    if (exportPeriodMode === 'single_day') {
+      const d = exportSingleDate || todayStr;
+      return { s: d, e: d, label: `Dia ${d.split('-').reverse().join('/')}` };
+    }
+    if (exportPeriodMode === 'range') {
+      const s = exportStartDate;
+      const e = exportEndDate;
+      const lbl = s && e ? `${s.split('-').reverse().join('/')} a ${e.split('-').reverse().join('/')}` : s ? `A partir de ${s.split('-').reverse().join('/')}` : e ? `Até ${e.split('-').reverse().join('/')}` : 'Todo o Período';
+      return { s, e, label: lbl };
+    }
+    if (exportPeriodMode === 'today') return { s: todayStr, e: todayStr, label: 'Hoje' };
+    if (exportPeriodMode === 'yesterday') {
+      const y = new Date(today); y.setDate(y.getDate() - 1);
+      const yStr = fmtDate(y);
+      return { s: yStr, e: yStr, label: 'Ontem' };
+    }
+    if (exportPeriodMode === '7days') {
+      const d7 = new Date(today); d7.setDate(d7.getDate() - 6);
+      return { s: fmtDate(d7), e: todayStr, label: 'Últimos 7 dias' };
+    }
+    if (exportPeriodMode === '30days') {
+      const d30 = new Date(today); d30.setDate(d30.getDate() - 29);
+      return { s: fmtDate(d30), e: todayStr, label: 'Últimos 30 dias' };
+    }
+    if (exportPeriodMode === 'this_month') {
+      return { s: `${todayStr.slice(0, 7)}-01`, e: todayStr, label: 'Este Mês' };
+    }
+    if (exportPeriodMode === 'last_month') {
+      const lm = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      const lastDay = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+      const ym = `${lm.getFullYear()}-${String(lm.getMonth() + 1).padStart(2, '0')}`;
+      return { s: `${ym}-01`, e: `${ym}-${String(lastDay).padStart(2, '0')}`, label: 'Mês Passado' };
+    }
+    return { s: '', e: '', label: 'Todo o Período' };
+  };
+
+  const handleExportExcel = async (
+    kind: 'abastecimentos' | 'consolidado',
+    overrideOpts?: { dataInicio?: string; dataFim?: string; rotuloPeriodo?: string; keepFilters?: boolean; idsOnly?: boolean }
+  ) => {
+    const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+    if (!token) {
+      alert('Sessão expirada. Faça login novamente para exportar.');
+      return;
+    }
+    setIsExportingExcel(true);
+    try {
+      const s = overrideOpts ? overrideOpts.dataInicio : startDate;
+      const e = overrideOpts ? overrideOpts.dataFim : endDate;
+      const keep = overrideOpts ? (overrideOpts.keepFilters !== false) : true;
+      const params = new URLSearchParams();
+      if (s) params.set('dataInicio', s);
+      if (e) params.set('dataFim', e);
+      if (overrideOpts?.rotuloPeriodo) params.set('rotuloPeriodo', overrideOpts.rotuloPeriodo);
+      if (kind === 'abastecimentos' && keep) {
+        if (boatFilter !== 'all') params.set('embarcacaoId', boatFilter);
+        if (clientFilter !== 'all') params.set('clienteId', clientFilter);
+        if (paymentFilter !== 'all') params.set('formaPagamento', paymentFilter);
+        if (statusFilter !== 'all') params.set('status', statusFilter);
+        if (searchTerm.trim()) params.set('busca', searchTerm.trim());
+        if ((overrideOpts?.idsOnly || !overrideOpts) && selectedIds.length > 0) params.set('ids', selectedIds.join(','));
+      }
+      const endpoint = kind === 'abastecimentos'
+        ? `/api/fuel/export-excel/abastecimentos?${params.toString()}`
+        : `/api/fuel/export-excel/consolidado?${params.toString()}`;
+      const res = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.message || 'Erro ao gerar planilha Excel.');
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const fileMatch = disp.match(/filename="?([^"]+)"?/i);
+      const filename = fileMatch?.[1] || (kind === 'abastecimentos' ? `Relatorio_Abastecimentos_${getTodayStr()}.xlsx` : `Relatorio_Consolidado_Combustivel_${getTodayStr()}.xlsx`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setExportModalOpen(false);
+    } catch (err: any) {
+      alert(err?.message || 'Erro ao exportar Excel.');
+    } finally {
+      setIsExportingExcel(false);
     }
   };
 
@@ -1284,6 +1481,10 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
           }
           .badge-pago { background: #dcfce7; color: #15803d; }
           .badge-pendente { background: #fef3c7; color: #b45309; }
+          .badge-vencido { background: #fee2e2; color: #b91c1c; }
+          .badge-faturado { background: #dbeafe; color: #1d4ed8; }
+          thead { display: table-header-group; }
+          tr { page-break-inside: avoid; }
 
           .total-row td {
             font-weight: 900;
@@ -1354,9 +1555,9 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
             <div class="sub">${totalAdminLiters.toFixed(1)} L faturados</div>
           </div>
           <div class="kpi-card">
-            <div class="label">Pix + Crédito (Direto)</div>
-            <div class="val">${(totalPixValue + totalCreditValue).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</div>
-            <div class="sub">${(totalPixLiters + totalCreditLiters).toFixed(1)} L recebidos</div>
+            <div class="label">Recebimentos Diretos (PIX/Din/Cartão)</div>
+            <div class="val">${(totalDinheiroValue + totalPixValue + totalDebitValue + totalCreditValue).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</div>
+            <div class="sub">${(totalDinheiroLiters + totalPixLiters + totalDebitLiters + totalCreditLiters).toFixed(1)} L recebidos</div>
           </div>
         </div>
 
@@ -1408,7 +1609,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
 
             <div class="bar-item">
               <div class="bar-label">
-                <span>Enviar p/ Administradora (R$ 13,00/L)</span>
+                <span>Enviar p/ Administradora (R$ ${getFuelPrice("faturado").toFixed(2).replace(".", ",")}/L)</span>
                 <span>${totalAdminValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} (${totalRevenue > 0 ? Math.round((totalAdminValue / totalRevenue) * 100) : 0}%)</span>
               </div>
               <div class="bar-bg">
@@ -1456,7 +1657,11 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
               const match = t.descricao ? (t.descricao.match(/:\s*([0-9.,]+)\s*L/i) || t.descricao.match(/([0-9.,]+)\s*L/i)) : null;
               const litersVal = match ? parseFloat(match[1].replace(',', '.')) : (t.reservationRef?.abastecimentoLitros || 0);
               const isFaturado = (t.metodoPagamento === 'faturado' || t.reservationRef?.abastecimentoFormaPagamento === 'faturado');
-              const isPago = t.status === 'pago' || t.status === 'lancado';
+              const stLower = String(t.status || '').toLowerCase().trim();
+              const resStLower = String(t.reservationRef?.abastecimentoStatusCobranca || '').toLowerCase().trim();
+              const isPago = stLower === 'pago' || stLower === 'lancado' || stLower === 'cobrado' || resStLower === 'pago' || resStLower === 'cobrado';
+              const isVencido = stLower === 'vencido';
+              const isAguard = stLower === 'aguardando_aprovacao';
               const pm = (t.metodoPagamento || t.reservationRef?.abastecimentoFormaPagamento || '').toLowerCase();
               const desc = (t.descricao || '').toLowerCase();
               
@@ -1469,18 +1674,23 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
                 pmLabel = 'Cartão Crédito';
               } else if (pm === 'cartao_debito' || desc.includes('débito') || desc.includes('debito')) {
                 pmLabel = 'Cartão Débito';
+              } else if (pm === 'sem_cobranca') {
+                pmLabel = 'Sem Cobrança';
               }
+
+              const badgeCls = isVencido ? 'badge-vencido' : isAguard ? 'badge-faturado' : isPago ? (isFaturado ? 'badge-faturado' : 'badge-pago') : 'badge-pendente';
+              const badgeLabel = isVencido ? 'Vencido' : isAguard ? 'Aguard. Aprovação' : isPago ? (isFaturado ? 'Faturado Admin' : 'Pago') : (pm === 'sem_cobranca' ? 'Sem Cobrança' : 'Pendente');
 
               return `
                 <tr>
                   <td style="font-family:monospace; font-weight:bold; font-size:9px;">#${t.id.substring(t.id.length - 8)}</td>
                   <td>${t.data}</td>
-                  <td><strong>${boat?.nome || 'Venda Avulsa'}</strong></td>
+                  <td><strong>${boat?.nome || (t.identificacaoAvulso ? `Avulso (${t.identificacaoAvulso})` : 'Venda Avulsa')}</strong></td>
                   <td>${client?.nome || 'N/A'}</td>
                   <td style="font-weight:bold;">${litersVal.toFixed(1)} L</td>
                   <td style="font-weight:bold;">${Number(t.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
                   <td>${pmLabel}</td>
-                  <td><span class="badge ${isPago ? 'badge-pago' : 'badge-pendente'}">${isPago ? 'Concluído' : 'Pendente'}</span></td>
+                  <td><span class="badge ${badgeCls}">${badgeLabel}</span></td>
                 </tr>
               `;
             }).join('')}
@@ -1547,10 +1757,23 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
             </div>
 
             <button
-              onClick={() => handleExportSelected()}
-              className="px-3.5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl shadow-2xs transition-all flex items-center gap-2 cursor-pointer"
+              type="button"
+              disabled={isExportingExcel}
+              onClick={() => {
+                setExportKind('abastecimentos');
+                setExportPeriodMode('screen');
+                setExportStartDate(startDate || getTodayStr());
+                setExportEndDate(endDate || getTodayStr());
+                setExportSingleDate(startDate || getTodayStr());
+                setExportModalOpen(true);
+              }}
+              className="px-3.5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 disabled:opacity-60 text-slate-700 font-semibold text-xs rounded-xl shadow-2xs transition-all flex items-center gap-2 cursor-pointer"
             >
-              <Download className="w-4 h-4 text-slate-500" />
+              {isExportingExcel ? (
+                <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
+              ) : (
+                <Download className="w-4 h-4 text-slate-500" />
+              )}
               <span>Exportar</span>
             </button>
 
@@ -1821,35 +2044,45 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
 
               </div>
 
-              {/* Date pickers row if custom or date selected */}
-              {(periodPreset === 'custom' || periodPreset === 'all') && (
-                <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/60">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-slate-500">De:</span>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => {
-                        setStartDate(e.target.value);
-                        setPeriodPreset('custom');
-                      }}
-                      className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-slate-500">Até:</span>
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => {
-                        setEndDate(e.target.value);
-                        setPeriodPreset('custom');
-                      }}
-                      className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
-                    />
-                  </div>
+              {/* Date pickers row always visible so user can pick any date or range directly */}
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/60">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500">De:</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      setPeriodPreset('custom');
+                    }}
+                    className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                  />
                 </div>
-              )}
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500">Até:</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      setPeriodPreset('custom');
+                    }}
+                    className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (startDate) {
+                      setEndDate(startDate);
+                      setPeriodPreset('custom');
+                    }
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-xl cursor-pointer"
+                >
+                  Apenas data inicial
+                </button>
+              </div>
             </div>
           )}
 
@@ -1975,14 +2208,25 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
                   const match = t.descricao ? (t.descricao.match(/:\s*([0-9.,]+)\s*L/i) || t.descricao.match(/([0-9.,]+)\s*L/i)) : null;
                   const litersVal = match ? parseFloat(match[1].replace(',', '.')) : 0;
 
-                  const isItemCobrado = t.status === 'pago' || t.status === 'lancado' || t.metodoPagamento === 'faturado' || t.reservationRef?.abastecimentoStatusCobranca === 'pago';
+                  const isAwaitingConference =
+                    t.conferenciaStatus === 'pendente' ||
+                    t.status === 'aguardando_aprovacao' ||
+                    t.metadata?.conferencia?.status === 'pendente';
+                  const isItemCobrado =
+                    !isAwaitingConference &&
+                    (t.status === 'pago' || t.status === 'lancado' || t.metodoPagamento === 'faturado' || t.reservationRef?.abastecimentoStatusCobranca === 'pago');
                   const isFaturado = (t.metodoPagamento === 'faturado' || t.reservationRef?.abastecimentoFormaPagamento === 'faturado');
 
                   const StatusBadge = () => (
-                      isItemCobrado ? (
+                      isAwaitingConference ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 tracking-tight shrink-0 border border-amber-200/70">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                            Em Conferência Admin
+                        </span>
+                      ) : isItemCobrado ? (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 tracking-tight shrink-0 border border-emerald-100/50">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            {isFaturado ? 'Faturado' : 'Pago'}
+                            {isFaturado ? 'Faturado (Aprovado)' : 'Pago'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 tracking-tight shrink-0 border border-amber-100/50">
@@ -2086,7 +2330,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
                       <div className="flex items-center justify-end md:justify-end md:ml-auto md:col-span-2 mt-1 md:mt-0 w-full gap-2">
                         {/* Mobile Actions: Buttons directly visible for easy access */}
                         <div className="md:hidden flex w-full gap-2">
-                            {(!isItemCobrado) && (
+                            {(!isItemCobrado && !isAwaitingConference) && (
                                 <button
                                     onClick={() => {
                                         setChargeTargetItem(t);
@@ -2112,21 +2356,32 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
                         <div className="hidden md:flex relative items-center gap-2">
                             <button
                                 onClick={() => {
-                                  if (!isItemCobrado) {
+                                  if (!isItemCobrado && !isAwaitingConference) {
                                     setChargeTargetItem(t);
                                     setChargePaymentType(t.metodoPagamento === 'cartao_credito' ? 'cartao_credito' : t.metodoPagamento === 'faturado' ? 'faturado' : 'pix');
                                     setChargeComprovanteUrl(t.comprovanteUrl || null);
                                   }
                                 }}
-                                disabled={isItemCobrado}
+                                disabled={isItemCobrado || isAwaitingConference}
                                 className={`px-3 py-1.5 font-semibold text-xs tracking-tight rounded-xl transition-all shadow-sm flex items-center gap-1.5 shrink-0 ${
-                                  isItemCobrado
+                                  isAwaitingConference
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200/80 cursor-default shadow-none pointer-events-none'
+                                    : isItemCobrado
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 cursor-default shadow-none pointer-events-none'
                                     : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer active:scale-95'
                                 }`}
                             >
-                                {isItemCobrado ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Droplets className="w-3.5 h-3.5" />}
-                                <span>{isItemCobrado ? 'Cobrado' : 'Cobrar'}</span>
+                                {isAwaitingConference ? (
+                                  <>
+                                    <Clock className="w-3.5 h-3.5 text-amber-600" />
+                                    <span>Em Conferência</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    {isItemCobrado ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Droplets className="w-3.5 h-3.5" />}
+                                    <span>{isItemCobrado ? 'Cobrado' : 'Cobrar'}</span>
+                                  </>
+                                )}
                             </button>
 
                             <div className="relative">
@@ -2160,11 +2415,20 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
           <div className="h-4 w-[1px] bg-slate-700"></div>
           
           <button 
+            onClick={() => handleExportExcel('abastecimentos')}
+            disabled={isExportingExcel}
+            className="text-xs font-semibold text-white hover:text-emerald-100 flex items-center gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl transition-all"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Excel (.xlsx)</span>
+          </button>
+
+          <button 
             onClick={handleExportSelected}
             className="text-xs font-semibold text-slate-200 hover:text-white flex items-center gap-1.5 cursor-pointer bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-xl transition-all"
           >
             <Download className="w-3.5 h-3.5 text-blue-400" />
-            <span>Exportar</span>
+            <span>PDF</span>
           </button>
 
           <button 
@@ -2421,7 +2685,7 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
         </span>
       </div>
       <p className="text-purple-900 leading-relaxed font-medium">
-        Abastecimento não pago no ato. O valor de <strong>R$ {getFuelPrice('faturado').toFixed(2)}/L</strong> será lançado na Administradora gerando um registro financeiro com validade no dia de hoje.
+        Abastecimento não pago no ato. O valor de <strong>R$ {getFuelPrice('faturado').toFixed(2)}/L</strong> seguirá para a fila de <strong>Conferência do Administrador/Financeiro</strong> antes do lançamento definitivo no GEMP.
       </p>
     </div>
   </div>
@@ -2971,6 +3235,167 @@ export default function MarinaFuelView({ data, operadorNome, setData, reloadData
             </button>
           </div>
         </>
+      )}
+
+      {/* Modal de Exportação (Padrão Minimalista do Sistema) */}
+      {exportModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setExportModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-md overflow-hidden shadow-xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
+                  <Download className="w-4 h-4" />
+                </div>
+                <h3 className="font-semibold text-sm text-stone-900">Exportar Relatório</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(false)}
+                className="text-stone-400 hover:text-stone-700 p-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-3 p-1 bg-stone-100 rounded-lg gap-0.5">
+                {[
+                  { id: 'abastecimentos', label: 'Abastec. (.xlsx)' },
+                  { id: 'consolidado', label: 'Consolidado' },
+                  { id: 'pdf', label: 'PDF / Imprimir' },
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setExportKind(opt.id as any)}
+                    className={`py-1.5 px-2 rounded-md text-xs transition-colors cursor-pointer ${
+                      exportKind === opt.id
+                        ? 'bg-white text-stone-900 shadow-2xs font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 font-medium'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {exportKind !== 'pdf' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1.5">Período</label>
+                    <select
+                      value={exportPeriodMode}
+                      onChange={e => setExportPeriodMode(e.target.value as any)}
+                      className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400 cursor-pointer"
+                    >
+                      <option value="screen">Filtro atual ({getPeriodLabel()})</option>
+                      <option value="single_day">Data específica</option>
+                      <option value="range">Intervalo personalizado</option>
+                      <option value="today">Hoje</option>
+                      <option value="yesterday">Ontem</option>
+                      <option value="7days">Últimos 7 dias</option>
+                      <option value="30days">Últimos 30 dias</option>
+                      <option value="this_month">Este mês</option>
+                      <option value="last_month">Mês passado</option>
+                      <option value="all">Todo o período</option>
+                    </select>
+                  </div>
+
+                  {exportPeriodMode === 'single_day' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-stone-700 mb-1.5">Data</label>
+                      <input
+                        type="date"
+                        value={exportSingleDate}
+                        onChange={e => setExportSingleDate(e.target.value)}
+                        className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
+                      />
+                    </div>
+                  )}
+
+                  {exportPeriodMode === 'range' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1.5">Início</label>
+                        <input
+                          type="date"
+                          value={exportStartDate}
+                          onChange={e => setExportStartDate(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1.5">Fim</label>
+                        <input
+                          type="date"
+                          value={exportEndDate}
+                          onChange={e => setExportEndDate(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {exportKind === 'abastecimentos' && (
+                    <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportKeepFilters}
+                        onChange={e => setExportKeepFilters(e.target.checked)}
+                        className="w-4 h-4 rounded border-stone-300 text-mx-ink focus:ring-mx-ink"
+                      />
+                      <span>Aplicar filtros ativos da tela</span>
+                    </label>
+                  )}
+                </>
+              )}
+
+              <div className="pt-1 flex justify-end gap-2 font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setExportModalOpen(false)}
+                  className="h-9 px-4 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isExportingExcel}
+                  onClick={() => {
+                    if (exportKind === 'pdf') {
+                      setExportModalOpen(false);
+                      handleExportSelected();
+                    } else {
+                      const { s, e, label } = resolveExportDates();
+                      handleExportExcel(exportKind, {
+                        dataInicio: s || undefined,
+                        dataFim: e || undefined,
+                        rotuloPeriodo: label,
+                        keepFilters: exportKeepFilters,
+                      });
+                    }
+                  }}
+                  className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 disabled:opacity-50 text-white shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isExportingExcel ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : exportKind === 'pdf' ? (
+                    <FileText className="w-3.5 h-3.5" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{exportKind === 'pdf' ? 'Imprimir / PDF' : 'Baixar .xlsx'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

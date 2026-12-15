@@ -32,6 +32,14 @@ import {
 import { clientDB, boatDB, onDbUpdate, loadFromRemote, isDbLoaded } from '../../db';
 import { Cliente, Embarcacao, TransacaoFinanceira } from '../../types';
 import { getBoatCode } from '../../utils/boatUtils';
+import {
+  getTodayBrasiliaStr,
+  isTransactionClosed,
+  isTransactionStrictlyOverdue,
+  isTransactionBlockingClient,
+  getTransactionBaseAmount,
+  normalizeEmpresaScope
+} from '../../utils/financeOverdue';
 import { PageHeader } from '../tailadmin';
 import ClientProfileModal from '../ClientProfileModal';
 
@@ -146,7 +154,28 @@ export default function FinanceClientesPage() {
     }
   };
 
-  // Map client transactions & calculate financial metrics per client
+  // Helper para obter os vínculos reais de empresa do cliente (cadastro + embarcações)
+  const getClientEmpresasTags = (c: Cliente): string[] => {
+    const set = new Set<string>();
+    if (Array.isArray(c.empresas)) {
+      c.empresas.forEach(e => { if (e) set.add(String(e).toUpperCase().trim()); });
+    }
+    const boatIds = new Set<string>();
+    if (c.embarcacaoId) boatIds.add(c.embarcacaoId);
+    if (Array.isArray(c.embarcacoes)) {
+      c.embarcacoes.forEach(eb => { if (eb?.embarcacaoId) boatIds.add(eb.embarcacaoId); });
+    }
+    boatIds.forEach(bid => {
+      const b = boats.find(bt => bt.id === bid);
+      if (b && Array.isArray(b.empresas)) {
+        b.empresas.forEach(e => { if (e) set.add(String(e).toUpperCase().trim()); });
+      }
+    });
+    if (set.size === 0) set.add('VALE');
+    return Array.from(set);
+  };
+
+  // Map client transactions & calculate financial metrics per client (scoped when filtered by company)
   const clientFinancialSummary = useMemo(() => {
     const summary: Record<string, {
       totalPago: number;
@@ -156,10 +185,21 @@ export default function FinanceClientesPage() {
       qtdTransacoes: number;
     }> = {};
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayBrasiliaStr();
 
-    transacoes.forEach(t => {
+    transacoes.forEach((t: any) => {
       if (!t.clienteId) return;
+      if (t.tipo && String(t.tipo).toLowerCase().trim() !== 'receita') return;
+
+      if (empresaFiltro === 'Marina Velho Chico') {
+        if (normalizeEmpresaScope(t.empresa, t.origem_empresa) !== 'MARINA') return;
+      } else if (empresaFiltro === 'Vale Administradora') {
+        const isVale = normalizeEmpresaScope(t.empresa, t.origem_empresa) === 'VALE' && String(t.empresa || '').toLowerCase() !== 'mexicano';
+        if (!isVale) return;
+      } else if (empresaFiltro === 'Mexicano') {
+        if (String(t.empresa || '').toLowerCase() !== 'mexicano' && t.origem_empresa !== 'MEXICANO') return;
+      }
+
       if (!summary[t.clienteId]) {
         summary[t.clienteId] = {
           totalPago: 0,
@@ -170,50 +210,53 @@ export default function FinanceClientesPage() {
         };
       }
 
-      const val = Number(t.valor) || 0;
+      const val = getTransactionBaseAmount(t);
       summary[t.clienteId].qtdTransacoes += 1;
 
-      if (t.status === 'pago') {
-        summary[t.clienteId].totalPago += val;
-      } else if (t.status === 'pendente') {
+      if (String(t.status || '').toLowerCase() === 'pago') {
+        summary[t.clienteId].totalPago += Number(t.valorPago || t.valor || 0);
+      } else if (!isTransactionClosed(t)) {
         summary[t.clienteId].totalEmAberto += val;
-        if (t.dataVencimento && t.dataVencimento < todayStr) {
+        if (isTransactionStrictlyOverdue(t, todayStr)) {
           summary[t.clienteId].totalVencido += val;
+        }
+        if (isTransactionBlockingClient(t, todayStr)) {
           summary[t.clienteId].hasInadimplencia = true;
         }
       }
     });
 
     return summary;
-  }, [transacoes]);
+  }, [transacoes, empresaFiltro]);
 
   // Companies list
-  const companies = ['Todos', 'Marina Velho Chico', 'Vale Administradora', 'Mexicano'];
+  const companies = ['Todos', 'Marina Velho Chico', 'Vale Administradora', 'Ambas (Marina + Vale)', 'Mexicano'];
 
   // Filtered clients list
   const filteredClients = useMemo(() => {
     return clients.filter(c => {
       // 1. Empresa filter
       if (empresaFiltro !== 'Todos') {
-        const clientEmpresas = Array.isArray(c.empresas) && c.empresas.length > 0 ? c.empresas : [];
-        const boat = boats.find(b => b.id === c.embarcacaoId);
-        const boatEmpresas = boat && Array.isArray(boat.empresas) ? boat.empresas : [];
-        const allEmpresas = [...clientEmpresas, ...boatEmpresas].map(e => String(e).toUpperCase().trim());
+        const allEmpresas = getClientEmpresasTags(c);
+        const hasMarina = allEmpresas.some(emp => emp.includes('MARINA'));
+        const hasVale = allEmpresas.some(emp => emp.includes('VALE'));
+        const hasMex = allEmpresas.some(emp => emp.includes('MEXICANO'));
 
-        const matchesEmpresa = allEmpresas.some(emp => {
-          if (empresaFiltro === 'Marina Velho Chico') return emp.includes('MARINA');
-          if (empresaFiltro === 'Vale Administradora') return emp.includes('VALE');
-          if (empresaFiltro === 'Mexicano') return emp.includes('MEXICANO');
-          return true;
-        });
+        let matchesEmpresa = true;
+        if (empresaFiltro === 'Marina Velho Chico') matchesEmpresa = hasMarina;
+        else if (empresaFiltro === 'Vale Administradora') matchesEmpresa = hasVale;
+        else if (empresaFiltro === 'Ambas (Marina + Vale)') matchesEmpresa = hasMarina && hasVale;
+        else if (empresaFiltro === 'Mexicano') matchesEmpresa = hasMex;
 
-        // Se o cliente não tem empresa explícita nem no barco, só aceitamos se empresaFiltro for Todos
         if (!matchesEmpresa) return false;
       }
 
       // 2. Status Financeiro
       const fin = clientFinancialSummary[c.id];
-      const isActuallyInadimplente = fin?.hasInadimplencia || c.statusFinanceiro === 'inadimplente';
+      const isActuallyInadimplente =
+        empresaFiltro === 'Todos' || empresaFiltro === 'Ambas (Marina + Vale)'
+          ? Boolean(fin?.hasInadimplencia || c.statusFinanceiro === 'inadimplente')
+          : Boolean(fin?.hasInadimplencia);
 
       if (statusFinanceiroFiltro === 'inadimplente') {
         if (!isActuallyInadimplente) return false;
@@ -580,9 +623,23 @@ export default function FinanceClientesPage() {
                             <p className="font-bold text-stone-900 leading-snug truncate max-w-[220px]">
                               {client.nome}
                             </p>
-                            <p className="text-[11px] text-stone-400 font-mono mt-0.5">
-                              {client.cpf || 'CPF não informado'}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              <span className="text-[11px] text-stone-400 font-mono">
+                                {client.cpf || 'CPF não informado'}
+                              </span>
+                              {(() => {
+                                const emps = getClientEmpresasTags(client);
+                                const hasM = emps.some(e => e.includes('MARINA'));
+                                const hasV = emps.some(e => e.includes('VALE'));
+                                if (hasM && hasV) {
+                                  return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">Ambas</span>;
+                                }
+                                if (hasM) {
+                                  return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-200">Marina</span>;
+                                }
+                                return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-stone-100 text-stone-700 border border-stone-200">Vale Adm.</span>;
+                              })()}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -708,9 +765,23 @@ export default function FinanceClientesPage() {
                         <h5 className="font-bold text-sm text-stone-900 truncate leading-snug">
                           {client.nome}
                         </h5>
-                        <p className="text-[11px] text-stone-400 font-mono mt-0.5">
-                          {client.cpf || 'CPF não informado'}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          <span className="text-[11px] text-stone-400 font-mono">
+                            {client.cpf || 'CPF não informado'}
+                          </span>
+                          {(() => {
+                            const emps = getClientEmpresasTags(client);
+                            const hasM = emps.some(e => e.includes('MARINA'));
+                            const hasV = emps.some(e => e.includes('VALE'));
+                            if (hasM && hasV) {
+                              return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">Ambas (Marina + Vale)</span>;
+                            }
+                            if (hasM) {
+                              return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-200">Marina</span>;
+                            }
+                            return <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-stone-100 text-stone-700 border border-stone-200">Vale Adm.</span>;
+                          })()}
+                        </div>
                       </div>
                     </div>
 

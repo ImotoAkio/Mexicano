@@ -7,11 +7,13 @@ import {
   Clock,
   Compass,
   Droplets,
+  Edit3,
   GripVertical,
   MapPin,
   Package,
   Ship,
   Sparkles,
+  Trash2,
   Users
 } from 'lucide-react';
 import { JetSkiIcon } from './icons/JetSkiIcon';
@@ -45,6 +47,8 @@ interface MarinaFilaSequenciaViewProps {
   onShiftPrevisao: (reserva: any, deltaMinutes: number) => Promise<void>;
   onOpenDetails: (reserva: any) => void;
   onOpenPlano: (reserva: any) => void;
+  onEditPlano?: (reserva: any) => void;
+  onRemoveReserva?: (reserva: any) => void;
   onOpenConfirmModal: (reserva: any) => void;
   onBaixarBarco: (reserva: any) => void;
   onMarcarSaida: (reserva: any) => void;
@@ -90,6 +94,8 @@ export default function MarinaFilaSequenciaView({
   onShiftPrevisao,
   onOpenDetails,
   onOpenPlano,
+  onEditPlano,
+  onRemoveReserva,
   onOpenConfirmModal,
   onBaixarBarco,
   onMarcarSaida,
@@ -495,7 +501,7 @@ export default function MarinaFilaSequenciaView({
                         className="py-2.5 px-3 align-middle text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => onOpenPlano(reserva)}
@@ -505,6 +511,28 @@ export default function MarinaFilaSequenciaView({
                             <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
                             <span>Plano</span>
                           </button>
+                          {onEditPlano && (
+                            <button
+                              type="button"
+                              onClick={() => onEditPlano(reserva)}
+                              title="Editar plano de navegação"
+                              aria-label="Editar plano de navegação"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {onRemoveReserva && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveReserva(reserva)}
+                              title="Cancelar ou excluir da fila"
+                              aria-label="Cancelar ou excluir da fila"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {!confirmed && (
                             <button
                               type="button"
@@ -640,6 +668,28 @@ export default function MarinaFilaSequenciaView({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {onEditPlano && (
+                        <button
+                          type="button"
+                          onClick={() => onEditPlano(res)}
+                          title="Editar plano de navegação"
+                          aria-label="Editar plano de navegação"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {onRemoveReserva && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveReserva(res)}
+                          title="Cancelar ou excluir da fila"
+                          aria-label="Cancelar ou excluir da fila"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {waterStage === 'nopier' && (
                         <>
                           <button

@@ -13,6 +13,7 @@ import {
   Clock,
   Compass,
   Droplets,
+  Edit3,
   Gauge,
   LayoutGrid,
   ListOrdered,
@@ -24,6 +25,7 @@ import {
   Ship,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Users,
   X,
   XCircle
@@ -62,6 +64,8 @@ interface MarinaFilaPierViewProps {
   onOpenAddFila: () => void;
   onOpenDetails: (reserva: any) => void;
   onOpenPlano: (reserva: any) => void;
+  onEditPlano?: (reserva: any) => void;
+  onRemoveReserva?: (reserva: any) => void;
   onBaixarBarco: (reserva: any) => void;
   onMarcarSaida: (reserva: any) => void;
   onOpenChegadaFuel: (reserva: any) => void;
@@ -226,6 +230,8 @@ export default function MarinaFilaPierView({
   onOpenAddFila,
   onOpenDetails,
   onOpenPlano,
+  onEditPlano,
+  onRemoveReserva,
   onBaixarBarco,
   onMarcarSaida,
   onOpenChegadaFuel,
@@ -271,6 +277,10 @@ export default function MarinaFilaPierView({
   const [secondaryDrawer, setSecondaryDrawer] = useState<'none' | 'guardadas' | 'canceladas'>('none');
   const [isReordering, setIsReordering] = useState(false);
   const [quickEditTarget, setQuickEditTarget] = useState<any | null>(null);
+  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
+    byBoatId: {},
+    byBoatClient: {},
+  });
 
   // Quick Confirmation Modal State
   const [confirmTarget, setConfirmTarget] = useState<any | null>(null);
@@ -302,6 +312,38 @@ export default function MarinaFilaPierView({
       localStorage.setItem('marina_fila_view_mode', viewMode);
     } catch {}
   }, [viewMode]);
+
+  useEffect(() => {
+    const fetchBlocks = () => {
+      const token = localStorage.getItem('admin_token');
+      if (!token) return;
+      fetch('/api/marina/bloqueios-financeiros', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d) setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
+        })
+        .catch(() => {});
+    };
+    fetchBlocks();
+    window.addEventListener('finance_updated', fetchBlocks);
+    return () => window.removeEventListener('finance_updated', fetchBlocks);
+  }, [allReservations.length]);
+
+  const getReservaBlockInfo = (reserva: any) => {
+    if (!reserva || reserva.origem === 'avulso' || !reserva.embarcacaoId || reserva.embarcacaoId === 'embarcacao_avulsa') {
+      return null;
+    }
+    const cId = reserva.clienteId;
+    if (cId && cId !== 'cliente_avulso' && cId !== 'cliente_marina') {
+      const bc = boatBlocks.byBoatClient[`${reserva.embarcacaoId}::${cId}`];
+      if (bc?.blocked) return bc;
+    }
+    const bb = boatBlocks.byBoatId[reserva.embarcacaoId];
+    if (bb?.isBoatWideBlock) return bb;
+    return null;
+  };
 
   useEffect(() => {
     try {
@@ -936,6 +978,19 @@ export default function MarinaFilaPierView({
               <span className="text-[11px] text-slate-400 shrink-0">· Vaga {vaga}</span>
             )}
             {renderOrigemTag(reserva.origem)}
+            {(() => {
+              const bInfo = getReservaBlockInfo(reserva);
+              if (!bInfo) return null;
+              return (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold shrink-0"
+                  title={bInfo.motivo}
+                >
+                  <AlertTriangle className="w-3 h-3 text-rose-600" />
+                  Bloqueio Fin.
+                </span>
+              );
+            })()}
           </div>
 
           {/* Pílula clicável de previsão ou horário da etapa */}
@@ -1173,6 +1228,30 @@ export default function MarinaFilaPierView({
               <span>Plano</span>
             </button>
 
+            {onEditPlano && (
+              <button
+                type="button"
+                onClick={() => onEditPlano(reserva)}
+                title="Editar plano de navegação"
+                aria-label="Editar plano de navegação"
+                className="p-1 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {onRemoveReserva && (
+              <button
+                type="button"
+                onClick={() => onRemoveReserva(reserva)}
+                title="Cancelar ou excluir da fila"
+                aria-label="Cancelar ou excluir da fila"
+                className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+
             {colId === 'agendados' && canReorder && totalInCol > 1 && (
               <div className="inline-flex items-center gap-0.5 pl-1 border-l border-slate-200/80">
                 <button
@@ -1215,17 +1294,36 @@ export default function MarinaFilaPierView({
                 {reserva.origem === 'passeios_vale' ? (
                   <button
                     type="button"
-                    onClick={() => onMarcarSaida(reserva)}
-                    className="h-7 px-3 rounded-lg text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white transition-colors cursor-pointer"
-                    title="Embarcação sempre na água — registrar saída"
+                    onClick={() => {
+                      const bInfo = getReservaBlockInfo(reserva);
+                      if (bInfo) {
+                        alert(bInfo.motivo || 'Saída bloqueada por pendência financeira.');
+                        return;
+                      }
+                      onMarcarSaida(reserva);
+                    }}
+                    className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
+                      getReservaBlockInfo(reserva) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-700 hover:bg-teal-800'
+                    }`}
+                    title={getReservaBlockInfo(reserva)?.motivo || 'Embarcação sempre na água — registrar saída'}
                   >
                     Saída
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => onBaixarBarco(reserva)}
-                    className="h-7 px-3 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
+                    onClick={() => {
+                      const bInfo = getReservaBlockInfo(reserva);
+                      if (bInfo) {
+                        alert(bInfo.motivo || 'Descida bloqueada por pendência financeira.');
+                        return;
+                      }
+                      onBaixarBarco(reserva);
+                    }}
+                    className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
+                      getReservaBlockInfo(reserva) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-900 hover:bg-slate-800'
+                    }`}
+                    title={getReservaBlockInfo(reserva)?.motivo || 'Baixar embarcação para o píer'}
                   >
                     Baixar
                   </button>
@@ -2309,6 +2407,8 @@ export default function MarinaFilaPierView({
           onShiftPrevisao={handleShiftPrevisao}
           onOpenDetails={onOpenDetails}
           onOpenPlano={onOpenPlano}
+          onEditPlano={onEditPlano}
+          onRemoveReserva={onRemoveReserva}
           onOpenConfirmModal={openConfirmModal}
           onBaixarBarco={onBaixarBarco}
           onMarcarSaida={onMarcarSaida}
@@ -2473,17 +2573,45 @@ export default function MarinaFilaPierView({
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenPlano(res);
-                        }}
-                        className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                        <span>Plano</span>
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenPlano(res);
+                          }}
+                          className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
+                          <span>Plano</span>
+                        </button>
+                        {onEditPlano && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditPlano(res);
+                            }}
+                            title="Editar plano de navegação"
+                            className="p-1 rounded text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {onRemoveReserva && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveReserva(res);
+                            }}
+                            title="Cancelar ou excluir da fila"
+                            className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

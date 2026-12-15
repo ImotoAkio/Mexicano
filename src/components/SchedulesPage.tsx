@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { reservationDB, boatDB, clientDB, syncWithRemote } from '../db';
 import { io } from 'socket.io-client';
 import { Reserva, Embarcacao, Cliente } from '../types';
@@ -24,9 +24,7 @@ import {
   Trash2,
   Plus,
   Search,
-  Sparkles,
   CheckCircle,
-  XCircle,
   FileDown,
   ShieldAlert,
   Wrench,
@@ -34,15 +32,6 @@ import {
   LayoutGrid,
   List,
   Phone,
-  Navigation,
-  Tent,
-  Flame,
-  Armchair,
-  Table2,
-  Sun,
-  Sunset,
-  Sunrise,
-  User,
   X,
   Filter,
   Check,
@@ -50,9 +39,8 @@ import {
   MessageCircle,
   CheckCircle2,
   Copy,
-  ExternalLink,
-  MessageSquare,
-  CalendarOff
+  CalendarOff,
+  MapPin
 } from 'lucide-react';
 import MonthlyCalendarGenerator from './MonthlyCalendarGenerator';
 import SearchableSelect, { SelectOption } from './shared/SearchableSelect';
@@ -62,6 +50,42 @@ import {
   MarinaClosedDate,
   formatClosedDateBR,
 } from '../hooks/useMarinaClosedDates';
+import {
+  PageHeader,
+  KpiCard,
+  Card,
+  CardContent,
+  Button,
+  Badge,
+  Input,
+  Textarea,
+  Label,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  Skeleton,
+  EmptyState,
+  useConfirm,
+  toast,
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 export type PierStatusKey = 'todos' | 'agendado' | 'confirmado' | 'no_pier' | 'navegando' | 'retornou' | 'guardada' | 'cancelado';
 
@@ -80,15 +104,21 @@ export function getPierStatus(res: Reserva): {
   const isNoPier = (res.statusMarina as string) === 'pronta' || res.statusMarina === 'descida' || res.statusMarina === 'pier' || res.statusOperacional === 'pronto_na_agua' || (!!res.horaDescida && !isNavegando && !isChegada && !isGuardado);
 
   if (isCanceled) {
-    return { id: 'cancelado', label: 'Cancelado', bg: 'bg-[#FEF2F2]', text: 'text-[#DC2626]', dot: 'bg-[#EF4444]' };
+    return {
+      id: 'cancelado',
+      label: 'Cancelado',
+      bg: 'bg-rose-500/10',
+      text: 'text-rose-700 dark:text-rose-400',
+      dot: 'bg-rose-500'
+    };
   }
   if (isGuardado) {
     return {
       id: 'guardada',
       label: 'Guardada (Hangar)',
-      bg: 'bg-[#F3F4F6]',
-      text: 'text-[#374151]',
-      dot: 'bg-[#6B7280]',
+      bg: 'bg-muted',
+      text: 'text-foreground/80',
+      dot: 'bg-muted-foreground',
       timeLabel: res.horaSubida ? `Subida: ${res.horaSubida}` : undefined
     };
   }
@@ -96,9 +126,9 @@ export function getPierStatus(res: Reserva): {
     return {
       id: 'retornou',
       label: 'No Píer (Retorno)',
-      bg: 'bg-[#FFFBEB]',
-      text: 'text-[#D97706]',
-      dot: 'bg-[#F59E0B]',
+      bg: 'bg-amber-500/15',
+      text: 'text-amber-700 dark:text-amber-400',
+      dot: 'bg-amber-500',
       timeLabel: res.horaChegada ? `Chegada: ${res.horaChegada}` : undefined
     };
   }
@@ -106,9 +136,9 @@ export function getPierStatus(res: Reserva): {
     return {
       id: 'navegando',
       label: 'Em Navegação',
-      bg: 'bg-[#F0F9FF]',
-      text: 'text-[#0284C7]',
-      dot: 'bg-[#0EA5E9] animate-pulse',
+      bg: 'bg-sky-500/15',
+      text: 'text-sky-700 dark:text-sky-400',
+      dot: 'bg-sky-500 animate-pulse',
       timeLabel: res.horaSaida ? `Saída: ${res.horaSaida}` : undefined
     };
   }
@@ -116,9 +146,9 @@ export function getPierStatus(res: Reserva): {
     return {
       id: 'no_pier',
       label: 'Pronto no Píer',
-      bg: 'bg-[#F0FDF4]',
-      text: 'text-[#16A34A]',
-      dot: 'bg-[#22C55E]',
+      bg: 'bg-emerald-500/15',
+      text: 'text-emerald-700 dark:text-emerald-400',
+      dot: 'bg-emerald-500',
       timeLabel: res.horaDescida ? `Descida: ${res.horaDescida}` : undefined
     };
   }
@@ -126,22 +156,23 @@ export function getPierStatus(res: Reserva): {
     return {
       id: 'confirmado',
       label: 'Confirmado',
-      bg: 'bg-[#EEF2FF]',
-      text: 'text-[#3758F9]',
-      dot: 'bg-[#3758F9]'
+      bg: 'bg-accent',
+      text: 'text-primary dark:text-accent-foreground',
+      dot: 'bg-primary'
     };
   }
   return {
     id: 'agendado',
     label: 'Agendado',
-    bg: 'bg-[#F9FAFB]',
-    text: 'text-[#6B7280]',
-    dot: 'bg-[#9CA3AF]'
+    bg: 'bg-muted/70',
+    text: 'text-muted-foreground',
+    dot: 'bg-muted-foreground'
   };
 }
 
 export default function SchedulesPage() {
-  // Helper for local YYYY-MM-DD string
+  const { confirm, ConfirmDialogElement } = useConfirm();
+
   const getLocalDateStr = (d: Date = new Date()) => {
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -178,7 +209,6 @@ export default function SchedulesPage() {
   const [isLoading, setIsLoading] = useState(false);
   const { closedDates: marinaDatasFechadas } = useMarinaClosedDates();
 
-  // Stepper functions for days
   const stepDate = (offset: number) => {
     const cur = new Date(selectedDate + 'T12:00:00');
     cur.setDate(cur.getDate() + offset);
@@ -202,7 +232,7 @@ export default function SchedulesPage() {
     return dates;
   };
 
-  // Search & Filters (including Pier and Overdue)
+  // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [pierStatusFilter, setPierStatusFilter] = useState<PierStatusKey>('todos');
   const [typeFilter, setTypeFilter] = useState<'Todos' | 'Lancha' | 'Jetski'>('Todos');
@@ -212,19 +242,16 @@ export default function SchedulesPage() {
   const [isNewBookingModalOpen, setIsNewBookingModalOpen] = useState(false);
   const [statusModalEvent, setStatusModalEvent] = useState<Reserva | null>(null);
 
-  // Toast feedback
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ message, type });
-    toastTimerRef.current = setTimeout(() => setToast(null), 3500);
+    if (type === 'error') {
+      toast.error(message);
+    } else {
+      toast.success(message);
+    }
   };
 
   // Load Data
   const loadData = async (isInitial = false, forceRefresh = false) => {
-    // 1. Instant display from in-memory cache if available
     const cachedRes = reservationDB.getAll();
     if (cachedRes.length > 0) {
       setReservations([...cachedRes]);
@@ -237,7 +264,6 @@ export default function SchedulesPage() {
     }
 
     try {
-      // 2. Fetch full remote database from server
       await syncWithRemote(forceRefresh);
       setReservations([...reservationDB.getAll()]);
       setBoats([...boatDB.getAll()]);
@@ -296,31 +322,26 @@ export default function SchedulesPage() {
     };
   }, []);
 
-  // Filtered reservations for selected day
   const dailyReservations = useMemo(() => {
     return reservations.filter(r => r.data === selectedDate && r.origem !== 'passeios_vale');
   }, [reservations, selectedDate]);
 
   const filteredDailyReservations = useMemo(() => {
     return dailyReservations.filter((res) => {
-      // 1. Pier Status Filter
       if (pierStatusFilter !== 'todos') {
         const pStatus = getPierStatus(res);
         if (pStatus.id !== pierStatusFilter) return false;
       }
 
-      // 2. Type Filter
       const boat = boatDB.getById(res.embarcacaoId);
       const boatType = boat?.tipo === 'jet' ? 'Jetski' : 'Lancha';
       if (typeFilter !== 'Todos' && boatType !== typeFilter) return false;
 
-      // 3. Overdue / Financial Filter
       if (onlyOverdue) {
         const client = clientDB.getById(res.clienteId);
         if (client?.statusFinanceiro !== 'inadimplente') return false;
       }
 
-      // 4. Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const client = clientDB.getById(res.clienteId);
@@ -346,9 +367,15 @@ export default function SchedulesPage() {
     const client = clientDB.getById(res.clienteId);
     const boatCode = boat ? getBoatCode(boat) : undefined;
     const confirmText = `Deseja realmente excluir o agendamento de ${boatCode || 'embarcação'} para ${client ? client.nome : 'cliente'} em ${res.data}?`;
-    if (!window.confirm(confirmText)) return;
+    const ok = await confirm({
+      title: 'Excluir Agendamento',
+      description: confirmText,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      variant: 'destructive',
+    });
+    if (!ok) return;
 
-    // Atualização otimista imediata na UI
     setReservations(prev => prev.filter(r => r.id !== res.id));
 
     try {
@@ -359,7 +386,6 @@ export default function SchedulesPage() {
         return;
       }
 
-      // Remoção do Google Calendar em background (erros 404/410 não bloqueiam o sistema)
       if (res.googleEventId && isCalendarConnected()) {
         deleteGoogleCalendarEvent(res.googleEventId, boatCode).catch((e) => {
           console.warn('Google event delete warning:', e);
@@ -408,7 +434,7 @@ export default function SchedulesPage() {
     }
   };
 
-  // Metrics for Top Bento Cards
+  // Metrics for Top KPI Cards
   const metrics = useMemo(() => {
     const curYear = calendarMonth.getFullYear();
     const curMonth = calendarMonth.getMonth();
@@ -447,218 +473,133 @@ export default function SchedulesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Toast Feedback */}
-      {toast && (
-        <div className={`fixed bottom-5 right-5 z-[999] px-4 py-3 rounded-lg shadow-lg flex items-center space-x-2 border animate-in fade-in slide-in-from-bottom-2 ${
-          toast.type === 'success' ? 'bg-[#F0FDF4] text-[#16A34A] border-[#22C55E]/30' : 'bg-[#FEF2F2] text-[#DC2626] border-[#EF4444]/30'
-        }`}>
-          {toast.type === 'success' ? <CheckCircle className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
-          <span className="text-sm font-medium">{toast.message}</span>
-        </div>
-      )}
+      {/* 1. Application Header */}
+      <Card>
+        <CardContent className="p-4 sm:p-6">
+          <PageHeader
+            breadcrumbs={[
+              { label: 'Módulo Náutico' },
+              { label: 'Administração' },
+              { label: 'Agendamentos de Cotas' },
+            ]}
+            title="Calendário e Agendamentos de Cotas"
+            subtitle="Controle de reservas em tempo real, visualização mensal da grade de embarcações e emissão de saídas."
+            actions={
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => loadData(false, true)}
+                  disabled={isLoading}
+                  title="Recarregar dados"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                  Atualizar
+                </Button>
 
-      {/* 1. TailGrids Application Header */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-4 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-medium text-[#6B7280]">
-            <span className="px-2.5 py-0.5 rounded-full bg-[#EEF2FF] text-[#3758F9] font-medium text-xs">
-              Módulo Náutico
-            </span>
-            <span className="hidden sm:inline">/</span>
-            <span className="hidden sm:inline">Administração</span>
-            <span>/</span>
-            <span className="text-[#111827] font-semibold">Agendamentos de Cotas</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#111827] tracking-tight">
-            Calendário e Agendamentos de Cotas
-          </h1>
-          <p className="text-xs sm:text-sm text-[#6B7280]">
-            Controle de reservas em tempo real, visualização mensal da grade de embarcações e emissão de saídas.
-          </p>
-        </div>
+                <Button type="button" variant="secondary" onClick={jumpToToday}>
+                  Ir para Hoje
+                </Button>
 
-        {/* Action Buttons */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
-          <button
-            onClick={() => loadData(false, true)}
-            disabled={isLoading}
-            className="inline-flex items-center justify-center px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-lg text-[#374151] bg-white hover:bg-[#F3F4F6] border border-[#E5E7EB] transition-colors cursor-pointer disabled:opacity-40"
-            title="Recarregar dados"
-          >
-            <RefreshCw className={`w-4 h-4 mr-1.5 sm:mr-2 ${isLoading ? 'animate-spin' : ''}`} />
-            Atualizar
-          </button>
+                <Button
+                  type="button"
+                  onClick={() => setIsNewBookingModalOpen(true)}
+                  className="col-span-2 sm:col-span-1"
+                >
+                  <Plus className="w-4 h-4" />
+                  Nova Reserva
+                </Button>
+              </div>
+            }
+          />
+        </CardContent>
+      </Card>
 
-          <button
-            onClick={jumpToToday}
-            className="inline-flex items-center justify-center px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-lg text-[#3758F9] hover:bg-[#EEF2FF] border border-[#3758F9] bg-transparent transition-colors cursor-pointer"
-          >
-            Ir para Hoje
-          </button>
-
-          <button
-            onClick={() => setIsNewBookingModalOpen(true)}
-            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center px-4 sm:px-6 py-2.5 text-sm font-medium rounded-lg bg-[#3758F9] hover:bg-[#1B44C8] text-white shadow-xs transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4 mr-2" />
-            Nova Reserva
-          </button>
-        </div>
-      </div>
-
-      {/* 2. TailGrids Bento Metric Widgets (4 Cards) */}
+      {/* 2. KPI Metric Widgets */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        {/* Card 1: Reservas no Mês */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
-          <div className="space-y-0.5 sm:space-y-1 min-w-0">
-            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
-              Reservas no Mês
-            </span>
-            <h3 className="text-lg sm:text-2xl font-bold text-[#111827]">
-              {metrics.monthTotal}
-            </h3>
-            <p className="text-[11px] sm:text-xs text-[#6B7280] capitalize truncate">
+        <KpiCard
+          label="Reservas no Mês"
+          value={metrics.monthTotal}
+          sublabel={
+            <span className="capitalize">
               {calendarMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
-            </p>
-          </div>
-          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-lg bg-[#EEF2FF] flex items-center justify-center text-[#3758F9] shrink-0">
-            <CalendarIcon className="w-4 h-4 sm:w-6 sm:h-6" />
-          </div>
-        </div>
-
-        {/* Card 2: Saídas da Data Selecionada */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
-          <div className="space-y-0.5 sm:space-y-1 min-w-0">
-            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
-              Saídas em {parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
             </span>
-            <h3 className="text-lg sm:text-2xl font-bold text-[#111827] truncate">
-              {metrics.dayTotal} <span className="text-xs sm:text-base font-semibold text-[#6B7280]">agend.</span>
-            </h3>
-            <p className="text-[11px] sm:text-xs text-[#6B7280] truncate">
-              {metrics.dayLanchas} lancha • {metrics.dayJets} jet
-            </p>
-          </div>
-          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-lg bg-[#F0F9FF] flex items-center justify-center text-[#0EA5E9] shrink-0">
-            <Anchor className="w-4 h-4 sm:w-6 sm:h-6" />
-          </div>
-        </div>
+          }
+          icon={<CalendarIcon />}
+          iconTone="mx"
+        />
 
-        {/* Card 3: Confirmadas / Na Água */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
-          <div className="space-y-0.5 sm:space-y-1 min-w-0">
-            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
-              Confirmadas
-            </span>
-            <h3 className="text-lg sm:text-2xl font-bold text-[#16A34A]">
-              {metrics.dayConfirmed}
-            </h3>
-            <p className="text-[11px] sm:text-xs text-[#6B7280] truncate">
-              {metrics.dayTotal - metrics.dayConfirmed} pendente(s)
-            </p>
-          </div>
-          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-lg bg-[#F0FDF4] flex items-center justify-center text-[#22C55E] shrink-0">
-            <CheckCircle className="w-4 h-4 sm:w-6 sm:h-6" />
-          </div>
-        </div>
+        <KpiCard
+          label={`Saídas em ${parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`}
+          value={
+            <>
+              {metrics.dayTotal} <span className="text-xs sm:text-base font-semibold text-muted-foreground">agend.</span>
+            </>
+          }
+          sublabel={`${metrics.dayLanchas} lancha • ${metrics.dayJets} jet`}
+          icon={<Anchor />}
+          iconTone="info"
+        />
 
-        {/* Card 4: Alertas Financeiros */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-6 shadow-sm flex items-center justify-between gap-2">
-          <div className="space-y-0.5 sm:space-y-1 min-w-0">
-            <span className="text-[10px] sm:text-xs font-semibold text-[#6B7280] uppercase tracking-wider block truncate">
-              Inadimplência
-            </span>
-            <h3 className={`text-base sm:text-2xl font-bold truncate ${metrics.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
-              {metrics.overdueCount > 0 ? `${metrics.overdueCount} cotista(s)` : 'Em dia'}
-            </h3>
-            <p className="text-[11px] sm:text-xs text-[#6B7280] truncate">
-              {metrics.overdueCount > 0 ? 'Valores em atraso' : 'Sem débitos na data'}
-            </p>
-          </div>
-          <div className={`w-9 h-9 sm:w-12 sm:h-12 rounded-lg flex items-center justify-center shrink-0 ${
-            metrics.overdueCount > 0 ? 'bg-[#FEF2F2] text-[#EF4444]' : 'bg-[#F0FDF4] text-[#22C55E]'
-          }`}>
-            {metrics.overdueCount > 0 ? <AlertTriangle className="w-4 h-4 sm:w-6 sm:h-6 animate-pulse" /> : <ShieldAlert className="w-4 h-4 sm:w-6 sm:h-6" />}
-          </div>
-        </div>
+        <KpiCard
+          label="Confirmadas"
+          value={metrics.dayConfirmed}
+          sublabel={`${metrics.dayTotal - metrics.dayConfirmed} pendente(s)`}
+          icon={<CheckCircle />}
+          iconTone="success"
+        />
+
+        <KpiCard
+          label="Inadimplência"
+          value={metrics.overdueCount > 0 ? `${metrics.overdueCount} cotista(s)` : 'Em dia'}
+          sublabel={metrics.overdueCount > 0 ? 'Valores em atraso' : 'Sem débitos na data'}
+          icon={metrics.overdueCount > 0 ? <AlertTriangle className="animate-pulse" /> : <ShieldAlert />}
+          iconTone={metrics.overdueCount > 0 ? 'destructive' : 'success'}
+        />
       </div>
 
-      {/* 3. Navigation Tabs: Tabela do Dia vs Calendário Mensal vs Escala WhatsApp vs Cards */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-3 sm:p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-        {/* Main View Tabs */}
-        <div className="flex w-full md:w-auto overflow-x-auto hide-scrollbar bg-[#F3F4F6] p-1 rounded-lg border border-[#E5E7EB] gap-1">
-          <button
-            onClick={() => setActiveTab('month')}
-            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-              activeTab === 'month'
-                ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
-                : 'text-[#6B7280] hover:text-[#111827]'
-            }`}
-          >
-            <CalendarDays className="w-4 h-4 shrink-0" />
-            <span className="sm:hidden">Calendário</span>
-            <span className="hidden sm:inline">Calendário Mensal</span>
-          </button>
+      {/* 3. Navigation Tabs */}
+      <Card>
+        <CardContent className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full md:w-auto">
+            <TabsList className="w-full md:w-auto overflow-x-auto hide-scrollbar justify-start">
+              <TabsTrigger value="month" className="gap-1.5 whitespace-nowrap shrink-0">
+                <CalendarDays className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">Calendário</span>
+                <span className="hidden sm:inline">Calendário Mensal</span>
+              </TabsTrigger>
+              <TabsTrigger value="table" className="gap-1.5 whitespace-nowrap shrink-0">
+                <List className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">Agenda ({dailyReservations.length})</span>
+                <span className="hidden sm:inline">Tabela do Dia ({dailyReservations.length})</span>
+              </TabsTrigger>
+              <TabsTrigger value="calendar" className="gap-1.5 whitespace-nowrap shrink-0">
+                <CalendarIcon className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">Escala</span>
+                <span className="hidden sm:inline">Calendário & WhatsApp</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#25D366] text-white">
+                  WhatsApp
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="cards" className="gap-1.5 whitespace-nowrap shrink-0">
+                <LayoutGrid className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">Cards</span>
+                <span className="hidden sm:inline">Cards do Dia</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
 
-          <button
-            onClick={() => setActiveTab('table')}
-            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-              activeTab === 'table'
-                ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
-                : 'text-[#6B7280] hover:text-[#111827]'
-            }`}
-          >
-            <List className="w-4 h-4 shrink-0" />
-            <span className="sm:hidden">Agenda ({dailyReservations.length})</span>
-            <span className="hidden sm:inline">Tabela do Dia ({dailyReservations.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('calendar')}
-            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-              activeTab === 'calendar'
-                ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
-                : 'text-[#6B7280] hover:text-[#111827]'
-            }`}
-          >
-            <CalendarIcon className="w-4 h-4 shrink-0" />
-            <span className="sm:hidden">Escala</span>
-            <span className="hidden sm:inline">Calendário & WhatsApp</span>
-            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              activeTab === 'calendar' ? 'bg-white/20 text-white' : 'bg-[#25D366] text-white'
-            }`}>
-              WhatsApp
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('cards')}
-            className={`px-3 sm:px-4 py-2 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-              activeTab === 'cards'
-                ? 'bg-[#3758F9] text-white shadow-xs font-semibold'
-                : 'text-[#6B7280] hover:text-[#111827]'
-            }`}
-          >
-            <LayoutGrid className="w-4 h-4 shrink-0" />
-            <span className="sm:hidden">Cards</span>
-            <span className="hidden sm:inline">Cards do Dia</span>
-          </button>
-        </div>
-
-        {/* Selected Date Indicator */}
-        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 text-sm text-[#374151]">
-          <span className="text-xs text-[#6B7280] uppercase font-bold">Data Ativa:</span>
-          <span className="px-3 py-1 bg-[#EEF2FF] text-[#3758F9] font-semibold rounded-md border border-[#3758F9]/20 text-xs sm:text-sm">
-            {parsedSelectedDate.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}
-          </span>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 text-sm">
+            <span className="text-xs text-muted-foreground uppercase font-bold">Data Ativa:</span>
+            <Badge variant="secondary" className="text-xs sm:text-sm font-semibold">
+              {parsedSelectedDate.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}
+            </Badge>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* 4. MAIN CONTENT AREA */}
       {activeTab === 'month' ? (
-        /* ========================================================================= */
-        /* INTERACTIVE MONTHLY CALENDAR + SYNCHRONIZED DAY AGENDA                    */
-        /* ========================================================================= */
         <div className="space-y-4 sm:space-y-6">
           <InteractiveMonthCalendarView
             calendarMonth={calendarMonth}
@@ -702,38 +643,32 @@ export default function SchedulesPage() {
           />
         </div>
       ) : activeTab === 'calendar' ? (
-        /* ========================================================================= */
-        /* GERADOR DE CALENDÁRIO MENSAL & DISPARO PARA O WHATSAPP                    */
-        /* ========================================================================= */
         <div className="space-y-6">
-          {/* TailGrids Explanatory Banner for WhatsApp Dispatch */}
-          <div className="bg-[#F0FDF4] border border-[#22C55E]/30 rounded-lg p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-lg bg-[#DCFCE7] border border-[#22C55E]/40 flex items-center justify-center text-[#16A34A] shrink-0">
-                <Send className="w-5 h-5" />
+          <Card className="bg-emerald-500/10 border-emerald-500/30">
+            <CardContent className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
+                  <Send className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-2">
+                    <span>Escala Mensal e Envio para Grupos de WhatsApp</span>
+                    <Badge className="bg-[#25D366] hover:bg-[#25D366] text-white text-[10px] uppercase font-extrabold">
+                      Disparo Direto
+                    </Badge>
+                  </h3>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-300/90 mt-0.5 leading-relaxed">
+                    Selecione a embarcação desejada para gerar a tabela gráfica oficial com o logo da marina e envie automaticamente para o grupo de WhatsApp da embarcação, ou copie a imagem renderizada para a área de transferência.
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#15803D] flex flex-wrap items-center gap-2">
-                  <span>Escala Mensal e Envio para Grupos de WhatsApp</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#25D366] text-white uppercase">
-                    Disparo Direto
-                  </span>
-                </h3>
-                <p className="text-xs text-[#166534] mt-0.5 leading-relaxed">
-                  Selecione a embarcação desejada para gerar a tabela gráfica oficial com o logo da marina e envie automaticamente para o grupo de WhatsApp da embarcação, ou copie a imagem renderizada para a área de transferência.
-                </p>
-              </div>
-            </div>
 
-            <button
-              onClick={() => setActiveTab('table')}
-              className="px-4 py-2 bg-white text-[#15803D] hover:bg-[#F0FDF4] border border-[#22C55E]/30 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors"
-            >
-              Ver Tabela do Dia
-            </button>
-          </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => setActiveTab('table')} className="shrink-0">
+                Ver Tabela do Dia
+              </Button>
+            </CardContent>
+          </Card>
 
-          {/* Componente Oficial do Gerador de Calendário com Envio para WhatsApp */}
           <MonthlyCalendarGenerator
             initialDate={selectedDate}
             providedBoats={boats}
@@ -743,9 +678,6 @@ export default function SchedulesPage() {
           />
         </div>
       ) : activeTab === 'table' ? (
-        /* ========================================================================= */
-        /* STRUCTURED TABLE VIEW (PADRÃO)                                            */
-        /* ========================================================================= */
         <div className="space-y-6">
           <DayAgendaSection
             selectedDate={selectedDate}
@@ -776,9 +708,6 @@ export default function SchedulesPage() {
           />
         </div>
       ) : (
-        /* ========================================================================= */
-        /* CARDS VIEW                                                                */
-        /* ========================================================================= */
         <div className="space-y-6">
           <DayAgendaSection
             selectedDate={selectedDate}
@@ -810,7 +739,7 @@ export default function SchedulesPage() {
         </div>
       )}
 
-      {/* 5. NEW RESERVATION MODAL (REALIZAR AGENDAMENTOS RESERVAS) */}
+      {/* 5. NEW RESERVATION MODAL */}
       {isNewBookingModalOpen && (
         <NewBookingModal
           defaultDate={selectedDate}
@@ -838,12 +767,14 @@ export default function SchedulesPage() {
           onError={(msg) => showToast(msg, 'error')}
         />
       )}
+
+      {ConfirmDialogElement}
     </div>
   );
 }
 
 /* ========================================================================= */
-/* INTERACTIVE MONTH CALENDAR VIEW (MOBILE-FIRST + DESKTOP GRID)             */
+/* INTERACTIVE MONTH CALENDAR VIEW                                           */
 /* ========================================================================= */
 interface InteractiveMonthCalendarViewProps {
   calendarMonth: Date;
@@ -917,59 +848,62 @@ function InteractiveMonthCalendarView({
   const monthLabel = calendarMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
 
   return (
-    <div className="bg-white border border-[#E5E7EB] rounded-lg shadow-sm overflow-hidden">
+    <Card className="overflow-hidden">
       {/* Header Controls */}
-      <div className="p-3.5 sm:p-4 border-b border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F9FAFB]">
+      <div className="p-3.5 sm:p-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/40">
         <div className="flex items-center justify-between sm:justify-start gap-2">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="icon-sm"
             onClick={() => onStepMonth(-1)}
-            className="p-2 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
             title="Mês anterior"
           >
             <ChevronLeft className="w-4 h-4" />
-          </button>
-          <h3 className="text-sm sm:text-base font-bold text-[#111827] capitalize min-w-[145px] text-center">
+          </Button>
+          <h3 className="text-sm sm:text-base font-bold text-foreground capitalize min-w-[145px] text-center">
             {monthLabel}
           </h3>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="icon-sm"
             onClick={() => onStepMonth(1)}
-            className="p-2 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
             title="Próximo mês"
           >
             <ChevronRight className="w-4 h-4" />
-          </button>
+          </Button>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
-            value={boatFilter}
-            onChange={(e) => setBoatFilter(e.target.value)}
-            className="w-full sm:w-64 px-3 py-2 text-xs font-medium bg-white text-[#111827] border border-[#D1D5DB] rounded-lg focus:border-[#3758F9] outline-none"
-          >
-            <option value="all">Todas as embarcações ({boats.length})</option>
-            {boats.map(b => (
-              <option key={b.id} value={b.id}>
-                {getBoatCode(b)} - {b.nome}
-              </option>
-            ))}
-          </select>
+        <div className="flex items-center gap-2 w-full sm:w-64">
+          <Select value={boatFilter} onValueChange={setBoatFilter}>
+            <SelectTrigger className="text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todas as embarcações ({boats.length})</SelectItem>
+              {boats.map(b => (
+                <SelectItem key={b.id} value={b.id}>
+                  {getBoatCode(b)} - {b.nome}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
       {/* Weekday Header */}
-      <div className="grid grid-cols-7 bg-[#F3F4F6] border-b border-[#E5E7EB] text-center py-2">
+      <div className="grid grid-cols-7 bg-muted/60 border-b border-border text-center py-2">
         {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d, i) => (
-          <span key={i} className="md:hidden text-[11px] font-bold text-[#6B7280]">{d}</span>
+          <span key={i} className="md:hidden text-[11px] font-bold text-muted-foreground">{d}</span>
         ))}
         {['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'].map((d) => (
-          <span key={d} className="hidden md:inline text-xs font-bold text-[#6B7280]">{d}</span>
+          <span key={d} className="hidden md:inline text-xs font-bold text-muted-foreground">{d}</span>
         ))}
       </div>
 
       {/* Calendar Cells */}
-      <div className="grid grid-cols-7 divide-x divide-y divide-[#E5E7EB]">
+      <div className="grid grid-cols-7 bg-border gap-px">
         {daysMatrix.map(({ date, dateStr, isCurrentMonth }) => {
           const dayRes = reservationsByDate.get(dateStr) || [];
           const activeDayRes = dayRes.filter(r => r.status !== 'cancelado');
@@ -987,34 +921,37 @@ function InteractiveMonthCalendarView({
               type="button"
               key={dateStr}
               onClick={() => onSelectDate(dateStr)}
-              className={`min-h-[54px] md:min-h-[92px] p-1 md:p-2 flex flex-col justify-between text-left transition-all cursor-pointer relative ${
+              className={cn(
+                'min-h-[54px] md:min-h-[92px] p-1 md:p-2 flex flex-col justify-between text-left transition-all cursor-pointer relative',
                 isSelected
-                  ? 'bg-[#EEF2FF] ring-2 ring-inset ring-[#3758F9] z-10'
+                  ? 'bg-accent ring-2 ring-inset ring-primary z-10'
                   : closedInfo
-                    ? isCurrentMonth ? 'bg-rose-50/70 hover:bg-rose-50' : 'bg-rose-50/30 text-[#9CA3AF]'
-                    : isCurrentMonth ? 'bg-white hover:bg-[#F9FAFB]' : 'bg-[#F9FAFB]/60 text-[#9CA3AF]'
-              }`}
+                    ? isCurrentMonth ? 'bg-rose-500/10 hover:bg-rose-500/15' : 'bg-rose-500/5 text-muted-foreground'
+                    : isCurrentMonth ? 'bg-card hover:bg-muted/40' : 'bg-muted/30 text-muted-foreground'
+              )}
             >
               <div className="flex items-center justify-between w-full">
-                <span className={`text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center ${
-                  isToday
-                    ? 'bg-[#3758F9] text-white'
-                    : isSelected
-                      ? 'bg-[#3758F9]/15 text-[#3758F9]'
-                      : isCurrentMonth ? 'text-[#111827]' : 'text-[#9CA3AF]'
-                }`}>
+                <span
+                  className={cn(
+                    'text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center',
+                    isToday
+                      ? 'bg-primary text-primary-foreground'
+                      : isSelected
+                        ? 'bg-primary/15 text-primary dark:text-accent-foreground'
+                        : isCurrentMonth ? 'text-foreground' : 'text-muted-foreground'
+                  )}
+                >
                   {date.getDate()}
                 </span>
 
-                {/* Desktop count badge */}
                 {activeDayRes.length > 0 && (
-                  <span className="hidden md:inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EEF2FF] text-[#3758F9]">
+                  <Badge variant="secondary" className="hidden md:inline-flex px-1.5 py-0 h-4 text-[10px]">
                     {activeDayRes.length}
-                  </span>
+                  </Badge>
                 )}
               </div>
 
-              {/* Mobile: compact clear indicator (dots + count) */}
+              {/* Mobile */}
               <div className="md:hidden flex items-center justify-center gap-1 mt-1 w-full">
                 {closedInfo ? (
                   <span className="px-1 py-0.5 rounded text-[9px] font-extrabold bg-rose-600 text-white leading-none">
@@ -1024,14 +961,14 @@ function InteractiveMonthCalendarView({
                   <div className="flex items-center gap-0.5">
                     {confirmedCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
                     {pendingCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
-                    <span className="text-[10px] font-extrabold text-[#111827] leading-none">
+                    <span className="text-[10px] font-extrabold text-foreground leading-none">
                       {activeDayRes.length}
                     </span>
                   </div>
                 ) : null}
               </div>
 
-              {/* Desktop: pills */}
+              {/* Desktop pills */}
               <div className="hidden md:flex flex-col gap-1 mt-1 w-full">
                 {closedInfo && (
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white truncate">
@@ -1050,16 +987,19 @@ function InteractiveMonthCalendarView({
                   return (
                     <span
                       key={r.id}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold truncate ${
-                        isConf ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
-                      }`}
+                      className={cn(
+                        'px-1.5 py-0.5 rounded text-[10px] font-semibold truncate border',
+                        isConf
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30'
+                      )}
                     >
                       {code} · {owner}
                     </span>
                   );
                 })}
                 {activeDayRes.length > 2 && (
-                  <span className="text-[10px] font-bold text-[#3758F9] pl-1">
+                  <span className="text-[10px] font-bold text-primary pl-1">
                     +{activeDayRes.length - 2} mais
                   </span>
                 )}
@@ -1070,15 +1010,15 @@ function InteractiveMonthCalendarView({
       </div>
 
       {/* Legend */}
-      <div className="px-3.5 py-2.5 bg-[#F9FAFB] border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+      <div className="px-3.5 py-2.5 bg-muted/40 border-t border-border flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Confirmadas / Píer</span>
           <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> Agendadas</span>
           <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-rose-600" /> Marina Fechada</span>
         </div>
-        <span className="text-[11px] text-[#3758F9] font-medium">Toque em um dia para ver a agenda abaixo</span>
+        <span className="text-[11px] text-primary font-medium">Toque em um dia para ver a agenda abaixo</span>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -1157,7 +1097,6 @@ function DayAgendaSection({
 
   const selectedDateClosedInfo = closedDatesMap.get(selectedDate);
 
-  // Active dates with bookings across system for empty state suggestions
   const activeBookingDates = useMemo(() => {
     if (!allSystemReservations || allSystemReservations.length === 0) return [];
     const counts: Record<string, number> = {};
@@ -1171,7 +1110,6 @@ function DayAgendaSection({
       .slice(0, 6);
   }, [allSystemReservations]);
 
-  // Pier Status counts for the selected day
   const pierStatusCounts = useMemo(() => {
     const counts: Record<PierStatusKey, number> = {
       todos: dailyReservations.length,
@@ -1196,89 +1134,85 @@ function DayAgendaSection({
     <div className="space-y-4">
       {/* Date Ribbon & Controls */}
       {!hideDateRibbon && daysRibbon && onStepDate && onSetToday && onSelectDate && (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-3 sm:p-4 shadow-sm flex flex-col lg:flex-row items-center justify-between gap-3 sm:gap-4">
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-between lg:justify-start">
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                onClick={() => onStepDate(-1)}
-                className="p-2 border border-[#D1D5DB] rounded-lg hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
-                title="Dia Anterior"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                onClick={onSetToday}
-                className="px-3.5 py-2 border border-[#D1D5DB] hover:bg-[#F3F4F6] text-[#374151] font-medium text-xs rounded-lg transition-colors cursor-pointer uppercase"
-              >
-                Hoje
-              </button>
-              <button
-                onClick={() => onStepDate(1)}
-                className="p-2 border border-[#D1D5DB] rounded-lg hover:bg-[#F3F4F6] text-[#374151] transition-colors cursor-pointer"
-                title="Próximo Dia"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+        <Card>
+          <CardContent className="p-3 sm:p-4 flex flex-col lg:flex-row items-center justify-between gap-3 sm:gap-4">
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-between lg:justify-start">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button type="button" variant="outline" size="icon-sm" onClick={() => onStepDate(-1)} title="Dia Anterior">
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={onSetToday} className="uppercase text-xs">
+                  Hoje
+                </Button>
+                <Button type="button" variant="outline" size="icon-sm" onClick={() => onStepDate(1)} title="Próximo Dia">
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
+              </div>
+              <Input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => onSelectDate(e.target.value)}
+                className="flex-1 sm:flex-none min-w-[140px] w-auto text-xs"
+              />
             </div>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => onSelectDate(e.target.value)}
-              className="flex-1 sm:flex-none min-w-[140px] px-3 py-2 sm:py-1.5 text-xs bg-white text-[#374151] border border-[#D1D5DB] rounded-lg focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 font-medium outline-none"
-            />
-          </div>
 
-          {/* Quick Days Carousel */}
-          <div className="flex items-center gap-2 overflow-x-auto subtle-scrollbar w-full lg:w-auto py-1">
-            {daysRibbon.map((dobj) => {
-              const isSelected = selectedDate === dobj.dateStr;
-              const closedInfo = closedDatesMap.get(dobj.dateStr);
-              return (
-                <button
-                  key={dobj.dateStr}
-                  onClick={() => onSelectDate(dobj.dateStr)}
-                  title={closedInfo ? `Marina fechada: ${closedInfo.motivo || 'Fechamento programado'}` : undefined}
-                  className={`flex-1 lg:flex-none flex flex-col items-center justify-center px-4 py-2 rounded-lg transition-all text-center cursor-pointer min-w-[66px] ${
-                    isSelected
-                      ? closedInfo
-                        ? 'bg-rose-600 text-white font-semibold shadow-xs'
-                        : 'bg-[#3758F9] text-white font-semibold shadow-xs'
-                      : closedInfo
-                        ? 'bg-rose-50 hover:bg-rose-100/80 text-rose-800 border border-rose-200'
-                        : 'bg-[#F9FAFB] hover:bg-white text-[#4B5563] border border-[#E5E7EB]'
-                  }`}
-                >
-                  <span className="text-[10px] uppercase font-bold tracking-wider leading-none mb-1 opacity-80">
-                    {dobj.weekday}
-                  </span>
-                  <span className="text-xs font-mono font-bold leading-none">
-                    {dobj.label}
-                  </span>
-                  {closedInfo && (
-                    <span className={`mt-1 text-[8px] font-extrabold uppercase tracking-tight leading-none px-1 py-0.5 rounded ${
-                      isSelected ? 'bg-white/20 text-white' : 'bg-rose-200/70 text-rose-900'
-                    }`}>
-                      Fechado
+            {/* Quick Days Carousel */}
+            <div className="flex items-center gap-2 overflow-x-auto subtle-scrollbar w-full lg:w-auto py-1">
+              {daysRibbon.map((dobj) => {
+                const isSelected = selectedDate === dobj.dateStr;
+                const closedInfo = closedDatesMap.get(dobj.dateStr);
+                return (
+                  <button
+                    type="button"
+                    key={dobj.dateStr}
+                    onClick={() => onSelectDate(dobj.dateStr)}
+                    title={closedInfo ? `Marina fechada: ${closedInfo.motivo || 'Fechamento programado'}` : undefined}
+                    className={cn(
+                      'flex-1 lg:flex-none flex flex-col items-center justify-center px-4 py-2 rounded-lg transition-all text-center cursor-pointer min-w-[66px] border',
+                      isSelected
+                        ? closedInfo
+                          ? 'bg-rose-600 text-white border-rose-600 font-semibold shadow-xs'
+                          : 'bg-primary text-primary-foreground border-primary font-semibold shadow-xs'
+                        : closedInfo
+                          ? 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                          : 'bg-muted/50 hover:bg-card text-muted-foreground hover:text-foreground border-border'
+                    )}
+                  >
+                    <span className="text-[10px] uppercase font-bold tracking-wider leading-none mb-1 opacity-80">
+                      {dobj.weekday}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+                    <span className="text-xs font-mono font-bold leading-none">
+                      {dobj.label}
+                    </span>
+                    {closedInfo && (
+                      <span
+                        className={cn(
+                          'mt-1 text-[8px] font-extrabold uppercase tracking-tight leading-none px-1 py-0.5 rounded',
+                          isSelected ? 'bg-white/20 text-white' : 'bg-rose-500/20 text-rose-800 dark:text-rose-200'
+                        )}
+                      >
+                        Fechado
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Marina Closed Date Alert Banner */}
       {selectedDateClosedInfo && (
-        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3.5 shadow-2xs flex items-start sm:items-center gap-3 text-rose-900">
-          <div className="w-8 h-8 rounded-lg bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
+        <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-3.5 shadow-2xs flex items-start sm:items-center gap-3 text-rose-900 dark:text-rose-200">
+          <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
             <CalendarOff className="w-4 h-4" />
           </div>
           <div className="flex-1 text-xs">
-            <span className="font-extrabold uppercase tracking-wider text-rose-800 block">
+            <span className="font-extrabold uppercase tracking-wider block">
               Marina Fechada nesta data ({formatClosedDateBR(selectedDate)})
             </span>
-            <p className="text-rose-700 mt-0.5">
+            <p className="opacity-90 mt-0.5">
               {selectedDateClosedInfo.motivo
                 ? `Motivo: ${selectedDateClosedInfo.motivo}. `
                 : 'Fechamento programado pelo administrador. '}
@@ -1289,433 +1223,446 @@ function DayAgendaSection({
       )}
 
       {/* Header & Filter Controls Bar */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-3.5 sm:p-5 shadow-sm space-y-3.5 sm:space-y-4">
-        {/* Row 1: Section Title & Action Button */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-          <div>
-            <h3 className="text-base font-bold text-[#111827] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>Saídas Agendadas para</span>
-              <span className="text-[#3758F9]">
-                {parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
-              </span>
-              <span className="text-xs font-normal text-[#6B7280] capitalize">
-                ({parsedSelectedDate.toLocaleDateString('pt-BR', { weekday: 'long' })})
-              </span>
-            </h3>
-            <p className="text-xs text-[#6B7280] mt-0.5">
-              Exibindo <strong>{reservations.length}</strong> de <strong>{allReservationsCount}</strong> agendamento(s) cadastrado(s) para este dia.
-            </p>
+      <Card>
+        <CardContent className="p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+            <div>
+              <h3 className="text-base font-bold text-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>Saídas Agendadas para</span>
+                <span className="text-primary">
+                  {parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                </span>
+                <span className="text-xs font-normal text-muted-foreground capitalize">
+                  ({parsedSelectedDate.toLocaleDateString('pt-BR', { weekday: 'long' })})
+                </span>
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Exibindo <strong>{reservations.length}</strong> de <strong>{allReservationsCount}</strong> agendamento(s) cadastrado(s) para este dia.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between md:justify-end gap-2.5">
+              {!forceView && (
+                <div className="hidden md:inline-flex bg-muted p-1 rounded-lg border border-border">
+                  <Button
+                    type="button"
+                    variant={internalView === 'table' ? 'secondary' : 'ghost'}
+                    size="icon-sm"
+                    onClick={() => setInternalView('table')}
+                    className={internalView === 'table' ? 'bg-card text-primary shadow-2xs' : ''}
+                    title="Modo Tabela"
+                  >
+                    <List className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={internalView === 'cards' ? 'secondary' : 'ghost'}
+                    size="icon-sm"
+                    onClick={() => setInternalView('cards')}
+                    className={internalView === 'cards' ? 'bg-card text-primary shadow-2xs' : ''}
+                    title="Modo Cards"
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                  </Button>
+                </div>
+              )}
+
+              <Button type="button" size="sm" onClick={onOpenNewModal} className="w-full md:w-auto">
+                <Plus className="w-4 h-4" />
+                Agendar Saída
+              </Button>
+            </div>
           </div>
 
-          <div className="flex items-center justify-between md:justify-end gap-2.5">
-            {/* View switcher when embedded (desktop only) */}
-            {!forceView && (
-              <div className="hidden md:inline-flex bg-[#F3F4F6] p-1 rounded-lg border border-[#E5E7EB]">
-                <button
-                  onClick={() => setInternalView('table')}
-                  className={`p-1.5 rounded-md transition-colors ${internalView === 'table' ? 'bg-white text-[#3758F9] shadow-xs' : 'text-[#6B7280]'}`}
-                  title="Modo Tabela"
-                >
-                  <List className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setInternalView('cards')}
-                  className={`p-1.5 rounded-md transition-colors ${internalView === 'cards' ? 'bg-white text-[#3758F9] shadow-xs' : 'text-[#6B7280]'}`}
-                  title="Modo Cards"
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+          <div className="h-px bg-border" />
 
-            <button
-              onClick={onOpenNewModal}
-              className="w-full md:w-auto inline-flex items-center justify-center px-4 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4 mr-1.5" />
-              Agendar Saída
-            </button>
+          {/* Row 2: Search + Filters */}
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-1 max-w-full md:max-w-sm">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                <Input
+                  type="text"
+                  placeholder="Buscar por cotista, barco (M19), telefone..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className={cn('pl-9 text-xs', searchQuery && 'pr-8')}
+                />
+                {searchQuery && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </div>
+
+              <Button
+                type="button"
+                variant={showMobileFilters || hasActiveFilters ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => setShowMobileFilters(prev => !prev)}
+                className="md:hidden shrink-0"
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Filtros</span>
+                {hasActiveFilters && <span className="w-1.5 h-1.5 rounded-full bg-primary" />}
+              </Button>
+            </div>
+
+            <div className={`${showMobileFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-2.5`}>
+              {/* Type Pills */}
+              <div className="inline-flex bg-muted p-0.5 rounded-lg border border-border">
+                {(['Todos', 'Lancha', 'Jetski'] as const).map(tp => (
+                  <Button
+                    key={tp}
+                    type="button"
+                    size="xs"
+                    variant={typeFilter === tp ? 'secondary' : 'ghost'}
+                    onClick={() => setTypeFilter(tp)}
+                    className={typeFilter === tp ? 'bg-card shadow-2xs font-semibold' : 'text-muted-foreground'}
+                  >
+                    {tp}
+                  </Button>
+                ))}
+              </div>
+
+              {/* Inadimplentes Toggle Button */}
+              <Button
+                type="button"
+                size="xs"
+                variant={onlyOverdue ? 'destructive' : 'outline'}
+                onClick={() => setOnlyOverdue(!onlyOverdue)}
+                title="Filtrar apenas cotistas com pendências financeiras em aberto"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Inadimplentes</span>
+              </Button>
+            </div>
           </div>
-        </div>
 
-        <div className="h-px bg-[#E5E7EB]" />
+          {/* Row 3: Pier Status Filter */}
+          <div className={`${showMobileFilters ? 'block' : 'hidden md:block'} pt-2 border-t border-border/70`}>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                <Anchor className="w-3.5 h-3.5 text-primary" />
+                <span>Status Operacional do Píer:</span>
+              </span>
 
-        {/* Row 2: Search Input + Mobile Filters Toggle, Boat Type Pills & Inadimplentes Toggle */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-1 max-w-full md:max-w-sm">
-            <div className="relative flex-1">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#9CA3AF]">
-                <Search className="h-4 w-4" />
-              </div>
-              <input
-                type="text"
-                placeholder="Buscar por cotista, barco (M19), telefone..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="block w-full pl-9 pr-8 py-2 text-xs bg-white text-[#374151] border border-[#D1D5DB] rounded-lg placeholder-[#9CA3AF] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none transition-all"
-              />
-              {searchQuery && (
+              {hasActiveFilters && (
                 <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#9CA3AF] hover:text-[#374151]"
+                  type="button"
+                  onClick={() => {
+                    setPierStatusFilter('todos');
+                    setTypeFilter('Todos');
+                    setOnlyOverdue(false);
+                    setSearchQuery('');
+                  }}
+                  className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Limpar todos os filtros
                 </button>
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowMobileFilters(prev => !prev)}
-              className={`md:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
-                showMobileFilters || hasActiveFilters
-                  ? 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
-                  : 'bg-white text-[#374151] border-[#D1D5DB]'
-              }`}
-            >
-              <Filter className="w-3.5 h-3.5" />
-              <span>Filtros</span>
-              {hasActiveFilters && <span className="w-1.5 h-1.5 rounded-full bg-[#3758F9]" />}
-            </button>
-          </div>
-
-          <div className={`${showMobileFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-2.5`}>
-            {/* Type Pills */}
-            <div className="inline-flex bg-[#F3F4F6] p-0.5 rounded-lg border border-[#E5E7EB]">
-              {(['Todos', 'Lancha', 'Jetski'] as const).map(tp => (
-                <button
-                  key={tp}
-                  onClick={() => setTypeFilter(tp)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    typeFilter === tp ? 'bg-white text-[#111827] shadow-xs font-semibold' : 'text-[#6B7280] hover:text-[#111827]'
-                  }`}
-                >
-                  {tp}
-                </button>
-              ))}
-            </div>
-
-            {/* Inadimplentes Toggle Button */}
-            <button
-              onClick={() => setOnlyOverdue(!onlyOverdue)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                onlyOverdue
-                  ? 'bg-[#FEF2F2] text-[#DC2626] border-[#EF4444]/40 font-semibold shadow-2xs'
-                  : 'bg-white text-[#6B7280] border-[#E5E7EB] hover:text-[#111827]'
-              }`}
-              title="Filtrar apenas cotistas com pendências financeiras em aberto"
-            >
-              <AlertTriangle className={`w-3.5 h-3.5 ${onlyOverdue ? 'text-[#DC2626]' : 'text-[#9CA3AF]'}`} />
-              <span>Inadimplentes</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Row 3: FILTRO DE STATUS OPERACIONAL DO PÍER (MARINA) */}
-        <div className={`${showMobileFilters ? 'block' : 'hidden md:block'} pt-2 border-t border-[#F3F4F6]`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-[#6B7280] uppercase tracking-wider flex items-center gap-1.5">
-              <Anchor className="w-3.5 h-3.5 text-[#3758F9]" />
-              <span>Status Operacional do Píer:</span>
-            </span>
-
-            {hasActiveFilters && (
-              <button
-                onClick={() => {
-                  setPierStatusFilter('todos');
-                  setTypeFilter('Todos');
-                  setOnlyOverdue(false);
-                  setSearchQuery('');
-                }}
-                className="text-[11px] font-semibold text-[#3758F9] hover:underline cursor-pointer"
-              >
-                Limpar todos os filtros
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 overflow-x-auto hide-scrollbar pb-1">
-            {[
-              { id: 'todos', label: 'Todos', count: pierStatusCounts.todos, dot: 'bg-[#111827]' },
-              { id: 'agendado', label: 'Agendado', count: pierStatusCounts.agendado, dot: 'bg-[#9CA3AF]' },
-              { id: 'confirmado', label: 'Confirmado', count: pierStatusCounts.confirmado, dot: 'bg-[#3758F9]' },
-              { id: 'no_pier', label: 'Pronto no Píer', count: pierStatusCounts.no_pier, dot: 'bg-[#22C55E]' },
-              { id: 'navegando', label: 'Em Navegação', count: pierStatusCounts.navegando, dot: 'bg-[#0EA5E9]' },
-              { id: 'retornou', label: 'No Píer (Retorno)', count: pierStatusCounts.retornou, dot: 'bg-[#F59E0B]' },
-              { id: 'guardada', label: 'Guardada (Hangar)', count: pierStatusCounts.guardada, dot: 'bg-[#6B7280]' },
-              { id: 'cancelado', label: 'Cancelado', count: pierStatusCounts.cancelado, dot: 'bg-[#EF4444]' }
-            ].map((btn) => {
-              const isSelected = pierStatusFilter === btn.id;
-              return (
-                <button
-                  key={btn.id}
-                  onClick={() => setPierStatusFilter(btn.id as PierStatusKey)}
-                  className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer border ${
-                    isSelected
-                      ? 'bg-[#111827] text-white border-[#111827] shadow-xs font-semibold'
-                      : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:bg-[#F9FAFB] hover:text-[#111827]'
-                  }`}
-                >
-                  <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-white' : btn.dot}`} />
-                  <span>{btn.label}</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      isSelected
-                        ? 'bg-white/20 text-white'
-                        : btn.count > 0
-                        ? 'bg-[#EEF2FF] text-[#3758F9]'
-                        : 'bg-[#F3F4F6] text-[#9CA3AF]'
-                    }`}
+            <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 overflow-x-auto hide-scrollbar pb-1">
+              {[
+                { id: 'todos', label: 'Todos', count: pierStatusCounts.todos, dot: 'bg-foreground' },
+                { id: 'agendado', label: 'Agendado', count: pierStatusCounts.agendado, dot: 'bg-muted-foreground' },
+                { id: 'confirmado', label: 'Confirmado', count: pierStatusCounts.confirmado, dot: 'bg-primary' },
+                { id: 'no_pier', label: 'Pronto no Píer', count: pierStatusCounts.no_pier, dot: 'bg-emerald-500' },
+                { id: 'navegando', label: 'Em Navegação', count: pierStatusCounts.navegando, dot: 'bg-sky-500' },
+                { id: 'retornou', label: 'No Píer (Retorno)', count: pierStatusCounts.retornou, dot: 'bg-amber-500' },
+                { id: 'guardada', label: 'Guardada (Hangar)', count: pierStatusCounts.guardada, dot: 'bg-muted-foreground' },
+                { id: 'cancelado', label: 'Cancelado', count: pierStatusCounts.cancelado, dot: 'bg-rose-500' }
+              ].map((btn) => {
+                const isSelected = pierStatusFilter === btn.id;
+                return (
+                  <Button
+                    key={btn.id}
+                    type="button"
+                    size="xs"
+                    variant={isSelected ? 'default' : 'outline'}
+                    onClick={() => setPierStatusFilter(btn.id as PierStatusKey)}
+                    className="shrink-0 whitespace-nowrap gap-2"
                   >
-                    {btn.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Content Rendering: Table (Desktop) + Operational Cards (Mobile & Cards Mode) */}
-      {isLoading && allReservationsCount === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-12 sm:p-16 text-center text-[#6B7280] space-y-3 shadow-sm">
-          <RefreshCw className="w-8 h-8 text-[#3758F9] animate-spin mx-auto" />
-          <h4 className="text-base font-semibold text-[#111827]">Sincronizando agendamentos...</h4>
-          <p className="text-xs text-[#6B7280]">Carregando as reservas e embarcações do servidor.</p>
-        </div>
-      ) : allReservationsCount === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-8 sm:p-12 text-center text-[#6B7280] space-y-4 shadow-sm">
-          <CalendarIcon className="w-10 h-10 text-[#9CA3AF] mx-auto" />
-          <div className="space-y-1">
-            <h4 className="text-base font-semibold text-[#111827]">Nenhum agendamento para esta data</h4>
-            <p className="text-xs text-[#6B7280] max-w-sm mx-auto">
-              Não há saídas marcadas para {parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })}.
-            </p>
-          </div>
-
-          {/* Quick jump to dates with active bookings */}
-          {activeBookingDates.length > 0 && onSelectDate && (
-            <div className="pt-3 border-t border-[#E5E7EB] max-w-lg mx-auto">
-              <span className="text-xs font-semibold text-[#374151] block mb-2">
-                📅 Datas com agendamentos cadastrados no sistema:
-              </span>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {activeBookingDates.map(([dStr, count]) => {
-                  const parts = dStr.split('-');
-                  const formatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
-                  return (
-                    <button
-                      key={dStr}
-                      onClick={() => onSelectDate(dStr)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#EEF2FF] text-[#3758F9] hover:bg-[#E0E7FF] border border-[#3758F9]/20 cursor-pointer transition-colors inline-flex items-center gap-1.5"
+                    <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-primary-foreground' : btn.dot}`} />
+                    <span>{btn.label}</span>
+                    <Badge
+                      variant={isSelected ? 'secondary' : 'outline'}
+                      className={cn(
+                        'px-1.5 py-0 h-4 text-[10px]',
+                        isSelected && 'bg-primary-foreground/20 text-primary-foreground border-0'
+                      )}
                     >
-                      <CalendarDays className="w-3.5 h-3.5" />
-                      <span>{formatted} ({count} {count === 1 ? 'saída' : 'saídas'})</span>
-                    </button>
-                  );
-                })}
-              </div>
+                      {btn.count}
+                    </Badge>
+                  </Button>
+                );
+              })}
             </div>
-          )}
-
-          <div>
-            <button
-              onClick={onOpenNewModal}
-              className="inline-flex items-center px-5 py-2.5 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer mt-1"
-            >
-              <Plus className="w-4 h-4 mr-1.5" />
-              Nova Reserva
-            </button>
           </div>
-        </div>
+        </CardContent>
+      </Card>
+
+      {/* Content Rendering */}
+      {isLoading && allReservationsCount === 0 ? (
+        <Card>
+          <CardContent className="p-8 sm:p-12 text-center space-y-4">
+            <RefreshCw className="w-8 h-8 text-primary animate-spin mx-auto" />
+            <div className="space-y-1">
+              <h4 className="text-base font-semibold text-foreground">Sincronizando agendamentos...</h4>
+              <p className="text-xs text-muted-foreground">Carregando as reservas e embarcações do servidor.</p>
+            </div>
+            <div className="max-w-md mx-auto space-y-2 pt-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          </CardContent>
+        </Card>
+      ) : allReservationsCount === 0 ? (
+        <Card>
+          <CardContent className="p-6 sm:p-10">
+            <EmptyState
+              icon={<CalendarIcon />}
+              title="Nenhum agendamento para esta data"
+              description={`Não há saídas marcadas para ${parsedSelectedDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })}.`}
+              action={
+                <Button type="button" size="sm" onClick={onOpenNewModal}>
+                  <Plus className="w-4 h-4" />
+                  Nova Reserva
+                </Button>
+              }
+              className="border-0 bg-transparent py-4"
+            />
+
+            {activeBookingDates.length > 0 && onSelectDate && (
+              <div className="pt-4 mt-4 border-t border-border max-w-lg mx-auto text-center">
+                <span className="text-xs font-semibold text-foreground block mb-2">
+                  Datas com agendamentos cadastrados no sistema:
+                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {activeBookingDates.map(([dStr, count]) => {
+                    const parts = dStr.split('-');
+                    const formatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
+                    return (
+                      <Button
+                        key={dStr}
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => onSelectDate(dStr)}
+                        className="gap-1.5"
+                      >
+                        <CalendarDays className="w-3.5 h-3.5 text-primary" />
+                        <span>{formatted} ({count} {count === 1 ? 'saída' : 'saídas'})</span>
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       ) : reservations.length === 0 ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-8 sm:p-12 text-center text-[#6B7280] space-y-3 shadow-sm">
-          <Search className="w-10 h-10 text-[#9CA3AF] mx-auto" />
-          <h4 className="text-sm font-semibold text-[#111827]">Nenhum agendamento para os filtros selecionados</h4>
-          <p className="text-xs text-[#6B7280]">
-            Não foram encontradas saídas correspondentes aos filtros de status do píer ou busca ativa.
-          </p>
-          <button
-            onClick={() => {
-              setPierStatusFilter('todos');
-              setTypeFilter('Todos');
-              setOnlyOverdue(false);
-              setSearchQuery('');
-            }}
-            className="inline-flex items-center px-4 py-2 border border-[#D1D5DB] bg-white hover:bg-[#F3F4F6] text-[#374151] rounded-lg text-xs font-medium transition-colors cursor-pointer mt-2"
-          >
-            Redefinir Filtros
-          </button>
-        </div>
+        <EmptyState
+          icon={<Search />}
+          title="Nenhum agendamento para os filtros selecionados"
+          description="Não foram encontradas saídas correspondentes aos filtros de status do píer ou busca ativa."
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setPierStatusFilter('todos');
+                setTypeFilter('Todos');
+                setOnlyOverdue(false);
+                setSearchQuery('');
+              }}
+            >
+              Redefinir Filtros
+            </Button>
+          }
+        />
       ) : (
         <>
           {/* DESKTOP TABLE VIEW */}
           {viewMode === 'table' && (
-            <div className="hidden md:block bg-white border border-[#E5E7EB] rounded-lg shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-[#F9FAFB] border-b border-[#E5E7EB] text-[#6B7280] text-xs font-semibold uppercase tracking-wider">
-                      <th className="px-6 py-4">Embarcação</th>
-                      <th className="px-6 py-4">Cotista / Sócio</th>
-                      <th className="px-6 py-4">Status Píer / Marina</th>
-                      <th className="px-6 py-4">Observações</th>
-                      <th className="px-6 py-4 text-right">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E5E7EB] text-sm text-[#1F2937]">
-                    {reservations.map(res => {
-                      const boat = boatDB.getById(res.embarcacaoId);
-                      const client = clientDB.getById(res.clienteId);
-                      const boatCode = boat ? getBoatCode(boat) : 'M00';
-                      const isJet = boat?.tipo === 'jet';
-                      const ownerName = client ? client.nome : 'Desconhecido';
-                      const initials = ownerName.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || 'SO';
-                      const pStatus = getPierStatus(res);
+            <Card className="hidden md:block overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Embarcação</TableHead>
+                    <TableHead>Cotista / Sócio</TableHead>
+                    <TableHead>Status Píer / Marina</TableHead>
+                    <TableHead>Observações</TableHead>
+                    <TableHead className="text-right">Ações</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {reservations.map(res => {
+                    const boat = boatDB.getById(res.embarcacaoId);
+                    const client = clientDB.getById(res.clienteId);
+                    const boatCode = boat ? getBoatCode(boat) : 'M00';
+                    const isJet = boat?.tipo === 'jet';
+                    const ownerName = client ? client.nome : 'Desconhecido';
+                    const initials = ownerName.split(' ').filter(Boolean).slice(0, 2).map(n => n[0]).join('').toUpperCase() || 'SO';
+                    const pStatus = getPierStatus(res);
 
-                      return (
-                        <tr key={res.id} className="hover:bg-[#F9FAFB] transition-colors">
-                          {/* Embarcação */}
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-3">
-                              <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
-                                isJet ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30' : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
-                              }`}>
-                                {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
-                              </div>
-                              <div>
-                                <div className="flex items-center gap-1.5 font-mono font-bold text-sm text-[#111827]">
-                                  <span>{boatCode}</span>
-                                  {boat?.emManutencao && (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FEF2F2] text-[#DC2626] font-sans font-medium">
-                                      Manutenção
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-xs text-[#6B7280]">
-                                  {boat?.nome || 'Embarcação'} • {isJet ? 'Jet' : 'Lancha'}
-                                </span>
-                              </div>
+                    return (
+                      <TableRow key={res.id}>
+                        <TableCell>
+                          <div className="flex items-center gap-3">
+                            <div
+                              className={cn(
+                                'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border',
+                                isJet
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                  : 'bg-accent text-primary dark:text-accent-foreground border-primary/25'
+                              )}
+                            >
+                              {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
                             </div>
-                          </td>
+                            <div>
+                              <div className="flex items-center gap-1.5 font-mono font-bold text-sm text-foreground">
+                                <span>{boatCode}</span>
+                                {boat?.emManutencao && (
+                                  <Badge variant="destructive" className="text-[10px] font-sans">
+                                    Manutenção
+                                  </Badge>
+                                )}
+                              </div>
+                              <span className="text-xs text-muted-foreground">
+                                {boat?.nome || 'Embarcação'} • {isJet ? 'Jet' : 'Lancha'}
+                              </span>
+                            </div>
+                          </div>
+                        </TableCell>
 
-                          {/* Cotista */}
-                          <td className="px-6 py-4">
-                            {(() => {
-                              const isCommercial = isInternalMexicano(res.clienteId) || isInternalMexicano(client?.nome) || res.origem === 'comercial';
-                              if (isCommercial) {
-                                return (
-                                  <div className="flex items-center gap-2.5">
-                                    <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-bold text-xs flex items-center justify-center shrink-0 border border-amber-300">
-                                      ⚓
-                                    </div>
-                                    <div>
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="font-semibold text-amber-950 block">El Mexicano</span>
-                                        <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                                          {res.finalidadeComercial === 'sea_trial'
-                                            ? 'Test Drive'
-                                            : res.finalidadeComercial === 'evento'
-                                            ? 'Evento'
-                                            : res.finalidadeComercial === 'midia'
-                                            ? 'Mídia / Foto'
-                                            : 'Comercial'}
-                                        </span>
-                                      </div>
-                                      <span className="text-[11px] text-amber-700/80 font-medium">
-                                        {res.cotaUtilizada ? `Fração ${res.cotaUtilizada} • Estoque` : 'Uso Comercial de Estoque'}
-                                      </span>
-                                    </div>
-                                  </div>
-                                );
-                              }
-
+                        <TableCell>
+                          {(() => {
+                            const isCommercial = isInternalMexicano(res.clienteId) || isInternalMexicano(client?.nome) || res.origem === 'comercial';
+                            if (isCommercial) {
                               return (
                                 <div className="flex items-center gap-2.5">
-                                  <div className="w-8 h-8 rounded-full bg-[#EEF2FF] text-[#3758F9] font-bold text-xs flex items-center justify-center shrink-0">
-                                    {initials}
+                                  <div className="w-8 h-8 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold text-xs flex items-center justify-center shrink-0 border border-amber-500/40">
+                                    <Anchor className="w-3.5 h-3.5" />
                                   </div>
                                   <div>
-                                    <span className="font-semibold text-[#1F2937] block">{ownerName}</span>
-                                    {client?.telefone && (
-                                      <span className="text-xs text-[#6B7280]">{client.telefone}</span>
-                                    )}
-                                  </div>
-                                  {client?.statusFinanceiro === 'inadimplente' && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#EF4444]/30">
-                                      Inadimplente
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-semibold text-foreground block">El Mexicano</span>
+                                      <Badge variant="warning" className="text-[10px]">
+                                        {res.finalidadeComercial === 'sea_trial'
+                                          ? 'Test Drive'
+                                          : res.finalidadeComercial === 'evento'
+                                            ? 'Evento'
+                                            : res.finalidadeComercial === 'midia'
+                                              ? 'Mídia / Foto'
+                                              : 'Comercial'}
+                                      </Badge>
+                                    </div>
+                                    <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                                      {res.cotaUtilizada ? `Fração ${res.cotaUtilizada} • Estoque` : 'Uso Comercial de Estoque'}
                                     </span>
-                                  )}
+                                  </div>
                                 </div>
                               );
-                            })()}
-                          </td>
+                            }
 
-                          {/* Status Píer / Marina */}
-                          <td className="px-6 py-4">
-                            <div className="space-y-1">
-                              <span className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border border-transparent ${pStatus.bg} ${pStatus.text}`}>
-                                <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
-                                {pStatus.label}
-                              </span>
-                              {pStatus.timeLabel && (
-                                <div className="text-[11px] text-[#6B7280] flex items-center gap-1 font-mono">
-                                  <Clock className="w-3 h-3 text-[#9CA3AF]" />
-                                  <span>{pStatus.timeLabel}</span>
+                            return (
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-full bg-accent text-accent-foreground font-bold text-xs flex items-center justify-center shrink-0">
+                                  {initials}
                                 </div>
-                              )}
-                              {res.destino && (
-                                <div className="text-[11px] text-[#6B7280] truncate max-w-[170px]" title={res.destino}>
-                                  📍 {res.destino}
+                                <div>
+                                  <span className="font-semibold text-foreground block">{ownerName}</span>
+                                  {client?.telefone && (
+                                    <span className="text-xs text-muted-foreground">{client.telefone}</span>
+                                  )}
                                 </div>
-                              )}
-                            </div>
-                          </td>
+                                {client?.statusFinanceiro === 'inadimplente' && (
+                                  <Badge variant="destructive" className="text-[10px]">
+                                    Inadimplente
+                                  </Badge>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </TableCell>
 
-                          {/* Observações */}
-                          <td className="px-6 py-4 text-xs text-[#6B7280] max-w-xs truncate">
-                            {res.observações ? `"${res.observações}"` : '—'}
-                          </td>
+                        <TableCell>
+                          <div className="space-y-1">
+                            <span className={cn('px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5', pStatus.bg, pStatus.text)}>
+                              <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
+                              {pStatus.label}
+                            </span>
+                            {pStatus.timeLabel && (
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
+                                <Clock className="w-3 h-3" />
+                                <span>{pStatus.timeLabel}</span>
+                              </div>
+                            )}
+                            {res.destino && (
+                              <div className="text-[11px] text-muted-foreground truncate max-w-[170px] flex items-center gap-1" title={res.destino}>
+                                <MapPin className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{res.destino}</span>
+                              </div>
+                            )}
+                          </div>
+                        </TableCell>
 
-                          {/* Ações */}
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                onClick={() => onGeneratePDF(res)}
-                                className="px-3 py-1.5 border border-[#3758F9] text-[#3758F9] hover:bg-[#EEF2FF] rounded-lg text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1"
-                                title="Aviso de Saída (PDF)"
-                              >
-                                <FileDown className="w-3.5 h-3.5" />
-                                <span>PDF</span>
-                              </button>
+                        <TableCell className="text-xs text-muted-foreground max-w-xs truncate">
+                          {res.observações ? `"${res.observações}"` : '—'}
+                        </TableCell>
 
-                              <button
-                                onClick={() => onOpenStatusModal(res)}
-                                className="px-3 py-1.5 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                                title="Alterar Status"
-                              >
-                                Status
-                              </button>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              onClick={() => onGeneratePDF(res)}
+                              title="Aviso de Saída (PDF)"
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                              <span>PDF</span>
+                            </Button>
 
-                              <button
-                                onClick={() => onDelete(res)}
-                                className="p-1.5 text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#FEF2F2] rounded-lg transition-colors cursor-pointer"
-                                title="Excluir"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                            <Button
+                              type="button"
+                              size="xs"
+                              onClick={() => onOpenStatusModal(res)}
+                              title="Alterar Status"
+                            >
+                              Status
+                            </Button>
+
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => onDelete(res)}
+                              className="text-muted-foreground hover:text-destructive"
+                              title="Excluir"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Card>
           )}
 
-          {/* OPERATIONAL CARDS VIEW (Always on Mobile, or on Desktop when Cards selected) */}
+          {/* OPERATIONAL CARDS VIEW */}
           <div className={`grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
             {reservations.map(res => {
               const boat = boatDB.getById(res.embarcacaoId);
@@ -1729,142 +1676,145 @@ function DayAgendaSection({
               const cleanPhone = client?.telefone ? client.telefone.replace(/\D/g, '') : '';
 
               return (
-                <div key={res.id} className="bg-white rounded-xl border border-[#E5E7EB] shadow-sm p-4 sm:p-5 space-y-3.5">
+                <Card key={res.id} className="p-4 sm:p-5 space-y-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
-                        isJet ? 'bg-[#FFFBEB] text-[#D97706] border-[#F59E0B]/30' : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/30'
-                      }`}>
+                      <div
+                        className={cn(
+                          'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border',
+                          isJet
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                            : 'bg-accent text-primary dark:text-accent-foreground border-primary/25'
+                        )}
+                      >
                         {isJet ? <JetSkiIcon className="w-4 h-4" /> : <Anchor className="w-4 h-4" />}
                       </div>
                       <div className="min-w-0">
-                        <h4 className="font-bold text-sm text-[#111827] font-mono truncate">
+                        <h4 className="font-bold text-sm text-foreground font-mono truncate">
                           {boatCode} - {boat?.nome || 'Embarcação'}
                         </h4>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6B7280]">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                           <span>{isJet ? 'Jet Ski' : 'Lancha'}</span>
                           {boat?.emManutencao && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#FEF2F2] text-[#DC2626] font-medium">
+                            <Badge variant="destructive" className="text-[10px]">
                               Manutenção
-                            </span>
+                            </Badge>
                           )}
                         </div>
                       </div>
                     </div>
 
                     <div className="flex flex-col items-end gap-1 shrink-0">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 ${pStatus.bg} ${pStatus.text}`}>
+                      <span className={cn('px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5', pStatus.bg, pStatus.text)}>
                         <span className={`w-2 h-2 rounded-full ${pStatus.dot}`} />
                         {pStatus.label}
                       </span>
                       {pStatus.timeLabel && (
-                        <span className="text-[10px] text-[#6B7280] font-mono">{pStatus.timeLabel}</span>
+                        <span className="text-[10px] text-muted-foreground font-mono">{pStatus.timeLabel}</span>
                       )}
                     </div>
                   </div>
 
                   {isCommercial ? (
-                    <div className="bg-amber-50/70 border border-amber-200/60 rounded-lg p-3 text-xs flex items-center justify-between gap-2">
+                    <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg p-3 text-xs flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-6 h-6 rounded-full bg-amber-200 text-amber-900 font-bold text-[10px] flex items-center justify-center shrink-0">
-                          ⚓
+                        <div className="w-6 h-6 rounded-full bg-amber-500/25 text-amber-900 dark:text-amber-200 font-bold text-[10px] flex items-center justify-center shrink-0">
+                          <Anchor className="w-3 h-3" />
                         </div>
-                        <div className="min-w-0 truncate">
-                          <span className="font-semibold text-amber-950">El Mexicano</span>
-                          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-200/80 text-amber-900">
+                        <div className="min-w-0 truncate flex items-center gap-1.5">
+                          <span className="font-semibold text-foreground">El Mexicano</span>
+                          <Badge variant="warning" className="text-[9px]">
                             {res.finalidadeComercial === 'sea_trial'
                               ? 'Test Drive'
                               : res.finalidadeComercial === 'evento'
-                              ? 'Evento'
-                              : res.finalidadeComercial === 'midia'
-                              ? 'Mídia'
-                              : 'Comercial'}
-                          </span>
+                                ? 'Evento'
+                                : res.finalidadeComercial === 'midia'
+                                  ? 'Mídia'
+                                  : 'Comercial'}
+                          </Badge>
                         </div>
                       </div>
-                      <span className="text-[11px] font-medium text-amber-800 shrink-0">
+                      <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 shrink-0">
                         {res.cotaUtilizada ? `Cota ${res.cotaUtilizada}` : 'Estoque'}
                       </span>
                     </div>
                   ) : (
-                    <div className="bg-[#F9FAFB] rounded-lg p-3 text-xs flex items-center justify-between gap-2">
+                    <div className="bg-muted/50 rounded-lg p-3 text-xs flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-7 h-7 rounded-full bg-[#EEF2FF] text-[#3758F9] font-bold text-[10px] flex items-center justify-center shrink-0">
+                        <div className="w-7 h-7 rounded-full bg-accent text-accent-foreground font-bold text-[10px] flex items-center justify-center shrink-0">
                           {initials}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-[#1F2937] truncate">{ownerName}</span>
+                            <span className="font-semibold text-foreground truncate">{ownerName}</span>
                             {client?.statusFinanceiro === 'inadimplente' && (
-                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#FEF2F2] text-[#DC2626] border border-[#EF4444]/30">
+                              <Badge variant="destructive" className="text-[9px]">
                                 Inadimplente
-                              </span>
+                              </Badge>
                             )}
                           </div>
-                          {client?.telefone && <span className="text-[11px] text-[#6B7280] font-mono">{client.telefone}</span>}
+                          {client?.telefone && <span className="text-[11px] text-muted-foreground font-mono">{client.telefone}</span>}
                         </div>
                       </div>
                       {cleanPhone && (
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <a
-                            href={`tel:${cleanPhone}`}
-                            className="p-2 rounded-lg bg-white border border-[#E5E7EB] text-[#374151] hover:text-[#3758F9]"
-                            title="Ligar"
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-                          <a
-                            href={`https://wa.me/55${cleanPhone}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700"
+                          <Button variant="outline" size="icon-sm" asChild title="Ligar">
+                            <a href={`tel:${cleanPhone}`}>
+                              <Phone className="w-3.5 h-3.5" />
+                            </a>
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon-sm"
+                            asChild
+                            className="bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
                             title="WhatsApp"
                           >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                          </a>
+                            <a href={`https://wa.me/55${cleanPhone}`} target="_blank" rel="noreferrer">
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </a>
+                          </Button>
                         </div>
                       )}
                     </div>
                   )}
 
                   {res.destino && (
-                    <div className="text-xs text-[#4B5563] flex items-center gap-1.5">
-                      <span className="text-[#6B7280]">📍 Destino:</span>
-                      <span className="font-medium truncate">{res.destino}</span>
+                    <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      <span>Destino:</span>
+                      <span className="font-medium text-foreground truncate">{res.destino}</span>
                     </div>
                   )}
 
                   {res.observações && (
-                    <p className="text-xs text-[#6B7280] italic bg-[#FFFBEB] p-2.5 rounded-lg border border-[#F59E0B]/20">
+                    <p className="text-xs text-muted-foreground italic bg-amber-500/10 p-2.5 rounded-lg border border-amber-500/20">
                       "{res.observações}"
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E5E7EB]">
-                    <button
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => onDelete(res)}
-                      className="p-2 text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#FEF2F2] rounded-lg cursor-pointer transition-colors"
+                      className="text-muted-foreground hover:text-destructive"
                       title="Excluir"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </Button>
                     <div className="flex items-center gap-2 flex-1 justify-end">
-                      <button
-                        onClick={() => onGeneratePDF(res)}
-                        className="px-3 py-2 border border-[#3758F9] text-[#3758F9] hover:bg-[#EEF2FF] rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
-                      >
+                      <Button type="button" variant="outline" size="xs" onClick={() => onGeneratePDF(res)}>
                         <FileDown className="w-3.5 h-3.5" />
                         <span>PDF</span>
-                      </button>
-                      <button
-                        onClick={() => onOpenStatusModal(res)}
-                        className="px-4 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-semibold cursor-pointer"
-                      >
+                      </Button>
+                      <Button type="button" size="xs" onClick={() => onOpenStatusModal(res)}>
                         Status
-                      </button>
+                      </Button>
                     </div>
                   </div>
-                </div>
+                </Card>
               );
             })}
           </div>
@@ -1885,13 +1835,6 @@ interface NewBookingModalProps {
   onSuccess: (msg: string) => void;
 }
 
-function getFirstTwoNames(fullName: string): string {
-  if (!fullName) return '';
-  const parts = fullName.trim().replace(/\s+/g, ' ').split(' ');
-  if (parts.length <= 2) return fullName;
-  return `${parts[0]} ${parts[1]}`;
-}
-
 function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose, onSuccess }: NewBookingModalProps) {
   const [selectedBoatId, setSelectedBoatId] = useState('');
   const [selectedClientId, setSelectedClientId] = useState('');
@@ -1906,7 +1849,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Success state & confirmation details
   const [isSuccessState, setIsSuccessState] = useState(false);
   const [confirmedData, setConfirmedData] = useState<{
     boat: Embarcacao;
@@ -1916,7 +1858,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     isGoogleSynced: boolean;
   } | null>(null);
 
-  // Available cotistas based on chosen boat
   const boatStockResumo = useMemo(() => {
     if (!selectedBoatId) return null;
     const boat = boats.find(b => b.id === selectedBoatId);
@@ -1929,7 +1870,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     if (!boat) return [];
 
     const ownersMap = new Map<string, Cliente>();
-
     const isValeBoat = (boat.empresas && boat.empresas.length > 0 ? boat.empresas : ['VALE']).includes('VALE');
 
     if (Array.isArray(boat.donos)) {
@@ -1943,7 +1883,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
       });
     }
 
-    // Se houver cotas disponíveis em estoque do grupo Mexicano em embarcações da Vale Administradora, garante a presença da entidade interna
     const hasStock = boatStockResumo ? boatStockResumo.cotasDisponiveis > 0 : true;
     if (isValeBoat && hasStock && !ownersMap.has(MEXICANO_INTERNAL_CLIENT_ID)) {
       const mexClient = clientDB.getById(MEXICANO_INTERNAL_CLIENT_ID) || {
@@ -1966,17 +1905,16 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     });
   }, [selectedBoatId, boats, boatStockResumo]);
 
-  // Options for SearchableSelect
   const boatOptions: SelectOption[] = useMemo(() => {
     return boats.map(b => ({
       value: b.id,
       label: `${getBoatCode(b)} - ${b.nome}`,
       sublabel: `${b.tipo === 'jet' ? 'Jet Ski' : 'Lancha'}${b.emManutencao ? ' • Em Manutenção' : ''}`,
       badge: b.emManutencao ? (
-        <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded-md bg-rose-100 text-rose-800 flex items-center shadow-xs">
-          <Wrench className="w-2.5 h-2.5 mr-0.5" />
+        <Badge variant="destructive" className="text-[9px] uppercase gap-0.5">
+          <Wrench className="w-2.5 h-2.5" />
           Manutenção
-        </span>
+        </Badge>
       ) : undefined
     }));
   }, [boats]);
@@ -1991,12 +1929,12 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
         const disponiveisCount = boatStockResumo?.cotasDisponiveis || 1;
         return {
           value: c.id,
-          label: `⚓ ${MEXICANO_INTERNAL_DISPLAY_NAME} (Uso Comercial / Test Drive)`,
+          label: `${MEXICANO_INTERNAL_DISPLAY_NAME} (Uso Comercial / Test Drive)`,
           sublabel: `Estoque Comercial • ${disponiveisCount} cota(s) disponível(is) para agendamento`,
           badge: (
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300">
+            <Badge variant="warning" className="text-[10px]">
               COMERCIAL
-            </span>
+            </Badge>
           )
         };
       }
@@ -2009,14 +1947,14 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
         badge: (
           <div className="flex items-center gap-1">
             {isOverdue && (
-              <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-md bg-rose-100 text-rose-700 border border-rose-200">
-                ⚠️ Inadimplente
-              </span>
+              <Badge variant="destructive" className="text-[9px]">
+                Inadimplente
+              </Badge>
             )}
             {isInactive && (
-              <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-md bg-slate-200 text-slate-700">
+              <Badge variant="secondary" className="text-[9px]">
                 Inativo
-              </span>
+              </Badge>
             )}
           </div>
         )
@@ -2069,7 +2007,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
       return;
     }
 
-    // Determine target dates
     const datesToBook: string[] = (
       bookingMode === 'single' ? [date] : distinctDates
     ).filter(Boolean);
@@ -2083,7 +2020,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
       return;
     }
 
-    // Validation for double bookings
     const existing = reservationDB.getAll();
     const overlaps = datesToBook.filter(d =>
       existing.some(r => r.embarcacaoId === selectedBoatId && r.data === d && r.status !== 'cancelado')
@@ -2101,7 +2037,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     setIsSubmitting(true);
     try {
       for (const d of datesToBook) {
-        // Create event in Google Agenda if connected
         let googleEventId: string | undefined = undefined;
         try {
           if (isCalendarConnected()) {
@@ -2125,14 +2060,13 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
               finalidadeComercial === 'sea_trial'
                 ? 'Test Drive de Venda'
                 : finalidadeComercial === 'evento'
-                ? 'Evento Comercial'
-                : finalidadeComercial === 'midia'
-                ? 'Captação de Mídia'
-                : 'Uso Institucional'
+                  ? 'Evento Comercial'
+                  : finalidadeComercial === 'midia'
+                    ? 'Captação de Mídia'
+                    : 'Uso Institucional'
             }${cotaUtilizada ? ` • Cota ${cotaUtilizada}` : ''}] ${observacoes}`.trim()
           : observacoes;
 
-        // Save in local DB
         const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
         reservationDB.create({
           embarcacaoId: selectedBoatId,
@@ -2165,7 +2099,6 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     }
   };
 
-  // TELA DE CONFIRMAÇÃO COM CALENDÁRIO E WHATSAPP
   if (isSuccessState && confirmedData) {
     const { boat, client, dates, observacoes: obs, isGoogleSynced } = confirmedData;
     const formattedDates = dates.map(d => {
@@ -2176,93 +2109,82 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     });
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-        <div className="bg-white rounded-xl shadow-2xl border border-[#E5E7EB] w-full max-w-4xl overflow-hidden flex flex-col max-h-[90dvh] animate-in zoom-in-95">
-          {/* Header */}
-          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E5E7EB] bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
+      <Dialog open onOpenChange={(open) => { if (!open) handleFinish(); }}>
+        <DialogContent className="max-w-4xl max-h-[90dvh] flex flex-col p-0 gap-0">
+          <DialogHeader className="px-6 py-4 border-b border-border bg-muted/40 shrink-0">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#111827]">Reserva Confirmada com Sucesso!</h3>
-                <p className="text-xs text-[#6B7280]">
+                <DialogTitle className="text-base">Reserva Confirmada com Sucesso!</DialogTitle>
+                <DialogDescription className="text-xs">
                   O agendamento foi salvo. Confira o calendário da embarcação abaixo.
-                </p>
+                </DialogDescription>
               </div>
             </div>
-            <button
-              onClick={handleFinish}
-              className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111827] hover:bg-[#F3F4F6] cursor-pointer"
-              title="Fechar e atualizar"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          </DialogHeader>
 
-          {/* Content */}
-          <div className="p-6 space-y-5 overflow-y-auto flex-1 subtle-scrollbar">
-            {/* Reservation Summary Card */}
-            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4">
+          <div className="p-6 space-y-5 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
+            <div className="bg-muted/40 border border-border rounded-xl p-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-[#64748B] block mb-0.5">Embarcação</span>
-                  <p className="font-semibold text-[#1E293B] text-sm flex items-center gap-1.5">
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground block mb-0.5">Embarcação</span>
+                  <p className="font-semibold text-foreground text-sm flex items-center gap-1.5">
                     <span>{getBoatCode(boat)}</span>
-                    <span className="text-slate-400 font-normal">•</span>
+                    <span className="text-muted-foreground font-normal">•</span>
                     <span className="truncate">{boat.nome}</span>
                   </p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-[#64748B] block mb-0.5">Cotista / Coproprietário</span>
-                  <p className="font-semibold text-[#1E293B] text-sm truncate">{client.nome}</p>
-                  <p className="text-[11px] text-[#64748B]">
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground block mb-0.5">Cotista / Coproprietário</span>
+                  <p className="font-semibold text-foreground text-sm truncate">{client.nome}</p>
+                  <p className="text-[11px] text-muted-foreground">
                     {client.cota ? `Cota ${client.cota}` : 'Sem cota'}
                     {client.telefone ? ` • ${client.telefone}` : ''}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-[#64748B] block mb-0.5">Data(s) da Saída</span>
-                  <p className="font-semibold text-[#1E293B] text-sm">
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground block mb-0.5">Data(s) da Saída</span>
+                  <p className="font-semibold text-foreground text-sm">
                     {formattedDates.join(', ')}
                   </p>
-                  <p className="text-[11px] text-[#64748B]">Dia Inteiro (8h às 18h)</p>
+                  <p className="text-[11px] text-muted-foreground">Dia Inteiro (8h às 18h)</p>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-[#64748B] block mb-0.5">Google Agenda</span>
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground block mb-0.5">Google Agenda</span>
                   {isGoogleSynced ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-100 text-emerald-800">
+                    <Badge variant="success" className="gap-1 text-[11px]">
                       <Check className="w-3 h-3" /> Sincronizado
-                    </span>
+                    </Badge>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-slate-200 text-slate-700">
+                    <Badge variant="secondary" className="text-[11px]">
                       Salvo Localmente
-                    </span>
+                    </Badge>
                   )}
                 </div>
               </div>
 
               {obs && (
-                <div className="mt-3 pt-2.5 border-t border-[#E2E8F0] text-xs text-[#475569]">
-                  <span className="font-semibold text-[#334155]">Observações: </span>
+                <div className="mt-3 pt-2.5 border-t border-border text-xs text-muted-foreground">
+                  <span className="font-semibold text-foreground">Observações: </span>
                   <span>{obs}</span>
                 </div>
               )}
             </div>
 
-            {/* Calendar Display */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#374151] uppercase tracking-wider flex items-center gap-1.5">
-                  <CalendarDays className="w-4 h-4 text-[#3758F9]" />
+                <span className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                  <CalendarDays className="w-4 h-4 text-primary" />
                   Calendário Mensal da Embarcação
                 </span>
-                <span className="text-[11px] text-[#6B7280]">
+                <span className="text-[11px] text-muted-foreground">
                   A reserva já está destacada na tabela abaixo
                 </span>
               </div>
 
-              <div id="new-booking-calendar-container" className="rounded-xl border border-slate-200 bg-slate-50/40 p-1">
+              <div id="new-booking-calendar-container" className="rounded-xl border border-border bg-muted/30 p-1">
                 <MonthlyCalendarGenerator
                   initialBoatId={boat.id}
                   initialDate={dates[0]}
@@ -2279,348 +2201,321 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
             </div>
           </div>
 
-          {/* Footer Actions */}
-          <div className="px-6 py-3.5 border-t border-[#E5E7EB] bg-slate-50 flex items-center justify-end shrink-0">
-            <button
-              type="button"
-              onClick={handleFinish}
-              className="px-6 py-2.5 bg-[#3758F9] hover:bg-[#1B44C8] text-white font-semibold text-sm rounded-lg transition-colors cursor-pointer shadow-xs inline-flex items-center gap-2"
-            >
+          <DialogFooter className="px-6 py-3.5 border-t border-border bg-muted/40 shrink-0">
+            <Button type="button" onClick={handleFinish}>
               <Check className="w-4 h-4" />
               <span>Concluir e Fechar</span>
-            </button>
-          </div>
-        </div>
-      </div>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-xl sm:rounded-lg shadow-xl border border-[#E5E7EB] w-full max-w-lg overflow-hidden flex flex-col max-h-[90dvh]">
-        {/* Modal Header */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
-          <div>
-            <h3 className="text-base font-bold text-[#111827]">Nova Reserva / Agendamento</h3>
-            <p className="text-xs text-[#6B7280]">Realize o agendamento de saída para embarcação cotizada.</p>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111827] hover:bg-[#F3F4F6] cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-lg max-h-[90dvh] flex flex-col p-0 gap-0">
+        <DialogHeader className="px-6 py-4 border-b border-border shrink-0">
+          <DialogTitle className="text-base">Nova Reserva / Agendamento</DialogTitle>
+          <DialogDescription className="text-xs">
+            Realize o agendamento de saída para embarcação cotizada.
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* Modal Body Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
-          {errorMsg && (
-            <div className="bg-[#FEF2F2] border border-[#EF4444]/30 rounded-lg p-3 text-xs text-[#DC2626] flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {/* 1. Embarcação com Busca */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#374151] uppercase">Embarcação *</label>
-            <SearchableSelect
-              options={boatOptions}
-              value={selectedBoatId}
-              onChange={(val) => {
-                setSelectedBoatId(val);
-                setSelectedClientId('');
-              }}
-              placeholder="Selecione uma embarcação..."
-              searchPlaceholder="Pesquisar por nome ou código..."
-              buttonClassName="w-full bg-white border border-[#D1D5DB] rounded-lg px-3.5 py-2.5 text-sm text-[#374151] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none flex items-center justify-between"
-            />
-            {selectedBoatId && boats.find(b => b.id === selectedBoatId)?.emManutencao && (
-              <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 p-2.5 rounded-lg text-amber-800 text-xs mt-1.5">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso de Manutenção</span>
-                  <span className="leading-tight">A embarcação selecionada encontra-se marcada em manutenção.</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Cotista / Coproprietário com Busca */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#374151] uppercase">Cotista / Coproprietário *</label>
-            <SearchableSelect
-              options={clientOptions}
-              value={selectedClientId}
-              onChange={(val) => setSelectedClientId(val)}
-              disabled={!selectedBoatId || availableOwners.length === 0}
-              placeholder={
-                !selectedBoatId
-                  ? 'Selecione primeiro a embarcação'
-                  : availableOwners.length === 0
-                  ? 'Nenhum cotista vinculado a este barco'
-                  : 'Selecione o cotista / coproprietário...'
-              }
-              searchPlaceholder="Pesquisar por nome ou telefone..."
-              buttonClassName="w-full bg-white border border-[#D1D5DB] rounded-lg px-3.5 py-2.5 text-sm text-[#374151] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none flex items-center justify-between disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF]"
-            />
-            {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.statusFinanceiro === 'inadimplente' && (
-              <div className="flex items-start gap-2 bg-rose-50 border border-rose-200 p-2.5 rounded-lg text-rose-800 text-xs mt-1.5">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso Financeiro</span>
-                  <span className="leading-tight">
-                    Cliente com pendência financeira (Inadimplente). {availableOwners.find(o => o.id === selectedClientId)?.observacoesFinanceiras}
-                  </span>
-                </div>
-              </div>
-            )}
-            {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.status === 'inativo' && (
-              <div className="flex items-start gap-2 bg-slate-100 border border-slate-300 p-2.5 rounded-lg text-slate-800 text-xs mt-1.5">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-slate-600" />
-                <div>
-                  <span className="font-bold uppercase tracking-wider block text-[10px] text-slate-700">Cadastro Inativo</span>
-                  <span className="leading-tight text-slate-600">Este cliente está com o cadastro inativo. Reative-o na tela de Clientes antes de prosseguir.</span>
-                </div>
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <div className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
+            {errorMsg && (
+              <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-3 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
               </div>
             )}
 
-            {/* PAINEL DE DIREITO DE USO COMERCIAL (EL MEXICANO) */}
-            {selectedClientId && (isInternalMexicano(selectedClientId) || isInternalMexicano(availableOwners.find(o => o.id === selectedClientId)?.nome)) && (
-              <div className="mt-2.5 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/90 space-y-3 animate-in fade-in">
-                <div className="flex items-center gap-2 text-amber-900 font-bold text-xs">
-                  <Anchor className="w-4 h-4 text-amber-700 shrink-0" />
-                  <span>Direito de Uso Comercial — Agendamento de Fração em Estoque</span>
-                </div>
-                <p className="text-[11px] text-amber-850 leading-relaxed text-stone-600">
-                  Como a <strong>El Mexicano</strong> detém a titularidade das cotas não vendidas, este agendamento reserva uma fração do estoque para demonstrações, respeitando a agenda dos cotistas reais e manutenções.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                  <div>
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block mb-1">
-                      Finalidade do Uso *
-                    </label>
-                    <select
-                      value={finalidadeComercial}
-                      onChange={(e) => setFinalidadeComercial(e.target.value as any)}
-                      className="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-xs font-semibold text-stone-800 focus:border-amber-500 outline-none"
-                    >
-                      <option value="sea_trial">Test Drive de Venda</option>
-                      <option value="evento">Evento Comercial / Demonstração</option>
-                      <option value="midia">Captação de Mídia / Marketing</option>
-                      <option value="institucional">Uso Institucional Mexicano</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block mb-1">
-                      Cota de Estoque Utilizada
-                    </label>
-                    <select
-                      value={cotaUtilizada}
-                      onChange={(e) => setCotaUtilizada(e.target.value)}
-                      className="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-xs font-semibold text-stone-800 focus:border-amber-500 outline-none"
-                    >
-                      {boatStockResumo?.listaDisponiveis && boatStockResumo.listaDisponiveis.length > 0 ? (
-                        boatStockResumo.listaDisponiveis.map(cCode => (
-                          <option key={cCode} value={cCode}>
-                            {cCode} (Estoque El Mexicano)
-                          </option>
-                        ))
-                      ) : (
-                        <option value="C1">C1 (Estoque El Mexicano)</option>
-                      )}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3. Modo de Agendamento (Um Dia vs Dias Distintos) */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#374151] uppercase">Tipo de Agendamento</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setBookingMode('single')}
-                className={`py-2 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
-                  bookingMode === 'single'
-                    ? 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9] font-semibold'
-                    : 'border-[#D1D5DB] text-[#4B5563] hover:bg-[#F9FAFB]'
-                }`}
-              >
-                Um Dia
-              </button>
-              <button
-                type="button"
-                onClick={() => setBookingMode('distinct')}
-                className={`py-2 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
-                  bookingMode === 'distinct'
-                    ? 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9] font-semibold'
-                    : 'border-[#D1D5DB] text-[#4B5563] hover:bg-[#F9FAFB]'
-                }`}
-              >
-                Dias Distintos
-              </button>
-            </div>
-          </div>
-
-          {bookingMode === 'single' ? (
+            {/* 1. Embarcação */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#374151] uppercase">Data da Saída *</label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                required
-                className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3.5 py-2.5 text-sm text-[#374151] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none"
+              <Label className="text-xs font-semibold uppercase">Embarcação *</Label>
+              <SearchableSelect
+                options={boatOptions}
+                value={selectedBoatId}
+                onChange={(val) => {
+                  setSelectedBoatId(val);
+                  setSelectedClientId('');
+                }}
+                placeholder="Selecione uma embarcação..."
+                searchPlaceholder="Pesquisar por nome ou código..."
+                buttonClassName="w-full bg-card border border-input rounded-lg px-3.5 py-2.5 text-sm text-foreground outline-none flex items-center justify-between"
               />
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-[#374151] uppercase">
-                Datas da Saída (Dias Distintos) *
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="date"
-                  value={distinctInput}
-                  onChange={(e) => setDistinctInput(e.target.value)}
-                  className="flex-1 bg-white border border-[#D1D5DB] rounded-lg px-3.5 py-2 text-sm text-[#374151] focus:border-[#3758F9] focus:ring-2 focus:ring-[#3758F9]/10 outline-none"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddDistinctDate();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={handleAddDistinctDate}
-                  className="px-4 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Adicionar</span>
-                </button>
-              </div>
-
-              {/* Listagem dos dias distintos adicionados */}
-              {distinctDates.length > 0 ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
-                    <span>{distinctDates.length} {distinctDates.length === 1 ? 'dia selecionado' : 'dias selecionados'}:</span>
-                    <button
-                      type="button"
-                      onClick={() => setDistinctDates([])}
-                      className="text-rose-600 hover:underline cursor-pointer font-medium"
-                    >
-                      Limpar todos
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg subtle-scrollbar">
-                    {distinctDates.map(dStr => {
-                      const p = new Date(dStr + 'T12:00:00');
-                      const formatted = isNaN(p.getTime())
-                        ? dStr
-                        : p.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
-                      const closedMatch = marinaDatasFechadas.find(cd => cd.data === dStr);
-                      return (
-                        <span
-                          key={dStr}
-                          title={closedMatch ? `Marina fechada: ${closedMatch.motivo || 'Fechamento programado'}` : undefined}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
-                            closedMatch
-                              ? 'bg-rose-50 text-rose-700 border-rose-200'
-                              : 'bg-[#EEF2FF] text-[#3758F9] border-[#3758F9]/20'
-                          }`}
-                        >
-                          {closedMatch ? (
-                            <CalendarOff className="w-3 h-3 text-rose-600" />
-                          ) : (
-                            <CalendarIcon className="w-3 h-3 text-[#3758F9]" />
-                          )}
-                          <span>{formatted}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveDistinctDate(dStr)}
-                            className="text-current opacity-70 hover:text-rose-600 cursor-pointer ml-0.5"
-                            title="Remover data"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      );
-                    })}
+              {selectedBoatId && boats.find(b => b.id === selectedBoatId)?.emManutencao && (
+                <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 p-2.5 rounded-lg text-amber-800 dark:text-amber-300 text-xs mt-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso de Manutenção</span>
+                    <span className="leading-tight">A embarcação selecionada encontra-se marcada em manutenção.</span>
                   </div>
                 </div>
-              ) : (
-                <p className="text-xs text-[#9CA3AF] bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg p-2.5 text-center">
-                  Nenhum dia adicionado ainda. Escolha a data acima e clique em "Adicionar".
-                </p>
               )}
             </div>
-          )}
 
-          {/* Marina Closed Dates Alert */}
-          {(() => {
-            const targetList = bookingMode === 'single' ? (date ? [date] : []) : distinctDates;
-            const matchedClosed = targetList
-              .map(d => marinaDatasFechadas.find(cd => cd.data === d))
-              .filter((x): x is MarinaClosedDate => Boolean(x));
-            if (matchedClosed.length === 0) return null;
-            return (
-              <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-900 flex items-start gap-2.5">
-                <CalendarOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <span className="font-bold uppercase tracking-wider block text-[10px] text-rose-800">
-                    Atenção: Marina Fechada na(s) data(s) selecionada(s)
-                  </span>
-                  <ul className="space-y-0.5 text-[11px] text-rose-800">
-                    {matchedClosed.map(item => (
-                      <li key={item.data}>
-                        <strong>{formatClosedDateBR(item.data)}</strong>
-                        {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
-                      </li>
-                    ))}
-                  </ul>
+            {/* 2. Cotista / Coproprietário */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold uppercase">Cotista / Coproprietário *</Label>
+              <SearchableSelect
+                options={clientOptions}
+                value={selectedClientId}
+                onChange={(val) => setSelectedClientId(val)}
+                disabled={!selectedBoatId || availableOwners.length === 0}
+                placeholder={
+                  !selectedBoatId
+                    ? 'Selecione primeiro a embarcação'
+                    : availableOwners.length === 0
+                      ? 'Nenhum cotista vinculado a este barco'
+                      : 'Selecione o cotista / coproprietário...'
+                }
+                searchPlaceholder="Pesquisar por nome ou telefone..."
+                buttonClassName="w-full bg-card border border-input rounded-lg px-3.5 py-2.5 text-sm text-foreground outline-none flex items-center justify-between disabled:bg-muted disabled:text-muted-foreground"
+              />
+              {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.statusFinanceiro === 'inadimplente' && (
+                <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-lg text-rose-800 dark:text-rose-300 text-xs mt-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso Financeiro</span>
+                    <span className="leading-tight">
+                      Cliente com pendência financeira (Inadimplente). {availableOwners.find(o => o.id === selectedClientId)?.observacoesFinanceiras}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
+              )}
+              {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.status === 'inativo' && (
+                <div className="flex items-start gap-2 bg-muted border border-border p-2.5 rounded-lg text-foreground text-xs mt-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" />
+                  <div>
+                    <span className="font-bold uppercase tracking-wider block text-[10px]">Cadastro Inativo</span>
+                    <span className="leading-tight text-muted-foreground">
+                      Este cliente está com o cadastro inativo. Reative-o na tela de Clientes antes de prosseguir.
+                    </span>
+                  </div>
+                </div>
+              )}
 
-          {/* 4. Observações */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#374151] uppercase">Observações (Opcional)</label>
-            <textarea
-              value={observacoes}
-              onChange={(e) => setObservacoes(e.target.value)}
-              placeholder="Ex: Saída com marinheiro, solicitação de gelo, etc..."
-              rows={2}
-              className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3.5 py-2 text-sm text-[#374151] focus:border-[#3758F9] outline-none"
-            />
+              {/* PAINEL DE DIREITO DE USO COMERCIAL */}
+              {selectedClientId && (isInternalMexicano(selectedClientId) || isInternalMexicano(availableOwners.find(o => o.id === selectedClientId)?.nome)) && (
+                <div className="mt-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-3 animate-in fade-in">
+                  <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-xs">
+                    <Anchor className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                    <span>Direito de Uso Comercial — Agendamento de Fração em Estoque</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Como a <strong>El Mexicano</strong> detém a titularidade das cotas não vendidas, este agendamento reserva uma fração do estoque para demonstrações, respeitando a agenda dos cotistas reais e manutenções.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                        Finalidade do Uso *
+                      </Label>
+                      <Select value={finalidadeComercial} onValueChange={(v) => setFinalidadeComercial(v as any)}>
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="sea_trial">Test Drive de Venda</SelectItem>
+                          <SelectItem value="evento">Evento Comercial / Demonstração</SelectItem>
+                          <SelectItem value="midia">Captação de Mídia / Marketing</SelectItem>
+                          <SelectItem value="institucional">Uso Institucional Mexicano</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                        Cota de Estoque Utilizada
+                      </Label>
+                      <Select
+                        value={cotaUtilizada || (boatStockResumo?.listaDisponiveis?.[0] ?? 'C1')}
+                        onValueChange={setCotaUtilizada}
+                      >
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {boatStockResumo?.listaDisponiveis && boatStockResumo.listaDisponiveis.length > 0 ? (
+                            boatStockResumo.listaDisponiveis.map(cCode => (
+                              <SelectItem key={cCode} value={cCode}>
+                                {cCode} (Estoque El Mexicano)
+                              </SelectItem>
+                            ))
+                          ) : (
+                            <SelectItem value="C1">C1 (Estoque El Mexicano)</SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Modo de Agendamento */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold uppercase">Tipo de Agendamento</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={bookingMode === 'single' ? 'default' : 'outline'}
+                  onClick={() => setBookingMode('single')}
+                >
+                  Um Dia
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={bookingMode === 'distinct' ? 'default' : 'outline'}
+                  onClick={() => setBookingMode('distinct')}
+                >
+                  Dias Distintos
+                </Button>
+              </div>
+            </div>
+
+            {bookingMode === 'single' ? (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase">Data da Saída *</Label>
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  required
+                />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Label className="text-xs font-semibold uppercase">
+                  Datas da Saída (Dias Distintos) *
+                </Label>
+                <div className="flex gap-2">
+                  <Input
+                    type="date"
+                    value={distinctInput}
+                    onChange={(e) => setDistinctInput(e.target.value)}
+                    className="flex-1"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddDistinctDate();
+                      }
+                    }}
+                  />
+                  <Button type="button" size="sm" onClick={handleAddDistinctDate} className="shrink-0">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Adicionar</span>
+                  </Button>
+                </div>
+
+                {distinctDates.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>{distinctDates.length} {distinctDates.length === 1 ? 'dia selecionado' : 'dias selecionados'}:</span>
+                      <button
+                        type="button"
+                        onClick={() => setDistinctDates([])}
+                        className="text-destructive hover:underline cursor-pointer font-medium"
+                      >
+                        Limpar todos
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 bg-muted/50 border border-border rounded-lg subtle-scrollbar">
+                      {distinctDates.map(dStr => {
+                        const p = new Date(dStr + 'T12:00:00');
+                        const formatted = isNaN(p.getTime())
+                          ? dStr
+                          : p.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+                        const closedMatch = marinaDatasFechadas.find(cd => cd.data === dStr);
+                        return (
+                          <Badge
+                            key={dStr}
+                            variant={closedMatch ? 'destructive' : 'secondary'}
+                            title={closedMatch ? `Marina fechada: ${closedMatch.motivo || 'Fechamento programado'}` : undefined}
+                            className="gap-1.5 py-1 px-2 text-xs"
+                          >
+                            {closedMatch ? (
+                              <CalendarOff className="w-3 h-3" />
+                            ) : (
+                              <CalendarIcon className="w-3 h-3" />
+                            )}
+                            <span>{formatted}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDistinctDate(dStr)}
+                              className="opacity-70 hover:text-destructive cursor-pointer ml-0.5"
+                              title="Remover data"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </Badge>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground bg-muted/50 border border-border rounded-lg p-2.5 text-center">
+                    Nenhum dia adicionado ainda. Escolha a data acima e clique em "Adicionar".
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Marina Closed Dates Alert */}
+            {(() => {
+              const targetList = bookingMode === 'single' ? (date ? [date] : []) : distinctDates;
+              const matchedClosed = targetList
+                .map(d => marinaDatasFechadas.find(cd => cd.data === d))
+                .filter((x): x is MarinaClosedDate => Boolean(x));
+              if (matchedClosed.length === 0) return null;
+              return (
+                <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-3 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5">
+                  <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <span className="font-bold uppercase tracking-wider block text-[10px]">
+                      Atenção: Marina Fechada na(s) data(s) selecionada(s)
+                    </span>
+                    <ul className="space-y-0.5 text-[11px]">
+                      {matchedClosed.map(item => (
+                        <li key={item.data}>
+                          <strong>{formatClosedDateBR(item.data)}</strong>
+                          {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* 4. Observações */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold uppercase">Observações (Opcional)</Label>
+              <Textarea
+                value={observacoes}
+                onChange={(e) => setObservacoes(e.target.value)}
+                placeholder="Ex: Saída com marinheiro, solicitação de gelo, etc..."
+                rows={2}
+              />
+            </div>
           </div>
 
-          {/* Footer Actions */}
-          <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-end gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 border border-[#E5E7EB] rounded-lg text-sm font-medium text-[#374151] hover:bg-[#F3F4F6] cursor-pointer"
-            >
+          <DialogFooter className="p-4 sm:px-6 border-t border-border bg-muted/40 flex flex-row justify-end gap-2 shrink-0">
+            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
               Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-6 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-sm font-medium shadow-xs cursor-pointer inline-flex items-center gap-2"
-            >
+            </Button>
+            <Button type="submit" disabled={isSubmitting}>
               {isSubmitting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
               <span>{isSubmitting ? 'Salvando...' : 'Confirmar Reserva'}</span>
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -2635,7 +2530,7 @@ interface EditStatusModalProps {
 }
 
 function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusModalProps) {
-  const [statusVal, setStatusVal] = useState<'agendado' | 'confirmado' | 'cancelado'>(reserva.status as any || 'agendado');
+  const [statusVal, setStatusVal] = useState<'agendado' | 'confirmado' | 'cancelado'>((reserva.status as any) || 'agendado');
   const [destino, setDestino] = useState(reserva.destino || 'Iate Club - Rodeadouro');
   const [horaSaida, setHoraSaida] = useState(reserva.previsaoSaida || '11:30');
   const [horaChegada, setHoraChegada] = useState(reserva.previsaoChegada || '17:28');
@@ -2647,7 +2542,6 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
   const boat = boatDB.getById(reserva.embarcacaoId);
   const client = clientDB.getById(reserva.clienteId);
 
-  // Gera o texto padronizado: "CONFIRMADO - M49 - JOSE PHELIPE AQUINO BRANDAO    |  Saída: 13:30"
   const getConfirmationFormattedText = () => {
     const boatCode = boat ? getBoatCode(boat) : (reserva.embarcacaoId ? `M${reserva.embarcacaoId}` : 'M00');
     const clientName = (client?.nome || 'CLIENTE').trim().toUpperCase();
@@ -2704,16 +2598,34 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
         observações: observacoes
       });
 
-      // Update in Google Calendar if connected
       if (reserva.googleEventId && isCalendarConnected() && boat && client) {
         try {
-          await updateGoogleCalendarEvent(reserva.googleEventId, boat, client, updated);
+          const boatCode = getBoatCode(boat);
+          const ownerName = client.nome || 'Desconhecido';
+          const statusTitle = statusVal === 'confirmado' ? 'Confirmado' : statusVal === 'cancelado' ? 'Cancelado' : 'Agendado';
+          const finalTitle = statusVal === 'cancelado' ? `${boatCode} - ${ownerName} (CANCELADO)` : `${boatCode} - ${ownerName}`;
+          const lines = [
+            'Reservado via Reservas Náuticas',
+            `Status: ${statusTitle}`,
+            ...(statusVal === 'confirmado' ? [
+              `Destino: ${destino}`,
+              `Previsão de Saída: ${horaSaida}`,
+              `Previsão de Chegada: ${horaChegada}`,
+              `Pessoas a bordo: ${pessoasABordo}`
+            ] : []),
+            `Embarcação: ${boatCode}`,
+            `Proprietário: ${ownerName}`,
+            `Obs: ${observacoes || 'Nenhuma'}`
+          ];
+          await updateGoogleCalendarEvent(reserva.googleEventId, boatCode, {
+            summary: finalTitle,
+            description: lines.join('\n')
+          });
         } catch (gErr) {
           console.warn('Google Calendar update warning:', gErr);
         }
       }
 
-      // Ao marcar como confirmado, copia para a área de transferência no formato solicitado
       if (statusVal === 'confirmado') {
         const textToCopy = getConfirmationFormattedText();
         await copyToClipboard(textToCopy);
@@ -2730,141 +2642,125 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-xl sm:rounded-lg shadow-xl border border-[#E5E7EB] w-full max-w-md overflow-hidden flex flex-col max-h-[90dvh]">
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
-          <div className="min-w-0">
-            <h3 className="text-base font-bold text-[#111827]">Atualizar Status da Reserva</h3>
-            <p className="text-xs text-[#6B7280] truncate">
-              {boat ? getBoatCode(boat) : 'Barco'} • {client ? client.nome : 'Cliente'} ({reserva.data})
-            </p>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111827] cursor-pointer shrink-0">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-md max-h-[90dvh] flex flex-col p-0 gap-0">
+        <DialogHeader className="px-6 py-4 border-b border-border shrink-0">
+          <DialogTitle className="text-base">Atualizar Status da Reserva</DialogTitle>
+          <DialogDescription className="text-xs truncate">
+            {boat ? getBoatCode(boat) : 'Barco'} • {client ? client.nome : 'Cliente'} ({reserva.data})
+          </DialogDescription>
+        </DialogHeader>
 
-        <form onSubmit={handleSave} className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto subtle-scrollbar">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#374151] uppercase">Status da Reserva</label>
-            <select
-              value={statusVal}
-              onChange={(e) => setStatusVal(e.target.value as any)}
-              className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3.5 py-2.5 text-sm text-[#374151] focus:border-[#3758F9] outline-none"
-            >
-              <option value="agendado">Agendado (Pendente)</option>
-              <option value="confirmado">Confirmado (Liberado para Saída)</option>
-              <option value="cancelado">Cancelado</option>
-            </select>
-          </div>
+        <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto subtle-scrollbar">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold uppercase">Status da Reserva</Label>
+              <Select value={statusVal} onValueChange={(v) => setStatusVal(v as any)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="agendado">Agendado (Pendente)</SelectItem>
+                  <SelectItem value="confirmado">Confirmado (Liberado para Saída)</SelectItem>
+                  <SelectItem value="cancelado">Cancelado</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-          {/* Banner de Cópia Automática se Confirmado */}
-          {statusVal === 'confirmado' && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-emerald-900 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  Texto formatado para cópia:
-                </span>
-                <button
-                  type="button"
-                  onClick={handleManualCopy}
-                  className="px-2 py-0.5 bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 rounded font-medium text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  {copiedManual ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-600" />
-                      <span>Copiado!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3 text-emerald-700" />
-                      <span>Copiar</span>
-                    </>
-                  )}
-                </button>
+            {statusVal === 'confirmado' && (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Texto formatado para cópia:
+                  </span>
+                  <Button type="button" variant="outline" size="xs" onClick={handleManualCopy}>
+                    {copiedManual ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span>Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <p className="font-mono text-[11px] bg-card p-2 rounded border border-emerald-500/25 text-foreground break-all select-all">
+                  {getConfirmationFormattedText()}
+                </p>
+                <p className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                  Ao salvar, este texto será copiado automaticamente para sua área de transferência.
+                </p>
               </div>
-              <p className="font-mono text-[11px] bg-white/80 p-2 rounded border border-emerald-200/60 text-slate-800 break-all select-all">
-                {getConfirmationFormattedText()}
-              </p>
-              <p className="text-[10px] text-emerald-700">
-                ✨ Ao salvar, este texto será copiado automaticamente para sua área de transferência.
-              </p>
-            </div>
-          )}
+            )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#374151] uppercase">Previsão Saída</label>
-              <input
-                type="time"
-                value={horaSaida}
-                onChange={(e) => setHoraSaida(e.target.value)}
-                className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3 py-2 text-xs text-[#374151] focus:border-[#3758F9] outline-none"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase">Previsão Saída</Label>
+                <Input
+                  type="time"
+                  value={horaSaida}
+                  onChange={(e) => setHoraSaida(e.target.value)}
+                  className="text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase">Previsão Retorno</Label>
+                <Input
+                  type="time"
+                  value={horaChegada}
+                  onChange={(e) => setHoraChegada(e.target.value)}
+                  className="text-xs"
+                />
+              </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase">Pessoas a Bordo</Label>
+                <Input
+                  type="number"
+                  min="1"
+                  value={pessoasABordo}
+                  onChange={(e) => setPessoasABordo(e.target.value)}
+                  className="text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase">Destino</Label>
+                <Input
+                  type="text"
+                  value={destino}
+                  onChange={(e) => setDestino(e.target.value)}
+                  className="text-xs"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#374151] uppercase">Previsão Retorno</label>
-              <input
-                type="time"
-                value={horaChegada}
-                onChange={(e) => setHoraChegada(e.target.value)}
-                className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3 py-2 text-xs text-[#374151] focus:border-[#3758F9] outline-none"
+              <Label className="text-xs font-semibold uppercase">Observações</Label>
+              <Textarea
+                value={observacoes}
+                onChange={(e) => setObservacoes(e.target.value)}
+                rows={2}
+                className="text-xs"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#374151] uppercase">Pessoas a Bordo</label>
-              <input
-                type="number"
-                min="1"
-                value={pessoasABordo}
-                onChange={(e) => setPessoasABordo(e.target.value)}
-                className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3 py-2 text-xs text-[#374151] focus:border-[#3758F9] outline-none"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#374151] uppercase">Destino</label>
-              <input
-                type="text"
-                value={destino}
-                onChange={(e) => setDestino(e.target.value)}
-                className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3 py-2 text-xs text-[#374151] focus:border-[#3758F9] outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#374151] uppercase">Observações</label>
-            <textarea
-              value={observacoes}
-              onChange={(e) => setObservacoes(e.target.value)}
-              rows={2}
-              className="w-full bg-white border border-[#D1D5DB] rounded-lg px-3 py-2 text-xs text-[#374151] focus:border-[#3758F9] outline-none"
-            />
-          </div>
-
-          <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-end gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isUpdating}
-              className="px-4 py-2 border border-[#E5E7EB] rounded-lg text-sm font-medium text-[#374151] hover:bg-[#F3F4F6] cursor-pointer"
-            >
+          <DialogFooter className="p-4 sm:px-6 border-t border-border bg-muted/40 flex flex-row justify-end gap-2 shrink-0">
+            <Button type="button" variant="outline" onClick={onClose} disabled={isUpdating}>
               Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isUpdating}
-              className="px-5 py-2 bg-[#3758F9] hover:bg-[#1B44C8] text-white rounded-lg text-sm font-medium shadow-xs cursor-pointer"
-            >
+            </Button>
+            <Button type="submit" disabled={isUpdating}>
               {isUpdating ? 'Salvando...' : 'Salvar Alterações'}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

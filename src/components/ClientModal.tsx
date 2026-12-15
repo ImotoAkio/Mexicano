@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User, Ship, Building2, Plus, X, Check, Loader2, FileText, Compass, MapPin, Lock, AlertTriangle, ChevronRight } from 'lucide-react';
-import { clientDB, boatDB } from '../db';
+import { clientDB, boatDB, getLastRemoteSavePromise, syncWithRemote } from '../db';
 import { Cliente, Embarcacao } from '../types';
 import {
   normalizeCotaCode,
@@ -39,6 +39,8 @@ export default function ClientModal({
   const [boats, setBoats] = useState<Embarcacao[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabType>('dados');
+  const [isSaving, setIsSaving] = useState(false);
+  const initializedSessionRef = useRef<string | null>(null);
 
   // Identifica se o usuário atual é da Marina
   const isMarinaUser = lockEmpresa === 'MARINA' || userRole === 'marina_gerente' || userRole === 'marina_operador' || userRole === 'marina' || (() => {
@@ -88,7 +90,8 @@ export default function ClientModal({
   ): string => {
     if (!boatId) return 'C1';
     const allClients = clientDB.getAll().filter(c => c.id !== editingClient?.id);
-    const boatObj = boats.find(b => b.id === boatId);
+    const sourceBoats = boats.length > 0 ? boats : (propBoats && propBoats.length > 0 ? propBoats : boatDB.getAll());
+    const boatObj = sourceBoats.find(b => b.id === boatId);
     const configuredTotal = getConfiguredTotalCotas(boatObj);
     const occupiedMap = getBoatCotaOccupancyMap(boatId, allClients, boatObj);
     const otherDiag = getBoatCotaDiagnostics(boatId, allClients, boatObj);
@@ -275,6 +278,17 @@ export default function ClientModal({
   }, [propBoats, isOpen]);
 
   useEffect(() => {
+    if (!isOpen) {
+      initializedSessionRef.current = null;
+      return;
+    }
+
+    const sessionKey = editingClient?.id ? `edit:${editingClient.id}` : 'new';
+    if (initializedSessionRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionRef.current = sessionKey;
+
     if (isOpen) {
       setActiveTab('dados');
       if (editingClient) {
@@ -327,7 +341,7 @@ export default function ClientModal({
         setObservacoesFinanceiras(editingClient.observacoesFinanceiras || '');
 
         if (isMarinaUser) {
-          setEmpresas(['MARINA']);
+          setEmpresas(Array.from(new Set([...normalizeEmpresas(editingClient.empresas), 'MARINA'])));
         } else {
           setEmpresas(normalizeEmpresas(editingClient.empresas));
         }
@@ -337,16 +351,13 @@ export default function ClientModal({
         setStatus('ativo');
 
         if (isMarinaUser) {
-          const marinaBoats = (propBoats && propBoats.length > 0 ? propBoats : boatDB.getAll()).filter(isBoatMarina);
-          const defaultBoatId = marinaBoats[0]?.id || '';
-          const nextFree = defaultBoatId ? findNextFreeCotaForBoat(defaultBoatId, []) : 'C1';
-          setClientBoats([{ embarcacaoId: defaultBoatId, cota: nextFree, plano: 'normal' }]);
+          setClientBoats([]);
           setEmpresas(['MARINA']);
         } else {
           const availableBoats = propBoats && propBoats.length > 0 ? propBoats : boatDB.getAll();
           const defaultBoatId = availableBoats[0]?.id || '';
           const nextFree = defaultBoatId ? findNextFreeCotaForBoat(defaultBoatId, []) : 'C1';
-          setClientBoats([{ embarcacaoId: defaultBoatId, cota: nextFree, plano: 'normal' }]);
+          setClientBoats(defaultBoatId && nextFree ? [{ embarcacaoId: defaultBoatId, cota: nextFree, plano: 'normal' }] : []);
           setEmpresas(defaultEmpresas && defaultEmpresas.length > 0 ? defaultEmpresas : ['VALE']);
         }
 
@@ -421,8 +432,9 @@ export default function ClientModal({
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (isMarinaUser && isValeReadOnly) {
       showToast('Clientes exclusivos da Vale Administradora não podem ser alterados na Marina.', 'error');
       return;
@@ -530,11 +542,27 @@ export default function ClientModal({
         acessorios: boats.find(b => b.id === cb.embarcacaoId)?.tipo === 'lancha' ? cb.acessorios : undefined
       }));
 
+      // Preservar vínculos não-Marina pré-existentes caso usuário da Marina edite cliente de ambas empresas
+      if (isMarinaUser && editingClient && Array.isArray(editingClient.embarcacoes)) {
+        for (const oldEb of editingClient.embarcacoes) {
+          if (!oldEb?.embarcacaoId) continue;
+          const bObj = boats.find(b => b.id === oldEb.embarcacaoId);
+          if (bObj && !isBoatMarina(bObj) && !normalizedCotasList.some(x => x.embarcacaoId === oldEb.embarcacaoId && x.cota === oldEb.cota)) {
+            normalizedCotasList.push({
+              embarcacaoId: oldEb.embarcacaoId,
+              cota: oldEb.cota || 'C1',
+              plano: oldEb.plano || 'normal',
+              acessorios: oldEb.acessorios
+            });
+          }
+        }
+      }
+
       const primaryBoat = normalizedCotasList[0];
       let saved: Cliente;
 
       const finalEmpresas = isMarinaUser
-        ? ['MARINA']
+        ? (editingClient ? Array.from(new Set([...normalizeEmpresas(editingClient.empresas), 'MARINA'])) : ['MARINA'])
         : normalizeEmpresas(empresas);
 
       const clientDataPayload = {
@@ -569,18 +597,27 @@ export default function ClientModal({
         status
       };
 
+      setIsSaving(true);
       if (editingId) {
         saved = clientDB.update(editingId, clientDataPayload);
-        showToast('Cliente atualizado com sucesso!');
       } else {
         saved = clientDB.create(clientDataPayload);
-        showToast('Cliente cadastrado com sucesso!');
       }
 
+      const remoteRes = await getLastRemoteSavePromise();
+      if (!remoteRes.ok) {
+        await syncWithRemote(true).catch(() => {});
+        showToast(remoteRes.error || 'Erro ao salvar cliente no servidor.', 'error');
+        return;
+      }
+
+      showToast(editingId ? 'Cliente atualizado com sucesso!' : 'Cliente cadastrado com sucesso!');
       onSave(saved);
       onClose();
     } catch (err: any) {
       showToast(err.message || 'Erro ao salvar cliente', 'error');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -973,7 +1010,7 @@ export default function ClientModal({
                             </span>
                           </div>
 
-                          {clientBoats.length > 1 && !isValeReadOnly && (
+                          {!isValeReadOnly && (
                             <button
                               type="button"
                               onClick={() => setClientBoats(clientBoats.filter((_, i) => i !== idx))}
@@ -1257,7 +1294,7 @@ export default function ClientModal({
                     <div
                       onClick={() => {
                         if (isMarinaUser) {
-                          showToast('O cotista cadastrado na Marina deve obrigatoriamente manter o vínculo com a Marina Club.', 'info');
+                          showToast('O cotista cadastrado na Marina deve obrigatoriamente manter o vínculo com a Marina Club.', 'error');
                           return;
                         }
                         if (!empresas.includes('MARINA')) {
@@ -1270,10 +1307,20 @@ export default function ClientModal({
                           setEmpresas(empresas.filter(x => x !== 'MARINA'));
                         }
                       }}
-                      className="p-4 rounded-xl border border-blue-200/90 bg-blue-50/40 text-blue-950 shadow-2xs flex items-start gap-3 select-none cursor-pointer hover:border-blue-300 transition-colors"
+                      className={`p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 select-none ${
+                        isMarinaUser || empresas.includes('MARINA')
+                          ? 'border-blue-200/90 bg-blue-50/40 text-blue-950 shadow-2xs hover:border-blue-300'
+                          : 'bg-white border-slate-200 hover:border-slate-300 text-slate-600'
+                      }`}
                     >
-                      <div className="w-4 h-4 mt-0.5 rounded flex items-center justify-center shrink-0 bg-blue-600 border border-blue-600 text-white">
-                        <Check className="w-3 h-3 stroke-[2.5]" />
+                      <div
+                        className={`w-4 h-4 mt-0.5 rounded flex items-center justify-center shrink-0 border transition-all ${
+                          isMarinaUser || empresas.includes('MARINA')
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : 'bg-white border-slate-300'
+                        }`}
+                      >
+                        {(isMarinaUser || empresas.includes('MARINA')) && <Check className="w-3 h-3 stroke-[2.5]" />}
                       </div>
 
                       <div className="min-w-0 flex-1">
@@ -1667,15 +1714,15 @@ export default function ClientModal({
               <button
                 id="submit-save-client"
                 type="submit"
-                disabled={Boolean(isValeReadOnly)}
-                className={`px-5 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer shadow-xs inline-flex items-center gap-1.5 active:scale-95 ${
+                disabled={Boolean(isValeReadOnly) || isSaving}
+                className={`px-5 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer shadow-xs inline-flex items-center gap-1.5 active:scale-95 disabled:opacity-60 ${
                   isValeReadOnly
                     ? 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed opacity-75'
                     : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-500/20'
                 }`}
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>{isValeReadOnly ? 'Somente Leitura' : editingId ? 'Salvar Alterações' : 'Salvar Cadastro'}</span>
+                <span>{isValeReadOnly ? 'Somente Leitura' : isSaving ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Salvar Cadastro'}</span>
               </button>
             </div>
           </div>

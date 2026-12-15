@@ -22,6 +22,7 @@ import {
 } from "../server-db";
 import { io } from "../server";
 import { notifyReservationChangeForOperador } from "../server-marina-notifications";
+import { LAUNCH_MARINA_STATES, checkMarinaBoatBlock } from "./marina-agendamentos.routes";
 
 const router = Router();
 
@@ -161,6 +162,34 @@ router.post("/save", requireAdminAuth, async (req, res) => {
           actorName,
         }).catch(() => {});
       } else {
+        if (
+          currentPoolForPrev &&
+          data.origem !== "avulso" &&
+          data.embarcacaoId &&
+          data.embarcacaoId !== "embarcacao_avulsa" &&
+          data.status !== "cancelado"
+        ) {
+          const nextSt = String(data.statusMarina || "").toLowerCase().trim();
+          const prevSt = String(existingRes?.statusMarina || "").toLowerCase().trim();
+          const isNewReservation = !existingRes;
+          const isEnteringLaunch =
+            (LAUNCH_MARINA_STATES.has(nextSt) && !LAUNCH_MARINA_STATES.has(prevSt)) ||
+            (!existingRes?.horaDescida && Boolean(data.horaDescida)) ||
+            (!existingRes?.horaSaida && Boolean(data.horaSaida));
+
+          if (isNewReservation || isEnteringLaunch) {
+            const blockInfo = await checkMarinaBoatBlock(currentPoolForPrev, data.embarcacaoId, data.clienteId);
+            if (blockInfo) {
+              return res.status(403).json({
+                error: true,
+                code: "BOAT_FINANCIAL_BLOCK",
+                message: blockInfo.motivo,
+                blockInfo,
+              });
+            }
+          }
+        }
+
         const savedMeta = await upsertReservation(data);
         const syncedPv = await syncReservaToPasseiosVale({ ...data, origem: savedMeta.origem }).catch(() => null);
         if (syncedPv) {

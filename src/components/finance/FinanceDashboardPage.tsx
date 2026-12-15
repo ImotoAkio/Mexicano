@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { TransacaoFinanceira } from '../../types';
 import FinanceDashboard from './FinanceDashboard';
+import ApprovalsNotificationCard from './ApprovalsNotificationCard';
 import { RefreshCw, Building2, Plus } from 'lucide-react';
 import { STORAGE_KEYS } from '../../utils/constants';
 
@@ -8,6 +9,7 @@ interface FinanceDashboardPageProps {
   empresaFiltro?: string;
   privacyMode?: boolean;
   onOpenNovoLancamento?: () => void;
+  onOpenConferencia?: () => void;
   hideTopHeader?: boolean;
 }
 
@@ -15,6 +17,7 @@ export default function FinanceDashboardPage({
   empresaFiltro: externalEmpresaFiltro,
   privacyMode = false,
   onOpenNovoLancamento,
+  onOpenConferencia,
   hideTopHeader = false,
 }: FinanceDashboardPageProps) {
   const [transacoes, setTransacoes] = useState<TransacaoFinanceira[]>([]);
@@ -123,6 +126,15 @@ export default function FinanceDashboardPage({
             )}
           </div>
         </div>
+      )}
+
+      {/* Approvals & Conference Notification Card */}
+      {onOpenConferencia && (
+        <ApprovalsNotificationCard
+          variant="finance"
+          privacyMode={privacyMode}
+          onOpenConferencia={onOpenConferencia}
+        />
       )}
 
       {/* Content Area */}

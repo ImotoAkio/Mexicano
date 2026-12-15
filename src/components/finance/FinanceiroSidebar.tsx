@@ -4,10 +4,10 @@ import {
   LayoutDashboard,
   FileText,
   TrendingUp,
-  CalendarClock,
   Receipt,
   FileSearch,
   Droplets,
+  Gauge,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -15,10 +15,11 @@ import {
   CalendarDays,
   ClipboardList,
   Database,
-  MessageSquare,
   Users,
-  ArrowLeftRight
+  ArrowLeftRight,
+  ShieldCheck
 } from 'lucide-react';
+import { WhatsAppIcon } from '../icons/WhatsAppIcon';
 import logoMexicano from '../../assets/images/logo_mexicano_trim.png';
 import { TransacaoFinanceira } from '../../types';
 
@@ -28,6 +29,7 @@ interface NavItem {
   icon: React.ElementType;
   badge?: string;
   badgeType?: 'warning' | 'error' | 'info';
+  variant?: 'default' | 'whatsapp';
 }
 
 interface NavGroup {
@@ -42,6 +44,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Gestão & Fluxo',
     items: [
       { id: 'dashboard', label: 'Visão Geral', icon: LayoutDashboard },
+      { id: 'conferencia', label: 'Conferência & Aprovações', icon: ShieldCheck },
       { id: 'lancamentos', label: 'Lançamentos', icon: FileText },
       { id: 'fluxo', label: 'Fluxo de Caixa', icon: TrendingUp },
     ],
@@ -50,11 +53,10 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'recebiveis',
     label: 'Recebíveis & Cobrança',
     items: [
-      { id: 'parcelas', label: 'Gestão de Parcelas', icon: CalendarClock },
       { id: 'boletos', label: 'Boletos & Cobrança', icon: Receipt },
       { id: 'repasses_asaas', label: 'Repasses Asaas', icon: ArrowLeftRight },
       { id: 'clientes', label: 'Clientes & Cotistas', icon: Users },
-      { id: 'whatsapp', label: 'WhatsApp Cobrança', icon: MessageSquare },
+      { id: 'whatsapp', label: 'WhatsApp', icon: WhatsAppIcon, variant: 'whatsapp' },
     ],
   },
   {
@@ -63,7 +65,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'reservas', label: 'Consulta de Reservas', icon: CalendarDays },
       { id: 'agendamentos_relatorios', label: 'Relatórios & Agendamentos', icon: ClipboardList },
-      { id: 'combustivel', label: 'Combustível', icon: Droplets },
+      { id: 'combustivel', label: 'Abastecimentos', icon: Droplets },
+      { id: 'tanques', label: 'Controle de Tanques', icon: Gauge },
     ],
   },
   {
@@ -97,6 +100,7 @@ export default function FinanceiroSidebar({
   empresaFiltro = 'Todos',
 }: FinanceiroSidebarProps) {
   const [vencidosCount, setVencidosCount] = useState<number>(0);
+  const [pendentesConferenciaCount, setPendentesConferenciaCount] = useState<number>(0);
 
   const fetchResumo = async () => {
     try {
@@ -110,6 +114,9 @@ export default function FinanceiroSidebar({
         const data = await res.json();
         if (typeof data?.vencidosCount === 'number') {
           setVencidosCount(data.vencidosCount);
+        }
+        if (typeof data?.pendentesConferenciaCount === 'number') {
+          setPendentesConferenciaCount(data.pendentesConferenciaCount);
         }
       }
     } catch {
@@ -136,6 +143,8 @@ export default function FinanceiroSidebar({
     });
 
     socket.on('finance_update', handleUpdate);
+    socket.on('finance_updated', handleUpdate);
+    socket.on('finance_conferencia_updated', handleUpdate);
 
     return () => {
       window.removeEventListener('finance_updated', handleUpdate);
@@ -159,6 +168,12 @@ export default function FinanceiroSidebar({
       badgeText = `${vencidosCount}`;
       badgeColorClass = 'text-rose-700 bg-rose-50 border border-rose-200/60';
     }
+    if (item.id === 'conferencia' && pendentesConferenciaCount > 0) {
+      badgeText = `${pendentesConferenciaCount}`;
+      badgeColorClass = 'text-amber-800 bg-amber-50 border border-amber-200/80';
+    }
+
+    const isWhatsApp = item.variant === 'whatsapp';
 
     return (
       <button
@@ -168,19 +183,26 @@ export default function FinanceiroSidebar({
         className={`relative w-full flex items-center ${
           collapsed ? 'justify-center px-0 h-10' : 'gap-2.5 px-3 h-9'
         } rounded-lg text-[13px] transition-colors cursor-pointer ${
-          isActive
-            ? 'bg-mx-ink-100 text-mx-ink font-semibold'
-            : 'text-stone-600 font-medium hover:bg-stone-100 hover:text-stone-900'
+          isWhatsApp
+            ? isActive
+              ? 'bg-[#25D366]/15 text-[#075E54] font-semibold'
+              : 'text-[#128C7E] font-medium hover:bg-[#25D366]/10 hover:text-[#075E54]'
+            : isActive
+              ? 'bg-mx-ink-100 text-mx-ink font-semibold'
+              : 'text-stone-600 font-medium hover:bg-stone-100 hover:text-stone-900'
         }`}
       >
         {isActive && (
           <span
             className={`absolute ${
               collapsed ? '-left-2 top-2 bottom-2 w-[3px]' : '-left-3 top-1.5 bottom-1.5 w-[3px]'
-            } rounded-r-full bg-mx-ink`}
+            } rounded-r-full ${isWhatsApp ? 'bg-[#25D366]' : 'bg-mx-ink'}`}
           />
         )}
-        <Icon className="w-4 h-4 shrink-0" strokeWidth={isActive ? 2.25 : 1.75} />
+        <Icon
+          className={`w-4 h-4 shrink-0 ${isWhatsApp ? 'text-[#25D366]' : ''}`}
+          strokeWidth={isActive ? 2.25 : 1.75}
+        />
         {!collapsed && <span className="flex-1 text-left truncate">{item.label}</span>}
         {!collapsed && badgeText && (
           <span className={`text-[10px] font-semibold rounded-md px-1.5 py-0.5 tabular-nums ${badgeColorClass}`}>
@@ -188,7 +210,11 @@ export default function FinanceiroSidebar({
           </span>
         )}
         {collapsed && badgeText && (
-          <span className="absolute top-2 right-3 w-2 h-2 rounded-full ring-2 ring-white bg-rose-500" />
+          <span
+            className={`absolute top-2 right-3 w-2 h-2 rounded-full ring-2 ring-white ${
+              item.id === 'conferencia' ? 'bg-amber-500' : 'bg-rose-500'
+            }`}
+          />
         )}
       </button>
     );

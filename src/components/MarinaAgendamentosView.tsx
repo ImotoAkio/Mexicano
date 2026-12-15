@@ -10,6 +10,7 @@ import { JetSkiIcon } from './icons/JetSkiIcon';
 import { io } from 'socket.io-client';
 import MarinaAgendamentoModal from './MarinaAgendamentoModal';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
+import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
 import { Embarcacao, Cliente, Reserva } from '../types';
 import { boatDB, clientDB, reservationDB } from '../db';
 import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
@@ -29,19 +30,50 @@ export default function MarinaAgendamentosView() {
   // Data
   const [reservas, setReservas] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
+    byBoatId: {},
+    byBoatClient: {},
+  });
 
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<any | null>(null);
   const [initialDateForModal, setInitialDateForModal] = useState<string | undefined>(undefined);
   const [selectedPlanoReserva, setSelectedPlanoReserva] = useState<any | null>(null);
+  const [removingItem, setRemovingItem] = useState<any | null>(null);
 
   // Day Drawer in Calendar view
-  const [selectedDayInfo, setSelectedDayInfo] = useState<{ dayStr: string; reservas: any[] } | null>(null);
+  const [selectedDayDate, setSelectedDayDate] = useState<string | null>(null);
   const { getClosedDate } = useMarinaClosedDates();
+
+  const fetchBoatBlocks = async () => {
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) return;
+      const res = await fetch('/api/marina/bloqueios-financeiros', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
+      }
+    } catch {}
+  };
+
+  const getReservaBlockInfo = (r: any) => {
+    if (!r || r.origem === 'avulso' || !r.embarcacaoId || r.embarcacaoId === 'embarcacao_avulsa') return null;
+    if (r.clienteId && r.clienteId !== 'cliente_avulso' && r.clienteId !== 'cliente_marina') {
+      const bc = boatBlocks.byBoatClient[`${r.embarcacaoId}::${r.clienteId}`];
+      if (bc?.blocked) return bc;
+    }
+    const bb = boatBlocks.byBoatId[r.embarcacaoId];
+    if (bb?.isBoatWideBlock) return bb;
+    return null;
+  };
 
   const fetchAgendamentos = async (showLoadingAnimation = true) => {
     if (showLoadingAnimation) setLoading(true);
+    fetchBoatBlocks();
     try {
       const token = localStorage.getItem('admin_token');
       const res = await fetch('/api/marina/agendamentos', {
@@ -92,11 +124,11 @@ export default function MarinaAgendamentosView() {
 
   const nextMonth = () => {
     setCurrentDate(new Date(currentYear, currentMonth + 1, 1));
-    setSelectedDayInfo(null);
+    setSelectedDayDate(null);
   };
   const prevMonth = () => {
     setCurrentDate(new Date(currentYear, currentMonth - 1, 1));
-    setSelectedDayInfo(null);
+    setSelectedDayDate(null);
   };
 
   const monthName = currentDate.toLocaleString('pt-BR', { month: 'long', year: 'numeric' });
@@ -192,20 +224,50 @@ export default function MarinaAgendamentosView() {
     return days;
   }, [currentYear, currentMonth, reservas]);
 
+  const selectedDayInfo = useMemo(() => {
+    if (!selectedDayDate) return null;
+    const dayReservas = reservas
+      .filter(r => r.data === selectedDayDate && r.status !== 'cancelado')
+      .sort((a, b) => {
+        const horaA = a.previsaoSaida || a.horaSaida || '99:99';
+        const horaB = b.previsaoSaida || b.horaSaida || '99:99';
+        return horaA.localeCompare(horaB);
+      });
+    return { dayStr: selectedDayDate, reservas: dayReservas };
+  }, [selectedDayDate, reservas]);
+
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const handleCancelAgendamento = async (id: string) => {
-    if (!window.confirm('Deseja realmente cancelar este agendamento?')) return;
-    try {
-      const token = localStorage.getItem('admin_token');
-      await fetch(`/api/marina/agendamentos/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      fetchAgendamentos();
-    } catch (e) {
-      alert('Erro ao cancelar agendamento.');
+  const handleConfirmCancelAgendamento = async (reserva: any) => {
+    const token = localStorage.getItem('admin_token');
+    const res = await fetch(`/api/marina/agendamentos/${reserva.id}`, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.message || 'Erro ao cancelar agendamento.');
     }
+    setReservas(prev => prev.map(r => (r.id === reserva.id ? { ...r, status: 'cancelado' } : r)));
+    if (selectedPlanoReserva?.id === reserva.id) setSelectedPlanoReserva(null);
+  };
+
+  const handleConfirmDeletePermanentAgendamento = async (reserva: any) => {
+    const token = localStorage.getItem('admin_token');
+    const res = await fetch(`/api/marina/agendamentos/${reserva.id}?permanent=true`, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.message || 'Erro ao excluir agendamento.');
+    }
+    setReservas(prev => prev.filter(r => r.id !== reserva.id));
+    if (selectedPlanoReserva?.id === reserva.id) setSelectedPlanoReserva(null);
+  };
+
+  const handleCancelAgendamento = (reserva: any) => {
+    setRemovingItem(reserva);
   };
 
   return (
@@ -495,7 +557,7 @@ export default function MarinaAgendamentosView() {
               <button
                 onClick={() => {
                   setCurrentDate(new Date());
-                  setSelectedDayInfo(null);
+                  setSelectedDayDate(null);
                 }}
                 className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
               >
@@ -540,7 +602,7 @@ export default function MarinaAgendamentosView() {
                   title={closedInfo ? `Marina fechada: ${closedInfo.motivo || 'Fechamento programado'}` : undefined}
                   onClick={() => {
                     if (item.isCurrentMonth) {
-                      setSelectedDayInfo({ dayStr: item.dateStr, reservas: item.reservas });
+                      setSelectedDayDate(item.dateStr);
                     }
                   }}
                   className={`min-h-[95px] p-2 transition-all flex flex-col justify-between cursor-pointer relative group ${
@@ -661,7 +723,7 @@ export default function MarinaAgendamentosView() {
                     key={`m-${item.dateStr}-${idx}`}
                     onClick={() => {
                       if (item.isCurrentMonth) {
-                        setSelectedDayInfo({ dayStr: item.dateStr, reservas: item.reservas });
+                        setSelectedDayDate(item.dateStr);
                       }
                     }}
                     className={`min-h-[54px] p-1 flex flex-col items-center justify-between transition-all cursor-pointer ${
@@ -731,7 +793,7 @@ export default function MarinaAgendamentosView() {
                     <span>Agendar para este dia</span>
                   </button>
                   <button
-                    onClick={() => setSelectedDayInfo(null)}
+                    onClick={() => setSelectedDayDate(null)}
                     className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors"
                   >
                     <X className="w-4 h-4" />
@@ -787,6 +849,18 @@ export default function MarinaAgendamentosView() {
                                 Marina
                               </span>
                             ) : null}
+                            {(() => {
+                              const bInfo = getReservaBlockInfo(res);
+                              if (!bInfo) return null;
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-200 uppercase"
+                                  title={bInfo.motivo}
+                                >
+                                  <AlertCircle className="w-2.5 h-2.5" /> Bloqueio Fin.
+                                </span>
+                              );
+                            })()}
                           </div>
                           {res.embarcacaoVaga && (
                             <span className="text-[10px] font-bold text-blue-600">
@@ -854,9 +928,9 @@ export default function MarinaAgendamentosView() {
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            onClick={() => handleCancelAgendamento(res.id)}
+                            onClick={() => handleCancelAgendamento(res)}
                             className="p-1 text-slate-500 hover:text-rose-600 rounded hover:bg-slate-50"
-                            title="Cancelar Agendamento"
+                            title="Cancelar ou excluir agendamento"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -915,9 +989,23 @@ export default function MarinaAgendamentosView() {
                         {/* Embarcação & Vaga */}
                         <td className="py-3 px-4">
                           <div className="flex flex-col">
-                            <span className="font-extrabold text-slate-900">
-                              {res.embarcacaoNome || res.modeloAvulso}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-extrabold text-slate-900">
+                                {res.embarcacaoNome || res.modeloAvulso}
+                              </span>
+                              {(() => {
+                                const bInfo = getReservaBlockInfo(res);
+                                if (!bInfo) return null;
+                                return (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-200 uppercase"
+                                    title={bInfo.motivo}
+                                  >
+                                    <AlertCircle className="w-2.5 h-2.5" /> Bloqueio Fin.
+                                  </span>
+                                );
+                              })()}
+                            </div>
                             {res.embarcacaoVaga ? (
                               <span className="text-[10px] font-bold text-blue-600">
                                 Vaga {res.embarcacaoVaga}
@@ -1023,9 +1111,9 @@ export default function MarinaAgendamentosView() {
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                             <button
-                              onClick={() => handleCancelAgendamento(res.id)}
+                              onClick={() => handleCancelAgendamento(res)}
                               className="p-1.5 text-slate-500 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors"
-                              title="Cancelar Agendamento"
+                              title="Cancelar ou excluir agendamento"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1128,9 +1216,9 @@ export default function MarinaAgendamentosView() {
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => handleCancelAgendamento(res.id)}
+                          onClick={() => handleCancelAgendamento(res)}
                           className="p-2 text-rose-700 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
-                          title="Cancelar"
+                          title="Cancelar ou excluir"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1161,8 +1249,28 @@ export default function MarinaAgendamentosView() {
           reservation={selectedPlanoReserva}
           boat={boatDB.getById(selectedPlanoReserva.embarcacaoId)}
           client={clientDB.getById(selectedPlanoReserva.clienteId)}
+          onEdit={(res) => {
+            setSelectedPlanoReserva(null);
+            setEditingItem(res);
+            setIsModalOpen(true);
+          }}
+          onDelete={(res) => {
+            setSelectedPlanoReserva(null);
+            setRemovingItem(res);
+          }}
         />
       )}
+
+      {/* Modal de Confirmação para Cancelar ou Excluir */}
+      <RemoverFilaConfirmModal
+        isOpen={!!removingItem}
+        reservation={removingItem}
+        boatTitle={removingItem ? (removingItem.embarcacaoNome || removingItem.modeloAvulso || boatDB.getById(removingItem.embarcacaoId)?.nome || 'Embarcação') : ''}
+        clientTitle={removingItem ? (removingItem.clienteNome || removingItem.nomeAvulso || clientDB.getById(removingItem.clienteId)?.nome || 'Cliente') : ''}
+        onClose={() => setRemovingItem(null)}
+        onConfirmCancel={handleConfirmCancelAgendamento}
+        onConfirmDeletePermanent={handleConfirmDeletePermanentAgendamento}
+      />
     </div>
   );
 }

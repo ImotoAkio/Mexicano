@@ -59,6 +59,7 @@ export default function FinanceLancamentoDrawer({
   const [frequencia, setFrequencia] = useState<'mensal' | 'semanal'>('mensal');
   const [qtdRecorrencias, setQtdRecorrencias] = useState<number>(12);
   const [diaVencimentoRecorrente, setDiaVencimentoRecorrente] = useState<number>(new Date().getDate());
+  const [enviarParaGemp, setEnviarParaGemp] = useState<boolean>(false);
 
   // Reset form when modal opens
   useEffect(() => {
@@ -87,6 +88,7 @@ export default function FinanceLancamentoDrawer({
         setFrequencia('mensal');
         setQtdRecorrencias(12);
         setDiaVencimentoRecorrente(new Date().getDate());
+        setEnviarParaGemp(false);
       } else {
         setTipo('receita');
         setEmpresa(defaultEmpresa === 'Todos' ? 'Mexicano' : defaultEmpresa);
@@ -106,6 +108,7 @@ export default function FinanceLancamentoDrawer({
         setFrequencia('mensal');
         setQtdRecorrencias(12);
         setDiaVencimentoRecorrente(new Date().getDate());
+        setEnviarParaGemp(false);
       }
     }
   }, [open, editingItem, defaultEmpresa]);
@@ -218,6 +221,7 @@ export default function FinanceLancamentoDrawer({
         contaBancariaId
       }]);
     } else if (isRepetir && modoRepeticao === 'parcelado') {
+      const gempMeta = enviarParaGemp ? { sendToGempRequested: true } : undefined;
       const lancamentos = parcelas.map(p => ({
         tipo,
         empresa,
@@ -234,13 +238,15 @@ export default function FinanceLancamentoDrawer({
         status: 'lancado' as const,
         numeroParcela: p.numero,
         totalParcelas: qtdParcelas,
-        grupoParcelamentoId: `GRP-${Date.now()}`
+        grupoParcelamentoId: `GRP-${Date.now()}`,
+        ...(gempMeta ? { metadata: gempMeta } : {})
       }));
       onSave(lancamentos as any);
     } else if (isRepetir && modoRepeticao === 'recorrente') {
       const lancamentos = [];
       const baseDate = new Date(vencimento + 'T12:00:00');
       const grupoId = `GRP-REC-${Date.now()}`;
+      const gempMeta = enviarParaGemp ? { sendToGempRequested: true } : undefined;
 
       for (let i = 0; i < qtdRecorrencias; i++) {
         const pDate = buildDateWithFixedDay(baseDate, i, diaVencimentoRecorrente);
@@ -260,7 +266,8 @@ export default function FinanceLancamentoDrawer({
           status: 'lancado' as const,
           numeroParcela: i + 1,
           totalParcelas: qtdRecorrencias,
-          grupoParcelamentoId: grupoId
+          grupoParcelamentoId: grupoId,
+          ...(gempMeta ? { metadata: gempMeta } : {})
         });
       }
       onSave(lancamentos as any);
@@ -278,7 +285,8 @@ export default function FinanceLancamentoDrawer({
         fornecedorId: tipo === 'despesa' ? fornecedorId : undefined,
         embarcacaoId,
         contaBancariaId,
-        status: 'lancado' as const
+        status: 'lancado' as const,
+        ...(enviarParaGemp ? { metadata: { sendToGempRequested: true } } : {})
       }]);
     }
   };
@@ -574,6 +582,33 @@ export default function FinanceLancamentoDrawer({
                       <option value="Marina Velho Chico">Marina Velho Chico</option>
                     </select>
                   </div>
+
+                  {!editingItem && ['Marina Velho Chico', 'Vale Administradora', 'Mexicano'].includes(empresa) && (
+                    <label className="flex items-start gap-3 p-3 rounded-xl bg-white border border-stone-200 hover:border-amber-300 transition-colors cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={enviarParaGemp}
+                        onChange={e => setEnviarParaGemp(e.target.checked)}
+                        className="mt-0.5 rounded border-stone-300 text-stone-900 focus:ring-0 cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-stone-900 block">
+                          Enviar lançamento também ao ERP GEMP
+                        </span>
+                        <span className="text-[11px] text-stone-500 block">
+                          Base destino:{' '}
+                          <strong className="text-stone-700">
+                            {empresa === 'Marina Velho Chico'
+                              ? 'Marina Velho Chico • VTDADOS1.FDB'
+                              : empresa === 'Vale Administradora'
+                              ? 'Vale Administradora • VTDADOS2.FDB'
+                              : 'Mexicano • VTDADOS.FDB'}
+                          </strong>
+                          {' '}(requer {tipo === 'receita' ? 'cliente' : 'fornecedor'} vinculado)
+                        </span>
+                      </div>
+                    </label>
+                  )}
                 </div>
               </div>
             )}

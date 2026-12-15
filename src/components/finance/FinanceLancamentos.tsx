@@ -264,13 +264,22 @@ export default function FinanceLancamentos({
 
     try {
       const token = localStorage.getItem('admin_token');
-      await fetch('/api/financeiro/transacoes/save', {
+      const res = await fetch('/api/financeiro/transacoes/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ action: 'upsert', data: withIds })
       });
+      const json = await res.json().catch(() => ({}));
       fetchData();
       window.dispatchEvent(new CustomEvent('finance_updated'));
+      if (json?.gempSync) {
+        if (json.gempSync.failed > 0) {
+          const firstErr = json.gempSync.results?.find((r: any) => r.status === 'error')?.message || 'Falha ao enviar ao GEMP.';
+          alert(`Lançamento salvo localmente, mas falhou ao enviar ao GEMP (${json.gempSync.sent} enviados, ${json.gempSync.failed} falha): ${firstErr}`);
+        } else if (json.gempSync.sent > 0) {
+          alert(`Lançamento salvo e enviado ao GEMP com sucesso (${json.gempSync.sent} título(s))!`);
+        }
+      }
     } catch(e) {
       console.error("Erro ao salvar lançamentos", e);
     }
@@ -631,9 +640,9 @@ export default function FinanceLancamentos({
           break;
         case 'aguardando_aprovacao':
           mainBadge = (
-            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-blue-700 bg-blue-50 border border-blue-200/60 inline-flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-              Aguardando Apr.
+            <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-amber-800 bg-amber-50 border border-amber-200/80 inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              Aguard. Conferência
             </span>
           );
           break;

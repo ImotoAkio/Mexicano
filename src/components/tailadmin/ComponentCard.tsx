@@ -1,5 +1,5 @@
 import React from "react";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 
 export interface ComponentCardProps {
   title?: React.ReactNode;
@@ -22,28 +22,29 @@ export const ComponentCard: React.FC<ComponentCardProps> = ({
 }) => {
   return (
     <div
+      data-slot="component-card"
       className={cn(
-        "rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden transition-all duration-200",
+        "rounded-xl border border-border/80 bg-card text-card-foreground shadow-xs overflow-hidden transition-all duration-200",
         className
       )}
     >
       {(title || action || subtitle) && (
         <div
           className={cn(
-            "flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-4.5 border-b border-slate-100",
+            "flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-4 border-b border-border/70",
             headerClassName
           )}
         >
           <div>
             {typeof title === "string" ? (
-              <h3 className="text-base font-semibold text-slate-900 tracking-tight">
+              <h3 className="text-base font-semibold text-foreground tracking-tight">
                 {title}
               </h3>
             ) : (
               title
             )}
             {subtitle && (
-              <p className="mt-0.5 text-xs font-normal text-slate-500">
+              <p className="mt-0.5 text-xs font-normal text-muted-foreground">
                 {subtitle}
               </p>
             )}

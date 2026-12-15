@@ -30,7 +30,7 @@ import {
 
 export default function FinanceGempMigrationPage() {
   // Parâmetros de extração do Firebird
-  const [empresaQuery, setEmpresaQuery] = useState<string>('AMBAS');
+  const [empresaQuery, setEmpresaQuery] = useState<string>('TODAS');
   const [tipoQuery, setTipoQuery] = useState<string>('AMBOS');
   const [escopoQuery, setEscopoQuery] = useState<
     'abertos_e_quitados_corte' | 'apenas_abertos' | 'todo_historico'
@@ -74,13 +74,23 @@ export default function FinanceGempMigrationPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Abas principais do módulo GEMP
-  const [activeTab, setActiveTab] = useState<'estrutura' | 'titulos' | 'conciliacao'>('estrutura');
+  const [activeTab, setActiveTab] = useState<'estrutura' | 'clientes' | 'titulos' | 'conciliacao'>('estrutura');
 
   // Estado Aba 1: Estrutura & Cadastros GEMP
   const [structureData, setStructureData] = useState<any | null>(null);
   const [loadingStructure, setLoadingStructure] = useState(false);
   const [syncingStructure, setSyncingStructure] = useState(false);
   const [reclassifying, setReclassifying] = useState(false);
+
+  // Estado Aba Clientes GEMP (Importação Seletiva)
+  const [clientesEmpresaKey, setClientesEmpresaKey] = useState<'MARINA' | 'VALE_ADMINISTRADORA' | 'MEXICANO'>('MARINA');
+  const [clientesData, setClientesData] = useState<any | null>(null);
+  const [loadingClientes, setLoadingClientes] = useState(false);
+  const [importingClientes, setImportingClientes] = useState(false);
+  const [clienteSearch, setClienteSearch] = useState('');
+  const [clienteFilter, setClienteFilter] = useState<'com_taxa' | 'com_abertos' | 'com_embarcacao' | 'existe_outra_empresa' | 'novo' | 'ja_vinculado' | 'todos'>('com_taxa');
+  const [selectedClientCodes, setSelectedClientCodes] = useState<Set<number>>(new Set());
+  const [importClientBoats, setImportClientBoats] = useState<boolean>(true);
 
   // Estado Aba 3: Fila de Conciliação Asaas <-> GEMP
   const [conciliacaoData, setConciliacaoData] = useState<any | null>(null);
@@ -107,6 +117,74 @@ export default function FinanceGempMigrationPage() {
       console.error('Erro ao buscar estrutura GEMP:', e);
     } finally {
       setLoadingStructure(false);
+    }
+  };
+
+  const handleFetchClientesPreview = async (overrideEmp?: 'MARINA' | 'VALE_ADMINISTRADORA' | 'MEXICANO') => {
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
+    const emp = overrideEmp || clientesEmpresaKey;
+    setLoadingClientes(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/financeiro/gemp/clientes-preview?empresa=${emp}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao consultar clientes no ERP GEMP.');
+      }
+      setClientesData(data);
+      setSelectedClientCodes(new Set());
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Erro ao buscar clientes do GEMP.');
+    } finally {
+      setLoadingClientes(false);
+    }
+  };
+
+  const handleImportSelectedClientes = async () => {
+    if (!clientesData?.clientes || selectedClientCodes.size === 0) return;
+    setImportingClientes(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      const selectedItems = (clientesData.clientes || [])
+        .filter((c: any) => selectedClientCodes.has(c.gempCodigo))
+        .map((c: any) => ({
+          gempCodigo: c.gempCodigo,
+          action: c.localClientId ? 'link_existing' : 'import_new',
+          existingClientId: c.localClientId || null,
+          importBoats: importClientBoats,
+        }));
+
+      const res = await fetch('/api/financeiro/gemp/clientes-import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          empresaKey: clientesEmpresaKey,
+          items: selectedItems,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao importar clientes selecionados.');
+      }
+      setSuccessMsg(
+        `Clientes processados: ${data.importedCount || 0} novos importados, ${data.linkedCount || 0} vinculados à empresa, ${data.boatsCreated || 0} embarcações criadas e ${data.txLinked || 0} lançamentos vinculados.`
+      );
+      setSelectedClientCodes(new Set());
+      window.dispatchEvent(new CustomEvent('db_updated'));
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      await Promise.all([handleFetchClientesPreview(), handleFetchPreview()]);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao importar clientes selecionados.');
+    } finally {
+      setImportingClientes(false);
     }
   };
 
@@ -203,7 +281,8 @@ export default function FinanceGempMigrationPage() {
 
       if (empresaQuery === 'MEXICANO') params.set('empresas', 'MEXICANO');
       else if (empresaQuery === 'VALE_ADMINISTRADORA') params.set('empresas', 'VALE_ADMINISTRADORA');
-      else params.set('empresas', 'MEXICANO,VALE_ADMINISTRADORA');
+      else if (empresaQuery === 'MARINA') params.set('empresas', 'MARINA');
+      else params.set('empresas', 'MEXICANO,VALE_ADMINISTRADORA,MARINA');
 
       if (tipoQuery === 'RECEITA') params.set('tipos', 'receita');
       else if (tipoQuery === 'DESPESA') params.set('tipos', 'despesa');
@@ -293,10 +372,10 @@ export default function FinanceGempMigrationPage() {
     setSuccessMsg(null);
     try {
       const token = localStorage.getItem('admin_token');
-      setEmpresaQuery('AMBAS');
+      setEmpresaQuery('TODAS');
       setTipoQuery('AMBOS');
       const params = new URLSearchParams({
-        empresas: 'MEXICANO,VALE_ADMINISTRADORA',
+        empresas: 'MEXICANO,VALE_ADMINISTRADORA,MARINA',
         tipos: 'receita,despesa',
         escopo: 'todo_historico',
       });
@@ -411,6 +490,48 @@ export default function FinanceGempMigrationPage() {
     } catch {
       setErrorMsg('Não foi possível acessar a área de transferência.');
     }
+  };
+
+  const filteredClientes = useMemo(() => {
+    const list = clientesData?.clientes || [];
+    const q = clienteSearch.toLowerCase().trim();
+    return list.filter((c: any) => {
+      if (clienteFilter === 'com_taxa' && !c.temTaxaAdm) return false;
+      if (clienteFilter === 'com_abertos' && !(c.titulosAbertos > 0)) return false;
+      if (clienteFilter === 'com_embarcacao' && !(c.embarcacoesGemp?.length > 0)) return false;
+      if (clienteFilter === 'existe_outra_empresa' && c.statusLocal !== 'existe_outra_empresa') return false;
+      if (clienteFilter === 'novo' && c.statusLocal !== 'novo') return false;
+      if (clienteFilter === 'ja_vinculado' && c.statusLocal !== 'ja_vinculado') return false;
+
+      if (q) {
+        const embs = (c.embarcacoesGemp || []).map((e: any) => `${e.nome} ${e.modelo} ${e.inscricao}`).join(' ');
+        const hay = `${c.nome} ${c.cpfCnpj} ${c.telefone} ${c.email} ${c.gempCodigo} ${embs}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [clientesData, clienteSearch, clienteFilter]);
+
+  const allFilteredClientesSelected = useMemo(() => {
+    if (filteredClientes.length === 0) return false;
+    return filteredClientes.every((c: any) => selectedClientCodes.has(c.gempCodigo));
+  }, [filteredClientes, selectedClientCodes]);
+
+  const toggleSelectAllClientes = () => {
+    const next = new Set(selectedClientCodes);
+    if (allFilteredClientesSelected) {
+      filteredClientes.forEach((c: any) => next.delete(c.gempCodigo));
+    } else {
+      filteredClientes.forEach((c: any) => next.add(c.gempCodigo));
+    }
+    setSelectedClientCodes(next);
+  };
+
+  const toggleSelectCliente = (gempCodigo: number) => {
+    const next = new Set(selectedClientCodes);
+    if (next.has(gempCodigo)) next.delete(gempCodigo);
+    else next.add(gempCodigo);
+    setSelectedClientCodes(next);
   };
 
   const filteredItems = useMemo(() => {
@@ -571,13 +692,15 @@ export default function FinanceGempMigrationPage() {
     }
   };
 
-  const handleClearImported = async (target: 'TODOS' | 'MEXICANO' | 'VALE_ADMINISTRADORA') => {
+  const handleClearImported = async (target: 'TODOS' | 'MEXICANO' | 'VALE_ADMINISTRADORA' | 'MARINA') => {
     const label =
       target === 'MEXICANO'
         ? 'da Mexicano Lanchas'
         : target === 'VALE_ADMINISTRADORA'
         ? 'da Vale Administradora'
-        : 'de ambas as empresas';
+        : target === 'MARINA'
+        ? 'da Marina Velho Chico'
+        : 'de todas as empresas';
 
     if (
       !window.confirm(
@@ -626,6 +749,8 @@ export default function FinanceGempMigrationPage() {
     mexicanoPag: 0,
     valeRec: 0,
     valePag: 0,
+    marinaRec: 0,
+    marinaPag: 0,
   };
 
   return (
@@ -907,15 +1032,38 @@ export default function FinanceGempMigrationPage() {
 
         <button
           type="button"
+          onClick={() => {
+            setActiveTab('clientes');
+            if (!clientesData) handleFetchClientesPreview();
+          }}
+          className={`flex-1 min-w-[180px] h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeTab === 'clientes'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>2. Clientes GEMP (Seletivo)</span>
+          {clientesData?.summary && (
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              activeTab === 'clientes' ? 'bg-amber-400 text-stone-950' : 'bg-stone-200 text-stone-700'
+            }`}>
+              {clientesData.summary.total}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('titulos')}
-          className={`flex-1 min-w-[200px] h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 min-w-[180px] h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
             activeTab === 'titulos'
               ? 'bg-stone-900 text-white shadow-xs'
               : 'text-stone-600 hover:bg-stone-100'
           }`}
         >
           <Database className="w-4 h-4" />
-          <span>2. Títulos (Receber & Pagar)</span>
+          <span>3. Títulos (Receber & Pagar)</span>
           {previewData?.summary && (
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
               activeTab === 'titulos' ? 'bg-amber-400 text-stone-950' : 'bg-stone-200 text-stone-700'
@@ -938,7 +1086,7 @@ export default function FinanceGempMigrationPage() {
           }`}
         >
           <ArrowLeftRight className="w-4 h-4" />
-          <span>3. Conciliação Asaas ↔ GEMP</span>
+          <span>4. Conciliação Asaas ↔ GEMP</span>
           {(conciliacaoData?.summary?.pendentes > 0 || conciliacaoData?.summary?.divergentes > 0 || structureData?.local?.conciliacaoPendentes > 0) && (
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-white">
               {(conciliacaoData?.summary
@@ -1016,7 +1164,7 @@ export default function FinanceGempMigrationPage() {
                 Espelho Estrutural do ERP GEMP (Firebird → Web)
               </h2>
               <p className="text-xs text-stone-500 mt-1">
-                Sincroniza em modo somente-leitura o Plano de Contas hierárquico (3 níveis), Contas Bancárias/Caixas, Centros de Custo e Fornecedores das bases Mexicano e Vale Administradora, mantendo isolamento Asaas por empresa.
+                Sincroniza em modo somente-leitura o Plano de Contas hierárquico (3 níveis), Contas Bancárias/Caixas, Centros de Custo e Fornecedores das bases Mexicano, Vale Administradora e Marina Velho Chico, mantendo isolamento Asaas por empresa.
               </p>
             </div>
 
@@ -1064,9 +1212,10 @@ export default function FinanceGempMigrationPage() {
                 {structureData?.local?.planosCount ?? 0}
                 <span className="text-xs font-medium text-stone-400 ml-1.5">locais ({structureData?.local?.planosGempCount ?? 0} GEMP)</span>
               </div>
-              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
-                <span>GEMP Mex: {structureData?.firebird?.MEXICANO?.planos ?? '—'}</span>
-                <span>GEMP Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.planos ?? '—'}</span>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex flex-wrap justify-between gap-1">
+                <span>Mex: {structureData?.firebird?.MEXICANO?.planos ?? '—'}</span>
+                <span>Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.planos ?? '—'}</span>
+                <span className="text-cyan-700 font-semibold">Marina: {structureData?.firebird?.MARINA?.planos ?? '—'}</span>
               </div>
             </div>
 
@@ -1079,9 +1228,10 @@ export default function FinanceGempMigrationPage() {
                 {structureData?.local?.contasCount ?? 0}
                 <span className="text-xs font-medium text-stone-400 ml-1.5">locais ({structureData?.local?.contasGempCount ?? 0} GEMP)</span>
               </div>
-              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
-                <span>GEMP Mex: {structureData?.firebird?.MEXICANO?.bancos ?? '—'}</span>
-                <span>GEMP Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.bancos ?? '—'}</span>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex flex-wrap justify-between gap-1">
+                <span>Mex: {structureData?.firebird?.MEXICANO?.bancos ?? '—'}</span>
+                <span>Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.bancos ?? '—'}</span>
+                <span className="text-cyan-700 font-semibold">Marina: {structureData?.firebird?.MARINA?.bancos ?? '—'}</span>
               </div>
             </div>
 
@@ -1094,9 +1244,10 @@ export default function FinanceGempMigrationPage() {
                 {structureData?.local?.centrosCount ?? 0}
                 <span className="text-xs font-medium text-stone-400 ml-1.5">locais ({structureData?.local?.centrosGempCount ?? 0} GEMP)</span>
               </div>
-              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex justify-between">
-                <span>GEMP Mex: {structureData?.firebird?.MEXICANO?.centros ?? '—'}</span>
-                <span>GEMP Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.centros ?? '—'}</span>
+              <div className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 flex flex-wrap justify-between gap-1">
+                <span>Mex: {structureData?.firebird?.MEXICANO?.centros ?? '—'}</span>
+                <span>Vale: {structureData?.firebird?.VALE_ADMINISTRADORA?.centros ?? '—'}</span>
+                <span className="text-cyan-700 font-semibold">Marina: {structureData?.firebird?.MARINA?.centros ?? '—'}</span>
               </div>
             </div>
 
@@ -1148,11 +1299,14 @@ export default function FinanceGempMigrationPage() {
                     {[
                       ...(structureData.amostraBancos.MEXICANO || []).map((b: any) => ({ ...b, base: 'MEXICANO' })),
                       ...(structureData.amostraBancos.VALE_ADMINISTRADORA || []).map((b: any) => ({ ...b, base: 'VALE_ADMINISTRADORA' })),
+                      ...(structureData.amostraBancos.MARINA || []).map((b: any) => ({ ...b, base: 'MARINA' })),
                     ].map((b: any, idx: number) => (
                       <tr key={`${b.base}_${b.codigo}_${idx}`} className="hover:bg-stone-50/70">
                         <td className="py-2.5 px-4">
-                          <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-semibold text-[10px]">
-                            {b.base === 'MEXICANO' ? 'Mexicano' : 'Vale Adm.'}
+                          <span className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
+                            b.base === 'MARINA' ? 'bg-cyan-50 text-cyan-800 border border-cyan-200' : 'bg-stone-100 text-stone-700'
+                          }`}>
+                            {b.base === 'MEXICANO' ? 'Mexicano' : b.base === 'MARINA' ? 'Marina Velho Chico' : 'Vale Adm.'}
                           </span>
                         </td>
                         <td className="py-2.5 px-3 font-mono font-bold text-stone-700">#{b.codigo}</td>
@@ -1176,6 +1330,234 @@ export default function FinanceGempMigrationPage() {
         </div>
       )}
 
+      {/* ABA CLIENTES GEMP (IMPORTAÇÃO SELETIVA) */}
+      {activeTab === 'clientes' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-cyan-600" />
+                  Importação Seletiva de Clientes do ERP GEMP
+                </h2>
+                <p className="text-xs text-stone-500 mt-1">
+                  Escolha exatamente quais clientes da Marina (ou de outra base) deseja importar para o sistema ou vincular a um cadastro já existente na Vale Administradora (clientes de ambas empresas).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <select
+                  value={clientesEmpresaKey}
+                  onChange={(e) => {
+                    const nextEmp = e.target.value as 'MARINA' | 'VALE_ADMINISTRADORA' | 'MEXICANO';
+                    setClientesEmpresaKey(nextEmp);
+                    handleFetchClientesPreview(nextEmp);
+                  }}
+                  className="h-9 px-3 rounded-xl bg-stone-50 border border-stone-200 text-xs font-semibold text-stone-800"
+                >
+                  <option value="MARINA">Marina Velho Chico (VTDADOS1.FDB)</option>
+                  <option value="VALE_ADMINISTRADORA">Vale Administradora (VTDADOS2.FDB)</option>
+                  <option value="MEXICANO">Mexicano Lanchas (VTDADOS.FDB)</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => handleFetchClientesPreview()}
+                  disabled={loadingClientes}
+                  className="h-9 px-3.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingClientes ? 'animate-spin' : ''}`} />
+                  <span>{loadingClientes ? 'Consultando...' : 'Atualizar Lista'}</span>
+                </button>
+              </div>
+            </div>
+
+            {clientesData?.summary && (
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'com_taxa', label: 'Com Taxa Adm.', count: clientesData.summary.comTaxaAdm },
+                  { id: 'com_abertos', label: 'Com Títulos em Aberto', count: clientesData.summary.comAbertos },
+                  { id: 'com_embarcacao', label: 'Com Embarcação', count: clientesData.summary.comEmbarcacao },
+                  { id: 'existe_outra_empresa', label: 'Já na Vale (Vincular Ambas)', count: clientesData.summary.existeOutraEmpresa },
+                  { id: 'novo', label: 'Novos', count: clientesData.summary.novos },
+                  { id: 'ja_vinculado', label: 'Já Vinculados', count: clientesData.summary.jaVinculados },
+                  { id: 'todos', label: 'Todos', count: clientesData.summary.total },
+                ].map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setClienteFilter(chip.id as any)}
+                    className={`h-8 px-3 rounded-full text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                      clienteFilter === chip.id
+                        ? 'bg-stone-900 text-white border-stone-900'
+                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                    }`}
+                  >
+                    <span>{chip.label}</span>
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      clienteFilter === chip.id ? 'bg-amber-400 text-stone-950' : 'bg-white text-stone-600'
+                    }`}>
+                      {chip.count ?? 0}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-stone-200/80 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-stone-200/80 bg-stone-50/50 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3 flex-1">
+                <div className="relative min-w-[220px] flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={clienteSearch}
+                    onChange={(e) => setClienteSearch(e.target.value)}
+                    placeholder="Buscar por nome, CPF/CNPJ, telefone ou embarcação..."
+                    className="w-full h-9 pl-9 pr-3 rounded-xl bg-white border border-stone-200 text-xs text-stone-800 focus:outline-none focus:border-stone-400"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-stone-700 font-medium cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={importClientBoats}
+                    onChange={(e) => setImportClientBoats(e.target.checked)}
+                    className="rounded border-stone-300 text-stone-900 focus:ring-0 cursor-pointer"
+                  />
+                  <span>Importar/vincular embarcações do GEMP junto</span>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="text-xs text-stone-500">
+                  Marcados: <strong className="text-stone-900">{selectedClientCodes.size}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleImportSelectedClientes}
+                  disabled={importingClientes || selectedClientCodes.size === 0}
+                  className="h-9 px-4 rounded-xl bg-mx-ink hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-xs"
+                >
+                  <ArrowDownToLine className="w-4 h-4" />
+                  <span>
+                    {importingClientes ? 'Importando...' : `Importar / Vincular (${selectedClientCodes.size})`}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-stone-200/80 bg-stone-50 text-[11px] font-semibold text-stone-500 uppercase tracking-wider">
+                    <th className="py-3 px-4 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredClientesSelected}
+                        onChange={toggleSelectAllClientes}
+                        className="rounded border-stone-300 text-stone-900 focus:ring-0 cursor-pointer"
+                      />
+                    </th>
+                    <th className="py-3 px-3">Cliente (GEMP)</th>
+                    <th className="py-3 px-3">Contato</th>
+                    <th className="py-3 px-3">Embarcações no GEMP</th>
+                    <th className="py-3 px-3 text-right">Financeiro GEMP</th>
+                    <th className="py-3 px-4 text-center">Situação no Sistema</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {filteredClientes.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-xs text-stone-400">
+                        {loadingClientes ? 'Consultando clientes no Firebird...' : 'Nenhum cliente encontrado neste filtro.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredClientes.map((c: any) => {
+                      const isChecked = selectedClientCodes.has(c.gempCodigo);
+                      return (
+                        <tr key={c.gempCodigo} className={`hover:bg-stone-50/70 ${isChecked ? 'bg-amber-50/20' : ''}`}>
+                          <td className="py-3 px-4 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelectCliente(c.gempCodigo)}
+                              className="rounded border-stone-300 text-stone-900 focus:ring-0 cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-semibold text-stone-900 flex items-center gap-1.5">
+                              <span>{c.nome}</span>
+                              {c.temTaxaAdm && (
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 text-[9px] font-bold uppercase">
+                                  Taxa Adm.
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-stone-500 font-mono">
+                              Cód #{c.gempCodigo} • {c.cpfCnpj || 'Sem CPF/CNPJ'}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-[11px] text-stone-600">
+                            <div>{c.telefone || '—'}</div>
+                            <div className="text-stone-400 truncate max-w-[180px]">{c.email || '—'}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            {c.embarcacoesGemp && c.embarcacoesGemp.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {c.embarcacoesGemp.map((eb: any) => (
+                                  <span
+                                    key={eb.gempCodigo}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 border border-stone-200 text-[10px] font-medium"
+                                    title={`Modelo: ${eb.modelo || '-'} | Inscrição: ${eb.inscricao || '-'}`}
+                                  >
+                                    <span>{eb.nome}</span>
+                                    {eb.modelo ? <span className="text-stone-400">({eb.modelo})</span> : null}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-stone-400 text-[11px]">Sem embarcação no GEMP</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right tabular-nums">
+                            <div className="font-semibold text-stone-800">
+                              {c.titulosAbertos > 0 ? `${c.titulosAbertos} aberto(s): ${formatBRL(c.valorEmAberto)}` : `${c.totalTitulos} título(s) quitado(s)`}
+                            </div>
+                            {c.titulosVencidos > 0 && (
+                              <div className="text-[11px] font-bold text-rose-600">
+                                {c.titulosVencidos} vencido(s): {formatBRL(c.valorVencido)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {c.statusLocal === 'ja_vinculado' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <Check className="w-3 h-3" /> Já vinculado ({c.localClientEmpresas.join(' + ')})
+                              </span>
+                            ) : c.statusLocal === 'existe_outra_empresa' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Já existe na {c.localClientEmpresas.join(', ')} → Vincular Ambas
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                Novo Cliente
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ABA 2: TÍTULOS (RECEBER & PAGAR) */}
       {activeTab === 'titulos' && (
         <>
@@ -1190,7 +1572,8 @@ export default function FinanceGempMigrationPage() {
                 onChange={(e) => setEmpresaQuery(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl bg-stone-50 border border-stone-200 text-xs font-medium text-stone-800 focus:bg-white focus:outline-none focus:border-stone-400 transition-colors"
               >
-                <option value="AMBAS">Ambas as Empresas</option>
+                <option value="TODAS">Todas as Empresas (Mexicano, Vale e Marina)</option>
+                <option value="MARINA">Marina Velho Chico (C L S de Castro)</option>
                 <option value="MEXICANO">Mexicano Lanchas Ltda</option>
                 <option value="VALE_ADMINISTRADORA">Vale Administradora de Bens</option>
               </select>
@@ -1342,6 +1725,17 @@ export default function FinanceGempMigrationPage() {
             </select>
 
             <select
+              value={empresaLocalFilter}
+              onChange={(e) => setEmpresaLocalFilter(e.target.value)}
+              className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
+            >
+              <option value="todas">Todas as Origens</option>
+              <option value="MARINA">Marina Velho Chico</option>
+              <option value="VALE_ADMINISTRADORA">Vale Administradora</option>
+              <option value="MEXICANO">Mexicano</option>
+            </select>
+
+            <select
               value={tipoLocalFilter}
               onChange={(e) => setTipoLocalFilter(e.target.value)}
               className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
@@ -1443,8 +1837,16 @@ export default function FinanceGempMigrationPage() {
                       </td>
 
                       <td className="py-3 px-3">
-                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-stone-100 text-stone-700 border border-stone-200">
-                          {item.origemEmpresa === 'MEXICANO' ? 'Mexicano' : 'Vale Adm.'}
+                        <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          item.origemEmpresa === 'MARINA'
+                            ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
+                            : 'bg-stone-100 text-stone-700 border-stone-200'
+                        }`}>
+                          {item.origemEmpresa === 'MEXICANO'
+                            ? 'Mexicano'
+                            : item.origemEmpresa === 'MARINA'
+                            ? 'Marina'
+                            : 'Vale Adm.'}
                         </span>
                       </td>
 

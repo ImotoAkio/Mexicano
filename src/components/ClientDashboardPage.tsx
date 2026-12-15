@@ -23,6 +23,7 @@ import {
   normalizeDueDateYMD,
   isTransactionClosed,
   isTransactionStrictlyOverdue,
+  isTransactionBlockingClient,
   isTransactionDueToday,
   isBlockingReservationTransaction,
   getTransactionBaseAmount,
@@ -677,7 +678,7 @@ export default function ClientDashboardPage({
   const todayStr = todayStrLocal;
 
   const totalAberto = transacoesList
-    .filter((t: any) => isTransactionStrictlyOverdue(t, todayStr))
+    .filter((t: any) => isTransactionBlockingClient(t, todayStr))
     .reduce((acc: number, t: any) => acc + getClientTxUpdatedValue(t).final, 0);
 
   const isInadimplente = totalAberto > 0 || client?.statusFinanceiro === 'inadimplente';

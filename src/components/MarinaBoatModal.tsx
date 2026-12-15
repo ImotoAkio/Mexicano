@@ -6,7 +6,7 @@ import {
   Search, Building2, ClipboardList
 } from 'lucide-react';
 import { Embarcacao, Cliente } from '../types';
-import { boatDB } from '../db';
+import { boatDB, getLastRemoteSavePromise, syncWithRemote } from '../db';
 import { isInternalMexicano } from '../utils/constants';
 import { getBoatCode } from '../utils/boatUtils';
 import BoatChecklistConfigEditor from './shared/BoatChecklistConfigEditor';
@@ -15,6 +15,7 @@ import {
   BoatChecklistConfig,
   getBoatChecklistEditorValue,
 } from '../utils/checklistConfig';
+import { getDaysUntilDate } from '../utils/insuranceAlerts';
 import defaultJetImg from '../assets/images/jet.webp';
 import defaultLanchaImg from '../assets/images/lancha.webp';
 
@@ -85,10 +86,27 @@ export default function MarinaBoatModal({
   );
 
   // Determina se a embarcação é da Vale Administradora (somente leitura para o Gerente da Marina)
-  const isValeOnly = isReadOnly || (editingBoat?.empresas && editingBoat.empresas.includes('VALE') && !editingBoat.empresas.includes('MARINA'));
+  const isValeOnly = isReadOnly || Boolean(editingBoat && (() => {
+    const emp = editingBoat.empresas && editingBoat.empresas.length > 0 ? editingBoat.empresas : ['VALE'];
+    return emp.includes('VALE') && !emp.includes('MARINA');
+  })());
+
+  const initializedSessionRef = useRef<string | null>(null);
+  const clientsRef = useRef<Cliente[]>(clients);
+  clientsRef.current = clients;
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedSessionRef.current = null;
+      return;
+    }
+
+    const sessionKey = editingBoat?.id ? `edit:${editingBoat.id}` : 'new';
+    if (initializedSessionRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionRef.current = sessionKey;
+
     setErrorMessage(null);
     setActiveTab('dados');
     setClientToAddId('');
@@ -130,7 +148,7 @@ export default function MarinaBoatModal({
       }
 
       // Também buscar clientes vinculados diretamente
-      clients.forEach(c => {
+      clientsRef.current.forEach(c => {
         if (isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return;
         const isLinked = 
           c.embarcacaoId === editingBoat.id ||
@@ -171,7 +189,7 @@ export default function MarinaBoatModal({
       setObservacoes('');
       setChecklistConfig(getBoatChecklistEditorValue(null, false, globalChecklistConfig));
     }
-  }, [isOpen, editingBoat, clients]);
+  }, [isOpen, editingBoat]);
 
   if (!isOpen) return null;
 
@@ -308,6 +326,13 @@ export default function MarinaBoatModal({
         saved = boatDB.create(payload as any);
       }
 
+      const remoteRes = await getLastRemoteSavePromise();
+      if (!remoteRes.ok) {
+        await syncWithRemote(true).catch(() => {});
+        setErrorMessage(remoteRes.error || 'Erro ao salvar embarcação no servidor.');
+        return;
+      }
+
       if (onSave) onSave(saved);
       onClose();
     } catch (err: any) {
@@ -388,17 +413,20 @@ export default function MarinaBoatModal({
   // Badge visual de status da validade
   const getValidityBadge = (dateStr?: string) => {
     if (!dateStr) return null;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const target = new Date(dateStr);
-    target.setHours(0, 0, 0, 0);
-
-    const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    const diffDays = getDaysUntilDate(dateStr);
+    if (diffDays === null) return null;
 
     if (diffDays < 0) {
       return (
         <span className="inline-flex items-center gap-1 text-[10px] font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
           <AlertCircle className="w-3 h-3" /> VENCIDO
+        </span>
+      );
+    }
+    if (diffDays === 0) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+          <Clock className="w-3 h-3" /> VENCE HOJE
         </span>
       );
     }
@@ -709,7 +737,7 @@ export default function MarinaBoatModal({
 
                 <div className="relative">
                   <input
-                    type="url"
+                    type="text"
                     disabled={isValeOnly}
                     value={imagemUrl}
                     onChange={e => setImagemUrl(e.target.value)}

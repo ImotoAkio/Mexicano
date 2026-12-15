@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { getDbPool, pullDatabase, upsertReservation, invalidateDbCache, syncReservaToPasseiosVale } from "../server-db";
-import { requireAdminAuth, requireMarinaStaffOrAdminAuth, writeAuditLog } from "./middlewares";
+import { getDbPool, pullDatabase, upsertReservation, deleteReservation, parseReservationRow, invalidateDbCache, syncReservaToPasseiosVale } from "../server-db";
+import { requireAdminAuth, requireMarinaManagerOrAdminAuth, requireMarinaStaffOrAdminAuth, writeAuditLog } from "./middlewares";
 import {
   getVapidKeys,
   saveStaffPushSubscription,
@@ -13,8 +13,60 @@ import {
   listTodayOperadorNotifications,
   markOperadorNotificationsRead
 } from "../server-marina-notifications";
+import {
+  getTodayBrasiliaStr,
+  getBoatFinancialBlockInfo,
+  buildAllBoatsFinancialBlocksMap,
+  type BoatFinancialBlockInfo
+} from "../src/utils/financeOverdue";
 
 const router = Router();
+
+export const LAUNCH_MARINA_STATES = new Set([
+  "descida",
+  "pier",
+  "no_pier",
+  "preparando",
+  "pronta",
+  "saida",
+  "navegando",
+  "na_agua"
+]);
+
+async function fetchOpenReceitaTransactions(pool: any) {
+  const [rows] = await pool.query(
+    `SELECT id, tipo, categoria, valor, valorPago, valorSaldo, dataVencimento, status, descricao,
+            clienteId, embarcacaoId, empresa, origem_empresa,
+            planoContasId, grupoParcelamentoId, asaasRepasseDestinoId, metadata
+     FROM TransacoesFinanceiras
+     WHERE tipo = 'receita'
+       AND LOWER(COALESCE(status, '')) NOT IN ('pago', 'cancelado', 'realizado', 'estornado', 'negociado')`
+  );
+  return (rows as any[]) || [];
+}
+
+export async function checkMarinaBoatBlock(
+  pool: any,
+  embarcacaoId?: string | null,
+  clienteId?: string | null
+): Promise<BoatFinancialBlockInfo | null> {
+  if (!embarcacaoId || embarcacaoId === "embarcacao_avulsa") return null;
+  const [dbData, openTxs] = await Promise.all([
+    pullDatabase(),
+    fetchOpenReceitaTransactions(pool)
+  ]);
+  const boat = (dbData.boats || []).find((b: any) => String(b.id) === String(embarcacaoId));
+  if (!boat) return null;
+  const info = getBoatFinancialBlockInfo({
+    boat,
+    clienteId: clienteId && clienteId !== "cliente_avulso" && clienteId !== "cliente_marina" ? clienteId : undefined,
+    clients: dbData.clients || [],
+    boats: dbData.boats || [],
+    transacoes: openTxs,
+    todayStr: getTodayBrasiliaStr(),
+  });
+  return info.blocked ? info : null;
+}
 
 async function getBoatAndClientById(pool: any, embarcacaoId?: string, clienteId?: string) {
   const [boatRes, clientRes] = await Promise.all([
@@ -30,6 +82,37 @@ async function getBoatAndClientById(pool: any, embarcacaoId?: string, clienteId?
     client: (clientRes[0] as any[])[0] || null
   };
 }
+
+// 0. Bloqueios financeiros por embarcação e dono vinculado
+router.get("/bloqueios-financeiros", requireAdminAuth, async (_req, res) => {
+  try {
+    const pool = getDbPool();
+    if (!pool) return res.status(500).json({ error: true, message: "Banco de dados indisponível." });
+
+    const [dbData, openTxs] = await Promise.all([
+      pullDatabase(),
+      fetchOpenReceitaTransactions(pool)
+    ]);
+
+    const todayStr = getTodayBrasiliaStr();
+    const { byBoatId, byBoatClient } = buildAllBoatsFinancialBlocksMap({
+      boats: dbData.boats || [],
+      clients: dbData.clients || [],
+      transacoes: openTxs,
+      todayStr,
+    });
+
+    res.json({
+      generatedAt: new Date().toISOString(),
+      todayStr,
+      byBoatId,
+      byBoatClient,
+    });
+  } catch (err: any) {
+    console.error("[MARINA BLOQUEIOS FINANCEIROS ERROR]", err);
+    res.status(500).json({ error: true, message: "Erro ao verificar bloqueios financeiros das embarcações." });
+  }
+});
 
 // 1. Listar Agendamentos da Marina
 router.get("/agendamentos", requireAdminAuth, async (req, res) => {
@@ -135,6 +218,15 @@ router.post("/agendamentos", requireAdminAuth, async (req, res) => {
       if (!embarcacaoId) {
         return res.status(400).json({ error: true, message: "Selecione uma embarcação cadastrada da marina." });
       }
+      const blockInfo = await checkMarinaBoatBlock(pool, embarcacaoId, clienteId);
+      if (blockInfo) {
+        return res.status(403).json({
+          error: true,
+          code: "BOAT_FINANCIAL_BLOCK",
+          message: blockInfo.motivo,
+          blockInfo,
+        });
+      }
     }
 
     // Calcula próxima posição na fila para a data
@@ -206,21 +298,33 @@ router.post("/agendamentos", requireAdminAuth, async (req, res) => {
   }
 });
 
-// 3. Atualizar Agendamento
-router.put("/agendamentos/:id", requireAdminAuth, async (req, res) => {
+// 3. Atualizar Agendamento / Plano de Navegação
+router.put("/agendamentos/:id", requireMarinaManagerOrAdminAuth, async (req, res) => {
   try {
     const pool = getDbPool();
     if (!pool) return res.status(500).json({ error: true, message: "Banco de dados indisponível." });
 
     const { id } = req.params;
-    const [rows] = await pool.query("SELECT * FROM Reservas WHERE id = ?", [id]);
+    const [rows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [id]);
     const existing = (rows as any[])[0];
     if (!existing) {
       return res.status(404).json({ error: true, message: "Agendamento não encontrado." });
     }
 
+    const parsedExisting = parseReservationRow(existing);
+    const userRole = String((req as any).user?.role || "").toLowerCase().trim();
+    const isMarinaOrAvulso =
+      parsedExisting.origem === "marina" ||
+      parsedExisting.origem === "avulso" ||
+      String(id).startsWith("res_fila_") ||
+      String(id).startsWith("res_marina_");
+    const canChangeIdentity = userRole === "admin" || isMarinaOrAvulso;
+
     const {
       data,
+      origem,
+      embarcacaoId,
+      clienteId,
       previsaoSaida,
       previsaoChegada,
       nomeAvulso,
@@ -235,39 +339,120 @@ router.put("/agendamentos/:id", requireAdminAuth, async (req, res) => {
       acessoriosSolicitados,
       observacoesDescida,
       observacoes,
+      observações,
       status
     } = req.body;
 
+    const hasObsUpdate =
+      observacoes !== undefined ||
+      observacoesDescida !== undefined ||
+      observações !== undefined;
+    const nextObs = hasObsUpdate
+      ? (observacoes !== undefined
+          ? observacoes
+          : observações !== undefined
+          ? observações
+          : observacoesDescida) || null
+      : parsedExisting.observacoes || null;
+
+    const validStatuses = ["agendado", "confirmado", "cancelado"];
+    const resolvedStatus =
+      typeof status === "string" && validStatuses.includes(status)
+        ? status
+        : parsedExisting.status;
+
+    const resolvedOrigem =
+      canChangeIdentity && (origem === "marina" || origem === "avulso")
+        ? origem
+        : parsedExisting.origem;
+
+    let resolvedEmbarcacaoId = parsedExisting.embarcacaoId;
+    let resolvedClienteId = parsedExisting.clienteId;
+    let resolvedNomeAvulso = parsedExisting.nomeAvulso ?? null;
+    let resolvedTelefoneAvulso = parsedExisting.telefoneAvulso ?? null;
+    let resolvedModeloAvulso = parsedExisting.modeloAvulso ?? null;
+    let resolvedTipoAvulso = parsedExisting.tipoAvulso ?? null;
+
+    if (canChangeIdentity) {
+      if (resolvedOrigem === "avulso") {
+        const nextNome = nomeAvulso !== undefined ? String(nomeAvulso || "").trim() : String(resolvedNomeAvulso || "").trim();
+        const nextModelo = modeloAvulso !== undefined ? String(modeloAvulso || "").trim() : String(resolvedModeloAvulso || "").trim();
+        if (!nextNome || !nextModelo) {
+          return res.status(400).json({ error: true, message: "Nome do cliente e modelo da embarcação são obrigatórios para visitantes avulsos." });
+        }
+        resolvedEmbarcacaoId = "embarcacao_avulsa";
+        resolvedClienteId = "cliente_avulso";
+        resolvedNomeAvulso = nextNome;
+        resolvedTelefoneAvulso = telefoneAvulso !== undefined ? (telefoneAvulso ? String(telefoneAvulso).trim() : null) : resolvedTelefoneAvulso;
+        resolvedModeloAvulso = nextModelo;
+        resolvedTipoAvulso = tipoAvulso !== undefined ? (tipoAvulso || "lancha") : (resolvedTipoAvulso || "lancha");
+      } else {
+        const nextBoatId = embarcacaoId !== undefined ? String(embarcacaoId || "").trim() : resolvedEmbarcacaoId;
+        if (!nextBoatId || nextBoatId === "embarcacao_avulsa") {
+          return res.status(400).json({ error: true, message: "Selecione uma embarcação cadastrada da marina." });
+        }
+        resolvedEmbarcacaoId = nextBoatId;
+        resolvedClienteId =
+          clienteId !== undefined
+            ? (clienteId ? String(clienteId).trim() : "cliente_marina")
+            : (resolvedClienteId === "cliente_avulso" ? "cliente_marina" : resolvedClienteId);
+        resolvedNomeAvulso = null;
+        resolvedTelefoneAvulso = null;
+        resolvedModeloAvulso = null;
+        resolvedTipoAvulso = tipoAvulso !== undefined ? tipoAvulso : null;
+      }
+    }
+
+    const resolvedData =
+      canChangeIdentity && typeof data === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data)
+        ? data
+        : parsedExisting.data;
+
+    const resolvedPessoasABordo =
+      pessoasABordo !== undefined
+        ? (pessoasABordo !== null && pessoasABordo !== "" && !Number.isNaN(Number(pessoasABordo))
+            ? Number(pessoasABordo)
+            : null)
+        : parsedExisting.pessoasABordo ?? null;
+
     const updatedRes: any = {
-      ...existing,
-      data: data || existing.data,
-      previsaoSaida: previsaoSaida !== undefined ? previsaoSaida : existing.previsaoSaida,
-      previsaoChegada: previsaoChegada !== undefined ? previsaoChegada : existing.previsaoChegada,
-      nomeAvulso: nomeAvulso !== undefined ? nomeAvulso : existing.nomeAvulso,
-      telefoneAvulso: telefoneAvulso !== undefined ? telefoneAvulso : existing.telefoneAvulso,
-      modeloAvulso: modeloAvulso !== undefined ? modeloAvulso : existing.modeloAvulso,
-      tipoAvulso: tipoAvulso !== undefined ? tipoAvulso : existing.tipoAvulso,
-      combustivelInicial: combustivelInicial !== undefined ? combustivelInicial : existing.combustivelInicial,
-      litrosAbastecerPrevio: litrosAbastecerPrevio !== undefined ? litrosAbastecerPrevio : existing.litrosAbastecerPrevio,
-      marinheiroPiloto: marinheiroPiloto !== undefined ? marinheiroPiloto : existing.marinheiroPiloto,
-      destino: destino !== undefined ? destino : existing.destino,
-      pessoasABordo: pessoasABordo !== undefined ? pessoasABordo : existing.pessoasABordo,
-      acessoriosSolicitados: acessoriosSolicitados !== undefined ? acessoriosSolicitados : (existing.acessoriosSolicitados ? JSON.parse(existing.acessoriosSolicitados) : null),
-      observacoesDescida: observacoesDescida !== undefined ? observacoesDescida : existing.observacoesDescida,
-      observacoes: observacoes !== undefined ? observacoes : existing.observacoes,
-      status: status || existing.status
+      ...parsedExisting,
+      data: resolvedData,
+      origem: resolvedOrigem,
+      embarcacaoId: resolvedEmbarcacaoId,
+      clienteId: resolvedClienteId,
+      previsaoSaida: previsaoSaida !== undefined ? (previsaoSaida || null) : parsedExisting.previsaoSaida,
+      previsaoChegada: previsaoChegada !== undefined ? (previsaoChegada || null) : parsedExisting.previsaoChegada,
+      nomeAvulso: resolvedNomeAvulso,
+      telefoneAvulso: resolvedTelefoneAvulso,
+      modeloAvulso: resolvedModeloAvulso,
+      tipoAvulso: resolvedTipoAvulso,
+      combustivelInicial: combustivelInicial !== undefined ? (combustivelInicial || null) : parsedExisting.combustivelInicial,
+      litrosAbastecerPrevio: litrosAbastecerPrevio !== undefined ? (litrosAbastecerPrevio || null) : parsedExisting.litrosAbastecerPrevio,
+      marinheiroPiloto: marinheiroPiloto !== undefined ? (marinheiroPiloto || null) : parsedExisting.marinheiroPiloto,
+      destino: destino !== undefined ? (destino || null) : parsedExisting.destino,
+      pessoasABordo: resolvedPessoasABordo,
+      acessoriosSolicitados: acessoriosSolicitados !== undefined ? acessoriosSolicitados : (parsedExisting.acessoriosSolicitados ?? null),
+      observacoesDescida: hasObsUpdate ? nextObs : (parsedExisting.observacoesDescida ?? null),
+      observacoes: nextObs,
+      status: resolvedStatus
     };
 
-    await upsertReservation(updatedRes);
+    const savedMeta = await upsertReservation(updatedRes);
 
     const { boat, client } = await getBoatAndClientById(pool, updatedRes.embarcacaoId, updatedRes.clienteId);
 
     const enrichedRes = {
       ...updatedRes,
+      observações: updatedRes.observacoes || "",
+      posicaoFila: savedMeta.posicaoFila,
+      statusMarina: savedMeta.statusMarina,
+      origem: savedMeta.origem,
       embarcacaoNome: boat?.nome || updatedRes.modeloAvulso || "Embarcação Avulsa",
       embarcacaoVaga: boat?.vaga || null,
       embarcacaoTipo: boat?.tipo || updatedRes.tipoAvulso || "lancha",
-      clienteNome: client?.nome || updatedRes.nomeAvulso || "Visitante Avulso"
+      clienteNome: client?.nome || updatedRes.nomeAvulso || "Visitante Avulso",
+      clienteTelefone: client?.telefone || updatedRes.telefoneAvulso || null
     };
 
     req.app.locals.io?.emit("marina_update", { action: "upsert", reservation: enrichedRes });
@@ -276,11 +461,18 @@ router.put("/agendamentos/:id", requireAdminAuth, async (req, res) => {
       req.app.locals.io?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
     }
     const actorUser = (req as any).user;
+    writeAuditLog(
+      actorUser?.nome || actorUser?.username || "Admin",
+      userRole || "admin",
+      "UPDATE_MARINA_PLANO",
+      req.ip || "",
+      `Atualizou plano/reserva ${id}: ${enrichedRes.embarcacaoNome} (${enrichedRes.data})`
+    );
     void notifyReservationChangeForOperador({
       io: req.app.locals.io,
       action: "upsert",
-      previous: existing,
-      next: enrichedRes,
+      previous: parsedExisting,
+      next: { ...enrichedRes, embarcacao: boat, cliente: client },
       actorUserId: String(actorUser?.id || actorUser?.username || ""),
       actorName: actorUser?.nome || actorUser?.username,
     }).catch(() => {});
@@ -292,7 +484,7 @@ router.put("/agendamentos/:id", requireAdminAuth, async (req, res) => {
 });
 
 // 4. Cancelar / Deletar Agendamento
-router.delete("/agendamentos/:id", requireAdminAuth, async (req, res) => {
+router.delete("/agendamentos/:id", requireMarinaManagerOrAdminAuth, async (req, res) => {
   try {
     const pool = getDbPool();
     if (!pool) return res.status(500).json({ error: true, message: "Banco de dados indisponível." });
@@ -300,30 +492,81 @@ router.delete("/agendamentos/:id", requireAdminAuth, async (req, res) => {
     const { id } = req.params;
     const [existingRows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [id]);
     const existing = (existingRows as any[])[0] || null;
-    await pool.query("UPDATE Reservas SET status = 'cancelado' WHERE id = ?", [id]);
-    invalidateDbCache();
+    if (!existing) {
+      return res.status(404).json({ error: true, message: "Agendamento não encontrado." });
+    }
 
-    req.app.locals.io?.emit("marina_update", { action: "cancel", reservation: { id, status: "cancelado" } });
-    if (existing) {
-      const syncedPv = await syncReservaToPasseiosVale({ ...existing, status: "cancelado" }).catch(() => null);
+    const parsedExisting = parseReservationRow(existing);
+    const permanent =
+      req.query.permanent === "true" ||
+      req.query.permanent === "1" ||
+      req.body?.permanent === true;
+    const actorUser = (req as any).user;
+    const userRole = String(actorUser?.role || "").toLowerCase().trim();
+    const isMarinaOrAvulso =
+      parsedExisting.origem === "marina" ||
+      parsedExisting.origem === "avulso" ||
+      String(id).startsWith("res_fila_") ||
+      String(id).startsWith("res_marina_");
+
+    if (permanent) {
+      if (userRole !== "admin" && !isMarinaOrAvulso) {
+        return res.status(403).json({
+          error: true,
+          message: "Apenas registros da Marina ou avulsos podem ser excluídos permanentemente. Utilize a opção de cancelar saída."
+        });
+      }
+
+      await deleteReservation(id);
+      req.app.locals.io?.emit("marina_update", { action: "delete", reservation: { ...parsedExisting, id } });
+      const syncedPv = await syncReservaToPasseiosVale({ ...parsedExisting, status: "cancelado" }).catch(() => null);
       if (syncedPv) {
         req.app.locals.io?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
       }
-    }
-    writeAuditLog((req as any).user?.nome || "Admin", "admin", "CANCEL_MARINA_AGENDAMENTO", req.ip, `Cancelou agendamento: ${id}`);
-    const actorUser = (req as any).user;
-    if (existing) {
+      writeAuditLog(
+        actorUser?.nome || actorUser?.username || "Admin",
+        userRole || "admin",
+        "DELETE_MARINA_AGENDAMENTO",
+        req.ip || "",
+        `Excluiu permanentemente agendamento: ${id}`
+      );
       void notifyReservationChangeForOperador({
         io: req.app.locals.io,
-        action: "cancel",
-        previous: existing,
-        next: { ...existing, status: "cancelado" },
+        action: "delete",
+        previous: parsedExisting,
+        next: { ...parsedExisting, id },
         actorUserId: String(actorUser?.id || actorUser?.username || ""),
         actorName: actorUser?.nome || actorUser?.username,
       }).catch(() => {});
+
+      return res.json({ success: true, deleted: true, id });
     }
 
-    res.json({ success: true });
+    await pool.query("UPDATE Reservas SET status = 'cancelado' WHERE id = ?", [id]);
+    invalidateDbCache();
+
+    req.app.locals.io?.emit("marina_update", { action: "cancel", reservation: { ...parsedExisting, id, status: "cancelado" } });
+    const syncedPv = await syncReservaToPasseiosVale({ ...parsedExisting, status: "cancelado" }).catch(() => null);
+    if (syncedPv) {
+      req.app.locals.io?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
+    }
+    writeAuditLog(
+      actorUser?.nome || actorUser?.username || "Admin",
+      userRole || "admin",
+      "CANCEL_MARINA_AGENDAMENTO",
+      req.ip || "",
+      `Cancelou agendamento: ${id}`
+    );
+    void notifyReservationChangeForOperador({
+      io: req.app.locals.io,
+      action: "cancel",
+      previous: parsedExisting,
+      next: { ...parsedExisting, status: "cancelado" },
+      actorUserId: String(actorUser?.id || actorUser?.username || ""),
+      actorName: actorUser?.nome || actorUser?.username,
+    }).catch(() => {});
+
+    res.json({ success: true, cancelled: true, id });
   } catch (err: any) {
     console.error("[MARINA AGENDAMENTOS DELETE ERROR]", err);
     res.status(500).json({ error: true, message: "Erro ao cancelar agendamento." });
@@ -370,6 +613,15 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
     } else {
       if (!embarcacaoId) {
         return res.status(400).json({ error: true, message: "Selecione a embarcação cadastrada." });
+      }
+      const blockInfo = await checkMarinaBoatBlock(pool, embarcacaoId, clienteId);
+      if (blockInfo) {
+        return res.status(403).json({
+          error: true,
+          code: "BOAT_FINANCIAL_BLOCK",
+          message: blockInfo.motivo,
+          blockInfo,
+        });
       }
     }
 
@@ -522,6 +774,28 @@ router.patch("/fila/status", requireAdminAuth, async (req, res) => {
 
     const [prevRows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [id]);
     const previousRes = (prevRows as any[])[0] || null;
+
+    if (previousRes) {
+      const nextSt = String(statusMarina || "").toLowerCase().trim();
+      const prevSt = String(previousRes.statusMarina || "").toLowerCase().trim();
+      const isEnteringLaunch = LAUNCH_MARINA_STATES.has(nextSt) && !LAUNCH_MARINA_STATES.has(prevSt);
+      if (
+        isEnteringLaunch &&
+        previousRes.origem !== "avulso" &&
+        previousRes.embarcacaoId &&
+        previousRes.embarcacaoId !== "embarcacao_avulsa"
+      ) {
+        const blockInfo = await checkMarinaBoatBlock(pool, previousRes.embarcacaoId, previousRes.clienteId);
+        if (blockInfo) {
+          return res.status(403).json({
+            error: true,
+            code: "BOAT_FINANCIAL_BLOCK",
+            message: blockInfo.motivo,
+            blockInfo,
+          });
+        }
+      }
+    }
 
     params.push(id);
     await pool.query(`UPDATE Reservas SET ${updates.join(", ")} WHERE id = ?`, params);

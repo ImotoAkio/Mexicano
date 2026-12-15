@@ -6,9 +6,11 @@ import { getBoatCotaDiagnostics, getClientCotasForBoat, BoatCotaDiagnostic } fro
 import { 
   Ship, Plus, Search, Trash2, Edit2, Check, X, 
   Anchor, Wrench, RefreshCw, MessageSquare, LayoutGrid, 
-  List, AlertCircle, AlertTriangle, Clock, Filter
+  List, AlertCircle, AlertTriangle, ShieldAlert, Clock, Filter
 } from 'lucide-react';
 import BoatModal from './BoatModal';
+import InsuranceAlertsBanner from './shared/InsuranceAlertsBanner';
+import { summarizeFleetInsuranceAlerts } from '../utils/insuranceAlerts';
 import { fetchWhatsAppGroups, getCachedWhatsAppGroups, findWhatsAppGroup, WhatsAppGroup } from '../utils/whatsappGroups';
 
 import defaultJetImg from '../assets/images/jet.webp';
@@ -256,20 +258,39 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
     return count;
   }, [boatDiagnosticsMap]);
 
+  const insuranceSummary = useMemo(
+    () => summarizeFleetInsuranceAlerts(boats),
+    [boats]
+  );
+
   const filteredBoats = boats.filter(b => {
+    const isInactive = b.status === 'inativo';
+    if (filterStatus === 'inativa') {
+      if (!isInactive) return false;
+    } else if (isInactive) {
+      return false;
+    }
+
     let matchesTipo = true;
     if (filterTipo !== 'all') {
       matchesTipo = b.tipo === filterTipo;
     }
 
     let matchesStatus = true;
-    if (filterStatus !== 'all') {
+    if (filterStatus !== 'all' && filterStatus !== 'inativa') {
       if (filterStatus === 'pronta') {
         matchesStatus = !b.emManutencao;
       } else if (filterStatus === 'manutencao') {
         matchesStatus = !!b.emManutencao;
       } else if (filterStatus === 'alerta_cotas') {
         matchesStatus = Boolean(boatDiagnosticsMap.get(b.id)?.hasDisconnection);
+      } else if (filterStatus === 'seguro_vencido') {
+        matchesStatus = insuranceSummary.byBoatId.get(b.id)?.status === 'vencido';
+      } else if (filterStatus === 'seguro_proximo') {
+        matchesStatus = insuranceSummary.byBoatId.get(b.id)?.status === 'proximo';
+      } else if (filterStatus === 'seguro_alerta') {
+        const st = insuranceSummary.byBoatId.get(b.id)?.status;
+        matchesStatus = st === 'vencido' || st === 'proximo';
       }
     }
 
@@ -285,12 +306,14 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
   });
 
   const counts = useMemo(() => {
-    const total = boats.length;
-    const lanchas = boats.filter(b => b.tipo === 'lancha').length;
-    const jets = boats.filter(b => b.tipo === 'jet').length;
-    const manutencao = boats.filter(b => b.emManutencao).length;
-    const operacionais = boats.filter(b => !b.emManutencao).length;
-    return { total, lanchas, jets, manutencao, operacionais };
+    const activeBoats = boats.filter(b => b.status !== 'inativo');
+    const total = activeBoats.length;
+    const lanchas = activeBoats.filter(b => b.tipo === 'lancha').length;
+    const jets = activeBoats.filter(b => b.tipo === 'jet').length;
+    const manutencao = activeBoats.filter(b => b.emManutencao).length;
+    const operacionais = activeBoats.filter(b => !b.emManutencao).length;
+    const inativas = boats.length - activeBoats.length;
+    return { total, lanchas, jets, manutencao, operacionais, inativas };
   }, [boats]);
 
   const clearFilters = () => {
@@ -493,6 +516,18 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                 {alertBoatsCount > 0 && (
                   <option value="alerta_cotas">Com Alerta / Excesso de Cotas ({alertBoatsCount})</option>
                 )}
+                {insuranceSummary.expired.length > 0 && (
+                  <option value="seguro_vencido">Seguro Vencido ({insuranceSummary.expired.length})</option>
+                )}
+                {insuranceSummary.expiringSoon.length > 0 && (
+                  <option value="seguro_proximo">Seguro Próximo de Vencer ({insuranceSummary.expiringSoon.length})</option>
+                )}
+                {insuranceSummary.totalAlerts > 0 && (
+                  <option value="seguro_alerta">Todos os Alertas de Seguro ({insuranceSummary.totalAlerts})</option>
+                )}
+                {counts.inativas > 0 && (
+                  <option value="inativa">Inativas ({counts.inativas})</option>
+                )}
               </select>
             </div>
 
@@ -515,7 +550,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
 
           {/* Contador de Resultados Encontrados */}
           <div className="text-xs text-slate-500 font-medium">
-            Exibindo <span className="font-bold text-slate-900">{filteredBoats.length}</span> de <span className="font-bold text-slate-900">{boats.length}</span> embarcações
+            Exibindo <span className="font-bold text-slate-900">{filteredBoats.length}</span> de <span className="font-bold text-slate-900">{filterStatus === 'inativa' ? counts.inativas : counts.total}</span> embarcações
           </div>
 
         </div>
@@ -557,6 +592,15 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
           </button>
         </div>
       )}
+
+      {/* Banner de Seguros Vencidos e Próximos de Vencer */}
+      <InsuranceAlertsBanner
+        boats={boats}
+        variant="boats"
+        activeFilter={filterStatus}
+        onFilterClick={(mode) => setFilterStatus(filterStatus === mode ? 'all' : mode)}
+        onSelectBoat={handleOpenEditModal}
+      />
 
       {/* Área Principal de Conteúdo */}
       <main className="flex-1 w-full relative">
@@ -602,6 +646,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                 <tbody className="divide-y divide-slate-100 text-xs font-medium bg-white">
                   {filteredBoats.map((boat) => {
                     const diag = boatDiagnosticsMap.get(boat.id);
+                    const insAlert = insuranceSummary.byBoatId.get(boat.id);
                     const ownerNames = (diag ? diag.uniqueRealClientIds : boat.donos)
                       .map(id => clientDB.getById(id))
                       .filter((c): c is Cliente => !!c);
@@ -684,16 +729,30 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
 
                         {/* 5. Status */}
                         <td className="py-3 px-4 text-center">
-                          {boat.emManutencao ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200">
-                              <Wrench className="w-3 h-3 text-red-500" />
-                              Manutenção
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium text-slate-700 bg-slate-100 border border-slate-200">
-                              Operacional
-                            </span>
-                          )}
+                          <div className="flex flex-col items-center gap-1">
+                            {boat.emManutencao ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200">
+                                <Wrench className="w-3 h-3 text-red-500" />
+                                Manutenção
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium text-slate-700 bg-slate-100 border border-slate-200">
+                                Operacional
+                              </span>
+                            )}
+                            {insAlert?.status === 'vencido' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200">
+                                <ShieldAlert className="w-3 h-3 text-rose-600" />
+                                Seguro vencido • {insAlert.shortDate}
+                              </span>
+                            )}
+                            {insAlert?.status === 'proximo' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200">
+                                <Clock className="w-3 h-3 text-amber-600" />
+                                {insAlert.daysDiff === 0 ? 'Seguro vence hoje' : `Seguro vence em ${insAlert.daysDiff}d`}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* 6. Ações */}
@@ -844,6 +903,27 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                           Cotas desalinhadas
                         </span>
                       ) : null}
+
+                      {(() => {
+                        const cardIns = insuranceSummary.byBoatId.get(boat.id);
+                        if (cardIns?.status === 'vencido') {
+                          return (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                              <ShieldAlert className="w-2.5 h-2.5 text-rose-600" />
+                              Seguro vencido • {cardIns.shortDate}
+                            </span>
+                          );
+                        }
+                        if (cardIns?.status === 'proximo') {
+                          return (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                              <Clock className="w-2.5 h-2.5 text-amber-600" />
+                              {cardIns.daysDiff === 0 ? 'Seguro vence hoje' : `Seguro vence em ${cardIns.daysDiff}d`}
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
 

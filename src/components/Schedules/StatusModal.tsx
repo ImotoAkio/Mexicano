@@ -1,10 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { Reserva, Embarcacao, Cliente } from '../../types';
+import { Reserva } from '../../types';
 import { getBoatCode } from '../../utils/boatUtils';
 import { boatDB, clientDB, reservationDB } from '../../db';
 import { updateGoogleCalendarEvent } from '../../googleCalendar';
 import { generateAvisoSaidaPDF } from '../../utils/pdfGenerator';
-import { ClipboardList, RefreshCw } from 'lucide-react';
+import { ClipboardList, RefreshCw, Volume2 } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  Button,
+  Input,
+  Textarea,
+  Label,
+  Checkbox,
+  Badge,
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 interface StatusModalProps {
   isOpen: boolean;
@@ -34,9 +49,9 @@ export default function StatusModal({
   const [horaChegada, setHoraChegada] = useState('17:28');
   const [pessoasABordo, setPessoasABordo] = useState('02');
   const [numObs, setNumObs] = useState('');
-  
-  const [somTesteSaida, setSomTesteSaida] = useState<'ok'|'defeito'|'nao_realizado'>('nao_realizado');
-  const [somTesteRetorno, setSomTesteRetorno] = useState<'ok'|'defeito'|'nao_realizado'>('nao_realizado');
+
+  const [somTesteSaida, setSomTesteSaida] = useState<'ok' | 'defeito' | 'nao_realizado'>('nao_realizado');
+  const [somTesteRetorno, setSomTesteRetorno] = useState<'ok' | 'defeito' | 'nao_realizado'>('nao_realizado');
   const [somRetirado, setSomRetirado] = useState<boolean>(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
@@ -44,12 +59,12 @@ export default function StatusModal({
     if (reserva && isOpen) {
       const cleanStatus = reserva.status === 'confirmado' ? 'Confirmado' : reserva.status === 'cancelado' ? 'Cancelado' : 'Agendado';
       setStatusVal(cleanStatus);
-      
+
       setDestino(reserva.destino || 'Iate Club - Rodeadouro');
       setHoraSaida(reserva.previsaoSaida || '11:30');
       setHoraChegada(reserva.previsaoChegada || '17:28');
       setPessoasABordo(String(reserva.pessoasABordo || '02'));
-      
+
       setNumObs(reserva.observações || '');
       setSomRetirado(!!reserva.somRetirado);
       setSomTesteSaida((reserva.somTesteSaida as any) || 'nao_realizado');
@@ -58,6 +73,8 @@ export default function StatusModal({
   }, [reserva, isOpen]);
 
   if (!isOpen || !reserva) return null;
+
+  const boatObj = boatDB.getById(reserva.embarcacaoId);
 
   const handleUpdateEventStatus = async () => {
     if (statusVal === 'Confirmado') {
@@ -77,17 +94,14 @@ export default function StatusModal({
         const match = reserva.observações.match(/\[NOME_RECUPERADO:(.*?)\]/);
         if (match) ownerName = match[1].trim();
       }
-      
-      let baseTitle = `${boatCode} - ${ownerName}`;
-      let finalTitle = baseTitle;
-      if (statusVal === 'Cancelado') {
-        finalTitle = `${baseTitle} (CANCELADO)`;
-      }
+
+      const baseTitle = `${boatCode} - ${ownerName}`;
+      const finalTitle = statusVal === 'Cancelado' ? `${baseTitle} (CANCELADO)` : baseTitle;
 
       const lines: string[] = [];
       lines.push('Reservado via Reservas Náuticas');
       lines.push(`Status: ${statusVal}`);
-      
+
       if (statusVal === 'Confirmado') {
         lines.push(`Destino: ${destino}`);
         lines.push(`Previsão de Saída: ${horaSaida}`);
@@ -99,7 +113,7 @@ export default function StatusModal({
       if (client) lines.push(`Proprietário: ${client.nome}`);
       if (client?.telefone) lines.push(`Contato: ${client.telefone}`);
       lines.push(`Período: ${reserva.periodo === 'dia_inteiro' ? 'Dia Inteiro' : reserva.periodo === 'manha' ? 'Manhã' : 'Tarde'}`);
-      
+
       const finalObs = numObs.trim() || reserva.observações || 'Nenhuma';
       lines.push(`Obs: ${finalObs}`);
 
@@ -131,7 +145,7 @@ export default function StatusModal({
         if (boat?.temSom) {
           try {
             const dataToSave = {
-              id: `som_${Date.now()}_${Math.random().toString(36).substring(2,9)}`,
+              id: `som_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
               reservaId: reserva.id,
               embarcacaoId: boatCode,
               clienteId: client?.id || 'N/A',
@@ -149,7 +163,7 @@ export default function StatusModal({
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ type: 'controles_som', action: 'upsert', data: dataToSave })
             });
-          } catch(e) { console.error('Failed to save to ControlesSom db', e); }
+          } catch (e) { console.error('Failed to save to ControlesSom db', e); }
         }
 
         onSuccess(`Status atualizado para "${statusVal}" com sucesso!`);
@@ -177,14 +191,14 @@ export default function StatusModal({
             previsaoChegada: horaChegada || '17:28',
             observacao: numObs.trim() || 'Nenhuma'
           });
-          
+
           try {
             const textToCopy = `CONFIRMADO - ${boatCode} - ${ownerName.toUpperCase()}    |  Saída: ${horaSaida || '11:30'}`;
             await navigator.clipboard.writeText(textToCopy);
           } catch (err) {
             console.error('Erro ao copiar para clipboard:', err);
           }
-          
+
           onSuccess('Documento "Aviso de Saída" gerado e pronto para impressão!');
         } catch (pdfErr) {
           console.error('Erro ao gerar PDF ao confirmar:', pdfErr);
@@ -202,201 +216,202 @@ export default function StatusModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-100 flex flex-col max-h-[92dvh]">
-        {/* Header banner */}
-        <div className="bg-orange-50/50 px-4 sm:px-5 py-3 border-b border-orange-100 flex items-center justify-between shrink-0">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5">
-              <ClipboardList className="w-4 h-4 text-orange-600" />
-              <h3 className="font-bold text-slate-900 text-sm font-sans">
-                Atualizar Status
-              </h3>
-            </div>
-            <p className="text-[10px] text-slate-500 mt-0.5 truncate font-sans">
-              Edite as condições e o fluxo do agendamento atual.
-            </p>
-          </div>
-        </div>
+    <Dialog open={isOpen && Boolean(reserva)} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-lg max-h-[92dvh] flex flex-col p-0 gap-0">
+        <DialogHeader className="bg-amber-500/10 px-5 py-3.5 border-b border-border shrink-0">
+          <DialogTitle className="flex items-center gap-2 text-sm">
+            <ClipboardList className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            <span>Atualizar Status</span>
+          </DialogTitle>
+          <DialogDescription className="text-xs truncate">
+            Edite as condições e o fluxo do agendamento atual.
+          </DialogDescription>
+        </DialogHeader>
 
         {/* Form Body content scrollable */}
-        <div className="p-5 overflow-y-auto subtle-scrollbar space-y-6 flex-1">
+        <div className="p-5 overflow-y-auto subtle-scrollbar space-y-5 flex-1 min-h-0">
           {/* Status buttons selector */}
           <div className="space-y-2">
-            <label className="block text-[10px] font-bold text-slate-450 uppercase tracking-wider font-mono">Status da Reserva</label>
+            <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider font-mono">
+              Status da Reserva
+            </Label>
             <div className="grid grid-cols-3 gap-2">
-              {['Agendado', 'Confirmado', 'Cancelado'].map((st) => {
+              {(['Agendado', 'Confirmado', 'Cancelado'] as const).map((st) => {
                 const isSelected = statusVal === st;
                 return (
-                  <button
+                  <Button
                     key={st}
                     type="button"
-                    onClick={() => setStatusVal(st as any)}
-                    className={`py-2 px-1 rounded-lg border text-center transition-all flex flex-col items-center justify-center gap-1 font-semibold text-xs cursor-pointer ${
-                      isSelected
-                        ? st === 'Confirmado' 
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-500' 
-                          : st === 'Cancelado'
-                            ? 'border-rose-500 bg-rose-50 text-rose-800 ring-1 ring-rose-500'
-                            : 'border-slate-800 bg-slate-800 text-white ring-1 ring-slate-800'
-                        : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:bg-slate-50'
-                    }`}
+                    variant="outline"
+                    onClick={() => setStatusVal(st)}
+                    className={cn(
+                      'h-auto py-2 px-2 flex flex-col items-center justify-center gap-1 text-xs font-semibold',
+                      isSelected && st === 'Confirmado' &&
+                        'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-500 hover:bg-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-300',
+                      isSelected && st === 'Cancelado' &&
+                        'border-rose-500 bg-rose-50 text-rose-800 ring-1 ring-rose-500 hover:bg-rose-50 dark:bg-rose-500/15 dark:text-rose-300',
+                      isSelected && st === 'Agendado' &&
+                        'border-primary bg-primary text-primary-foreground ring-1 ring-primary hover:bg-primary/90'
+                    )}
                   >
-                    {st === 'Confirmado' && <div className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-emerald-500' : 'bg-transparent'}`} />}
-                    {st === 'Cancelado' && <div className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-rose-500' : 'bg-transparent'}`} />}
-                    {st === 'Agendado' && <div className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-slate-400' : 'bg-transparent'}`} />}
+                    <span
+                      className={cn(
+                        'w-1.5 h-1.5 rounded-full',
+                        !isSelected && 'bg-transparent',
+                        isSelected && st === 'Confirmado' && 'bg-emerald-500',
+                        isSelected && st === 'Cancelado' && 'bg-rose-500',
+                        isSelected && st === 'Agendado' && 'bg-primary-foreground'
+                      )}
+                    />
                     <span>{st}</span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
+          </div>
 
-            {/* Confirmed Specific Information */}
-            {statusVal === 'Confirmado' && (
-              <div className="bg-orange-50/20 rounded-xl border border-orange-100/60 p-3 space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
-                <div className="flex items-center gap-1.5 pb-1.5 border-b border-orange-100/35">
-                  <span className="bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-widest font-mono">
-                    Dados de Saída
-                  </span>
-                  <span className="text-[10px] text-orange-600 font-medium">Requeridos para a Marinha e Seguradora</span>
-                </div>
-                
+          {/* Confirmed Specific Information */}
+          {statusVal === 'Confirmado' && (
+            <div className="bg-amber-500/5 rounded-xl border border-amber-500/25 p-3.5 space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
+              <div className="flex flex-wrap items-center gap-1.5 pb-1.5 border-b border-amber-500/20">
+                <Badge variant="warning" className="text-[9px] uppercase tracking-widest font-mono">
+                  Dados de Saída
+                </Badge>
+                <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                  Requeridos para a Marinha e Seguradora
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider font-mono">
+                  Destino (Plano de Navegação)
+                </Label>
+                <Input
+                  type="text"
+                  value={destino}
+                  onChange={(e) => setDestino(e.target.value)}
+                  className="h-8 text-xs"
+                  placeholder="Ex: Iate Club - Rodeadouro"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div className="space-y-1">
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">Destino (Plano de Navegação)</label>
-                  <input
-                    type="text"
-                    value={destino}
-                    onChange={(e) => setDestino(e.target.value)}
-                    className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-orange-500 bg-white text-slate-850 font-sans"
-                    placeholder="Ex: Iate Club - Rodeadouro"
+                  <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider font-mono">
+                    Hora Saída
+                  </Label>
+                  <Input
+                    type="time"
+                    value={horaSaida}
+                    onChange={(e) => setHoraSaida(e.target.value)}
+                    className="h-8 text-xs"
                     required
                   />
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">Hora Saída</label>
-                    <input
-                      type="time"
-                      value={horaSaida}
-                      onChange={(e) => setHoraSaida(e.target.value)}
-                      className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-orange-500 bg-white text-slate-850 font-sans"
-                      placeholder="Ex: 11:30"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">Hora Chegada</label>
-                    <input
-                      type="time"
-                      value={horaChegada}
-                      onChange={(e) => setHoraChegada(e.target.value)}
-                      className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-orange-500 bg-white text-slate-850 font-sans"
-                      placeholder="Ex: 17:28"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">A Bordo</label>
-                    <input
-                      type="text"
-                      value={pessoasABordo}
-                      onChange={(e) => setPessoasABordo(e.target.value)}
-                      className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-orange-500 bg-white text-slate-850 font-sans"
-                      placeholder="Ex: 02"
-                      required
-                    />
-                  </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider font-mono">
+                    Hora Chegada
+                  </Label>
+                  <Input
+                    type="time"
+                    value={horaChegada}
+                    onChange={(e) => setHoraChegada(e.target.value)}
+                    className="h-8 text-xs"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider font-mono">
+                    A Bordo
+                  </Label>
+                  <Input
+                    type="text"
+                    value={pessoasABordo}
+                    onChange={(e) => setPessoasABordo(e.target.value)}
+                    className="h-8 text-xs"
+                    placeholder="Ex: 02"
+                    required
+                  />
                 </div>
               </div>
-            )}
-
-            {(() => {
-              const boatObj = boatDB.getById(reserva.embarcacaoId);
-              if (!boatObj?.temSom) return null;
-
-              return (
-                <div className="bg-amber-50/75 border border-amber-200/80 rounded-xl p-3.5 space-y-3.5 animate-in fade-in duration-150">
-                  <div className="flex items-start space-x-2 shrink-0">
-                    <div className="p-1 bg-amber-100 rounded text-amber-800">
-                      <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-                      </svg>
-                    </div>
-                    <div className="leading-none">
-                      <h4 className="text-xs font-bold text-amber-900 font-sans">🔊 Controle de Som Mandatório</h4>
-                      <p className="text-[10px] text-amber-700 font-medium font-sans mt-1">Controlar acoplamento e testes antes de ir (saída) e no retorno.</p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5">
-                    <label className="flex items-center space-x-2 bg-white/70 p-2.5 rounded-lg border border-amber-100 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={somTesteSaida === 'ok'}
-                        onChange={(e) => setSomTesteSaida(e.target.checked ? 'ok' : 'nao_realizado')}
-                        className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
-                      />
-                      <span className="text-[10px] font-bold text-slate-700 font-sans leading-tight">
-                        Som verificado e está OK na Saída
-                      </span>
-                    </label>
-
-                    <label className="flex items-center space-x-2 bg-white/70 p-2.5 rounded-lg border border-amber-100 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={somTesteRetorno === 'ok'}
-                        onChange={(e) => setSomTesteRetorno(e.target.checked ? 'ok' : 'nao_realizado')}
-                        className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
-                      />
-                      <span className="text-[10px] font-bold text-slate-700 font-sans leading-tight">
-                        Som verificado e está OK no Retorno
-                      </span>
-                    </label>
-                  </div>
-
-                  <div className="flex items-center space-x-2 bg-white/70 p-2.5 rounded-lg border border-amber-100">
-                    <input
-                      type="checkbox"
-                      id="somRetiradoCheckModal"
-                      checked={somRetirado}
-                      onChange={(e) => setSomRetirado(e.target.checked)}
-                      className="rounded text-amber-600 focus:ring-amber-500 w-3.5 h-3.5 cursor-pointer"
-                    />
-                    <label htmlFor="somRetiradoCheckModal" className="text-[10px] font-semibold text-slate-700 cursor-pointer font-sans leading-tight">
-                      Confirmar acoplamento de som (Equipamento liberado e testado pelo marinheiro)
-                    </label>
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="space-y-1 mt-4">
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">Observação / Notas</label>
-              <textarea
-                value={numObs}
-                onChange={(e) => setNumObs(e.target.value)}
-                className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-indigo-500 bg-white text-slate-800 font-sans min-h-[48px] h-12"
-                placeholder="Ex: Nenhuma ou observações sobre manutenção, convidados etc."
-              />
             </div>
+          )}
+
+          {boatObj?.temSom && (
+            <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/30 rounded-xl p-3.5 space-y-3 animate-in fade-in duration-150">
+              <div className="flex items-start gap-2.5 shrink-0">
+                <div className="p-1.5 bg-amber-100 dark:bg-amber-500/20 rounded-lg text-amber-800 dark:text-amber-300">
+                  <Volume2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-amber-900 dark:text-amber-200">Controle de Som Mandatório</h4>
+                  <p className="text-[10px] text-amber-700 dark:text-amber-300/90 font-medium mt-0.5">
+                    Controlar acoplamento e testes antes de ir (saída) e no retorno.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                <Label className="flex items-center gap-2.5 bg-card/80 p-2.5 rounded-lg border border-amber-200/60 dark:border-amber-500/20 cursor-pointer">
+                  <Checkbox
+                    checked={somTesteSaida === 'ok'}
+                    onCheckedChange={(checked) => setSomTesteSaida(checked === true ? 'ok' : 'nao_realizado')}
+                  />
+                  <span className="text-[11px] font-bold text-foreground leading-tight">
+                    Som verificado e está OK na Saída
+                  </span>
+                </Label>
+
+                <Label className="flex items-center gap-2.5 bg-card/80 p-2.5 rounded-lg border border-amber-200/60 dark:border-amber-500/20 cursor-pointer">
+                  <Checkbox
+                    checked={somTesteRetorno === 'ok'}
+                    onCheckedChange={(checked) => setSomTesteRetorno(checked === true ? 'ok' : 'nao_realizado')}
+                  />
+                  <span className="text-[11px] font-bold text-foreground leading-tight">
+                    Som verificado e está OK no Retorno
+                  </span>
+                </Label>
+
+                <Label
+                  htmlFor="somRetiradoCheckModal"
+                  className="flex items-center gap-2.5 bg-card/80 p-2.5 rounded-lg border border-amber-200/60 dark:border-amber-500/20 cursor-pointer"
+                >
+                  <Checkbox
+                    id="somRetiradoCheckModal"
+                    checked={somRetirado}
+                    onCheckedChange={(checked) => setSomRetirado(checked === true)}
+                  />
+                  <span className="text-[11px] font-semibold text-foreground leading-tight">
+                    Confirmar acoplamento de som (Equipamento liberado e testado pelo marinheiro)
+                  </span>
+                </Label>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider font-mono">
+              Observação / Notas
+            </Label>
+            <Textarea
+              value={numObs}
+              onChange={(e) => setNumObs(e.target.value)}
+              className="text-xs min-h-[56px]"
+              placeholder="Ex: Nenhuma ou observações sobre manutenção, convidados etc."
+            />
           </div>
         </div>
 
-        {/* Action buttons footer */}
-        <div className="bg-slate-50 px-4 sm:px-5 py-3 border-t border-slate-100 flex flex-wrap gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-1.5 text-xs font-semibold bg-white border border-slate-200 text-slate-705 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-          >
+        <DialogFooter className="bg-muted/40 px-5 py-3 border-t border-border flex flex-row gap-2 shrink-0 sm:justify-between">
+          <Button type="button" variant="outline" onClick={onClose} className="flex-1">
             Cancelar
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={isUpdatingStatus}
             onClick={handleUpdateEventStatus}
-            className="flex-1 py-1.5 text-xs font-semibold bg-orange-600 hover:bg-orange-500 text-white rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+            className="flex-1 bg-amber-600 hover:bg-amber-700 text-white"
           >
             {isUpdatingStatus ? (
               <>
@@ -406,9 +421,9 @@ export default function StatusModal({
             ) : (
               <span>Salvar Status</span>
             )}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

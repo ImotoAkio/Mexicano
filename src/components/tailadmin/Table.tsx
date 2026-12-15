@@ -1,5 +1,5 @@
 import React, { ReactNode } from "react";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 
 interface TableProps {
   children: ReactNode;
@@ -7,10 +7,20 @@ interface TableProps {
   wrapperClassName?: string;
 }
 
-export const Table: React.FC<TableProps> = ({ children, className = "", wrapperClassName = "" }) => {
+export const Table: React.FC<TableProps> = ({
+  children,
+  className = "",
+  wrapperClassName = "",
+}) => {
   return (
-    <div className={cn("overflow-x-auto subtle-scrollbar w-full", wrapperClassName)}>
-      <table className={cn("min-w-full divide-y divide-slate-200 text-left text-sm", className)}>
+    <div
+      data-slot="table-container"
+      className={cn("overflow-x-auto light-scrollbar w-full", wrapperClassName)}
+    >
+      <table
+        data-slot="table"
+        className={cn("min-w-full divide-y divide-border text-left text-sm", className)}
+      >
         {children}
       </table>
     </div>
@@ -23,8 +33,9 @@ export const TableHeader: React.FC<{ children: ReactNode; className?: string }> 
 }) => {
   return (
     <thead
+      data-slot="table-header"
       className={cn(
-        "bg-slate-50/90 text-xs font-semibold text-slate-600 uppercase tracking-wider border-b border-slate-200",
+        "bg-muted/60 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider border-b border-border",
         className
       )}
     >
@@ -39,10 +50,8 @@ export const TableBody: React.FC<{ children: ReactNode; className?: string }> = 
 }) => {
   return (
     <tbody
-      className={cn(
-        "divide-y divide-slate-100 bg-white",
-        className
-      )}
+      data-slot="table-body"
+      className={cn("divide-y divide-border/70 bg-card", className)}
     >
       {children}
     </tbody>
@@ -56,9 +65,10 @@ export const TableRow: React.FC<{
 }> = ({ children, className = "", onClick }) => {
   return (
     <tr
+      data-slot="table-row"
       onClick={onClick}
       className={cn(
-        "transition-colors duration-150 hover:bg-slate-50/80",
+        "transition-colors duration-150 hover:bg-muted/40",
         onClick && "cursor-pointer",
         className
       )}
@@ -77,11 +87,12 @@ export const TableCell: React.FC<{
   const Tag = isHeader ? "th" : "td";
   return (
     <Tag
+      data-slot={isHeader ? "table-head" : "table-cell"}
       colSpan={colSpan}
       className={cn(
         isHeader
-          ? "px-5 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap"
-          : "px-5 py-4 text-sm text-slate-700 align-middle",
+          ? "px-4 py-3 text-[11px] font-semibold text-muted-foreground whitespace-nowrap"
+          : "px-4 py-3 text-[13px] text-foreground align-middle",
         className
       )}
     >

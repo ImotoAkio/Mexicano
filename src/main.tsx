@@ -5,6 +5,7 @@ import './index.css';
 import { initPWAInstallCapture } from './lib/pwaInstall';
 import { initAppUpdater } from './lib/appUpdater';
 import AppUpdateBanner from './components/shared/AppUpdateBanner';
+import { Toaster } from '@/components/ui/sonner';
 
 // Capture PWA install prompt globally as early as possible
 initPWAInstallCapture();
@@ -116,5 +117,6 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppUpdateBanner />
     <App />
+    <Toaster position="bottom-right" richColors closeButton />
   </StrictMode>,
 );

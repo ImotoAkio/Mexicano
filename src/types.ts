@@ -235,6 +235,7 @@ export interface Embarcacao {
   imagemUrl?: string; // URL for the boat cover image
   fotos?: string[]; // Galeria completa de fotos da embarcação
   descricaoComercial?: string; // Texto de apresentação comercial para a página de venda no catálogo
+  observacoes?: string; // Observações operacionais da marina
   documentoUrl?: string; // URL for the boat document PDF
   seguroUrl?: string; // URL for the boat insurance PDF
   validadeDocumento?: string; // Data de validade do documento da Marinha (YYYY-MM-DD)
@@ -271,6 +272,7 @@ export interface Embarcacao {
     checklistConfig?: BoatChecklistConfig;
   };
   regrasOperacao?: RegrasOperacaoEmbarcacao;
+  status?: 'ativo' | 'inativo';
   statusOperacional?: 'disponivel' | 'em_manutencao' | 'pendencia';
   motivoStatus?: string;
   observacaoStatus?: string;
@@ -477,6 +479,7 @@ export interface TransacaoFinanceira {
   operador?: string | null;
   gempConciliacaoStatus?: 'pendente_baixa_gemp' | 'conciliado_gemp' | 'divergente_gemp' | null;
   origemPagamento?: 'ASAAS' | 'GEMP' | 'MANUAL' | 'CAIXA_MARINA' | null;
+  conferenciaStatus?: 'pendente' | 'aprovado' | 'rejeitado' | null;
   metadata?: any;
   grupoParcelamentoId?: string;
   numeroParcela?: number;
@@ -688,17 +691,37 @@ export interface Funcionario {
   contratoExperiencia?: string;
   endereco?: string;
   numero?: string;
+  bairro?: string;
   cep?: string;
   cidade?: string;
   estado?: string;
   telefone?: string;
+  email?: string;
   contatoEmergencia?: string;
   salarioBase?: string;
   dadosBancarios?: string;
+  chavePix?: string;
   tamanhoCalca?: string;
   tamanhoCamisa?: string;
   tamanhoBota?: string;
   tamanhoCinto?: string;
+  fotoUrl?: string;
+  status?: 'ativo' | 'experiencia' | 'ferias' | 'afastado' | 'desligado';
+  tipoContrato?: 'CLT' | 'PJ' | 'Temporário' | 'Estágio' | 'Diarista' | 'Aprendiz';
+  dataDesligamento?: string;
+  motivoDesligamento?: string;
+  dependentes?: number;
+  cnhNumero?: string;
+  cnhCategoria?: string;
+  cnhValidade?: string;
+  chaNumero?: string;
+  chaCategoria?: string;
+  chaValidade?: string;
+  asoValidade?: string;
+  escalaTipo?: '6x1' | '5x2' | '12x36' | 'personalizada';
+  limiteDomingosMes?: number | null;
+  limiteSemanasMes?: number | null;
+  observacoes?: string;
   turnos: Turno[];
   createdAt: string;
 }
@@ -707,11 +730,63 @@ export interface Folga {
   id: string;
   funcionarioId: string;
   data: string; // YYYY-MM-DD
-  tipo: 'domingo' | 'semana' | 'compensacao_feriado' | 'outro';
+  dataFim?: string; // YYYY-MM-DD opcional (férias/afastamento)
+  tipo: 'domingo' | 'semana' | 'compensacao_feriado' | 'ferias' | 'atestado' | 'outro';
   status: 'pendente' | 'aprovada' | 'rejeitada';
   feriadoTrabalhado?: string; // Usado caso tipo = 'compensacao_feriado'
+  motivo?: string;
   observacao?: string;
   createdAt: string;
+}
+
+export interface FuncionarioDocumento {
+  id: string;
+  funcionarioId: string;
+  titulo: string;
+  categoria: string;
+  url: string;
+  nomeArquivo?: string;
+  mimeType?: string;
+  dataEmissao?: string;
+  dataValidade?: string;
+  observacao?: string;
+  createdAt: string;
+}
+
+export type TipoOcorrenciaDP =
+  | 'admissao'
+  | 'ferias'
+  | 'atestado'
+  | 'advertencia'
+  | 'elogio'
+  | 'reajuste'
+  | 'promocao'
+  | 'afastamento'
+  | 'desligamento'
+  | 'anotacao';
+
+export interface FuncionarioOcorrencia {
+  id: string;
+  funcionarioId: string;
+  tipo: TipoOcorrenciaDP;
+  titulo: string;
+  data: string;
+  dataFim?: string;
+  descricao?: string;
+  anexoUrl?: string;
+  registradoPor?: string;
+  createdAt: string;
+}
+
+export interface DPConfig {
+  maxDomingosMes: number;
+  maxSemanasMes: number;
+  bloquearDuplicidadeMesmaData: boolean;
+  alertarCoberturaPorSetor: boolean;
+  maxAusentesPorSetor: Record<string, number>;
+  diasAvisoExperiencia: number;
+  diasAvisoDocumentos: number;
+  setores: string[];
 }
 
 export interface EpiEntrega {

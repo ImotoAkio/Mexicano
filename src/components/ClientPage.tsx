@@ -41,6 +41,7 @@ const EMPRESA_OPTIONS: SearchableSelectOption[] = [
   { id: 'all', label: 'Todas as empresas', description: 'VALE, MARINA e MEXICANO' },
   { id: 'VALE', label: 'VALE NÁUTICA', description: 'Operações Vale Náutica' },
   { id: 'MARINA', label: 'MARINA', description: 'Operações Marina' },
+  { id: 'AMBAS', label: 'AMBAS (Marina + Vale)', description: 'Clientes com vínculo na Marina e na Vale' },
   { id: 'MEXICANO', label: 'MEXICANO', description: 'Operações Mexicano' }
 ];
 
@@ -455,7 +456,11 @@ export default function ClientPage() {
           clientEmpresasSet.add('VALE');
         }
 
-        matchesEmpresa = clientEmpresasSet.has(filterEmpresa);
+        if (filterEmpresa === 'AMBAS') {
+          matchesEmpresa = clientEmpresasSet.has('MARINA') && clientEmpresasSet.has('VALE');
+        } else {
+          matchesEmpresa = clientEmpresasSet.has(filterEmpresa);
+        }
       }
 
       // 3. Filter by finance
@@ -802,10 +807,27 @@ export default function ClientPage() {
                             {client.nome.charAt(0)}
                           </div>
                           <div className="overflow-hidden">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className={`font-bold text-xs block truncate max-w-[200px] ${isInactive ? 'text-slate-600 line-through' : 'text-slate-900'}`} title={client.nome}>
                                 {client.nome}
                               </span>
+                              {(() => {
+                                const emps = new Set<string>(Array.isArray(client.empresas) ? client.empresas : []);
+                                const ebs = Array.isArray(client.embarcacoes) ? client.embarcacoes : (client.embarcacaoId ? [{ embarcacaoId: client.embarcacaoId }] : []);
+                                ebs.forEach(eb => {
+                                  const b = boats.find(bt => bt.id === eb.embarcacaoId);
+                                  if (b && Array.isArray(b.empresas)) b.empresas.forEach(e => emps.add(e));
+                                });
+                                const hasM = emps.has('MARINA');
+                                const hasV = emps.has('VALE') || emps.size === 0;
+                                if (hasM && hasV) {
+                                  return <span className="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1.5 py-0.2 rounded font-bold">Ambas</span>;
+                                }
+                                if (hasM) {
+                                  return <span className="text-[9px] bg-cyan-50 text-cyan-800 border border-cyan-200 px-1.5 py-0.2 rounded font-bold">Marina</span>;
+                                }
+                                return null;
+                              })()}
                               {isInactive && (
                                 <span className="text-[9px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded font-bold uppercase tracking-wider">
                                   Inativo

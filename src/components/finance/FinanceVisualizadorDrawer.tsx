@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X, Check, DollarSign, Calendar, FileText, Wallet,
   CreditCard, AlertTriangle, Send, Link, Trash2, Edit2,
-  MapPin, Hash, Clock, User, Briefcase, Anchor
+  MapPin, Hash, Clock, User, Briefcase, Anchor, Database, CheckCircle2, Loader2
 } from 'lucide-react';
 
 interface FinanceVisualizadorDrawerProps {
@@ -42,7 +42,53 @@ export default function FinanceVisualizadorDrawer({
   taxaMultaAtraso = 2.0
 }: FinanceVisualizadorDrawerProps) {
 
+  const [sendingGemp, setSendingGemp] = useState(false);
+  const [gempLocalResult, setGempLocalResult] = useState<{ ok: boolean; msg: string; gempId?: number } | null>(null);
+
   if (!transacao) return null;
+
+  const parsedMeta = (() => {
+    if (!transacao.metadata) return {};
+    if (typeof transacao.metadata === 'string') {
+      try { return JSON.parse(transacao.metadata); } catch { return {}; }
+    }
+    return transacao.metadata;
+  })();
+  const isFromGemp = String(transacao.id || '').startsWith('gemp_');
+  const gempIdLinked = gempLocalResult?.gempId || parsedMeta?.gempId;
+  const isPushedGemp = Boolean(parsedMeta?.gempPushedFromSystem || gempLocalResult?.ok);
+  const isAwaitingConference =
+    transacao.conferenciaStatus === 'pendente' ||
+    transacao.status === 'aguardando_aprovacao' ||
+    parsedMeta?.conferencia?.status === 'pendente';
+
+  const handleEnviarAoGemp = async () => {
+    setSendingGemp(true);
+    setGempLocalResult(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await fetch('/api/financeiro/gemp/enviar-lancamento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ transacaoId: transacao.id }),
+      });
+      const json = await res.json();
+      const first = json?.results?.[0];
+      if (!res.ok || json.error || first?.status === 'error') {
+        throw new Error(first?.message || json.message || 'Erro ao enviar ao ERP GEMP.');
+      }
+      setGempLocalResult({
+        ok: true,
+        gempId: first?.gempId,
+        msg: first?.message || `Enviado ao GEMP (#${first?.gempId || ''})`,
+      });
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+    } catch (err: any) {
+      setGempLocalResult({ ok: false, msg: err?.message || 'Erro ao enviar ao ERP GEMP.' });
+    } finally {
+      setSendingGemp(false);
+    }
+  };
 
   const getDaysDiff = (dateStr: string) => {
     const due = new Date(dateStr + 'T12:00:00');
@@ -242,6 +288,35 @@ export default function FinanceVisualizadorDrawer({
                   <Send className="w-4 h-4" />
                   Compartilhar via WhatsApp
                 </button>
+
+                {isAwaitingConference ? (
+                  <div className="w-full px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center justify-center gap-1.5 text-center">
+                    <span>Aguardando Conferência do Administrador antes do envio ao GEMP</span>
+                  </div>
+                ) : !isFromGemp && !gempIdLinked ? (
+                  <button
+                    type="button"
+                    disabled={sendingGemp}
+                    onClick={handleEnviarAoGemp}
+                    className="w-full bg-stone-900 hover:bg-stone-800 text-white py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold transition-all cursor-pointer shadow-xs disabled:opacity-60"
+                  >
+                    {sendingGemp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4 text-amber-400" />}
+                    <span>{sendingGemp ? 'Enviando ao GEMP...' : 'Enviar ao ERP GEMP'}</span>
+                  </button>
+                ) : (
+                  <div className="w-full px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>
+                      {isPushedGemp ? `Enviado ao GEMP #${gempIdLinked}` : `Vinculado ao GEMP #${gempIdLinked || transacao.id}`}
+                    </span>
+                  </div>
+                )}
+
+                {gempLocalResult && !gempLocalResult.ok && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-medium">
+                    {gempLocalResult.msg}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-stone-200">
                   <button

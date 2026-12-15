@@ -1,371 +1,884 @@
-import React, { useState, useEffect } from 'react';
-import { Search, UserPlus, Users, Briefcase, ChevronRight, Calendar, Shield, MapPin, Phone, CreditCard, Building, FileText, CheckCircle2, X, Check } from 'lucide-react';
-import { funcionarioDB } from '../../db';
-import { Funcionario } from '../../types';
-import FuncionarioPerfil from './FuncionarioPerfil';
-import ControleAtividadesPage from '../ControleAtividadesPage';
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  LayoutDashboard,
+  LayoutGrid,
+  List,
+  MessageCircle,
+  RefreshCw,
+  Search,
+  Settings,
+  Shield,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import {
+  folgaDB,
+  funcionarioDB,
+  isDbLoaded,
+  onDbUpdate,
+  syncWithRemote,
+} from "../../db";
+import {
+  DPConfig,
+  Folga,
+  Funcionario,
+  FuncionarioDocumento,
+} from "../../types";
+import {
+  calcTempoCasa,
+  computeAllDPAlerts,
+  computeEmployeeAlerts,
+  DEFAULT_DP_CONFIG,
+  dpApi,
+  exportFuncionariosCSV,
+  formatDateBR,
+  getWhatsAppLink,
+  normalizeText,
+  STATUS_FUNCIONARIO_META,
+} from "../../utils/dpUtils";
+import ControleAtividadesPage from "../ControleAtividadesPage";
+import ControleEpiPage from "../ControleEpiPage";
+import ControleFolgasPage from "../ControleFolgasPage";
+import DPColaboradorModal from "./DPColaboradorModal";
+import DPConfigTab from "./DPConfigTab";
+import DPVisaoGeralTab from "./DPVisaoGeralTab";
+import FuncionarioPerfil from "./FuncionarioPerfil";
+import {
+  PageHeader,
+  Card,
+  CardContent,
+  Button,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Badge,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  Skeleton,
+  EmptyState,
+} from "@/components/ui";
 
-export default function DPPage() {
-  const [dpSubTab, setDpSubTab] = useState<'colaboradores' | 'atividades'>('colaboradores');
+type DPSubTab =
+  | "visao-geral"
+  | "colaboradores"
+  | "folgas"
+  | "epi"
+  | "atividades"
+  | "config";
+
+interface DPPageProps {
+  initialTab?: DPSubTab;
+}
+
+const STATUS_BADGE_VARIANT: Record<
+  NonNullable<Funcionario["status"]>,
+  "success" | "info" | "warning" | "secondary"
+> = {
+  ativo: "success",
+  experiencia: "info",
+  ferias: "warning",
+  afastado: "warning",
+  desligado: "secondary",
+};
+
+export default function DPPage({ initialTab = "colaboradores" }: DPPageProps) {
+  const [dpSubTab, setDpSubTab] = useState<DPSubTab>(initialTab);
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedFunc, setSelectedFunc] = useState<Funcionario | null>(null);
-  const [isNewFuncModalOpen, setIsNewFuncModalOpen] = useState(false);
-  const [newFuncData, setNewFuncData] = useState<Partial<Funcionario>>({
-    nome: '',
-    cargo: '',
-    setor: 'Administrativo'
-  });
+  const [folgas, setFolgas] = useState<Folga[]>([]);
+  const [documentos, setDocumentos] = useState<FuncionarioDocumento[]>([]);
+  const [dpConfig, setDpConfig] = useState<DPConfig>(DEFAULT_DP_CONFIG);
 
-  const loadData = () => {
-    setFuncionarios([...funcionarioDB.getAll()]);
+  const [isLoading, setIsLoading] = useState(
+    () => !isDbLoaded && funcionarioDB.getAll().length === 0
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  // Filtros da aba Colaboradores
+  const [searchTerm, setSearchTerm] = useState("");
+  const [setorFilter, setSetorFilter] = useState("todos");
+  const [statusFilter, setStatusFilter] = useState<
+    "todos" | NonNullable<Funcionario["status"]>
+  >("todos");
+  const [contratoFilter, setContratoFilter] = useState("todos");
+  const [viewMode, setViewMode] = useState<"table" | "grid">(() =>
+    typeof window !== "undefined" && window.innerWidth < 768
+      ? "grid"
+      : "table"
+  );
+
+  // Dossiê / Modal / EPI Preselect
+  const [selectedFuncId, setSelectedFuncId] = useState<string | null>(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingFunc, setEditingFunc] = useState<Funcionario | null>(null);
+  const [epiSelectedFuncId, setEpiSelectedFuncId] = useState<
+    string | undefined
+  >(undefined);
+
+  const loadLocal = () => {
+    setFuncionarios(funcionarioDB.getAll());
+    setFolgas(folgaDB.getAll());
+    if (isDbLoaded || funcionarioDB.getAll().length > 0) {
+      setIsLoading(false);
+    }
+  };
+
+  const loadDPExtras = async () => {
+    const [cfg, docs] = await Promise.all([
+      dpApi.getConfig(),
+      dpApi.getAllDocumentos(),
+    ]);
+    setDpConfig(cfg);
+    setDocumentos(docs);
   };
 
   useEffect(() => {
-    loadData();
+    let mounted = true;
+    loadLocal();
+    loadDPExtras();
+
+    const unsub = onDbUpdate(() => {
+      if (mounted) loadLocal();
+    });
+
+    if (!isDbLoaded) {
+      setIsLoading(true);
+      syncWithRemote()
+        .then(() => {
+          if (mounted) loadLocal();
+        })
+        .catch((err) => console.error("[DP] Falha ao sincronizar:", err))
+        .finally(() => {
+          if (mounted) setIsLoading(false);
+        });
+    }
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, []);
 
-  const handleSaveNewFunc = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newFuncData.nome) return;
-    
-    funcionarioDB.create(newFuncData as any);
-    setIsNewFuncModalOpen(false);
-    setNewFuncData({ nome: '', cargo: '', setor: 'Administrativo' });
-    loadData();
+  const handleSync = async () => {
+    setIsSyncing(true);
+    try {
+      await Promise.all([syncWithRemote(), loadDPExtras()]);
+      loadLocal();
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
-  const filteredFuncs = funcionarios.filter(f => 
-    f.nome.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    (f.cargo && f.cargo.toLowerCase().includes(searchTerm.toLowerCase()))
+  const selectedFunc = useMemo(
+    () =>
+      selectedFuncId
+        ? funcionarios.find((f) => f.id === selectedFuncId) || null
+        : null,
+    [selectedFuncId, funcionarios]
   );
 
-  if (selectedFunc) {
+  const allAlerts = useMemo(
+    () => computeAllDPAlerts(funcionarios, documentos, dpConfig),
+    [funcionarios, documentos, dpConfig]
+  );
+
+  const alertsByFuncId = useMemo(() => {
+    const map = new Map<string, number>();
+    funcionarios.forEach((f) => {
+      const count = computeEmployeeAlerts(f, documentos, dpConfig).length;
+      if (count > 0) map.set(f.id, count);
+    });
+    return map;
+  }, [funcionarios, documentos, dpConfig]);
+
+  const pendingFolgasCount = useMemo(
+    () => folgas.filter((f) => f.status === "pendente").length,
+    [folgas]
+  );
+
+  const activeEquipeCount = useMemo(
+    () => funcionarios.filter((f) => f.status !== "desligado").length,
+    [funcionarios]
+  );
+
+  const availableSetores = useMemo(() => {
+    const set = new Set<string>(dpConfig.setores || []);
+    funcionarios.forEach((f) => {
+      if (f.setor) set.add(f.setor);
+    });
+    return Array.from(set).filter(Boolean);
+  }, [dpConfig.setores, funcionarios]);
+
+  const filteredFuncs = useMemo(() => {
+    const q = normalizeText(searchTerm);
+    return funcionarios.filter((f) => {
+      if (statusFilter !== "todos" && (f.status || "ativo") !== statusFilter)
+        return false;
+      if (setorFilter !== "todos" && f.setor !== setorFilter) return false;
+      if (
+        contratoFilter !== "todos" &&
+        (f.tipoContrato || "CLT") !== contratoFilter
+      )
+        return false;
+      if (!q) return true;
+      return (
+        normalizeText(f.nome).includes(q) ||
+        normalizeText(f.cargo).includes(q) ||
+        normalizeText(f.setor).includes(q) ||
+        normalizeText(f.cpf).includes(q) ||
+        normalizeText(f.telefone).includes(q)
+      );
+    });
+  }, [funcionarios, statusFilter, setorFilter, contratoFilter, searchTerm]);
+
+  const handleSaveFuncionarioModal = async (
+    data: Partial<Funcionario>,
+    existingId?: string
+  ) => {
+    if (existingId) {
+      funcionarioDB.update(existingId, data);
+    } else {
+      const created = funcionarioDB.create(
+        data as Omit<Funcionario, "id" | "createdAt">
+      );
+      if (created.admissao) {
+        dpApi
+          .saveOcorrencia(created.id, {
+            tipo: "admissao",
+            titulo: "Admissão registrada no sistema",
+            data: created.admissao,
+            descricao: `${created.cargo} · ${created.setor} (${
+              created.tipoContrato || "CLT"
+            })`,
+          })
+          .catch(() => {});
+      }
+    }
+    loadLocal();
+  };
+
+  const handleSaveDPConfig = async (next: DPConfig) => {
+    const saved = await dpApi.saveConfig(next);
+    setDpConfig(saved);
+  };
+
+  const handleApproveFolga = (
+    id: string,
+    status: "aprovada" | "rejeitada"
+  ) => {
+    folgaDB.update(id, { status });
+    loadLocal();
+  };
+
+  // Se um colaborador está aberto no Dossiê 360°
+  if (selectedFunc && dpSubTab === "colaboradores") {
     return (
-      <FuncionarioPerfil 
-        funcionario={selectedFunc} 
-        onBack={() => setSelectedFunc(null)} 
-        onUpdate={() => { loadData(); setSelectedFunc(funcionarioDB.getById(selectedFunc.id) || selectedFunc); }} 
-      />
+      <div className="space-y-4">
+        <FuncionarioPerfil
+          funcionario={selectedFunc}
+          funcionarios={funcionarios}
+          config={dpConfig}
+          onBack={() => setSelectedFuncId(null)}
+          onUpdate={() => {
+            loadLocal();
+            loadDPExtras();
+          }}
+          onNavigateToEpi={(funcId) => {
+            setEpiSelectedFuncId(funcId);
+            setSelectedFuncId(null);
+            setDpSubTab("epi");
+          }}
+        />
+      </div>
     );
   }
 
+  const navTabs: Array<{
+    id: DPSubTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+    badgeTone?: "amber" | "neutral";
+  }> = [
+    {
+      id: "visao-geral",
+      label: "Visão Geral",
+      icon: LayoutDashboard,
+      badge: allAlerts.length > 0 ? allAlerts.length : undefined,
+      badgeTone: "amber",
+    },
+    {
+      id: "colaboradores",
+      label: "Colaboradores",
+      icon: Users,
+      badge: activeEquipeCount,
+      badgeTone: "neutral",
+    },
+    {
+      id: "folgas",
+      label: "Folgas & Escala",
+      icon: Calendar,
+      badge: pendingFolgasCount > 0 ? pendingFolgasCount : undefined,
+      badgeTone: "amber",
+    },
+    {
+      id: "epi",
+      label: "Controle de EPI",
+      icon: Shield,
+    },
+    {
+      id: "atividades",
+      label: "Atividades",
+      icon: CheckCircle2,
+    },
+    {
+      id: "config",
+      label: "Regras & Setores",
+      icon: Settings,
+    },
+  ];
+
   return (
-    <div className="space-y-6 print:hidden">
-      {/* Sub-navegação rápida do Departamento Pessoal */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setDpSubTab('colaboradores')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-            dpSubTab === 'colaboradores'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          Colaboradores & Cadastros
-        </button>
-        <button
-          type="button"
-          onClick={() => setDpSubTab('atividades')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-            dpSubTab === 'atividades'
-              ? 'bg-[#186b77] text-white shadow-xs'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4" />
-          Controle de Atividades (Marinheiros & Serviços Gerais)
-        </button>
-      </div>
+    <div className="space-y-5">
+      {/* Header do Hub DP */}
+      <PageHeader
+        title="Departamento Pessoal"
+        subtitle="Dossiê 360° da equipe, programação de folgas, documentos, ocorrências e EPIs."
+        className="print:hidden"
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleSync}
+              disabled={isSyncing}
+            >
+              <RefreshCw
+                className={`size-3.5 ${isSyncing ? "animate-spin" : ""}`}
+              />
+              <span>{isSyncing ? "Sincronizando…" : "Sincronizar"}</span>
+            </Button>
 
-      {dpSubTab === 'atividades' ? (
-        <ControleAtividadesPage />
-      ) : (
-        <>
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-bold text-slate-800">Departamento Pessoal</h2>
-              <p className="text-sm text-slate-500">Gestão completa de colaboradores, férias e documentos.</p>
-            </div>
-            <button onClick={() => setIsNewFuncModalOpen(true)} className="bg-slate-900 text-white px-4 py-2 rounded-lg flex items-center hover:bg-slate-800 transition-colors">
-              <UserPlus className="w-4 h-4 mr-2" />
-              Novo Colaborador
-            </button>
-          </div>
+            {dpSubTab === "colaboradores" && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => exportFuncionariosCSV(filteredFuncs)}
+                  disabled={filteredFuncs.length === 0}
+                >
+                  <Download className="size-3.5" />
+                  <span>Exportar CSV</span>
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setEditingFunc(null);
+                    setIsModalOpen(true);
+                  }}
+                >
+                  <UserPlus className="size-4" />
+                  <span>Novo Colaborador</span>
+                </Button>
+              </>
+            )}
+          </>
+        }
+      />
 
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-          <div className="relative w-full max-w-md">
-            <Search className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Buscar colaborador por nome ou cargo..."
-              className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+      {/* Barra de Navegação Interna */}
+      <Tabs
+        value={dpSubTab}
+        onValueChange={(val) => setDpSubTab(val as DPSubTab)}
+        className="space-y-5"
+      >
+        <TabsList className="w-full justify-start overflow-x-auto hide-scrollbar bg-card border border-border/80 p-1.5 h-auto print:hidden">
+          {navTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = dpSubTab === tab.id;
+            return (
+              <TabsTrigger
+                key={tab.id}
+                value={tab.id}
+                className="h-9 px-3.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              >
+                <Icon className="size-3.5" />
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <Badge
+                    size="sm"
+                    variant={
+                      active
+                        ? "secondary"
+                        : tab.badgeTone === "amber"
+                        ? "warning"
+                        : "secondary"
+                    }
+                    className={
+                      active
+                        ? "bg-white/20 text-white border-transparent tabular-nums"
+                        : "tabular-nums"
+                    }
+                  >
+                    {tab.badge}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+      </Tabs>
+
+      {/* CONTEÚDO DAS ABAS */}
+      {dpSubTab === "visao-geral" && (
+        <DPVisaoGeralTab
+          funcionarios={funcionarios}
+          folgas={folgas}
+          documentos={documentos}
+          config={dpConfig}
+          onOpenFuncionario={(func) => {
+            setSelectedFuncId(func.id);
+            setDpSubTab("colaboradores");
+          }}
+          onNavigateTab={(tab) => setDpSubTab(tab)}
+          onApproveFolga={handleApproveFolga}
+        />
+      )}
+
+      {dpSubTab === "colaboradores" && (
+        <div className="space-y-4">
+          {/* Barra de Busca e Filtros */}
+          <Card>
+            <CardContent className="p-3">
+              <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    type="text"
+                    placeholder="Buscar por nome, cargo, setor, CPF ou telefone..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="pl-9 text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-44">
+                    <Select
+                      value={setorFilter}
+                      onValueChange={setSetorFilter}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Todos os setores" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="todos">Todos os setores</SelectItem>
+                        {availableSetores.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {s}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="w-40">
+                    <Select
+                      value={statusFilter}
+                      onValueChange={(val) =>
+                        setStatusFilter(
+                          val as "todos" | NonNullable<Funcionario["status"]>
+                        )
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Todos os status" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="todos">Todos os status</SelectItem>
+                        <SelectItem value="ativo">Ativos</SelectItem>
+                        <SelectItem value="experiencia">
+                          Em Experiência
+                        </SelectItem>
+                        <SelectItem value="ferias">Em Férias</SelectItem>
+                        <SelectItem value="afastado">Afastados</SelectItem>
+                        <SelectItem value="desligado">Desligados</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="w-36">
+                    <Select
+                      value={contratoFilter}
+                      onValueChange={setContratoFilter}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Todos vínculos" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="todos">Todos vínculos</SelectItem>
+                        <SelectItem value="CLT">CLT</SelectItem>
+                        <SelectItem value="PJ">PJ</SelectItem>
+                        <SelectItem value="Temporário">Temporário</SelectItem>
+                        <SelectItem value="Estágio">Estágio</SelectItem>
+                        <SelectItem value="Diarista">Diarista</SelectItem>
+                        <SelectItem value="Aprendiz">Aprendiz</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <Tabs
+                    value={viewMode}
+                    onValueChange={(val) =>
+                      setViewMode(val as "table" | "grid")
+                    }
+                    className="gap-0"
+                  >
+                    <TabsList>
+                      <TabsTrigger
+                        value="table"
+                        className="px-2"
+                        title="Visualização em Tabela"
+                      >
+                        <List className="size-4" />
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="grid"
+                        className="px-2"
+                        title="Visualização em Cartões"
+                      >
+                        <LayoutGrid className="size-4" />
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Lista / Grid */}
+          {isLoading ? (
+            <Card>
+              <CardContent className="p-6 space-y-3">
+                {[1, 2, 3, 4].map((i) => (
+                  <Skeleton key={i} className="h-14 w-full" />
+                ))}
+              </CardContent>
+            </Card>
+          ) : filteredFuncs.length === 0 ? (
+            <EmptyState
+              icon={<Users />}
+              title="Nenhum colaborador encontrado"
+              description="Ajuste os filtros aplicados ou cadastre um novo colaborador na equipe."
+              action={
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setEditingFunc(null);
+                    setIsModalOpen(true);
+                  }}
+                >
+                  <UserPlus className="size-3.5" />
+                  <span>Cadastrar Colaborador</span>
+                </Button>
+              }
             />
-          </div>
-        </div>
+          ) : viewMode === "grid" ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredFuncs.map((func) => {
+                const stKey = func.status || "ativo";
+                const statusMeta = STATUS_FUNCIONARIO_META[stKey];
+                const alertCount = alertsByFuncId.get(func.id) || 0;
+                const wa = getWhatsAppLink(func.telefone);
+                return (
+                  <Card
+                    key={func.id}
+                    className="hover:border-border transition-colors"
+                  >
+                    <CardContent className="p-4 flex flex-col justify-between gap-4 h-full">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="size-11 rounded-xl bg-accent text-accent-foreground font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
+                            {func.fotoUrl ? (
+                              <img
+                                src={func.fotoUrl}
+                                alt={func.nome}
+                                className="size-full object-cover"
+                              />
+                            ) : (
+                              func.nome.charAt(0).toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-foreground truncate">
+                              {func.nome}
+                            </div>
+                            <div className="text-xs text-muted-foreground truncate">
+                              {func.cargo || "Cargo não definido"}
+                            </div>
+                          </div>
+                        </div>
+                        <Badge
+                          variant={STATUS_BADGE_VARIANT[stKey] || "secondary"}
+                          size="sm"
+                        >
+                          <span
+                            className={`size-1.5 rounded-full ${statusMeta.dotClass}`}
+                          />
+                          {statusMeta.label}
+                        </Badge>
+                      </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-xs uppercase tracking-wider">
-                <th className="p-4 font-semibold">Colaborador</th>
-                <th className="p-4 font-semibold">Setor / Cargo</th>
-                <th className="p-4 font-semibold">Admissão</th>
-                <th className="p-4 font-semibold text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredFuncs.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="p-8 text-center text-slate-500">Nenhum colaborador encontrado.</td>
-                </tr>
-              ) : (
-                filteredFuncs.map(func => (
-                  <tr key={func.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="p-4">
-                      <div className="flex items-center">
-                        <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 font-bold mr-3 border border-slate-200">
-                          {func.nome.charAt(0).toUpperCase()}
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">
+                            Setor / Vínculo
+                          </span>
+                          <span className="font-medium text-foreground">
+                            {func.setor} · {func.tipoContrato || "CLT"}
+                          </span>
                         </div>
                         <div>
-                          <div className="font-semibold text-slate-900">{func.nome}</div>
-                          <div className="text-xs text-slate-500">{func.cpf || 'CPF pendente'}</div>
+                          <span className="block text-[10px] text-muted-foreground">
+                            Admissão
+                          </span>
+                          <span className="font-medium text-foreground tabular-nums">
+                            {func.admissao ? formatDateBR(func.admissao) : "—"}
+                          </span>
                         </div>
                       </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center text-sm text-slate-600">
-                        <Building className="w-4 h-4 mr-1.5 text-slate-400" />
-                        {func.setor}
+
+                      <div className="pt-3 border-t border-border/70 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {alertCount > 0 && (
+                            <Badge variant="warning" size="sm">
+                              <AlertTriangle className="size-3" />
+                              {alertCount} alerta{alertCount > 1 ? "s" : ""}
+                            </Badge>
+                          )}
+                          {wa && (
+                            <Button
+                              asChild
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15"
+                            >
+                              <a
+                                href={wa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="WhatsApp"
+                              >
+                                <MessageCircle className="size-4" />
+                              </a>
+                            </Button>
+                          )}
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setSelectedFuncId(func.id)}
+                        >
+                          <span>Abrir Dossiê</span>
+                          <ChevronRight className="size-3.5" />
+                        </Button>
                       </div>
-                      <div className="text-xs text-slate-500 mt-1">{func.cargo}</div>
-                    </td>
-                    <td className="p-4">
-                      <div className="text-sm text-slate-600">
-                        {func.admissao ? new Date(func.admissao).toLocaleDateString('pt-BR') : 'Não informada'}
-                      </div>
-                    </td>
-                    <td className="p-4 text-right">
-                      <button onClick={() => setSelectedFunc(func)} className="text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 p-2 rounded-lg transition-colors inline-flex items-center">
-                        Abrir Ficha <ChevronRight className="w-4 h-4 ml-1" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* MODAL DE NOVO COLABORADOR */}
-      {isNewFuncModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-4xl flex flex-col shadow-xl max-h-[92dvh]">
-            <div className="p-4 border-b flex justify-between items-center bg-slate-50/50 rounded-t-2xl shrink-0">
-              <h2 className="font-bold text-slate-800 flex items-center"><UserPlus className="w-5 h-5 mr-2 text-slate-500" /> Cadastro de Novo Colaborador</h2>
-              <button onClick={() => setIsNewFuncModalOpen(false)} className="text-slate-400 hover:text-slate-600 bg-white shadow-sm p-1 rounded-full"><X className="w-5 h-5"/></button>
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </div>
-            <div className="overflow-y-auto p-4 sm:p-6 subtle-scrollbar">
-              <form onSubmit={handleSaveNewFunc} className="space-y-6">
-                
-                {/* DADOS PRINCIPAIS */}
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3 flex items-center border-b pb-2"><Briefcase className="w-4 h-4 mr-2" /> Dados Funcionais</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Nome Completo *</label>
-                      <input type="text" required value={newFuncData.nome || ''} onChange={e => setNewFuncData(prev => ({ ...prev, nome: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data de Admissão</label>
-                      <input type="date" value={newFuncData.admissao || ''} onChange={e => setNewFuncData(prev => ({ ...prev, admissao: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Setor</label>
-                      <select value={newFuncData.setor || 'Administrativo'} onChange={e => setNewFuncData(prev => ({ ...prev, setor: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none">
-                        <option value="Administrativo">Administrativo</option>
-                        <option value="Operacional">Operacional</option>
-                        <option value="Manutenção">Manutenção</option>
-                        <option value="Atendimento">Atendimento</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Cargo *</label>
-                      <input type="text" required value={newFuncData.cargo || ''} onChange={e => setNewFuncData(prev => ({ ...prev, cargo: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Salário Base</label>
-                      <input type="text" placeholder="R$ 0,00" value={newFuncData.salarioBase || ''} onChange={e => setNewFuncData(prev => ({ ...prev, salarioBase: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Dias de Experiência</label>
-                      <input type="number" placeholder="Ex: 90" onChange={e => {
-                        const dias = parseInt(e.target.value);
-                        if (!isNaN(dias) && newFuncData.admissao) {
-                          // The time is treated as UTC in JS when parsing YYYY-MM-DD
-                          const date = new Date(newFuncData.admissao + 'T00:00:00');
-                          date.setDate(date.getDate() + dias);
-                          setNewFuncData(prev => ({ ...prev, contratoExperiencia: date.toISOString().split('T')[0] }));
-                        }
-                      }} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data Fim Contrato Exp.</label>
-                      <input type="date" value={newFuncData.contratoExperiencia || ''} onChange={e => setNewFuncData(prev => ({ ...prev, contratoExperiencia: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div className="flex items-end pb-2">
-                      <label className="flex items-center space-x-2 text-sm font-bold text-slate-700 cursor-pointer">
-                        <input type="checkbox" checked={newFuncData.primeiroEmprego || false} onChange={e => setNewFuncData(prev => ({ ...prev, primeiroEmprego: e.target.checked }))} className="w-4 h-4 text-slate-900 rounded focus:ring-slate-900 border-slate-300" />
-                        <span>É Primeiro Emprego?</span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
+          ) : (
+            <Card className="overflow-hidden">
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Colaborador</TableHead>
+                      <TableHead>Setor / Cargo</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Admissão</TableHead>
+                      <TableHead>Alertas</TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredFuncs.map((func) => {
+                      const stKey = func.status || "ativo";
+                      const statusMeta = STATUS_FUNCIONARIO_META[stKey];
+                      const alertCount = alertsByFuncId.get(func.id) || 0;
+                      const wa = getWhatsAppLink(func.telefone);
+                      return (
+                        <TableRow key={func.id}>
+                          <TableCell>
+                            <div className="flex items-center gap-3">
+                              <div className="size-9 rounded-xl bg-accent text-accent-foreground font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
+                                {func.fotoUrl ? (
+                                  <img
+                                    src={func.fotoUrl}
+                                    alt={func.nome}
+                                    className="size-full object-cover"
+                                  />
+                                ) : (
+                                  func.nome.charAt(0).toUpperCase()
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-foreground">
+                                  {func.nome}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground tabular-nums">
+                                  {func.cpf || "CPF pendente"}
+                                  {func.telefone ? ` · ${func.telefone}` : ""}
+                                </div>
+                              </div>
+                            </div>
+                          </TableCell>
 
-                {/* DOCUMENTAÇÃO */}
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3 flex items-center border-b pb-2"><FileText className="w-4 h-4 mr-2" /> Documentação Pessoal</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">CPF</label>
-                      <input type="text" value={newFuncData.cpf || ''} onChange={e => setNewFuncData(prev => ({ ...prev, cpf: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">RG</label>
-                      <input type="text" value={newFuncData.rg || ''} onChange={e => setNewFuncData(prev => ({ ...prev, rg: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Emissão RG</label>
-                      <input type="date" value={newFuncData.rgEmissao || ''} onChange={e => setNewFuncData(prev => ({ ...prev, rgEmissao: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Órgão Emissor</label>
-                      <input type="text" value={newFuncData.rgOrgao || ''} onChange={e => setNewFuncData(prev => ({ ...prev, rgOrgao: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">UF RG</label>
-                      <input type="text" maxLength={2} value={newFuncData.rgUF || ''} onChange={e => setNewFuncData(prev => ({ ...prev, rgUF: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">CTPS</label>
-                      <input type="text" value={newFuncData.ctps || ''} onChange={e => setNewFuncData(prev => ({ ...prev, ctps: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">PIS</label>
-                      <input type="text" value={newFuncData.pis || ''} onChange={e => setNewFuncData(prev => ({ ...prev, pis: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Data Nascimento</label>
-                      <input type="date" value={newFuncData.dataNascimento || ''} onChange={e => setNewFuncData(prev => ({ ...prev, dataNascimento: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Estado Civil</label>
-                      <select value={newFuncData.estadoCivil || ''} onChange={e => setNewFuncData(prev => ({ ...prev, estadoCivil: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none">
-                        <option value="">Selecione</option>
-                        <option value="Solteiro(a)">Solteiro(a)</option>
-                        <option value="Casado(a)">Casado(a)</option>
-                        <option value="Divorciado(a)">Divorciado(a)</option>
-                        <option value="Viúvo(a)">Viúvo(a)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Cônjuge</label>
-                      <input type="text" value={newFuncData.conjugue || ''} onChange={e => setNewFuncData(prev => ({ ...prev, conjugue: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Grau de Instrução</label>
-                      <input type="text" value={newFuncData.grauInstrucao || ''} onChange={e => setNewFuncData(prev => ({ ...prev, grauInstrucao: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Filiação (Mãe/Pai)</label>
-                      <input type="text" value={newFuncData.filiacao || ''} onChange={e => setNewFuncData(prev => ({ ...prev, filiacao: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                  </div>
-                </div>
+                          <TableCell>
+                            <div className="flex items-center gap-1.5 text-foreground font-medium text-xs">
+                              <Building2 className="size-3.5 text-muted-foreground" />
+                              <span>{func.setor}</span>
+                              <Badge variant="secondary" size="sm">
+                                {func.tipoContrato || "CLT"}
+                              </Badge>
+                            </div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5">
+                              {func.cargo}
+                            </div>
+                          </TableCell>
 
-                {/* CONTATO & ENDEREÇO */}
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3 flex items-center border-b pb-2"><MapPin className="w-4 h-4 mr-2" /> Contato e Endereço</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">CEP</label>
-                      <input type="text" value={newFuncData.cep || ''} onChange={e => setNewFuncData(prev => ({ ...prev, cep: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Endereço (Rua)</label>
-                      <input type="text" value={newFuncData.endereco || ''} onChange={e => setNewFuncData(prev => ({ ...prev, endereco: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Número / Comp.</label>
-                      <input type="text" value={newFuncData.numero || ''} onChange={e => setNewFuncData(prev => ({ ...prev, numero: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Cidade</label>
-                      <input type="text" value={newFuncData.cidade || ''} onChange={e => setNewFuncData(prev => ({ ...prev, cidade: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Estado (UF)</label>
-                      <input type="text" maxLength={2} value={newFuncData.estado || ''} onChange={e => setNewFuncData(prev => ({ ...prev, estado: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Telefone / Celular</label>
-                      <input type="text" value={newFuncData.telefone || ''} onChange={e => setNewFuncData(prev => ({ ...prev, telefone: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div className="md:col-span-1">
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Contato de Emergência</label>
-                      <input type="text" placeholder="Nome - Telefone" value={newFuncData.contatoEmergencia || ''} onChange={e => setNewFuncData(prev => ({ ...prev, contatoEmergencia: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Dados Bancários</label>
-                      <input type="text" placeholder="Banco, Agência, Conta, PIX..." value={newFuncData.dadosBancarios || ''} onChange={e => setNewFuncData(prev => ({ ...prev, dadosBancarios: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                  </div>
-                </div>
+                          <TableCell>
+                            <Badge
+                              variant={
+                                STATUS_BADGE_VARIANT[stKey] || "secondary"
+                              }
+                              size="sm"
+                            >
+                              <span
+                                className={`size-1.5 rounded-full ${statusMeta.dotClass}`}
+                              />
+                              {statusMeta.label}
+                            </Badge>
+                          </TableCell>
 
-                {/* FARDAMENTO */}
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3 flex items-center border-b pb-2"><Shield className="w-4 h-4 mr-2" /> Tamanhos (Fardamento)</h3>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Calça</label>
-                      <input type="text" value={newFuncData.tamanhoCalca || ''} onChange={e => setNewFuncData(prev => ({ ...prev, tamanhoCalca: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Camisa</label>
-                      <input type="text" value={newFuncData.tamanhoCamisa || ''} onChange={e => setNewFuncData(prev => ({ ...prev, tamanhoCamisa: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Bota</label>
-                      <input type="text" value={newFuncData.tamanhoBota || ''} onChange={e => setNewFuncData(prev => ({ ...prev, tamanhoBota: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Cinto</label>
-                      <input type="text" value={newFuncData.tamanhoCinto || ''} onChange={e => setNewFuncData(prev => ({ ...prev, tamanhoCinto: e.target.value }))} className="w-full text-sm py-2 px-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-slate-900 outline-none" />
-                    </div>
-                  </div>
-                </div>
+                          <TableCell>
+                            <div className="text-foreground font-medium text-xs tabular-nums">
+                              {func.admissao
+                                ? formatDateBR(func.admissao)
+                                : "—"}
+                            </div>
+                            {func.admissao && (
+                              <div className="text-[11px] text-muted-foreground">
+                                {calcTempoCasa(func.admissao)}
+                              </div>
+                            )}
+                          </TableCell>
 
-                <div className="flex justify-end pt-6 border-t border-slate-100">
-                  <button type="button" onClick={() => setIsNewFuncModalOpen(false)} className="px-6 py-2.5 rounded-xl font-bold text-slate-500 hover:text-slate-700 mr-2">
-                    Cancelar
-                  </button>
-                  <button type="submit" className="bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded-xl font-bold flex items-center gap-2">
-                    <Check className="w-4 h-4"/> Salvar Cadastro
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
+                          <TableCell>
+                            {alertCount > 0 ? (
+                              <Badge
+                                variant="warning"
+                                size="sm"
+                                className="tabular-nums"
+                              >
+                                <AlertTriangle className="size-3" />
+                                {alertCount}
+                              </Badge>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">
+                                Em dia
+                              </span>
+                            )}
+                          </TableCell>
+
+                          <TableCell className="text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {wa && (
+                                <Button
+                                  asChild
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15"
+                                >
+                                  <a
+                                    href={wa}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="WhatsApp"
+                                  >
+                                    <MessageCircle className="size-4" />
+                                  </a>
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setSelectedFuncId(func.id)}
+                              >
+                                <span>Abrir Dossiê</span>
+                                <ChevronRight className="size-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
-        </>
+
+      {dpSubTab === "folgas" && (
+        <ControleFolgasPage
+          embedded
+          dpConfig={dpConfig}
+          onOpenConfig={() => setDpSubTab("config")}
+        />
       )}
+
+      {dpSubTab === "epi" && (
+        <ControleEpiPage
+          embedded
+          initialFuncionarioId={epiSelectedFuncId}
+        />
+      )}
+
+      {dpSubTab === "atividades" && <ControleAtividadesPage />}
+
+      {dpSubTab === "config" && (
+        <DPConfigTab config={dpConfig} onSaveConfig={handleSaveDPConfig} />
+      )}
+
+      {/* Modal de Cadastro / Edição */}
+      <DPColaboradorModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        onSave={handleSaveFuncionarioModal}
+        initialData={editingFunc}
+        config={dpConfig}
+      />
     </div>
   );
 }

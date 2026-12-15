@@ -140,6 +140,30 @@ export function requireMarinaManagerOrAdminAuth(req: express.Request, res: expre
   });
 }
 
+export function requireFuelAccessAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  requireAdminAuth(req, res, () => {
+    const user = (req as any).user;
+    const role = (user?.role || "").toLowerCase().trim();
+    const isAllowed = role === "admin" || role === "marina_gerente" || role === "marina_operador" || role === "financeiro";
+    if (!isAllowed) {
+      return res.status(403).json({ error: true, message: "Acesso restrito à equipe da Marina, Financeiro e Administradores." });
+    }
+    next();
+  });
+}
+
+export function requireFuelManageAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  requireAdminAuth(req, res, () => {
+    const user = (req as any).user;
+    const role = (user?.role || "").toLowerCase().trim();
+    const isAllowed = role === "admin" || role === "marina_gerente" || role === "financeiro";
+    if (!isAllowed) {
+      return res.status(403).json({ error: true, message: "Acesso restrito ao Gerente da Marina, Financeiro e Administradores." });
+    }
+    next();
+  });
+}
+
 export function requireStrictAdminAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
   requireAdminAuth(req, res, () => {
     const user = (req as any).user;
@@ -168,7 +192,7 @@ export function requirePasseiosValeAuth(req: express.Request, res: express.Respo
       return res.status(403).json({ error: true, message: "Token OAuth do MCP não autorizado nesta rota." });
     }
     const userRole = (decoded.role || "").toLowerCase().trim();
-    if (!["passeios_vale", "admin", "marina_gerente"].includes(userRole)) {
+    if (!["passeios_vale", "admin"].includes(userRole)) {
       return res.status(403).json({ error: true, message: "Acesso restrito ao painel Passeios do Vale." });
     }
     (req as any).user = decoded;

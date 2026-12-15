@@ -1177,11 +1177,11 @@ export default function FinanceWhatsAppPage() {
 
       {/* Standardized Mexicano PageHeader */}
       <PageHeader
-        pageTitle="WhatsApp Cobrança & Mensagens"
+        pageTitle="WhatsApp"
         subtitle="Disparo de faturas, avisos de débito, lembretes de vencimento e comunicados aos cotistas"
         breadcrumbs={[
           { label: "Financeiro" },
-          { label: "WhatsApp Cobrança" }
+          { label: "WhatsApp" }
         ]}
         actions={
           <div className="flex flex-wrap items-center gap-2">

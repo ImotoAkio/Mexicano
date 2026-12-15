@@ -117,7 +117,7 @@ export default defineConfig(({ command }) => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: [
-        { find: /^@(?=\/)/, replacement: path.resolve(process.cwd(), '.') },
+        { find: /^@(?=\/)/, replacement: path.resolve(process.cwd(), 'src') },
       ],
     },
     server: {

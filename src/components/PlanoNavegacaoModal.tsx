@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { 
   X, Compass, MapPin, Clock, Users, User, Phone, 
   Printer, Download, CheckCircle2, AlertCircle,
-  Ship, Calendar, Droplets, Check, MessageCircle, Package
+  Ship, Calendar, Droplets, Check, MessageCircle, Package,
+  Edit3, Trash2
 } from 'lucide-react';
 import { generateAvisoSaidaPDF } from '../utils/pdfGenerator';
 import { getBoatCode } from '../utils/boatUtils';
@@ -17,6 +18,8 @@ interface PlanoNavegacaoModalProps {
   client?: any;
   bannerText?: string;
   logoUrl?: string;
+  onEdit?: (reservation: any) => void;
+  onDelete?: (reservation: any) => void;
 }
 
 export default function PlanoNavegacaoModal({
@@ -26,7 +29,9 @@ export default function PlanoNavegacaoModal({
   boat,
   client,
   bannerText,
-  logoUrl
+  logoUrl,
+  onEdit,
+  onDelete
 }: PlanoNavegacaoModalProps) {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
@@ -56,6 +61,13 @@ export default function PlanoNavegacaoModal({
       formattedDate = `${parts[2]} / ${parts[1]} / ${parts[0]}`;
     }
   }
+
+  // Effective observations across possible backend/frontend keys
+  const effectiveObs =
+    reservation.observações ||
+    reservation.observacoes ||
+    reservation.observacoesDescida ||
+    '';
 
   // Analyze accessories
   const acInfo = analyzeReservaAcessorios(reservation, client, boat);
@@ -89,7 +101,7 @@ export default function PlanoNavegacaoModal({
         destino: reservation.destino || 'Não informado',
         previsaoSaida: reservation.previsaoSaida || (reservation.periodo === 'tarde' ? '13:00' : '09:00'),
         previsaoChegada: reservation.previsaoChegada || (reservation.periodo === 'manha' ? '13:00' : '17:00'),
-        observacao: reservation.observações || 'Nenhuma'
+        observacao: effectiveObs || 'Nenhuma'
       }, {
         autoPrint: action === 'print',
         download: action === 'download',
@@ -292,13 +304,13 @@ export default function PlanoNavegacaoModal({
           </div>
 
           {/* Observações */}
-          {reservation.observações && (
+          {effectiveObs && (
             <div className="pt-2 border-t border-slate-100">
               <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
                 Observações
               </span>
               <p className="text-xs text-slate-600 whitespace-pre-wrap">
-                {reservation.observações}
+                {effectiveObs}
               </p>
             </div>
           )}
@@ -321,12 +333,37 @@ export default function PlanoNavegacaoModal({
         </div>
 
         {/* Footer Actions - Clean & Executive */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[11px] text-slate-400">
-            Marinha do Brasil • Formulário Oficial
-          </span>
-
+        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
+            {onDelete ? (
+              <button
+                type="button"
+                onClick={() => onDelete(reservation)}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                title="Cancelar ou excluir da fila"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir</span>
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Marinha do Brasil • Formulário Oficial
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(reservation)}
+                className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#B69D74]" />
+                <span>Editar Plano</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => handlePrintPDF('download')}

@@ -25,7 +25,7 @@ import {
 import {
   getTodayBrasiliaStr,
   normalizeDueDateYMD,
-  isTransactionStrictlyOverdue,
+  isTransactionBlockingClient,
   isBlockingReservationTransaction,
   getTransactionBaseAmount
 } from '../utils/financeOverdue';
@@ -139,7 +139,7 @@ export default function ClientCheckinModal({
   const todayBrasiliaStr = getTodayBrasiliaStr();
   const checkinTxSource = (transacoes && transacoes.length > 0) ? transacoes : (client?.transacoes || []);
   const overdueBlockingTxs = checkinTxSource.filter((t: any) =>
-    isTransactionStrictlyOverdue(t, todayBrasiliaStr)
+    isTransactionBlockingClient(t, todayBrasiliaStr)
   );
   const pendingReservationTx = checkinTxSource.find((t: any) =>
     isBlockingReservationTransaction(t, reservation?.id, todayBrasiliaStr)

@@ -799,7 +799,7 @@ export default function FinanceiroSettingsModal({
                 <div className="p-3.5 rounded-2xl border border-stone-200/70 bg-stone-50/50 space-y-2">
                   <p className="text-xs font-bold text-stone-900">Densidade visual das tabelas</p>
                   <p className="text-[11px] text-stone-500">
-                    Ajuste o espaçamento vertical entre linhas nas listagens de lançamentos e parcelas
+                    Ajuste o espaçamento vertical entre linhas nas listagens financeiras
                   </p>
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     {([
@@ -885,7 +885,6 @@ export default function FinanceiroSettingsModal({
                   { label: 'Ir para Visão Geral (Dashboard)', shortcut: 'Alt + D', action: 'dashboard' },
                   { label: 'Ir para Lançamentos (Contas a Pagar/Receber)', shortcut: 'Alt + L', action: 'lancamentos' },
                   { label: 'Ir para Fluxo de Caixa', shortcut: 'Alt + F', action: 'fluxo' },
-                  { label: 'Ir para Gestão de Parcelas', shortcut: 'Alt + P', action: 'parcelas' },
                   { label: 'Ir para Boletos & Cobrança Asaas', shortcut: 'Alt + B', action: 'boletos' },
                   { label: 'Ir para Relatórios & DRE', shortcut: 'Alt + R', action: 'relatorios' },
                   { label: 'Fechar modais e gavetas', shortcut: 'Esc', action: 'close' },

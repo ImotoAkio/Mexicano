@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { getBoatCode } from '../utils/boatUtils';
-import { LogOut, Ship, Clock, CheckCircle2, Droplets, ArrowRight, Loader2, Save, Camera, Navigation, Anchor, Image as ImageIcon, Check, ChevronLeft, ChevronRight, User as UserIcon, ClipboardList, Zap, Bell, X, Layers, Truck, Shield, Home, Menu, TrendingUp, CalendarDays, Settings, Volume2, VolumeX, LifeBuoy, Flame, Calendar, Banknote, QrCode, CreditCard, Building2, Wrench, Printer, Wallet, Plus, Users, Compass, MapPin, Package } from 'lucide-react';
+import { LogOut, Ship, Clock, CheckCircle2, Droplets, ArrowRight, Loader2, Save, Camera, Navigation, Anchor, Image as ImageIcon, Check, ChevronLeft, ChevronRight, User as UserIcon, ClipboardList, Zap, Bell, X, Layers, Truck, Shield, Home, Menu, TrendingUp, CalendarDays, Settings, Volume2, VolumeX, LifeBuoy, Flame, Calendar, Banknote, QrCode, CreditCard, Building2, Wrench, Printer, Wallet, Plus, Users, Compass, MapPin, Package, Edit3, Trash2 } from 'lucide-react';
 import { analyzeReservaAcessorios, aggregateDayAcessorios } from '../utils/acessoriosUtils';
 import { formatDurationCompact, normalizeHHMM, parseHHMM } from '../utils/pierForecastUtils';
 import MarinaFilaPierView from './MarinaFilaPierView';
@@ -23,7 +23,8 @@ import ControleAtividadesPage from './ControleAtividadesPage';
 import AvisosSaidaPage from './AvisosSaidaPage';
 import SettingsPage from './SettingsPage';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
-import PasseiosValeDashboard from './passeios-vale/PasseiosValeDashboard';
+import EditarPlanoNavegacaoModal from './EditarPlanoNavegacaoModal';
+import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
 import { getFuelInventory, consumeFuelForEmbarcacao } from '../utils/fuelInventory';
 import { getFuelPrice } from '../utils/constants';
 import { uploadPhotoToStorage } from '../utils/checklistStorage';
@@ -143,11 +144,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  type MarinaTabType = 'home' | 'operacao' | 'chamados' | 'embarcacoes-clientes' | 'clientes' | 'embarcacoes' | 'checklists' | 'agendamentos' | 'folgas' | 'atividades' | 'aviso-saida' | 'combustivel' | 'tanques' | 'configuracoes' | 'caixa' | 'passeios-vale';
+  type MarinaTabType = 'home' | 'operacao' | 'chamados' | 'embarcacoes-clientes' | 'clientes' | 'embarcacoes' | 'checklists' | 'agendamentos' | 'folgas' | 'atividades' | 'aviso-saida' | 'combustivel' | 'tanques' | 'configuracoes' | 'caixa';
   const [activeTab, setActiveTab] = useState<MarinaTabType>(() => {
     try {
       const saved = localStorage.getItem('marina_active_tab') as MarinaTabType;
-      const validTabs: MarinaTabType[] = ['home', 'operacao', 'chamados', 'embarcacoes-clientes', 'clientes', 'embarcacoes', 'checklists', 'agendamentos', 'folgas', 'atividades', 'aviso-saida', 'combustivel', 'tanques', 'configuracoes', 'caixa', 'passeios-vale'];
+      const validTabs: MarinaTabType[] = ['home', 'operacao', 'chamados', 'embarcacoes-clientes', 'clientes', 'embarcacoes', 'checklists', 'agendamentos', 'folgas', 'atividades', 'aviso-saida', 'combustivel', 'tanques', 'configuracoes', 'caixa'];
       return saved && validTabs.includes(saved) ? saved : 'home';
     } catch {
       return 'home';
@@ -179,6 +180,8 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
   const [detailsEditChegada, setDetailsEditChegada] = useState('');
   const [isSavingDetailsTimes, setIsSavingDetailsTimes] = useState(false);
   const [planoNavegacaoReserva, setPlanoNavegacaoReserva] = useState<any>(null);
+  const [editingPlanoReserva, setEditingPlanoReserva] = useState<any>(null);
+  const [removingReserva, setRemovingReserva] = useState<any>(null);
   const [isAddFilaOpen, setIsAddFilaOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ urls: string[]; currentIndex: number; title: string } | null>(null);
 
@@ -632,7 +635,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
     recentLocalUpdates.current.set(reserva.id, Date.now());
 
     try {
-      await fetch('/api/db/save', {
+      const res = await fetch('/api/db/save', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -640,6 +643,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
         },
         body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        showToast(errData.message || 'Não foi possível mover a embarcação (verifique pendências financeiras).', 'warning');
+        return;
+      }
 
       setData((prev: any) => ({
         ...prev,
@@ -736,7 +744,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
     recentLocalUpdates.current.set(alvo.id, Date.now());
     
     try {
-      await fetch('/api/db/save', {
+      const res = await fetch('/api/db/save', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -744,6 +752,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
         },
         body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        showToast(errData.message || 'Descida bloqueada por pendência financeira.', 'warning');
+        return;
+      }
       
       setData((prev: any) => ({
         ...prev,
@@ -771,7 +784,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
     recentLocalUpdates.current.set(reserva.id, Date.now());
     
     try {
-      await fetch('/api/db/save', {
+      const res = await fetch('/api/db/save', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -779,6 +792,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
         },
         body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        showToast(errData.message || 'Saída bloqueada por pendência financeira.', 'warning');
+        return;
+      }
       
       setData((prev: any) => ({
         ...prev,
@@ -1054,6 +1072,111 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
     }
   };
 
+  const handlePlanoSaved = async (updatedReserva: any) => {
+    if (!updatedReserva?.id) return;
+    const currentOperator = operadorNome || 'Gerente';
+    recentLocalUpdates.current.set(updatedReserva.id, Date.now());
+
+    setData((prev: any) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        reservations: (prev.reservations || []).map((r: any) =>
+          r.id === updatedReserva.id ? { ...r, ...updatedReserva } : r
+        )
+      };
+    });
+
+    if (detailsReserva?.id === updatedReserva.id) {
+      setDetailsReserva((prev: any) => (prev ? { ...prev, ...updatedReserva } : updatedReserva));
+    }
+    if (planoNavegacaoReserva?.id === updatedReserva.id) {
+      setPlanoNavegacaoReserva((prev: any) => (prev ? { ...prev, ...updatedReserva } : updatedReserva));
+    }
+
+    await logAction(
+      'Plano Atualizado',
+      `Editou plano de navegação (${updatedReserva.destino || 'sem destino'}, saída ${updatedReserva.previsaoSaida || '--:--'})`,
+      updatedReserva.embarcacaoId,
+      currentOperator
+    );
+    showToast('Plano de navegação atualizado!', 'success');
+  };
+
+  const handleCancelReserva = async (reserva: any) => {
+    if (!reserva?.id) return;
+    const currentOperator = operadorNome || 'Gerente';
+    recentLocalUpdates.current.set(reserva.id, Date.now());
+
+    const res = await fetch(`/api/marina/agendamentos/${reserva.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('admin_token')}`
+      }
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.message || 'Erro ao cancelar saída da fila.');
+    }
+
+    setData((prev: any) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        reservations: (prev.reservations || []).map((r: any) =>
+          r.id === reserva.id ? { ...r, status: 'cancelado' } : r
+        )
+      };
+    });
+
+    if (detailsReserva?.id === reserva.id) {
+      setDetailsModalOpen(false);
+      setDetailsReserva(null);
+    }
+    if (planoNavegacaoReserva?.id === reserva.id) {
+      setPlanoNavegacaoReserva(null);
+    }
+
+    await logAction('Cancelamento', 'Cancelou saída da fila do píer', reserva.embarcacaoId, currentOperator);
+    showToast('Saída cancelada na fila do píer.', 'warning');
+  };
+
+  const handleDeleteReservaPermanent = async (reserva: any) => {
+    if (!reserva?.id) return;
+    const currentOperator = operadorNome || 'Gerente';
+    recentLocalUpdates.current.set(reserva.id, Date.now());
+
+    const res = await fetch(`/api/marina/agendamentos/${reserva.id}?permanent=true`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('admin_token')}`
+      }
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.message || 'Erro ao excluir registro da fila.');
+    }
+
+    setData((prev: any) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        reservations: (prev.reservations || []).filter((r: any) => r.id !== reserva.id)
+      };
+    });
+
+    if (detailsReserva?.id === reserva.id) {
+      setDetailsModalOpen(false);
+      setDetailsReserva(null);
+    }
+    if (planoNavegacaoReserva?.id === reserva.id) {
+      setPlanoNavegacaoReserva(null);
+    }
+
+    await logAction('Exclusão na Fila', 'Excluiu definitivamente registro da fila do píer', reserva.embarcacaoId, currentOperator);
+    showToast('Embarcação removida da fila com sucesso.', 'success');
+  };
+
   const getEmbarcacao = (id: string) => data?.boats?.find((b: any) => b.id === id);
   const getCliente = (id: string) => data?.clients?.find((c: any) => c.id === id);
 
@@ -1208,21 +1331,6 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
               >
                 <CalendarDays className="w-4 h-4 shrink-0" />
                 {isSidebarOpen && <span>Consulta Agendamentos</span>}
-              </button>
-            </nav>
-          </div>
-
-          {/* Parceiros */}
-          <div>
-            {isSidebarOpen && <p className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Parceiros</p>}
-            <nav className="space-y-1">
-              <button
-                onClick={() => setActiveTab('passeios-vale')}
-                className={`w-full flex items-center px-3 py-2.5 rounded-xl transition-all text-xs font-bold cursor-pointer ${isSidebarOpen ? 'space-x-3' : 'justify-center'} ${activeTab === 'passeios-vale' ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-teal-50 hover:text-teal-800'}`}
-                title="Passeios do Vale"
-              >
-                <Compass className="w-4 h-4 shrink-0" />
-                {isSidebarOpen && <span>Passeios do Vale</span>}
               </button>
             </nav>
           </div>
@@ -1407,7 +1515,6 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                     { id: 'embarcacoes', label: 'Embarcações', icon: Ship },
                     { id: 'clientes', label: 'Clientes', icon: Users },
                     { id: 'agendamentos', label: 'Consulta Agendamentos', icon: CalendarDays },
-                    { id: 'passeios-vale', label: 'Passeios do Vale', icon: Compass },
                   ]
                 },
                 {
@@ -2071,6 +2178,8 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
               setDetailsModalOpen(true);
             }}
             onOpenPlano={(reserva) => setPlanoNavegacaoReserva(reserva)}
+            onEditPlano={(reserva) => setEditingPlanoReserva(reserva)}
+            onRemoveReserva={(reserva) => setRemovingReserva(reserva)}
             onBaixarBarco={(reserva) => executeRegistrarDescida([], reserva)}
             onMarcarSaida={(reserva) => executeMarcarSaida(reserva)}
             onOpenChegadaFuel={(reserva) => openFuelForChegada(reserva)}
@@ -2148,12 +2257,6 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
           </div>
         )}
 
-        {activeTab === 'passeios-vale' && (
-          <div className="max-w-7xl mx-auto">
-            <PasseiosValeDashboard embedded operadorNome={operadorNome} />
-          </div>
-        )}
-
         {activeTab === 'folgas' && (
           <div className="max-w-7xl mx-auto">
             <ControleFolgasPage />
@@ -2168,7 +2271,34 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
 
         {activeTab === 'aviso-saida' && (
           <div className="max-w-7xl mx-auto">
-            <AvisosSaidaPage reservations={data?.reservations} boats={data?.boats} clients={data?.clients} />
+            <AvisosSaidaPage
+              reservations={data?.reservations}
+              boats={data?.boats}
+              clients={data?.clients}
+              onReservationUpdated={(updated) => {
+                void handlePlanoSaved(updated);
+              }}
+              onReservationRemoved={(id, mode) => {
+                setData((prev: any) => {
+                  if (!prev) return prev;
+                  return {
+                    ...prev,
+                    reservations:
+                      mode === 'delete'
+                        ? (prev.reservations || []).filter((r: any) => r.id !== id)
+                        : (prev.reservations || []).map((r: any) =>
+                            r.id === id ? { ...r, status: 'cancelado' } : r
+                          )
+                  };
+                });
+                showToast(
+                  mode === 'delete'
+                    ? 'Registro removido da fila com sucesso.'
+                    : 'Saída cancelada com sucesso.',
+                  mode === 'delete' ? 'success' : 'warning'
+                );
+              }}
+            />
           </div>
         )}
 
@@ -2716,6 +2846,15 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                     </div>
                   </div>
 
+                  {detailsReserva.marinheiroPiloto && (
+                    <div className="pt-1">
+                      <span className="text-[10px] font-medium text-slate-400 block mb-0.5">Comandante / Marinheiro</span>
+                      <span className="font-semibold text-slate-900 block truncate">
+                        {detailsReserva.marinheiroPiloto}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Acessórios do Passeio */}
                   {(() => {
                     const acInfo = analyzeReservaAcessorios(
@@ -2765,16 +2904,26 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                   })()}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlanoNavegacaoReserva(detailsReserva);
-                  }}
-                  className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer mt-1"
-                >
-                  <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                  <span>Ver Detalhes do Plano</span>
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlanoNavegacaoReserva(detailsReserva);
+                    }}
+                    className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
+                    <span>Ver Detalhes do Plano</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPlanoReserva(detailsReserva)}
+                    className="w-full py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-[#B69D74]" />
+                    <span>Editar Plano</span>
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -2920,7 +3069,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
               <div>
                 <h4 className="text-xs font-bold text-slate-400 uppercase mb-2">Observações / Detalhes</h4>
                 <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
-                  {detailsReserva.observações || 'Nenhuma observação.'}
+                  {detailsReserva.observações || detailsReserva.observacoes || detailsReserva.observacoesDescida || 'Nenhuma observação.'}
                 </div>
               </div>
 
@@ -3035,7 +3184,16 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
               })()}
             </div>
             
-            <div className="p-5 border-t border-slate-100 flex items-center gap-2">
+            <div className="p-5 border-t border-slate-100 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRemovingReserva(detailsReserva)}
+                className="px-4 py-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold text-sm transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                title="Cancelar ou excluir da fila"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Excluir / Cancelar</span>
+              </button>
               {detailsReserva.status !== 'confirmado' &&
                 detailsReserva.statusMarina !== 'confirmada' &&
                 detailsReserva.status !== 'cancelado' &&
@@ -3130,8 +3288,48 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
           reservation={planoNavegacaoReserva}
           boat={getEmbarcacao(planoNavegacaoReserva.embarcacaoId)}
           client={getCliente(planoNavegacaoReserva.clienteId)}
+          onEdit={(res) => {
+            setPlanoNavegacaoReserva(null);
+            setEditingPlanoReserva(res);
+          }}
+          onDelete={(res) => {
+            setPlanoNavegacaoReserva(null);
+            setRemovingReserva(res);
+          }}
         />
       )}
+
+      {/* Modal de Edição do Plano de Navegação */}
+      <EditarPlanoNavegacaoModal
+        isOpen={!!editingPlanoReserva}
+        onClose={() => setEditingPlanoReserva(null)}
+        reservation={editingPlanoReserva}
+        boats={data?.boats || []}
+        clients={data?.clients || []}
+        onSaved={(updated) => {
+          void handlePlanoSaved(updated);
+        }}
+        onRequestDelete={(res) => setRemovingReserva(res)}
+      />
+
+      {/* Modal de Confirmação para Cancelar ou Excluir da Fila */}
+      <RemoverFilaConfirmModal
+        isOpen={!!removingReserva}
+        reservation={removingReserva}
+        boatTitle={(() => {
+          if (!removingReserva) return '';
+          const b = getEmbarcacao(removingReserva.embarcacaoId);
+          return b ? getBoatCode(b) : removingReserva.modeloAvulso || removingReserva.barcoNome || removingReserva.embarcacaoNome || 'Embarcação';
+        })()}
+        clientTitle={(() => {
+          if (!removingReserva) return '';
+          const c = getCliente(removingReserva.clienteId);
+          return c?.nome || removingReserva.nomeAvulso || removingReserva.clienteNome || 'Cliente';
+        })()}
+        onClose={() => setRemovingReserva(null)}
+        onConfirmCancel={handleCancelReserva}
+        onConfirmDeletePermanent={handleDeleteReservaPermanent}
+      />
 
     </div>
   );

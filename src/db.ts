@@ -66,11 +66,21 @@ export function getAdminToken(): string | null {
   return localStorage.getItem('admin_token') || localStorage.getItem('client_token');
 }
 
+export interface RemoteSaveResult {
+  ok: boolean;
+  error?: string;
+}
+
 const pendingSaves: Promise<any>[] = [];
+let lastRemoteSavePromise: Promise<RemoteSaveResult> = Promise.resolve({ ok: true });
+
+export function getLastRemoteSavePromise(): Promise<RemoteSaveResult> {
+  return lastRemoteSavePromise;
+}
 
 // Shared remote background synchronizer helper (with JWT auth)
 async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manutencoes', action: 'create' | 'update' | 'delete', data: any): Promise<boolean> {
-  const p = (async (): Promise<boolean> => {
+  const p = (async (): Promise<RemoteSaveResult> => {
     try {
       const token = getAdminToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -84,8 +94,10 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
         body: JSON.stringify({ type, action, data })
       });
       if (!res.ok) {
-        console.warn(`[Remote DB Sync Error] Failed to ${action} ${type} on server.`);
-        return false;
+        const errJson = await res.json().catch(() => null);
+        const errMsg = errJson?.message || errJson?.error || `Erro HTTP ${res.status} ao salvar ${type}.`;
+        console.warn(`[Remote DB Sync Error] Failed to ${action} ${type} on server:`, errMsg);
+        return { ok: false, error: typeof errMsg === 'string' ? errMsg : `Erro ao salvar ${type}.` };
       }
       const json = await res.json().catch(() => null);
       if (type === 'reservations' && action !== 'delete' && json?.reservation?.id) {
@@ -100,16 +112,18 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
           notifyDbUpdate('reservation_synced');
         }
       }
-      return true;
-    } catch (err) {
+      return { ok: true };
+    } catch (err: any) {
       console.warn(`[Remote DB Connection Error] Could not reach server to ${action} ${type}:`, err);
-      return false;
+      return { ok: false, error: err?.message || 'Não foi possível conectar ao servidor para salvar.' };
     }
   })();
-  
+
+  lastRemoteSavePromise = p;
   pendingSaves.push(p);
   try {
-    return await p;
+    const result = await p;
+    return result.ok;
   } finally {
     const idx = pendingSaves.indexOf(p);
     if (idx !== -1) pendingSaves.splice(idx, 1);
@@ -374,14 +388,16 @@ export const boatDB = {
 
     reconcileBoatInMemory(newBoat.id);
 
+    const boatSavePromise = saveToRemoteDB('boats', 'create', newBoat);
     if (modifiedClientIds.length > 0) {
-      memoryClients.forEach(c => {
-        if (modifiedClientIds.includes(c.id)) {
+      const clientsToSync = memoryClients.filter(c => modifiedClientIds.includes(c.id));
+      void boatSavePromise.then(ok => {
+        if (!ok) return;
+        clientsToSync.forEach(c => {
           saveToRemoteDB('clients', 'update', c);
-        }
+        });
       });
     }
-    saveToRemoteDB('boats', 'create', newBoat);
 
     notifyDbUpdate('boat_created');
     return newBoat;
@@ -479,14 +495,16 @@ export const boatDB = {
 
     reconcileBoatInMemory(id);
 
+    const boatSavePromise = saveToRemoteDB('boats', 'update', updatedBoat);
     if (modifiedClientIds.size > 0) {
-      memoryClients.forEach(c => {
-        if (modifiedClientIds.has(c.id)) {
+      const clientsToSync = memoryClients.filter(c => modifiedClientIds.has(c.id));
+      void boatSavePromise.then(ok => {
+        if (!ok) return;
+        clientsToSync.forEach(c => {
           saveToRemoteDB('clients', 'update', c);
-        }
+        });
       });
     }
-    saveToRemoteDB('boats', 'update', updatedBoat);
 
     notifyDbUpdate('boat_updated');
     return updatedBoat;
@@ -1156,7 +1174,7 @@ export const fornecedorDB = {
 
 export const funcionarioDB = {
   getAll: (): Funcionario[] => {
-    return memoryFuncionarios.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return [...memoryFuncionarios].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   },
   getById: (id: string): Funcionario | undefined => {
     return memoryFuncionarios.find(f => f.id === id);
@@ -1164,16 +1182,25 @@ export const funcionarioDB = {
   create: (funcionario: Omit<Funcionario, 'id' | 'createdAt'>): Funcionario => {
     const newFuncionario: Funcionario = {
       ...funcionario,
-      id: `func_${Date.now()}`,
+      turnos: funcionario.turnos || [],
+      status: funcionario.status || 'ativo',
+      tipoContrato: funcionario.tipoContrato || 'CLT',
+      escalaTipo: funcionario.escalaTipo || '6x1',
+      id: `func_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       createdAt: new Date().toISOString()
     };
     memoryFuncionarios.push(newFuncionario);
+    notifyDbUpdate('funcionario_created');
     const token = getAdminToken();
     fetch('/api/funcionarios/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? {'Authorization': `Bearer ${token}`} : {}) },
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
       body: JSON.stringify({ action: 'upsert', data: newFuncionario })
-    }).catch(console.error);
+    })
+      .then(async res => {
+        if (!res.ok) console.error('[funcionarioDB.create] HTTP error:', res.status, await res.text());
+      })
+      .catch(console.error);
     return newFuncionario;
   },
   update: (id: string, updatedFields: Partial<Funcionario>): Funcionario => {
@@ -1181,28 +1208,40 @@ export const funcionarioDB = {
     if (idx === -1) throw new Error('Funcionário não encontrado.');
     const updated = { ...memoryFuncionarios[idx], ...updatedFields };
     memoryFuncionarios[idx] = updated;
+    notifyDbUpdate('funcionario_updated');
     const token = getAdminToken();
     fetch('/api/funcionarios/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? {'Authorization': `Bearer ${token}`} : {}) },
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
       body: JSON.stringify({ action: 'upsert', data: updated })
-    }).catch(console.error);
+    })
+      .then(async res => {
+        if (!res.ok) console.error('[funcionarioDB.update] HTTP error:', res.status, await res.text());
+      })
+      .catch(console.error);
     return updated;
   },
   delete: (id: string): void => {
     memoryFuncionarios = memoryFuncionarios.filter(f => f.id !== id);
+    memoryFolgas = memoryFolgas.filter(fl => fl.funcionarioId !== id);
+    memoryEpis = memoryEpis.filter(e => e.funcionarioId !== id);
+    notifyDbUpdate('funcionario_deleted');
     const token = getAdminToken();
     fetch('/api/funcionarios/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? {'Authorization': `Bearer ${token}`} : {}) },
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
       body: JSON.stringify({ action: 'delete', data: { id } })
-    }).catch(console.error);
+    })
+      .then(async res => {
+        if (!res.ok) console.error('[funcionarioDB.delete] HTTP error:', res.status, await res.text());
+      })
+      .catch(console.error);
   }
 };
 
 export const folgaDB = {
   getAll: (): Folga[] => {
-    return memoryFolgas.sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
+    return [...memoryFolgas].sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
   },
   getByFuncionarioId: (funcionarioId: string): Folga[] => {
     return folgaDB.getAll().filter(f => f.funcionarioId === funcionarioId);
@@ -1210,39 +1249,74 @@ export const folgaDB = {
   create: (folga: Omit<Folga, 'id' | 'createdAt'>): Folga => {
     const newFolga: Folga = {
       ...folga,
-      id: `folga_${Date.now()}`,
+      id: `folga_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       createdAt: new Date().toISOString()
     };
     memoryFolgas.push(newFolga);
+    notifyDbUpdate('folga_created');
     const token = getAdminToken();
     fetch('/api/folgas/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? {'Authorization': `Bearer ${token}`} : {}) },
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
       body: JSON.stringify({ action: 'upsert', data: newFolga })
-    }).catch(console.error);
+    })
+      .then(async res => {
+        if (!res.ok) console.error('[folgaDB.create] HTTP error:', res.status, await res.text());
+      })
+      .catch(console.error);
     return newFolga;
+  },
+  createBatch: async (items: Array<Omit<Folga, 'id' | 'createdAt'>>): Promise<Folga[]> => {
+    const now = Date.now();
+    const created: Folga[] = items.map((folga, index) => ({
+      ...folga,
+      id: `folga_${now}_${index}_${Math.floor(Math.random() * 1000)}`,
+      createdAt: new Date().toISOString()
+    }));
+    memoryFolgas.push(...created);
+    notifyDbUpdate('folga_batch_created');
+    const token = getAdminToken();
+    const res = await fetch('/api/folgas/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ items: created })
+    });
+    if (!res.ok) {
+      console.error('[folgaDB.createBatch] HTTP error:', res.status, await res.text());
+    }
+    return created;
   },
   update: (id: string, updatedFields: Partial<Folga>): Folga => {
     const idx = memoryFolgas.findIndex(f => f.id === id);
     if (idx === -1) throw new Error('Folga não encontrada.');
     const updated = { ...memoryFolgas[idx], ...updatedFields };
     memoryFolgas[idx] = updated;
+    notifyDbUpdate('folga_updated');
     const token = getAdminToken();
     fetch('/api/folgas/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? {'Authorization': `Bearer ${token}`} : {}) },
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
       body: JSON.stringify({ action: 'upsert', data: updated })
-    }).catch(console.error);
+    })
+      .then(async res => {
+        if (!res.ok) console.error('[folgaDB.update] HTTP error:', res.status, await res.text());
+      })
+      .catch(console.error);
     return updated;
   },
   delete: (id: string): void => {
     memoryFolgas = memoryFolgas.filter(f => f.id !== id);
+    notifyDbUpdate('folga_deleted');
     const token = getAdminToken();
     fetch('/api/folgas/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? {'Authorization': `Bearer ${token}`} : {}) },
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
       body: JSON.stringify({ action: 'delete', data: { id } })
-    }).catch(console.error);
+    })
+      .then(async res => {
+        if (!res.ok) console.error('[folgaDB.delete] HTTP error:', res.status, await res.text());
+      })
+      .catch(console.error);
   }
 };
 
@@ -1250,7 +1324,7 @@ export const folgaDB = {
 
 export const epiDB = {
   getAll: (): any[] => {
-    return memoryEpis.sort((a, b) => new Date(b.geradoEm).getTime() - new Date(a.geradoEm).getTime());
+    return [...memoryEpis].sort((a, b) => new Date(b.geradoEm).getTime() - new Date(a.geradoEm).getTime());
   },
   getByFuncionarioId: (funcionarioId: string): any[] => {
     return epiDB.getAll().filter(e => e.funcionarioId === funcionarioId);
@@ -1265,13 +1339,14 @@ export const epiDB = {
       });
       if (res.ok) {
         const data = await res.json();
-        const newEpi = { ...epi, id: data.id, funcionarioId, geradoEm: new Date().toISOString() };
+        const newEpi = { ...epi, id: data.id, funcionarioId, geradoEm: epi.geradoEm || new Date().toISOString() };
         const existingIndex = memoryEpis.findIndex(e => e.id === data.id);
         if (existingIndex >= 0) {
           memoryEpis[existingIndex] = newEpi;
         } else {
           memoryEpis.push(newEpi);
         }
+        notifyDbUpdate('epi_saved');
         return newEpi;
       }
     } catch(e) {
@@ -1287,6 +1362,7 @@ export const epiDB = {
       });
       if (res.ok) {
         memoryEpis = memoryEpis.filter(e => e.id !== id);
+        notifyDbUpdate('epi_deleted');
       }
     } catch(e) {
       console.error(e);

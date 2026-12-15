@@ -12,7 +12,7 @@ export interface FuelInventory {
 
 export interface FuelHistoryEntry {
   id: string;
-  tipo: 'compra_tanque' | 'compra_galoes' | 'transferencia_tanque_pier' | 'abastecimento_embarcacao' | 'fechamento_turno' | 'ajuste_manual';
+  tipo: 'compra_tanque' | 'compra_galoes' | 'transferencia_tanque_pier' | 'abastecimento_embarcacao' | 'estorno_abastecimento' | 'abertura_dia' | 'fechamento_turno' | 'ajuste_manual';
   litros: number;
   galoes?: number;
   fornecedor?: string;
@@ -21,6 +21,7 @@ export interface FuelHistoryEntry {
   barcoNome?: string;
   operador: string;
   dataHora: string;
+  dataHoraIso?: string;
   detalhes?: string;
   diferencaLitros?: number;
 }
@@ -260,6 +261,42 @@ export async function restoreFuelForEmbarcacao(litros: number, motivo: string, o
     console.error("Erro no fallback de estorno de combustível:", localErr);
     return false;
   }
+}
+
+export async function appendFuelMovementApi(
+  entry: Omit<FuelHistoryEntry, 'id' | 'dataHora'>,
+  updatedInventory?: FuelInventory
+): Promise<FuelHistoryEntry> {
+  const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+  try {
+    const res = await fetch('/api/fuel/movement', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ entry, inventory: updatedInventory }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.inventory) {
+        localStorage.setItem('marina_fuel_inventory', JSON.stringify(json.inventory));
+        window.dispatchEvent(new CustomEvent('marina_fuel_inventory_updated', { detail: json.inventory }));
+      }
+      if (json?.entry) {
+        const currentHist = getFuelHistory();
+        const nextHist = [json.entry, ...currentHist.filter(h => h.id !== json.entry.id)];
+        localStorage.setItem('marina_fuel_history', JSON.stringify(nextHist));
+        return json.entry;
+      }
+    }
+  } catch (err) {
+    console.warn('Falha ao gravar movimentação atômica de combustível, usando fallback:', err);
+  }
+  if (updatedInventory) {
+    await saveFuelInventory(updatedInventory);
+  }
+  return addFuelHistoryEntry(entry);
 }
 
 /**

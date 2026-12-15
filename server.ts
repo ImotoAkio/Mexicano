@@ -216,6 +216,7 @@ const boletosUploadsDir = path.join(uploadsDir, 'boletos');
 const contratosUploadsDir = path.join(uploadsDir, 'contratos');
 const contratosAquisicaoUploadsDir = path.join(contratosUploadsDir, 'aquisicao');
 const contratosGestaoUploadsDir = path.join(contratosUploadsDir, 'gestao');
+const dpUploadsDir = path.join(uploadsDir, 'dp');
 
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 if (!fs.existsSync(boatsUploadsDir)) fs.mkdirSync(boatsUploadsDir, { recursive: true });
@@ -227,6 +228,7 @@ if (!fs.existsSync(boletosUploadsDir)) fs.mkdirSync(boletosUploadsDir, { recursi
 if (!fs.existsSync(contratosUploadsDir)) fs.mkdirSync(contratosUploadsDir, { recursive: true });
 if (!fs.existsSync(contratosAquisicaoUploadsDir)) fs.mkdirSync(contratosAquisicaoUploadsDir, { recursive: true });
 if (!fs.existsSync(contratosGestaoUploadsDir)) fs.mkdirSync(contratosGestaoUploadsDir, { recursive: true });
+if (!fs.existsSync(dpUploadsDir)) fs.mkdirSync(dpUploadsDir, { recursive: true });
 
 app.use('/uploads', express.static(uploadsDir, {
   setHeaders: (res, filePath) => {

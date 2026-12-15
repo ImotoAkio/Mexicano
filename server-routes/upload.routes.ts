@@ -425,4 +425,71 @@ router.post("/contrato", requireAdminAuth, (req, res, next) => {
   }
 });
 
+// Route: Upload DP file (fotos de perfil, documentos, atestados, comprovantes)
+router.post("/dp-file", requireAdminAuth, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: true, message: "Nenhum arquivo enviado." });
+    }
+
+    const originalMime = req.file.mimetype || '';
+    const isPdf = originalMime === 'application/pdf';
+    const isImage = originalMime.startsWith('image/');
+
+    if (!isPdf && !isImage) {
+      return res.status(400).json({ error: true, message: "Apenas imagens (JPG, PNG, WebP) ou arquivos PDF são permitidos." });
+    }
+
+    let outBuf = req.file.buffer;
+    let outMime = originalMime;
+    const rand = Math.floor(Math.random() * 10000);
+    let filename = '';
+
+    if (isPdf) {
+      filename = `dp_${Date.now()}_${rand}.pdf`;
+    } else {
+      filename = `dp_${Date.now()}_${rand}.webp`;
+      try {
+        outBuf = await sharp(req.file.buffer)
+          .rotate()
+          .resize({ width: 1400, height: 1400, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 82 })
+          .toBuffer();
+        outMime = 'image/webp';
+      } catch (sharpErr) {
+        console.warn("[DP UPLOAD] Sharp fallback para buffer original:", sharpErr);
+      }
+    }
+
+    const key = `dp/${filename}`;
+    if (isR2Configured()) {
+      try {
+        const publicUrl = await uploadToR2(outBuf, key, outMime);
+        return res.json({
+          success: true,
+          url: publicUrl,
+          fileName: req.file.originalname,
+          mimeType: outMime,
+        });
+      } catch (r2Err) {
+        console.error("[DP UPLOAD] Falha no R2, usando fallback local:", r2Err);
+      }
+    }
+
+    const dpDir = path.join(uploadsDir, 'dp');
+    if (!fs.existsSync(dpDir)) fs.mkdirSync(dpDir, { recursive: true });
+    fs.writeFileSync(path.join(dpDir, filename), outBuf);
+
+    return res.json({
+      success: true,
+      url: `/uploads/dp/${filename}`,
+      fileName: req.file.originalname,
+      mimeType: outMime,
+    });
+  } catch (err: any) {
+    console.error("[DP UPLOAD] Erro:", err);
+    res.status(500).json({ error: true, message: err.message || "Falha ao enviar arquivo do DP." });
+  }
+});
+
 export default router;
