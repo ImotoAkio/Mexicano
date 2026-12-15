@@ -92,7 +92,119 @@ export async function getDbStatus() {
 }
 
 // Incremente esta versão sempre que adicionar novas tabelas, colunas ou migrações em initializeDatabase().
-export const CURRENT_SCHEMA_VERSION = "2026.12.07.1";
+export const CURRENT_SCHEMA_VERSION = "2026.12.13.1";
+
+let whatsappAtendimentoTablesReady = false;
+let whatsappAtendimentoTablesPromise: Promise<void> | null = null;
+
+export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promise<void> {
+  if (whatsappAtendimentoTablesReady && !existingConn) return;
+  if (whatsappAtendimentoTablesPromise && !existingConn) return whatsappAtendimentoTablesPromise;
+
+  const runner = async (): Promise<void> => {
+    const conn = existingConn || getDbPool();
+    if (!conn) return;
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS WhatsappAtendimentoTickets (
+        id VARCHAR(80) PRIMARY KEY,
+        instanceName VARCHAR(80) NOT NULL,
+        remoteJid VARCHAR(160) NOT NULL,
+        phoneDigits VARCHAR(32) NOT NULL,
+        canonicalPhoneKey VARCHAR(32) NOT NULL,
+        contactName VARCHAR(255) NULL,
+        clienteId VARCHAR(80) NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'bot',
+        aiEnabled TINYINT(1) NOT NULL DEFAULT 1,
+        aiPausedUntil BIGINT NULL,
+        unreadCount INT NOT NULL DEFAULT 0,
+        lastMessagePreview TEXT NULL,
+        lastMessageAt BIGINT NOT NULL,
+        pendingDraftText TEXT NULL,
+        tagsJson TEXT NULL,
+        handoffReason TEXT NULL,
+        assignedTo VARCHAR(120) NULL,
+        createdAt BIGINT NOT NULL,
+        updatedAt BIGINT NOT NULL,
+        INDEX idx_wa_atend_tkt_lookup (instanceName, canonicalPhoneKey, status),
+        INDEX idx_wa_atend_tkt_last (lastMessageAt),
+        INDEX idx_wa_atend_tkt_cliente (clienteId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS WhatsappAtendimentoMensagens (
+        id VARCHAR(80) PRIMARY KEY,
+        ticketId VARCHAR(80) NOT NULL,
+        instanceName VARCHAR(80) NOT NULL,
+        externalMessageId VARCHAR(160) NULL,
+        direction VARCHAR(10) NOT NULL,
+        senderType VARCHAR(20) NOT NULL,
+        senderName VARCHAR(255) NULL,
+        messageType VARCHAR(30) NOT NULL DEFAULT 'text',
+        body LONGTEXT NULL,
+        transcript LONGTEXT NULL,
+        mediaUrl TEXT NULL,
+        mediaMimetype VARCHAR(120) NULL,
+        mediaFileName VARCHAR(255) NULL,
+        quotedText TEXT NULL,
+        rawMetaJson LONGTEXT NULL,
+        createdAt BIGINT NOT NULL,
+        UNIQUE KEY uq_wa_atend_msg_ext (instanceName, externalMessageId),
+        INDEX idx_wa_atend_msg_ticket (ticketId, createdAt)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS WhatsappKnowledgeBase (
+        id VARCHAR(80) PRIMARY KEY,
+        categoria VARCHAR(60) NOT NULL DEFAULT 'faq',
+        titulo VARCHAR(255) NOT NULL,
+        conteudo LONGTEXT NOT NULL,
+        palavrasChave TEXT NULL,
+        visibilidade VARCHAR(30) NOT NULL DEFAULT 'publico',
+        ativo TINYINT(1) NOT NULL DEFAULT 1,
+        prioridade INT NOT NULL DEFAULT 0,
+        updatedBy VARCHAR(120) NULL,
+        createdAt BIGINT NOT NULL,
+        updatedAt BIGINT NOT NULL,
+        INDEX idx_wa_kb_ativo_cat (ativo, categoria, prioridade)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS WhatsappAtendimentoLogs (
+        id VARCHAR(80) PRIMARY KEY,
+        ticketId VARCHAR(80) NULL,
+        clienteId VARCHAR(80) NULL,
+        provider VARCHAR(40) NOT NULL,
+        model VARCHAR(120) NOT NULL,
+        mode VARCHAR(30) NOT NULL,
+        inputTokens INT NOT NULL DEFAULT 0,
+        outputTokens INT NOT NULL DEFAULT 0,
+        estimatedCostUsd DECIMAL(10,6) NOT NULL DEFAULT 0,
+        latencyMs INT NOT NULL DEFAULT 0,
+        toolsExecutedJson LONGTEXT NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'ok',
+        errorMessage TEXT NULL,
+        createdAt BIGINT NOT NULL,
+        INDEX idx_wa_logs_created (createdAt),
+        INDEX idx_wa_logs_ticket (ticketId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    whatsappAtendimentoTablesReady = true;
+  };
+
+  if (existingConn) {
+    return runner();
+  }
+
+  whatsappAtendimentoTablesPromise = runner().finally(() => {
+    whatsappAtendimentoTablesPromise = null;
+  });
+  return whatsappAtendimentoTablesPromise;
+}
 
 export interface DbInitProgressCallbacks {
   silent?: boolean;
@@ -2233,6 +2345,9 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     await ensurePasseiosValeTables(connection);
     logDb("✅ Passeios do Vale tables ready.");
+
+    await ensureWhatsappAtendimentoTables(connection);
+    logDb("✅ WhatsappAtendimento tables ready.");
 
     await connection.query(
       `INSERT INTO Config (chave, valor) VALUES ('schema_version', ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)`,

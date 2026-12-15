@@ -30,6 +30,7 @@ import financeiroRoutes from "./server-routes/financeiro.routes";
 import webhookRoutes from "./server-routes/webhook.routes";
 import publicLeadsRoutes from "./server-routes/leads.routes";
 import whatsappRoutes from "./server-routes/whatsapp.routes";
+import whatsappAtendimentoRoutes from "./server-routes/whatsapp-atendimento.routes";
 import { PDFDocument } from "pdf-lib";
 import uploadRoutes from "./server-routes/upload.routes";
 import funcionariosRoutes from "./server-routes/funcionarios.routes";
@@ -332,6 +333,7 @@ app.use('/api/webhooks', webhookRoutes);
 app.use('/api/webhook', webhookRoutes);
 app.use('/api/leads', publicLeadsRoutes);
 app.use("/api", whatsappRoutes);
+app.use("/api", whatsappAtendimentoRoutes);
 
 app.use("/api/db", dbRoutes);
 app.use("/api/comercial", comercialRoutes);

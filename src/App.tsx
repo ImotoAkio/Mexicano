@@ -45,6 +45,7 @@ const PortalInterno = lazy(() => import('./components/finance/PortalInterno'));
 const AdminChecklistsPage = lazy(() => import('./components/AdminChecklistsPage'));
 const AdminFuelPage = lazy(() => import('./components/MarinaFuelView'));
 const WhatsAppPage = lazy(() => import('./components/WhatsAppPage'));
+const WhatsAppAtendimentoPage = lazy(() => import('./components/WhatsAppAtendimentoPage'));
 const NotificationsRobotPage = lazy(() => import('./components/NotificationsRobotPage'));
 const FinanceWhatsAppPage = lazy(() => import('./components/FinanceWhatsAppPage'));
 const FinanceSchedulesPage = lazy(() => import('./components/FinanceSchedulesPage'));
@@ -150,7 +151,7 @@ const AdminFuelWrapper = () => {
   return <AdminFuelPage data={data} setData={setData} reloadData={loadData} operadorNome="Admin" isAdmin={true} />;
 };
 
-type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'finance-repasses-asaas' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub' | 'passeios-vale';
+type TabType = 'finance-dashboard' | 'finance-fluxo' | 'finance-recorrencia' | 'finance-cadastros' | 'finance-relatorios' | 'finance-gemp' | 'finance-clientes' | 'finance-repasses-asaas' | 'dp-dashboard' | 'dashboard' | 'schedules' | 'marina-agendamentos' | 'reports' | 'clients' | 'boats' | 'contratos' | 'integrations' | 'mcp-manager' | 'sound' | 'finance-aprovacoes' | 'finance-lancamentos' | 'finance-fuel' | 'finance-atividades' | 'finance-cobranca' | 'finance-whatsapp' | 'finance-schedules' | 'finance-boletos' | 'users' | 'feedback' | 'manutencoes' | 'chamados' | 'portal-interno' | 'checklists' | 'fuel' | 'whatsapp' | 'atendimento-whatsapp' | 'aviso-saida' | 'controle-folgas' | 'controle-epi' | 'controle-atividades' | 'audit-logs' | 'pecas-whatsapp' | 'pecas-atividades' | 'pecas-horimetros' | 'pecas-acessorios' | 'pecas-indicadores' | 'utv-operacao' | 'utv-controle-anual' | 'utv-rateio' | 'notificacoes-robot' | 'comercial-hub' | 'marina-hub' | 'passeios-vale';
 
 function persistClientSessionToken(token: string, reservaId?: string | null) {
   if (!token || token === 'null' || token === 'undefined') return;
@@ -480,7 +481,7 @@ export default function App() {
   const isPecasServicos = effectiveRole === 'pecas_servicos';
   const isFinanceiro = effectiveRole === 'financeiro';
   const isComercial = effectiveRole === 'comercial';
-  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-indicadores', 'comercial-hub', 'marina-hub', 'passeios-vale'].includes(activeTab);
+  const isFullWidthPage = ['manutencoes', 'pecas-atividades', 'pecas-acessorios', 'pecas-horimetros', 'pecas-indicadores', 'comercial-hub', 'marina-hub', 'passeios-vale', 'atendimento-whatsapp'].includes(activeTab);
 
   const menuGroups = [
     {
@@ -566,6 +567,7 @@ export default function App() {
         { id: 'mcp-manager' as TabType, label: 'Servidor MCP & IA Gemini', icon: Bot },
         { id: 'users' as TabType, label: 'Gestão de Usuários', icon: Shield },
         { id: 'whatsapp' as TabType, label: 'Central de WhatsApp', icon: MessageSquare },
+        { id: 'atendimento-whatsapp' as TabType, label: 'Atendimento IA (WhatsApp)', icon: Bot },
         { id: 'notificacoes-robot' as TabType, label: 'Robô de Notificações', icon: Bot },
         { id: 'integrations' as TabType, label: 'Configurações & Integrações', icon: Settings },
         { id: 'audit-logs' as TabType, label: 'Registro de Atividades', icon: History },
@@ -577,7 +579,7 @@ export default function App() {
     ...group,
     items: group.items.filter(item => {
       // Regra estrita: O módulo UTV e o gerenciamento do Servidor MCP são exclusivos para o administrador
-      if ((item.id.startsWith('utv-') || item.id === 'mcp-manager' || item.id === 'passeios-vale') && !isAdmin) {
+      if ((item.id.startsWith('utv-') || item.id === 'mcp-manager' || item.id === 'passeios-vale' || item.id === 'atendimento-whatsapp') && !isAdmin) {
         return false;
       }
       if (isFinanceiro) {
@@ -1210,6 +1212,7 @@ export default function App() {
                 {activeTab === 'marina-agendamentos' && <MarinaAgendamentosView />}
                 {activeTab === 'finance-schedules' && <FinanceSchedulesPage />}
                 {activeTab === 'whatsapp' && <WhatsAppPage />}
+                {activeTab === 'atendimento-whatsapp' && isAdmin && <WhatsAppAtendimentoPage />}
                 {activeTab === 'notificacoes-robot' && <NotificationsRobotPage />}
                 {activeTab === 'checklists' && <AdminChecklistsWrapper />}
                 {(activeTab === 'fuel' || activeTab === 'finance-fuel') && <AdminFuelWrapper />}
