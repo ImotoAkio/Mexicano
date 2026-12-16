@@ -67,7 +67,8 @@ export interface WhatsappAtendimentoSettings {
   personaName: string;
   systemPrompt: string;
   debounceSec: number;
-  humanPauseMin: number;
+  humanPauseSec: number;
+  whatsappFormattingEnabled: boolean;
   historyLimit: number;
   ignoreGroups: boolean;
   businessHours: BusinessHoursConfig;
@@ -113,7 +114,7 @@ const DEFAULT_BUSINESS_HOURS: BusinessHoursConfig = {
 };
 
 const DEFAULT_SYSTEM_PROMPT = `Você é o assistente virtual da Marina El Mexicano (Club Náutico Velho Chico).
-Responda sempre em português do Brasil, de forma cordial, clara, objetiva e adequada ao WhatsApp (mensagens curtas, bem formatadas, sem excesso de asteriscos).
+Responda sempre em português do Brasil, de forma cordial, clara, objetiva e bem estruturada para leitura rápida no WhatsApp.
 Use exclusivamente as informações confirmadas na Base de Conhecimento da marina e no contexto fornecido do atendimento.
 Nunca invente preços, horários, datas disponíveis, valores de boletos ou regras que não estejam explicitamente na Base de Conhecimento.
 Quando o cliente relatar reclamação, sinistro, negociação financeira especial ou pedir explicitamente para falar com um atendente, informe de forma educada que vai encaminhar para a equipe humana dar continuidade.`;
@@ -255,6 +256,17 @@ export async function getWhatsappAtendimentoSettings(): Promise<WhatsappAtendime
     {}
   );
 
+  const savedPauseSec = await getConfigValue("wa_agent_human_pause_sec");
+  const savedPauseMin = await getConfigValue("wa_agent_human_pause_min");
+  const humanPauseSec =
+    savedPauseSec !== null
+      ? clampNumber(savedPauseSec, 0, 86400, 30)
+      : savedPauseMin !== null
+        ? clampNumber(Number(savedPauseMin) * 60, 0, 86400, 30)
+        : 30;
+  const whatsappFormattingEnabled =
+    ((await getConfigValue("wa_agent_whatsapp_formatting")) ?? "1") === "1";
+
   return {
     mode: parseMode(await getConfigValue("wa_agent_mode")),
     webhookSecret: webhookSecret.trim(),
@@ -275,7 +287,8 @@ export async function getWhatsappAtendimentoSettings(): Promise<WhatsappAtendime
     personaName: ((await getConfigValue("wa_agent_persona_name")) || "Marina El Mexicano").trim(),
     systemPrompt: ((await getConfigValue("wa_agent_system_prompt")) || DEFAULT_SYSTEM_PROMPT).trim(),
     debounceSec: clampNumber(await getConfigValue("wa_agent_debounce_sec"), 0, 30, 6),
-    humanPauseMin: clampNumber(await getConfigValue("wa_agent_human_pause_min"), 1, 1440, 60),
+    humanPauseSec,
+    whatsappFormattingEnabled,
     historyLimit: clampNumber(await getConfigValue("wa_agent_history_limit"), 2, 40, 12),
     ignoreGroups: ((await getConfigValue("wa_agent_ignore_groups")) ?? "1") === "1",
     businessHours: {
@@ -318,7 +331,8 @@ export function sanitizeSettingsForAdminResponse(settings: WhatsappAtendimentoSe
     personaName: settings.personaName,
     systemPrompt: settings.systemPrompt,
     debounceSec: settings.debounceSec,
-    humanPauseMin: settings.humanPauseMin,
+    humanPauseSec: settings.humanPauseSec,
+    whatsappFormattingEnabled: settings.whatsappFormattingEnabled,
     historyLimit: settings.historyLimit,
     ignoreGroups: settings.ignoreGroups,
     businessHours: settings.businessHours,
@@ -405,8 +419,16 @@ export async function saveWhatsappAtendimentoSettings(body: Record<string, any>)
   if (body.debounceSec !== undefined) {
     await setConfigValue("wa_agent_debounce_sec", String(clampNumber(body.debounceSec, 0, 30, 6)));
   }
-  if (body.humanPauseMin !== undefined) {
-    await setConfigValue("wa_agent_human_pause_min", String(clampNumber(body.humanPauseMin, 1, 1440, 60)));
+  if (body.humanPauseSec !== undefined) {
+    await setConfigValue("wa_agent_human_pause_sec", String(clampNumber(body.humanPauseSec, 0, 86400, 30)));
+  } else if (body.humanPauseMin !== undefined) {
+    await setConfigValue(
+      "wa_agent_human_pause_sec",
+      String(clampNumber(Number(body.humanPauseMin) * 60, 0, 86400, 30))
+    );
+  }
+  if (body.whatsappFormattingEnabled !== undefined) {
+    await setConfigValue("wa_agent_whatsapp_formatting", body.whatsappFormattingEnabled ? "1" : "0");
   }
   if (body.historyLimit !== undefined) {
     await setConfigValue("wa_agent_history_limit", String(clampNumber(body.historyLimit, 2, 40, 12)));
@@ -715,11 +737,22 @@ function buildSystemPromptWithKnowledge(
     ? `Remetente identificado como COTISTA cadastrado: ${contactCtx.nome || "Cliente"} (situação financeira: ${contactCtx.statusFinanceiro || "em_dia"}).`
     : `Remetente NÃO cadastrado (visitante/lead): ${contactCtx.nome || "Contato sem cadastro"}.`;
 
+  const formattingBlock = settings.whatsappFormattingEnabled
+    ? `
+
+=== FORMATAÇÃO NATIVA PARA WHATSAPP ===
+- Destaque palavras-chave ou títulos curtos usando asterisco SIMPLES: *texto* (NUNCA use **texto** duplo).
+- Use _texto_ para observações sutis ou itálico apenas quando fizer sentido.
+- Separe ideias em parágrafos curtos (1 a 3 linhas) com uma linha em branco entre eles para facilitar a leitura no celular.
+- Para passos, horários, opções ou valores, use listas curtas com "•" ou "-" (ex: "• Item").
+- NUNCA use títulos Markdown (#, ##, ###) nem links no formato [texto](url) — escreva a URL limpa diretamente.`
+    : "";
+
   return `${settings.systemPrompt}
 
 Nome da persona/atendente: ${settings.personaName}
 Data/hora atual (Brasília): ${dateStr} ${timeStr}
-Contexto do contato: ${clienteStatusLine}
+Contexto do contato: ${clienteStatusLine}${formattingBlock}
 
 === BASE DE CONHECIMENTO OFICIAL DA MARINA ===
 ${kbBlock}
@@ -782,7 +815,7 @@ function buildProviderConfigs(settings: WhatsappAtendimentoSettings): {
     apiKey: settings.aiApiKey,
     baseUrl: settings.aiBaseUrl || undefined,
     temperature: 0.35,
-    maxTokens: 900,
+    maxTokens: 3000,
   };
 
   const fallback: AiProviderConfig | null =
@@ -793,7 +826,7 @@ function buildProviderConfigs(settings: WhatsappAtendimentoSettings): {
           apiKey: settings.fallbackApiKey,
           baseUrl: settings.fallbackBaseUrl || undefined,
           temperature: 0.35,
-          maxTokens: 900,
+          maxTokens: 3000,
         }
       : null;
 
@@ -966,7 +999,22 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     });
 
     const replyText = (completion.text || "").trim();
-    if (!replyText) return;
+    if (!replyText) {
+      await insertLogEntry({
+        ticketId: ticket.id,
+        clienteId: ticket.clienteId || null,
+        provider: completion.provider,
+        model: completion.model,
+        mode: settings.mode,
+        inputTokens: completion.usage.inputTokens,
+        outputTokens: completion.usage.outputTokens,
+        estimatedCostUsd: completion.usage.estimatedCostUsd,
+        latencyMs: completion.latencyMs,
+        status: "error",
+        errorMessage: `Modelo retornou resposta vazia (finish_reason=${completion.finishReason || "desconhecido"}).`,
+      });
+      return;
+    }
 
     await insertLogEntry({
       ticketId: ticket.id,
@@ -984,7 +1032,7 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     const now = Date.now();
     if (settings.mode === "copiloto") {
       await pool.query(
-        `UPDATE WhatsappAtendimentoTickets SET pendingDraftText = ?, updatedAt = ? WHERE id = ?`,
+        `UPDATE WhatsappAtendimentoTickets SET pendingDraftText = ?, status = 'aguardando_humano', updatedAt = ? WHERE id = ?`,
         [replyText, now, ticket.id]
       );
       io?.to("staff").emit("wa_atendimento:draft_ready", {
@@ -1146,12 +1194,14 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
     if (!ticket) {
       const matchedClient = !isGroup && phoneDigits ? await findClientByPhone(phoneDigits) : null;
       const newTicketId = `watkt_${now}_${crypto.randomBytes(4).toString("hex")}`;
-      const initialStatus = fromMe
-        ? "em_atendimento"
-        : settings.mode === "desligado"
-          ? "aguardando_humano"
-          : "bot";
-      const aiPausedUntil = fromMe ? now + settings.humanPauseMin * 60_000 : null;
+      const initialStatus =
+        fromMe && settings.humanPauseSec > 0
+          ? "em_atendimento"
+          : settings.mode === "desligado"
+            ? "aguardando_humano"
+            : "bot";
+      const aiPausedUntil =
+        fromMe && settings.humanPauseSec > 0 ? now + settings.humanPauseSec * 1000 : null;
 
       await pool.query(
         `INSERT INTO WhatsappAtendimentoTickets
@@ -1190,13 +1240,22 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
           clearTimeout(existingTimer);
           pendingDebounceTimers.delete(debounceKey);
         }
-        const aiPausedUntil = now + settings.humanPauseMin * 60_000;
-        await pool.query(
-          `UPDATE WhatsappAtendimentoTickets
-           SET remoteJid = ?, status = 'em_atendimento', aiPausedUntil = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
-           WHERE id = ?`,
-          [remoteJid, aiPausedUntil, extracted.texto.slice(0, 180), now, now, ticket.id]
-        );
+        if (settings.humanPauseSec > 0) {
+          const aiPausedUntil = now + settings.humanPauseSec * 1000;
+          await pool.query(
+            `UPDATE WhatsappAtendimentoTickets
+             SET remoteJid = ?, status = 'em_atendimento', aiPausedUntil = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+             WHERE id = ?`,
+            [remoteJid, aiPausedUntil, extracted.texto.slice(0, 180), now, now, ticket.id]
+          );
+        } else {
+          await pool.query(
+            `UPDATE WhatsappAtendimentoTickets
+             SET remoteJid = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+             WHERE id = ?`,
+            [remoteJid, extracted.texto.slice(0, 180), now, now, ticket.id]
+          );
+        }
       } else {
         const nextPhoneDigits = phoneDigits || ticket.phoneDigits;
         await pool.query(
@@ -1479,14 +1538,21 @@ export async function listAtendimentoTickets(filters: {
 }) {
   await ensureWhatsappAtendimentoTables();
   const pool = getDbPool();
-  if (!pool) return [];
+  const emptyCounts = { todos: 0, aguardando: 0, bot: 0, em_atendimento: 0, resolvido: 0 };
+  if (!pool) return { tickets: [], counts: emptyCounts };
 
   const conditions: string[] = [];
   const params: any[] = [];
 
   if (filters.status && filters.status !== "todos") {
-    conditions.push("t.status = ?");
-    params.push(filters.status);
+    if (filters.status === "aguardando") {
+      conditions.push(
+        "(t.status = 'aguardando_humano' OR (t.pendingDraftText IS NOT NULL AND t.pendingDraftText != ''))"
+      );
+    } else {
+      conditions.push("t.status = ?");
+      params.push(filters.status);
+    }
   }
   if (filters.search && filters.search.trim()) {
     const term = `%${filters.search.trim()}%`;
@@ -1495,7 +1561,7 @@ export async function listAtendimentoTickets(filters: {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const limit = Math.max(1, Math.min(200, Number(filters.limit || 50)));
+  const limit = Math.max(1, Math.min(200, Number(filters.limit || 80)));
 
   const [rows]: any = await pool.query(
     `SELECT t.*, c.statusFinanceiro AS clienteStatusFinanceiro
@@ -1507,7 +1573,26 @@ export async function listAtendimentoTickets(filters: {
     [...params, limit]
   );
 
-  return rows as any[];
+  const [[countRow]]: any = await pool.query(
+    `SELECT
+       COUNT(*) AS todos,
+       SUM(CASE WHEN status = 'aguardando_humano' OR (pendingDraftText IS NOT NULL AND pendingDraftText != '') THEN 1 ELSE 0 END) AS aguardando,
+       SUM(CASE WHEN status = 'bot' THEN 1 ELSE 0 END) AS bot,
+       SUM(CASE WHEN status = 'em_atendimento' THEN 1 ELSE 0 END) AS em_atendimento,
+       SUM(CASE WHEN status = 'resolvido' THEN 1 ELSE 0 END) AS resolvido
+     FROM WhatsappAtendimentoTickets`
+  );
+
+  return {
+    tickets: rows as any[],
+    counts: {
+      todos: Number(countRow?.todos || 0),
+      aguardando: Number(countRow?.aguardando || 0),
+      bot: Number(countRow?.bot || 0),
+      em_atendimento: Number(countRow?.em_atendimento || 0),
+      resolvido: Number(countRow?.resolvido || 0),
+    },
+  };
 }
 
 export async function getAtendimentoTicketMessages(ticketId: string) {
@@ -1548,6 +1633,521 @@ export async function toggleAtendimentoTicketAi(ticketId: string, aiEnabled: boo
     [ticketId]
   );
   return rows[0] || null;
+}
+
+export async function sendManualReplyForTicket(params: {
+  ticketId: string;
+  text: string;
+  operatorName?: string;
+  pauseAi?: boolean;
+  senderType?: "human" | "ai";
+  io?: any;
+}) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados indisponível.");
+
+  const cleanText = String(params.text || "").trim();
+  if (!cleanText) throw new Error("A mensagem não pode estar vazia.");
+
+  const [tRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [params.ticketId]
+  );
+  const ticket = tRows[0];
+  if (!ticket) throw new Error("Ticket não encontrado.");
+
+  const replyTarget = resolveReplyTarget(ticket);
+  const sendRes = await sendEvolutionAttendanceText(
+    replyTarget,
+    cleanText,
+    ticket.instanceName
+  );
+  if (!sendRes.success) {
+    throw new Error(sendRes.message || "Falha ao enviar mensagem pelo WhatsApp.");
+  }
+
+  const now = Date.now();
+  const msgId = `wamsg_${now}_${crypto.randomBytes(4).toString("hex")}`;
+  const senderType = params.senderType || "human";
+  const senderName = params.operatorName || "Operador";
+
+  await pool.query(
+    `INSERT INTO WhatsappAtendimentoMensagens
+      (id, ticketId, instanceName, externalMessageId, direction, senderType, senderName, messageType, body, createdAt)
+     VALUES (?, ?, ?, ?, 'out', ?, ?, 'text', ?, ?)`,
+    [
+      msgId,
+      ticket.id,
+      ticket.instanceName,
+      sendRes.externalMessageId || null,
+      senderType,
+      senderName,
+      cleanText,
+      now,
+    ]
+  );
+
+  const shouldPause = params.pauseAi !== false;
+  if (shouldPause) {
+    const settings = await getWhatsappAtendimentoSettings();
+    const aiPausedUntil =
+      settings.humanPauseSec > 0 ? now + settings.humanPauseSec * 1000 : null;
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'em_atendimento', aiPausedUntil = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, assignedTo = ?, updatedAt = ?
+       WHERE id = ?`,
+      [aiPausedUntil, cleanText.slice(0, 180), now, params.operatorName || ticket.assignedTo || null, now, ticket.id]
+    );
+  } else {
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'bot', unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+       WHERE id = ?`,
+      [cleanText.slice(0, 180), now, now, ticket.id]
+    );
+  }
+
+  const [updatedTicketRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [ticket.id]
+  );
+  const [insertedMsgRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoMensagens WHERE id = ? LIMIT 1`,
+    [msgId]
+  );
+
+  params.io?.to("staff").emit("wa_atendimento:message_created", {
+    ticketId: ticket.id,
+    id: msgId,
+  });
+  params.io?.to("staff").emit("wa_atendimento:ticket_updated", {
+    ticketId: ticket.id,
+  });
+
+  return {
+    ticket: updatedTicketRows[0],
+    message: insertedMsgRows[0],
+  };
+}
+
+export async function approveCopilotDraft(params: {
+  ticketId: string;
+  text?: string;
+  operatorName?: string;
+  io?: any;
+}) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados indisponível.");
+
+  const [tRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [params.ticketId]
+  );
+  const ticket = tRows[0];
+  if (!ticket) throw new Error("Ticket não encontrado.");
+
+  const draft = String(params.text !== undefined ? params.text : ticket.pendingDraftText || "").trim();
+  if (!draft) throw new Error("Não há rascunho ou texto para aprovar e enviar.");
+
+  return sendManualReplyForTicket({
+    ticketId: ticket.id,
+    text: draft,
+    operatorName: params.operatorName ? `${params.operatorName} (Copiloto)` : "Copiloto",
+    pauseAi: false,
+    senderType: "human",
+    io: params.io,
+  });
+}
+
+export async function discardCopilotDraft(ticketId: string, io?: any) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados indisponível.");
+
+  const now = Date.now();
+  await pool.query(
+    `UPDATE WhatsappAtendimentoTickets
+     SET pendingDraftText = NULL,
+         status = CASE WHEN status = 'aguardando_humano' AND aiEnabled = 1 THEN 'bot' ELSE status END,
+         updatedAt = ?
+     WHERE id = ?`,
+    [now, ticketId]
+  );
+
+  const [rows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [ticketId]
+  );
+  if (rows[0]) {
+    io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId });
+  }
+  return rows[0] || null;
+}
+
+export async function regenerateCopilotDraft(params: {
+  ticketId: string;
+  instruction?: string;
+  currentDraft?: string;
+  io?: any;
+}) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados indisponível.");
+
+  const [tRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [params.ticketId]
+  );
+  const ticket = tRows[0];
+  if (!ticket) throw new Error("Ticket não encontrado.");
+
+  const settings = await getWhatsappAtendimentoSettings();
+  if (!settings.aiApiKey) {
+    throw new Error("Configure a chave API do provedor de IA antes de gerar sugestões.");
+  }
+
+  const [mRows]: any = await pool.query(
+    `SELECT direction, body, transcript FROM WhatsappAtendimentoMensagens WHERE ticketId = ? ORDER BY createdAt DESC LIMIT ?`,
+    [ticket.id, settings.historyLimit]
+  );
+  const orderedMsgs = (mRows as any[]).reverse();
+  const aiMessages: AiMessage[] = [];
+  for (const m of orderedMsgs) {
+    const content = String(m.transcript || m.body || "").trim();
+    if (!content) continue;
+    aiMessages.push({
+      role: m.direction === "in" ? "user" : "assistant",
+      content,
+    });
+  }
+
+  const customInstruction = String(params.instruction || "").trim();
+  const baseDraft = String(params.currentDraft ?? ticket.pendingDraftText ?? "").trim();
+
+  if (aiMessages.length === 0 && !customInstruction && !baseDraft) {
+    throw new Error("Conversa ainda não possui mensagens para gerar sugestão.");
+  }
+
+  let clienteInfo: any = null;
+  if (ticket.clienteId) {
+    const [cRows]: any = await pool.query(
+      `SELECT id, nome, statusFinanceiro FROM Clientes WHERE id = ? LIMIT 1`,
+      [ticket.clienteId]
+    );
+    clienteInfo = cRows[0] || null;
+  }
+
+  const articles = await getActiveKnowledgeBase(Boolean(clienteInfo));
+  let systemPrompt = buildSystemPromptWithKnowledge(settings, articles, {
+    nome: clienteInfo?.nome || ticket.contactName || undefined,
+    isCotista: Boolean(clienteInfo),
+    statusFinanceiro: clienteInfo?.statusFinanceiro,
+  });
+
+  if (customInstruction || baseDraft) {
+    systemPrompt += `\n\n=== AJUSTE SOLICITADO PELO OPERADOR (COPILOTO) ===`;
+    if (baseDraft) {
+      systemPrompt += `\nRascunho atual:\n"""\n${baseDraft}\n"""`;
+    }
+    if (customInstruction) {
+      systemPrompt += `\nInstrução do operador para reescrever a resposta: ${customInstruction}`;
+    } else {
+      systemPrompt += `\nGere uma nova proposta de resposta clara, cordial e pronta para envio no WhatsApp.`;
+    }
+  }
+
+  if (aiMessages.length === 0) {
+    aiMessages.push({
+      role: "user",
+      content: customInstruction || "Gere uma saudação inicial cordial para este contato.",
+    });
+  } else if (customInstruction) {
+    aiMessages.push({
+      role: "user",
+      content: `[Instrução interna do operador Copiloto — NÃO mencione isto ao cliente, apenas gere o texto final da resposta pronta para envio]: ${customInstruction}`,
+    });
+  }
+
+  const { primary, fallback } = buildProviderConfigs(settings);
+  const completion = await runAiWithFallback(primary, fallback, {
+    systemPrompt,
+    messages: aiMessages,
+  });
+
+  const replyText = (completion.text || "").trim();
+  if (!replyText) {
+    await insertLogEntry({
+      ticketId: ticket.id,
+      clienteId: ticket.clienteId || null,
+      provider: completion.provider,
+      model: completion.model,
+      mode: "copiloto",
+      inputTokens: completion.usage.inputTokens,
+      outputTokens: completion.usage.outputTokens,
+      estimatedCostUsd: completion.usage.estimatedCostUsd,
+      latencyMs: completion.latencyMs,
+      status: "error",
+      errorMessage: `Modelo retornou resposta vazia no Copiloto (finish_reason=${completion.finishReason || "desconhecido"}).`,
+    });
+    throw new Error(
+      `O modelo não retornou texto (finish_reason=${completion.finishReason || "desconhecido"}). Tente novamente ou ajuste o modelo.`
+    );
+  }
+
+  await insertLogEntry({
+    ticketId: ticket.id,
+    clienteId: ticket.clienteId || null,
+    provider: completion.provider,
+    model: completion.model,
+    mode: "copiloto",
+    inputTokens: completion.usage.inputTokens,
+    outputTokens: completion.usage.outputTokens,
+    estimatedCostUsd: completion.usage.estimatedCostUsd,
+    latencyMs: completion.latencyMs,
+    status: completion.usedFallback ? "fallback" : "ok",
+  });
+
+  const now = Date.now();
+  await pool.query(
+    `UPDATE WhatsappAtendimentoTickets SET pendingDraftText = ?, status = 'aguardando_humano', updatedAt = ? WHERE id = ?`,
+    [replyText, now, ticket.id]
+  );
+
+  const [updatedRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [ticket.id]
+  );
+
+  params.io?.to("staff").emit("wa_atendimento:draft_ready", {
+    ticketId: ticket.id,
+    draftText: replyText,
+  });
+  params.io?.to("staff").emit("wa_atendimento:ticket_updated", {
+    ticketId: ticket.id,
+  });
+
+  return {
+    ticket: updatedRows[0],
+    draftText: replyText,
+    provider: completion.provider,
+    model: completion.model,
+    latencyMs: completion.latencyMs,
+    usage: completion.usage,
+  };
+}
+
+export async function updateAtendimentoTicketStatus(
+  ticketId: string,
+  status: "bot" | "aguardando_humano" | "em_atendimento" | "resolvido",
+  io?: any,
+  operatorName?: string
+) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) throw new Error("Banco de dados indisponível.");
+
+  const allowed = ["bot", "aguardando_humano", "em_atendimento", "resolvido"];
+  if (!allowed.includes(status)) {
+    throw new Error("Status de ticket inválido.");
+  }
+
+  const now = Date.now();
+  if (status === "bot") {
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'bot', aiEnabled = 1, aiPausedUntil = NULL, updatedAt = ?
+       WHERE id = ?`,
+      [now, ticketId]
+    );
+  } else if (status === "em_atendimento") {
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'em_atendimento', aiEnabled = 0, aiPausedUntil = NULL, assignedTo = COALESCE(?, assignedTo), unreadCount = 0, updatedAt = ?
+       WHERE id = ?`,
+      [operatorName || null, now, ticketId]
+    );
+  } else if (status === "resolvido") {
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'resolvido', unreadCount = 0, pendingDraftText = NULL, updatedAt = ?
+       WHERE id = ?`,
+      [now, ticketId]
+    );
+  } else {
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'aguardando_humano', updatedAt = ?
+       WHERE id = ?`,
+      [now, ticketId]
+    );
+  }
+
+  const [rows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [ticketId]
+  );
+  if (rows[0]) {
+    io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId });
+  }
+  return rows[0] || null;
+}
+
+export async function markAtendimentoTicketRead(ticketId: string, io?: any) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) return null;
+
+  await pool.query(
+    `UPDATE WhatsappAtendimentoTickets SET unreadCount = 0 WHERE id = ? AND unreadCount > 0`,
+    [ticketId]
+  );
+  io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId });
+  return true;
+}
+
+export async function getAtendimentoTicketXRay(ticketId: string) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) return null;
+
+  const [tRows]: any = await pool.query(
+    `SELECT * FROM WhatsappAtendimentoTickets WHERE id = ? LIMIT 1`,
+    [ticketId]
+  );
+  const ticket = tRows[0] || null;
+  if (!ticket) return null;
+
+  let cliente: any = null;
+  let embarcacoes: any[] = [];
+  let proximasReservas: any[] = [];
+  let financeiroResumo = {
+    totalEmAberto: 0,
+    qtdEmAberto: 0,
+    qtdAtrasado: 0,
+    itens: [] as any[],
+  };
+
+  if (ticket.clienteId) {
+    const [cRows]: any = await pool.query(
+      `SELECT id, nome, telefone, email, cpf, plano, status, statusFinanceiro, observacoesFinanceiras, embarcacaoId, cota, embarcacoes
+       FROM Clientes WHERE id = ? LIMIT 1`,
+      [ticket.clienteId]
+    );
+    cliente = cRows[0] || null;
+
+    if (cliente) {
+      const boatLinks: Array<{ embarcacaoId: string; cota?: string }> = [];
+      const parsedLinks = safeJsonParse<any[]>(cliente.embarcacoes, []);
+      if (Array.isArray(parsedLinks)) {
+        for (const item of parsedLinks) {
+          if (item?.embarcacaoId) {
+            boatLinks.push({
+              embarcacaoId: String(item.embarcacaoId),
+              cota: item.cota ? String(item.cota) : undefined,
+            });
+          }
+        }
+      }
+      if (cliente.embarcacaoId && !boatLinks.some((b) => b.embarcacaoId === cliente.embarcacaoId)) {
+        boatLinks.push({
+          embarcacaoId: String(cliente.embarcacaoId),
+          cota: cliente.cota ? String(cliente.cota) : undefined,
+        });
+      }
+
+      if (boatLinks.length > 0) {
+        const boatIds = boatLinks.map((b) => b.embarcacaoId);
+        const placeholders = boatIds.map(() => "?").join(",");
+        const [eRows]: any = await pool.query(
+          `SELECT id, tipo, nome, numero, modelo, fabricante, emManutencao, temSom
+           FROM Embarcacoes WHERE id IN (${placeholders})`,
+          boatIds
+        );
+        const boatMap = new Map<string, any>();
+        for (const row of eRows as any[]) {
+          boatMap.set(String(row.id), row);
+        }
+        embarcacoes = boatLinks.map((link) => {
+          const b = boatMap.get(link.embarcacaoId);
+          return {
+            id: link.embarcacaoId,
+            nome: b?.nome || link.embarcacaoId,
+            tipo: b?.tipo || "",
+            numero: b?.numero || "",
+            modelo: b?.modelo || "",
+            fabricante: b?.fabricante || "",
+            emManutencao: Boolean(b?.emManutencao),
+            cota: link.cota || "",
+          };
+        });
+      }
+
+      const { dateStr: todayBr } = getBrasiliaDateParts();
+      const [rRows]: any = await pool.query(
+        `SELECT r.id, r.data, r.periodo, r.status, r.statusMarina, r.previsaoSaida, r.destino, e.nome AS embarcacaoNome
+         FROM Reservas r
+         LEFT JOIN Embarcacoes e ON e.id = r.embarcacaoId
+         WHERE r.clienteId = ? AND r.data >= ? AND r.status != 'cancelado'
+         ORDER BY r.data ASC
+         LIMIT 5`,
+        [cliente.id, todayBr]
+      );
+      proximasReservas = rRows as any[];
+
+      const [fRows]: any = await pool.query(
+        `SELECT id, descricao, categoria, valor, dataVencimento, status, asaasPaymentUrl
+         FROM TransacoesFinanceiras
+         WHERE clienteId = ? AND tipo = 'receita' AND status IN ('pendente', 'atrasado')
+         ORDER BY dataVencimento ASC
+         LIMIT 20`,
+        [cliente.id]
+      );
+      const openList = fRows as any[];
+      let totalEmAberto = 0;
+      let qtdAtrasado = 0;
+      for (const tx of openList) {
+        totalEmAberto += Number(tx.valor || 0);
+        if (String(tx.status).toLowerCase() === "atrasado") qtdAtrasado += 1;
+      }
+      financeiroResumo = {
+        totalEmAberto: Number(totalEmAberto.toFixed(2)),
+        qtdEmAberto: openList.length,
+        qtdAtrasado,
+        itens: openList.slice(0, 5),
+      };
+    }
+  }
+
+  const [logRows]: any = await pool.query(
+    `SELECT id, provider, model, mode, inputTokens, outputTokens, estimatedCostUsd, latencyMs, status, errorMessage, createdAt
+     FROM WhatsappAtendimentoLogs
+     WHERE ticketId = ?
+     ORDER BY createdAt DESC
+     LIMIT 10`,
+    [ticket.id]
+  );
+
+  return {
+    ticket,
+    cliente: cliente
+      ? {
+          id: cliente.id,
+          nome: cliente.nome,
+          telefone: cliente.telefone,
+          email: cliente.email,
+          plano: cliente.plano,
+          status: cliente.status,
+          statusFinanceiro: cliente.statusFinanceiro,
+          observacoesFinanceiras: cliente.observacoesFinanceiras,
+        }
+      : null,
+    embarcacoes,
+    proximasReservas,
+    financeiro: financeiroResumo,
+    logs: logRows as any[],
+  };
 }
 
 export async function getAtendimentoLogsAndMetrics() {

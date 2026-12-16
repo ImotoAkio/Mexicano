@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { requireAdminAuth, requireStrictAdminAuth, writeAuditLog, getClientIp } from "./middlewares";
+import { requireAdminAuth, requireStrictAdminAuth, whatsappLimiter, writeAuditLog, getClientIp } from "./middlewares";
 import { getConfigValue, getDbPool } from "../server-db";
 import { evolutionFetch, resolveEvolutionInstance } from "./whatsapp.routes";
 import {
@@ -23,6 +23,13 @@ import {
   getAtendimentoTicketMessages,
   toggleAtendimentoTicketAi,
   getAtendimentoLogsAndMetrics,
+  sendManualReplyForTicket,
+  approveCopilotDraft,
+  discardCopilotDraft,
+  regenerateCopilotDraft,
+  updateAtendimentoTicketStatus,
+  markAtendimentoTicketRead,
+  getAtendimentoTicketXRay,
 } from "../server-whatsapp-atendimento";
 
 const router = Router();
@@ -410,12 +417,12 @@ router.get("/wa-atendimento/logs", requireStrictAdminAuth, async (_req, res) => 
 
 router.get("/wa-atendimento/tickets", requireAdminAuth, async (req, res) => {
   try {
-    const tickets = await listAtendimentoTickets({
+    const result = await listAtendimentoTickets({
       status: req.query.status ? String(req.query.status) : undefined,
       search: req.query.search ? String(req.query.search) : undefined,
-      limit: req.query.limit ? Number(req.query.limit) : 50,
+      limit: req.query.limit ? Number(req.query.limit) : 80,
     });
-    res.json({ success: true, tickets });
+    res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -443,6 +450,114 @@ router.patch("/wa-atendimento/tickets/:id/ai-toggle", requireAdminAuth, async (r
     const io = req.app?.locals?.io;
     io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId: ticket.id });
     res.json({ success: true, ticket });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── Fase 2: Whaticket Inbox, Copiloto & Raio-X ──────────────────────────────
+
+router.post("/wa-atendimento/tickets/:id/messages", requireAdminAuth, whatsappLimiter, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const text = String(req.body?.text || "");
+    const pauseAi = req.body?.pauseAi !== false;
+    const io = req.app?.locals?.io;
+    const result = await sendManualReplyForTicket({
+      ticketId: req.params.id,
+      text,
+      operatorName: user?.nome || user?.username || "Operador",
+      pauseAi,
+      io,
+    });
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/wa-atendimento/tickets/:id/draft/approve", requireAdminAuth, whatsappLimiter, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const text = req.body?.text !== undefined ? String(req.body.text) : undefined;
+    const io = req.app?.locals?.io;
+    const result = await approveCopilotDraft({
+      ticketId: req.params.id,
+      text,
+      operatorName: user?.nome || user?.username || "Operador",
+      io,
+    });
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/wa-atendimento/tickets/:id/draft/discard", requireAdminAuth, async (req, res) => {
+  try {
+    const io = req.app?.locals?.io;
+    const ticket = await discardCopilotDraft(req.params.id, io);
+    if (!ticket) {
+      return res.status(404).json({ success: false, message: "Ticket não encontrado." });
+    }
+    res.json({ success: true, ticket });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/wa-atendimento/tickets/:id/draft/regenerate", requireAdminAuth, async (req, res) => {
+  try {
+    const io = req.app?.locals?.io;
+    const result = await regenerateCopilotDraft({
+      ticketId: req.params.id,
+      instruction: req.body?.instruction ? String(req.body.instruction) : undefined,
+      currentDraft: req.body?.currentDraft !== undefined ? String(req.body.currentDraft) : undefined,
+      io,
+    });
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.patch("/wa-atendimento/tickets/:id/status", requireAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const status = String(req.body?.status || "");
+    const io = req.app?.locals?.io;
+    const ticket = await updateAtendimentoTicketStatus(
+      req.params.id,
+      status as any,
+      io,
+      user?.nome || user?.username
+    );
+    if (!ticket) {
+      return res.status(404).json({ success: false, message: "Ticket não encontrado." });
+    }
+    res.json({ success: true, ticket });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/wa-atendimento/tickets/:id/read", requireAdminAuth, async (req, res) => {
+  try {
+    const io = req.app?.locals?.io;
+    await markAtendimentoTicketRead(req.params.id, io);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/wa-atendimento/tickets/:id/xray", requireAdminAuth, async (req, res) => {
+  try {
+    const data = await getAtendimentoTicketXRay(req.params.id);
+    if (!data) {
+      return res.status(404).json({ success: false, message: "Ticket não encontrado." });
+    }
+    res.json({ success: true, ...data });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }

@@ -64,6 +64,7 @@ export interface AiCompletionResult {
   provider: AiProviderType;
   model: string;
   latencyMs: number;
+  finishReason?: string;
   usedFallback?: boolean;
 }
 
@@ -214,6 +215,9 @@ async function runGeminiCompletion(
     provider: "gemini",
     model: config.model,
     latencyMs: Date.now() - startedAt,
+    finishReason: (response as any)?.candidates?.[0]?.finishReason
+      ? String((response as any).candidates[0].finishReason)
+      : undefined,
   };
 }
 
@@ -307,6 +311,7 @@ async function runOpenAiCompatibleCompletion(
     provider: config.provider,
     model: config.model,
     latencyMs: Date.now() - startedAt,
+    finishReason: data?.choices?.[0]?.finish_reason ? String(data.choices[0].finish_reason) : undefined,
   };
 }
 
@@ -387,6 +392,7 @@ async function runAnthropicCompletion(
     provider: "anthropic",
     model: config.model,
     latencyMs: Date.now() - startedAt,
+    finishReason: data?.stop_reason ? String(data.stop_reason) : undefined,
   };
 }
 

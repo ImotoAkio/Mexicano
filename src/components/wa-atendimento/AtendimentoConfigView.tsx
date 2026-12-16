@@ -37,7 +37,8 @@ export interface WaAtendimentoConfigState {
   personaName: string;
   systemPrompt: string;
   debounceSec: number;
-  humanPauseMin: number;
+  humanPauseSec: number;
+  whatsappFormattingEnabled: boolean;
   historyLimit: number;
   ignoreGroups: boolean;
   businessHours: {
@@ -101,8 +102,8 @@ const MODE_CARDS: Array<{ id: AgentMode; title: string; desc: string; badgeClass
   },
   {
     id: 'copiloto',
-    title: 'Copiloto (Fase 2)',
-    desc: 'IA gera rascunho no painel para você aprovar antes de enviar.',
+    title: 'Copiloto (Aprovação)',
+    desc: 'IA gera rascunho na Central de Atendimento para você revisar, editar e aprovar o envio.',
     badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-300',
   },
   {
@@ -225,7 +226,8 @@ export default function AtendimentoConfigView({ onModeChanged }: Props) {
         personaName: config.personaName,
         systemPrompt: config.systemPrompt,
         debounceSec: config.debounceSec,
-        humanPauseMin: config.humanPauseMin,
+        humanPauseSec: config.humanPauseSec,
+        whatsappFormattingEnabled: config.whatsappFormattingEnabled,
         historyLimit: config.historyLimit,
         ignoreGroups: config.ignoreGroups,
         businessHours: config.businessHours,
@@ -837,7 +839,7 @@ export default function AtendimentoConfigView({ onModeChanged }: Props) {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
             />
           </div>
-          <div className="flex items-end pb-2">
+          <div className="flex flex-col justify-end gap-2 pb-1">
             <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -846,6 +848,17 @@ export default function AtendimentoConfigView({ onModeChanged }: Props) {
                 className="rounded border-slate-300"
               />
               Ignorar mensagens de grupos (@g.us)
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.whatsappFormattingEnabled}
+                onChange={(e) =>
+                  setConfig({ ...config, whatsappFormattingEnabled: e.target.checked })
+                }
+                className="rounded border-slate-300"
+              />
+              Formatação nativa do WhatsApp (*negrito*, _itálico_, listas curtas)
             </label>
           </div>
         </div>
@@ -873,15 +886,38 @@ export default function AtendimentoConfigView({ onModeChanged }: Props) {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Pausa humana (min)</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Pausa humana (seg)</label>
             <input
               type="number"
-              min={1}
-              max={1440}
-              value={config.humanPauseMin}
-              onChange={(e) => setConfig({ ...config, humanPauseMin: Number(e.target.value) })}
+              min={0}
+              max={86400}
+              value={config.humanPauseSec}
+              onChange={(e) => setConfig({ ...config, humanPauseSec: Number(e.target.value) })}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
             />
+            <div className="flex flex-wrap gap-1 mt-1">
+              {[
+                { label: '0s', sec: 0 },
+                { label: '15s', sec: 15 },
+                { label: '30s', sec: 30 },
+                { label: '60s', sec: 60 },
+                { label: '5m', sec: 300 },
+                { label: '30m', sec: 1800 },
+              ].map((preset) => (
+                <button
+                  key={preset.sec}
+                  type="button"
+                  onClick={() => setConfig({ ...config, humanPauseSec: preset.sec })}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                    config.humanPauseSec === preset.sec
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Histórico (msgs)</label>
