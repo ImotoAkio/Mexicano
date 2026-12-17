@@ -473,6 +473,33 @@ export const boatDB = {
 
       memoryBoats[idx] = updatedBoat;
 
+      // 1º passo: processar remoções antes das adições para liberar as cotas dos cotistas removidos
+      memoryClients.forEach(c => {
+        if (isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return;
+        let currentEmbarcacoes = Array.isArray(c.embarcacoes) ? [...c.embarcacoes] : [];
+        if (c.embarcacaoId && !currentEmbarcacoes.some(eb => eb.embarcacaoId === c.embarcacaoId)) {
+          currentEmbarcacoes.push({ embarcacaoId: c.embarcacaoId, cota: normalizeCotaCode(c.cota, 1) });
+        }
+
+        const ownsThisBoat = currentEmbarcacoes.some(eb => eb.embarcacaoId === id) || c.embarcacaoId === id;
+        const shouldOwnThisBoat = newDonos.includes(c.id);
+
+        if (ownsThisBoat && !shouldOwnThisBoat) {
+          c.embarcacoes = currentEmbarcacoes.filter(eb => eb.embarcacaoId !== id);
+          if (c.embarcacaoId === id) {
+            if (c.embarcacoes.length > 0) {
+              c.embarcacaoId = c.embarcacoes[0].embarcacaoId;
+              c.cota = c.embarcacoes[0].cota;
+            } else {
+              c.embarcacaoId = '';
+              c.cota = '';
+            }
+          }
+          modifiedClientIds.add(c.id);
+        }
+      });
+
+      // 2º passo: processar adições já com as cotas liberadas disponíveis
       memoryClients.forEach(c => {
         if (isInternalMexicano(c.id) || isInternalMexicano(c.nome)) return;
         let currentEmbarcacoes = Array.isArray(c.embarcacoes) ? [...c.embarcacoes] : [];
@@ -493,18 +520,6 @@ export const boatDB = {
           if (!c.embarcacaoId) {
             c.embarcacaoId = id;
             c.cota = nextCota;
-          }
-          modifiedClientIds.add(c.id);
-        } else if (ownsThisBoat && !shouldOwnThisBoat) {
-          c.embarcacoes = currentEmbarcacoes.filter(eb => eb.embarcacaoId !== id);
-          if (c.embarcacaoId === id) {
-            if (c.embarcacoes.length > 0) {
-              c.embarcacaoId = c.embarcacoes[0].embarcacaoId;
-              c.cota = c.embarcacoes[0].cota;
-            } else {
-              c.embarcacaoId = '';
-              c.cota = '';
-            }
           }
           modifiedClientIds.add(c.id);
         }

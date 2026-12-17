@@ -2781,13 +2781,20 @@ export async function clearGempImportedItems(origemEmpresa?: GempEmpresaKey | "T
   };
 }
 
+export interface SyncGempIncrementalOptions {
+  apenasClientes?: boolean;
+  apenasClientesVinculados?: boolean;
+  empresas?: GempEmpresaKey[];
+  tipos?: ("receita" | "despesa")[];
+}
+
 /**
  * Executa uma rodada completa de sincronização automática diária/periódica:
  * 1. Consulta títulos em aberto + quitados nos últimos 90 dias no Firebird.
  * 2. Compara com os registros locais no MySQL (respeitando proteção Asaas/manualOverride).
  * 3. Atualiza TransacoesFinanceiras, fila de conciliação e status financeiro dos clientes.
  */
-export async function syncGempDailyIncremental(): Promise<{
+export async function syncGempDailyIncremental(options?: SyncGempIncrementalOptions): Promise<{
   executed: boolean;
   insertedOrUpdated: number;
   novos: number;
@@ -2801,9 +2808,20 @@ export async function syncGempDailyIncremental(): Promise<{
     d.setDate(d.getDate() - 90);
     const dataCorte = d.toISOString().split("T")[0];
 
+    const empresas: GempEmpresaKey[] =
+      options?.empresas && options.empresas.length > 0
+        ? options.empresas
+        : ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"];
+
+    const tipos: ("receita" | "despesa")[] = options?.apenasClientes
+      ? ["receita"]
+      : options?.tipos && options.tipos.length > 0
+      ? options.tipos
+      : ["receita", "despesa"];
+
     const preview = await fetchGempPreview({
-      empresas: ["MEXICANO", "VALE_ADMINISTRADORA", "MARINA"],
-      tipos: ["receita", "despesa"],
+      empresas,
+      tipos,
       escopo: "abertos_e_quitados_corte",
       dataCorteQuitados: dataCorte,
     });
@@ -2819,13 +2837,20 @@ export async function syncGempDailyIncremental(): Promise<{
       } catch {}
     }
 
-    const itemsToUpsert = (preview.items || []).filter(
+    let itemsToUpsert = (preview.items || []).filter(
       (item) =>
         item.acaoSincronizacao === "novo" ||
         item.acaoSincronizacao === "atualizar" ||
         item.acaoSincronizacao === "conciliar_gemp" ||
         (item.acaoSincronizacao === "protegido_asaas" && missingConcIds.has(item.id))
     );
+
+    if (options?.apenasClientes) {
+      itemsToUpsert = itemsToUpsert.filter((item) => item.tipo === "receita");
+    }
+    if (options?.apenasClientesVinculados) {
+      itemsToUpsert = itemsToUpsert.filter((item) => item.tipo === "receita" && Boolean(item.clienteId));
+    }
 
     if (itemsToUpsert.length === 0) {
       return {

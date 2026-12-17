@@ -56,6 +56,7 @@ const TRANSIENT_DB_ERROR_CODES = new Set([
   "ENETUNREACH",
   "ETIMEDOUT",
   "ECONNRESET",
+  "ECONNABORTED",
   "ECONNREFUSED",
   "ENOTFOUND",
   "EPIPE",
@@ -73,6 +74,7 @@ export function isTransientDbNetworkError(err: any): boolean {
     msg.includes("ENETUNREACH") ||
     msg.includes("ETIMEDOUT") ||
     msg.includes("ECONNRESET") ||
+    msg.includes("ECONNABORTED") ||
     msg.includes("PROTOCOL_CONNECTION_LOST")
   );
 }
@@ -259,7 +261,7 @@ export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promi
 
     try {
       await conn.query(`ALTER TABLE WhatsappAtendimentoTickets ADD COLUMN pendingActionJson LONGTEXT NULL;`);
-    } catch {}
+    } catch { }
 
     whatsappAtendimentoTablesReady = true;
   };
@@ -283,10 +285,10 @@ export async function ensureConferenciaColumn(): Promise<void> {
     if (!currentPool) return;
     try {
       await currentPool.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN conferenciaStatus VARCHAR(30) NULL;`);
-    } catch (_) {}
+    } catch (_) { }
     try {
       await currentPool.query(`CREATE INDEX idx_tf_conferencia_status ON TransacoesFinanceiras (conferenciaStatus);`);
-    } catch (_) {}
+    } catch (_) { }
     conferenciaColumnReady = true;
   })().finally(() => {
     conferenciaColumnPromise = null;
@@ -461,7 +463,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         if (code === "ER_BAD_DB_ERROR") {
           try {
             await fastPool.end();
-          } catch {}
+          } catch { }
           pool = null;
         } else if (
           code === "ECONNREFUSED" ||
@@ -523,7 +525,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         'cpf VARCHAR(20)', 'admissao VARCHAR(20)',
         'rg VARCHAR(50)', 'rgEmissao VARCHAR(20)', 'rgOrgao VARCHAR(50)', 'rgUF VARCHAR(5)',
         'ctps VARCHAR(50)', 'pis VARCHAR(50)', 'dataNascimento VARCHAR(20)', 'estadoCivil VARCHAR(50)',
-        'filiacao VARCHAR(255)', 'conjugue VARCHAR(255)', 'grauInstrucao VARCHAR(100)', 
+        'filiacao VARCHAR(255)', 'conjugue VARCHAR(255)', 'grauInstrucao VARCHAR(100)',
         'primeiroEmprego TINYINT(1) DEFAULT 0', 'contratoExperiencia VARCHAR(20)',
         'endereco VARCHAR(255)', 'numero VARCHAR(50)', 'cep VARCHAR(20)', 'cidade VARCHAR(100)',
         'estado VARCHAR(5)', 'telefone VARCHAR(50)', 'contatoEmergencia VARCHAR(100)',
@@ -535,11 +537,11 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         try {
           await connection.query(`ALTER TABLE Funcionarios ADD COLUMN ${col}`);
           logDb(`[Migration] Added column ${colName} to Funcionarios`);
-        } catch(e) {
+        } catch (e) {
           // Column probably already exists, ignore
         }
       }
-    } catch(e: any) { warnDb(`Erro na migração de Funcionarios: ${e?.message || e}`); }
+    } catch (e: any) { warnDb(`Erro na migração de Funcionarios: ${e?.message || e}`); }
 
 
     // 1. Clientes Table
@@ -604,66 +606,66 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN bairro VARCHAR(100);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN dataNascimento VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN statusFinanceiro VARCHAR(50) DEFAULT 'em_dia';`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN observacoesFinanceiras TEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN cnh_cha VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN profissao VARCHAR(100);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN estadoCivil VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN rg VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN orgaoEmissor VARCHAR(100);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN numeroHabilitacao VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN validadeHabilitacao VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN orgaoEmissorHabilitacao VARCHAR(100);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN categoriaHabilitacao VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN status VARCHAR(20) DEFAULT 'ativo';`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN bairro VARCHAR(100);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN dataNascimento VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN statusFinanceiro VARCHAR(50) DEFAULT 'em_dia';`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN observacoesFinanceiras TEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN cnh_cha VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN profissao VARCHAR(100);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN estadoCivil VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN rg VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN orgaoEmissor VARCHAR(100);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN numeroHabilitacao VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN validadeHabilitacao VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN orgaoEmissorHabilitacao VARCHAR(100);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN categoriaHabilitacao VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN status VARCHAR(20) DEFAULT 'ativo';`); } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE Clientes ADD COLUMN plano VARCHAR(20) DEFAULT 'normal';`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE Clientes ADD COLUMN asaasCustomerId VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE Clientes ADD COLUMN acessorios TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
 
     // Migrações para suporte a contratos oficiais e assinados (R2 / Local)
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN nacionalidade VARCHAR(100);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN statusContrato VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN tipoContrato VARCHAR(50) DEFAULT 'aquisicao';`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoDataEmissao VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoDataAssinatura VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoArquivoUrl LONGTEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoArquivoNome VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoArquivoTamanho INT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoObservacoes TEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoStatus VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoUrl LONGTEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoNome VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoTamanho INT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoDataAssinatura VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoKey VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoStorage VARCHAR(20);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmStatus VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoUrl LONGTEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoNome VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoTamanho INT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmDataAssinatura VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoKey VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoStorage VARCHAR(20);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoStatus VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoUrl LONGTEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoNome VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoTamanho INT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoDataAssinatura VARCHAR(50);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoKey VARCHAR(255);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoStorage VARCHAR(20);`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoValores LONGTEXT;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratos LONGTEXT;`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN nacionalidade VARCHAR(100);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN statusContrato VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN tipoContrato VARCHAR(50) DEFAULT 'aquisicao';`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoDataEmissao VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoDataAssinatura VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoArquivoUrl LONGTEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoArquivoNome VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoArquivoTamanho INT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoObservacoes TEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoStatus VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoUrl LONGTEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoNome VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoTamanho INT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoDataAssinatura VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoKey VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAquisicaoArquivoStorage VARCHAR(20);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmStatus VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoUrl LONGTEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoNome VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoTamanho INT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmDataAssinatura VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoKey VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAdmArquivoStorage VARCHAR(20);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoStatus VARCHAR(50) DEFAULT 'sem_contrato';`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoUrl LONGTEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoNome VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoTamanho INT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoDataAssinatura VARCHAR(50);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoKey VARCHAR(255);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoAditivoArquivoStorage VARCHAR(20);`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratoValores LONGTEXT;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Clientes ADD COLUMN contratos LONGTEXT;`); } catch (e) { }
 
     // 2. Embarcacoes Table
     await connection.query(`
@@ -686,110 +688,110 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         temSom TINYINT(1) DEFAULT 0
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    
+
     // Attempt to add columns if missing
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN emManutencao TINYINT(1) DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN dataAlteracaoStatus VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN previsaoLiberacao VARCHAR(20) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN whatsappGroupId VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN imagemUrl VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN temSom TINYINT(1) DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN documentoUrl VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN seguroUrl VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN validadeDocumento VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN validadeTie VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN validadeSeguro VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN validadeExtintor VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN chassi VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN inscricao VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN tipo_propulsao VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN potencia VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN marcaMotor VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN acessorios TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN horasMotor INT DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN ultimaAtualizacaoHoras VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN horasUltimaManutencao INT DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN historicoHoras TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN capacidadePassageiros INT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN totalCotas INT DEFAULT 4;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN vaga VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN tamanho VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN comprimento VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN valorCota DECIMAL(12,2) DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN taxaAdmMensal DECIMAL(10,2) DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN fotos LONGTEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN descricaoComercial TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN regrasOperacao TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoHoras INT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoMeses INT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     // 3. Reservas Table
     await connection.query(`
@@ -814,66 +816,66 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN horaSaida VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN horaChegada VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN fotosChecklistSaida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN fotosChecklistChegada TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN acessoriosSolicitados TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN previsaoSaida VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN previsaoChegada VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN statusMarina VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN horaDescida VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN fotosChecklistDescida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN operadorDescida VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN operadorSaida VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN operadorChegada VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN destino VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN pessoasABordo VARCHAR(50);`);
       await connection.query(`ALTER TABLE Reservas ADD COLUMN somTesteRetorno VARCHAR(50) DEFAULT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN confirmacaoEnviada TINYINT(1) DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN litrosAbastecidos VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN horaSubida VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN operadorSubida VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN fotosChecklistSubida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoLitros VARCHAR(50);`);
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoStatusCobranca VARCHAR(50);`);
@@ -881,76 +883,76 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoValorTotal DECIMAL(10, 2);`);
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoComprovanteUrl TEXT;`);
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoOperador VARCHAR(100);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN tipoReserva VARCHAR(20) DEFAULT 'garantida';`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN contestadaPor VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN contestadaEm VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN acessoriosSolicitados TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN origem VARCHAR(20) DEFAULT 'cota';`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN nomeAvulso VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN telefoneAvulso VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN modeloAvulso VARCHAR(255);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN tipoAvulso VARCHAR(20);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN posicaoFila INT DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN combustivelInicial VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN litrosAbastecerPrevio VARCHAR(20);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN marinheiroPiloto VARCHAR(150);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN observacoesDescida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN tentativasConfirmacao INT DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN ultimaTentativaConfirmacao VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN fotosExtrasDescida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN fotosExtrasSubida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN checklistEquipamentos TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN checklistObservacoes TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN observacoesSubida TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN finalidadeComercial VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN cotaUtilizada VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
 
     // Backfill idempotente: numeração de fila (posicaoFila) e statusMarina para reservas antigas/manuais
     try {
@@ -1039,15 +1041,15 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     try {
       await connection.query(`ALTER TABLE AdminUsers ADD COLUMN role VARCHAR(50) DEFAULT 'admin';`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE AdminUsers ADD COLUMN funcionarioId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE AdminUsers ADD COLUMN nome VARCHAR(150) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     // 7. ClienteAuth Table (Security Phase 1)
     await connection.query(`
@@ -1062,7 +1064,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     // Add tokenVersion column if table already exists without it
     try {
       await connection.query("ALTER TABLE ClienteAuth ADD COLUMN tokenVersion INT DEFAULT 1;");
-    } catch {}
+    } catch { }
 
     // 7b. UserPreferences Table
     await connection.query(`
@@ -1111,62 +1113,62 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasPaymentId VARCHAR(100) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasPaymentUrl VARCHAR(255) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN asaasBatchId VARCHAR(100) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN reservaId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN metodoPagamento VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN operador VARCHAR(100) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN metadata JSON NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     // Multi-empresa Finance additions:
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN empresa VARCHAR(50) NOT NULL DEFAULT 'Marina';`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN contaBancariaId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN planoContasId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN centroCustoId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN fornecedorId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN grupoParcelamentoId VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN numeroParcela INT DEFAULT 1;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN totalParcelas INT DEFAULT 1;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN notificacaoEnviada TINYINT(1) DEFAULT 0;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras ADD COLUMN origem_empresa VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     const tfExtraCols = [
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorOriginal DECIMAL(12, 2) NULL`,
       `ALTER TABLE TransacoesFinanceiras ADD COLUMN valorDesconto DECIMAL(12, 2) DEFAULT 0`,
@@ -1188,12 +1190,12 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     for (const alterSql of tfExtraCols) {
       try {
         await connection.query(alterSql);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     try {
       await connection.query(`ALTER TABLE TransacoesFinanceiras MODIFY COLUMN id VARCHAR(120) NOT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     // Performance indexes on TransacoesFinanceiras (critical for GEMP high-volume queries)
     const tfIndexes = [
@@ -1217,7 +1219,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     for (const idxSql of tfIndexes) {
       try {
         await connection.query(idxSql);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // 8a. ContasBancarias Table
@@ -1262,7 +1264,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     for (const alterSql of cbExtraCols) {
       try {
         await connection.query(alterSql);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // 8a-bis. AsaasRepassesDestinos & AsaasRepassesLotes Tables
@@ -1329,7 +1331,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       );
     }
 
-    
+
     // 8.5 CentrosDeCusto Table
     await connection.query(`
       CREATE TABLE IF NOT EXISTS CentrosDeCusto (
@@ -1343,8 +1345,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         updatedAt VARCHAR(50) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    try { await connection.query(`ALTER TABLE CentrosDeCusto ADD COLUMN gempCcCodigo INT NULL;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE CentrosDeCusto ADD COLUMN origemSistema VARCHAR(30) NULL;`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE CentrosDeCusto ADD COLUMN gempCcCodigo INT NULL;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE CentrosDeCusto ADD COLUMN origemSistema VARCHAR(30) NULL;`); } catch (e) { }
 
     // 8b. PlanosDeContas Table
     await connection.query(`
@@ -1375,7 +1377,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     for (const alterSql of pcExtraCols) {
       try {
         await connection.query(alterSql);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // 8c. Fornecedores Table
@@ -1395,10 +1397,10 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         updatedAt VARCHAR(50) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN telefone VARCHAR(40) NULL;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN email VARCHAR(120) NULL;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN gempFornecedorId INT NULL;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN categoria VARCHAR(50) NULL DEFAULT 'geral';`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN telefone VARCHAR(40) NULL;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN email VARCHAR(120) NULL;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN gempFornecedorId INT NULL;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Fornecedores ADD COLUMN categoria VARCHAR(50) NULL DEFAULT 'geral';`); } catch (e) { }
 
     // 8d. GempCadastrosMap Table (De-Para por empresa evitando colisoes Mex vs Vale)
     await connection.query(`
@@ -1444,7 +1446,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     try {
       await connection.query(`ALTER TABLE AtividadesFinanceiras ADD COLUMN setor VARCHAR(50) DEFAULT 'financeiro';`);
-    } catch (e) {}
+    } catch (e) { }
 
     // 10. Feedbacks Table
     await connection.query(`
@@ -1541,7 +1543,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       "ALTER TABLE Manutencoes ADD COLUMN proximoRetornoClienteEm VARCHAR(20) NULL;"
     ];
     for (const sql of manutCols) {
-      try { await connection.query(sql); } catch (e) {}
+      try { await connection.query(sql); } catch (e) { }
     }
 
     // 12. Mecanicos Table
@@ -1628,10 +1630,10 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
 
     try {
       await connection.query(`ALTER TABLE DriveFolders ADD COLUMN clienteId VARCHAR(50) DEFAULT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await connection.query(`ALTER TABLE DriveFiles ADD COLUMN clienteId VARCHAR(50) DEFAULT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
 
     // 16. Funcionarios Table
     await connection.query(`
@@ -1668,7 +1670,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     for (const col of funcColsToAdd) {
       try {
         await connection.query(`ALTER TABLE Funcionarios ADD COLUMN ${col}`);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // 17. Folgas Table
@@ -1684,8 +1686,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         createdAt VARCHAR(50) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    try { await connection.query(`ALTER TABLE Folgas ADD COLUMN feriadoTrabalhado VARCHAR(20)`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Folgas ADD COLUMN dataFim VARCHAR(20)`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Folgas ADD COLUMN feriadoTrabalhado VARCHAR(20)`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Folgas ADD COLUMN dataFim VARCHAR(20)`); } catch (e) { }
 
     // 17b. FuncionariosDocumentos Table
     await connection.query(`
@@ -1914,7 +1916,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         console.log(`================================================================`);
       }
     }
-    
+
     // Migration: Clean up bad auto-generated duplicate observations (like "M19 - DEIVID NICO")
     try {
       emitActivity("db_core", 0.35, "Limpando observações de reservas...");
@@ -1944,7 +1946,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         GROUP BY googleEventId 
         HAVING COUNT(*) > 1
       `);
-      
+
       let dupDeleted = 0;
       for (const row of dupRows as any[]) {
         const ids = row.ids.split(',');
@@ -2041,7 +2043,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         WHERE id NOT IN (SELECT embarcacaoId FROM EmbarcacaoEmpresas)
       `);
       logDb("✅ Multi-company associations migrated for existing records.");
-    } catch(migErr: any) {
+    } catch (migErr: any) {
       warnDb(`Migração multi-empresa: ${migErr?.message || migErr}`);
     }
 
@@ -2066,16 +2068,16 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
           { nome: "Lanterna de Mão", caPadrao: "" },
           { nome: "Lanterna de Cabeça", caPadrao: "" }
         ];
-        
+
         for (const epi of defaultEPIs) {
           await connection.query(
             "INSERT INTO CatalogoEPIs (id, nome, caPadrao, createdAt) VALUES (?, ?, ?, ?)",
-            [`epi_cat_${Date.now()}_${Math.floor(Math.random()*1000)}`, epi.nome, epi.caPadrao, new Date().toISOString()]
+            [`epi_cat_${Date.now()}_${Math.floor(Math.random() * 1000)}`, epi.nome, epi.caPadrao, new Date().toISOString()]
           );
         }
         logDb(`✅ CatalogoEPIs table seeded with ${defaultEPIs.length} default items.`);
       }
-    } catch(seedErr: any) {
+    } catch (seedErr: any) {
       warnDb(`Seed CatalogoEPIs: ${seedErr?.message || seedErr}`);
     }
 
@@ -2085,7 +2087,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       await connection.query("UPDATE TransacoesFinanceiras SET status = 'vencido' WHERE status = 'atrasado'");
       await connection.query("UPDATE TransacoesFinanceiras SET empresa = 'Marina Velho Chico' WHERE empresa = 'Marina'");
       logDb("✅ Financial statuses migrated to unified format.");
-    } catch(migErr: any) {
+    } catch (migErr: any) {
       warnDb(`Migração de status financeiro: ${migErr?.message || migErr}`);
     }
 
@@ -2119,7 +2121,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       "ALTER TABLE Chamados ADD COLUMN reservaRelacionadaId VARCHAR(50) NULL;"
     ];
     for (const sql of chamadoCols) {
-      try { await connection.query(sql); } catch (e) {}
+      try { await connection.query(sql); } catch (e) { }
     }
     logDb("✅ Chamados table ready.");
 
@@ -2129,7 +2131,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       await standardizeClientCotasInDatabase(connection, silent);
       await reconcileBoatCotasWithMexicano(connection);
       logDb("✅ Mexicano internal quotas and inventory reconciled for all boats.");
-    } catch(mexErr: any) {
+    } catch (mexErr: any) {
       warnDb(`Reconciliação de cotas Mexicano: ${mexErr?.message || mexErr}`);
     }
 
@@ -2213,7 +2215,7 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     // Ensure tipo column supports full length types (e.g. 'abastecimento_embarcacao')
     try {
       await connection.query(`ALTER TABLE CombustivelMovimentacoes MODIFY COLUMN tipo VARCHAR(50) NOT NULL;`);
-    } catch (_) {}
+    } catch (_) { }
 
     await connection.query(`
       CREATE TABLE IF NOT EXISTS CombustivelHistorico (
@@ -2444,8 +2446,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
         INDEX idx_vendas_embarcacao (embarcacaoId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
-    try { await connection.query(`ALTER TABLE Vendas ADD COLUMN comissaoLiberadaManual TINYINT(1) DEFAULT 0;`); } catch (e) {}
-    try { await connection.query(`ALTER TABLE Vendas ADD COLUMN dataConclusaoProcesso VARCHAR(20);`); } catch (e) {}
+    try { await connection.query(`ALTER TABLE Vendas ADD COLUMN comissaoLiberadaManual TINYINT(1) DEFAULT 0;`); } catch (e) { }
+    try { await connection.query(`ALTER TABLE Vendas ADD COLUMN dataConclusaoProcesso VARCHAR(20);`); } catch (e) { }
     logDb("✅ Vendas table ready.");
 
     // ── Comercial Comissões — Fechamentos Quinzenais ──
@@ -2775,7 +2777,7 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
           if (f && typeof f === 'string' && !fotosList.includes(f)) fotosList.push(f);
         });
       }
-    } catch {}
+    } catch { }
   }
   if (fotosList.length === 0 && parsedAcessorios && Array.isArray((parsedAcessorios as any).fotos)) {
     (parsedAcessorios as any).fotos.forEach((f: any) => {
@@ -2792,7 +2794,7 @@ function parseBoatRow(b: any, embarcacaoEmpresasMap?: Map<string, string[]>) {
   if (b.regrasOperacao) {
     try {
       rawRegrasOperacao = typeof b.regrasOperacao === 'string' ? JSON.parse(b.regrasOperacao) : b.regrasOperacao;
-    } catch {}
+    } catch { }
   }
   if (!rawRegrasOperacao && parsedAcessorios && (parsedAcessorios as any).regrasOperacao) {
     rawRegrasOperacao = (parsedAcessorios as any).regrasOperacao;
@@ -2851,13 +2853,13 @@ export function parseReservationRow(r: any) {
   let fotosExtrasDescida = [];
   let fotosExtrasSubida = [];
   let checklistEquipamentos = undefined;
-  try { if (r.fotosChecklistSaida) fotosChecklistSaida = JSON.parse(r.fotosChecklistSaida); } catch {}
-  try { if (r.fotosChecklistChegada) fotosChecklistChegada = JSON.parse(r.fotosChecklistChegada); } catch {}
-  try { if (r.fotosChecklistDescida) fotosChecklistDescida = JSON.parse(r.fotosChecklistDescida); } catch {}
-  try { if (r.fotosChecklistSubida) fotosChecklistSubida = JSON.parse(r.fotosChecklistSubida); } catch {}
-  try { if (r.fotosExtrasDescida) fotosExtrasDescida = typeof r.fotosExtrasDescida === "string" ? JSON.parse(r.fotosExtrasDescida) : r.fotosExtrasDescida; } catch {}
-  try { if (r.fotosExtrasSubida) fotosExtrasSubida = typeof r.fotosExtrasSubida === "string" ? JSON.parse(r.fotosExtrasSubida) : r.fotosExtrasSubida; } catch {}
-  try { if (r.checklistEquipamentos) checklistEquipamentos = typeof r.checklistEquipamentos === "string" ? JSON.parse(r.checklistEquipamentos) : r.checklistEquipamentos; } catch {}
+  try { if (r.fotosChecklistSaida) fotosChecklistSaida = JSON.parse(r.fotosChecklistSaida); } catch { }
+  try { if (r.fotosChecklistChegada) fotosChecklistChegada = JSON.parse(r.fotosChecklistChegada); } catch { }
+  try { if (r.fotosChecklistDescida) fotosChecklistDescida = JSON.parse(r.fotosChecklistDescida); } catch { }
+  try { if (r.fotosChecklistSubida) fotosChecklistSubida = JSON.parse(r.fotosChecklistSubida); } catch { }
+  try { if (r.fotosExtrasDescida) fotosExtrasDescida = typeof r.fotosExtrasDescida === "string" ? JSON.parse(r.fotosExtrasDescida) : r.fotosExtrasDescida; } catch { }
+  try { if (r.fotosExtrasSubida) fotosExtrasSubida = typeof r.fotosExtrasSubida === "string" ? JSON.parse(r.fotosExtrasSubida) : r.fotosExtrasSubida; } catch { }
+  try { if (r.checklistEquipamentos) checklistEquipamentos = typeof r.checklistEquipamentos === "string" ? JSON.parse(r.checklistEquipamentos) : r.checklistEquipamentos; } catch { }
 
   return {
     ...r,
@@ -3024,14 +3026,14 @@ export async function getClientPortalData(userId: string) {
   if (c.contratoValores) {
     try {
       contratoValoresParsed = typeof c.contratoValores === 'string' ? JSON.parse(c.contratoValores) : c.contratoValores;
-    } catch {}
+    } catch { }
   }
 
   let contratosParsed = undefined;
   if (c.contratos) {
     try {
       contratosParsed = typeof c.contratos === 'string' ? JSON.parse(c.contratos) : c.contratos;
-    } catch {}
+    } catch { }
   }
 
   const empresasList = (clienteEmpresas as any[]).map(r => r.empresa);
@@ -3279,13 +3281,13 @@ export async function pullDatabase(forceFresh = false) {
       if (c.contratoValores) {
         try {
           contratoValoresParsed = typeof c.contratoValores === 'string' ? JSON.parse(c.contratoValores) : c.contratoValores;
-        } catch (e) {}
+        } catch (e) { }
       }
       let contratosParsed = undefined;
       if (c.contratos) {
         try {
           contratosParsed = typeof c.contratos === 'string' ? JSON.parse(c.contratos) : c.contratos;
-        } catch (e) {}
+        } catch (e) { }
       }
 
       return {
@@ -3482,7 +3484,7 @@ export async function upsertClient(client: any) {
         }
       }
     }
-  } catch {}
+  } catch { }
 
   // Garantir padronização rigorosa da cota (C1, C2...) antes de persistir no banco MySQL
   let parsedEbs: any[] = [];
@@ -3846,10 +3848,10 @@ export async function deleteClient(id: string) {
               if (eb?.embarcacaoId) affectedBoatIds.add(eb.embarcacaoId);
             });
           }
-        } catch {}
+        } catch { }
       }
     }
-  } catch {}
+  } catch { }
 
   await currentPool.query("UPDATE Clientes SET status = 'inativo' WHERE id = ?", [id]);
 
@@ -3869,8 +3871,8 @@ export async function deleteControleSom(id: string) {
 export async function upsertRegistroAtividade(data: any) {
   const currentPool = getDbPool();
   if (!currentPool) return;
-  
-  const id = data.id || `log_${Date.now()}_${Math.floor(Math.random()*1000)}`;
+
+  const id = data.id || `log_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const operadorNome = data.operadorNome || 'Sistema';
   const acao = data.acao || '';
   const detalhes = data.detalhes || '';
@@ -3882,7 +3884,7 @@ export async function upsertRegistroAtividade(data: any) {
      VALUES (?, ?, ?, ?, ?, ?)`,
     [id, operadorNome, acao, detalhes, embarcacaoId, createdAt]
   );
-  
+
   invalidateDbCache();
 }
 
@@ -3958,7 +3960,7 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
       "SELECT id, embarcacoes FROM Clientes WHERE id = ?",
       [MEXICANO_INTERNAL_CLIENT_ID]
     );
-    let mexEmbarcacoes: Array<{ embarcacaoId: string; cota: string; [key: string]: any }> = [];
+    let mexEmbarcacoes: Array<{ embarcacaoId: string; cota: string;[key: string]: any }> = [];
     if (mexRows && (mexRows as any[])[0]?.embarcacoes) {
       try {
         const raw = (mexRows as any[])[0].embarcacoes;
@@ -4375,34 +4377,34 @@ export async function upsertBoat(boat: any) {
   if (!boatMediaColumnsEnsured) {
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN fotos LONGTEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN descricaoComercial TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN tamanho VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN comprimento VARCHAR(50);`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN regrasOperacao TEXT;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoHoras INT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN intervaloRevisaoMeses INT NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN dataAlteracaoStatus VARCHAR(50) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN previsaoLiberacao VARCHAR(20) NULL;`);
-    } catch (e) {}
+    } catch (e) { }
     try {
       await currentPool.query(`ALTER TABLE Embarcacoes ADD COLUMN status VARCHAR(20) DEFAULT 'ativo';`);
-    } catch (e) {}
+    } catch (e) { }
     boatMediaColumnsEnsured = true;
   }
 
@@ -4421,7 +4423,7 @@ export async function upsertBoat(boat: any) {
     try {
       const parsed = JSON.parse(boat.fotos);
       if (Array.isArray(parsed)) normalizedFotos = parsed.filter(Boolean);
-    } catch {}
+    } catch { }
   }
   const primaryImg = (boat.imagemUrl && String(boat.imagemUrl).trim()) || normalizedFotos[0] || null;
   if (primaryImg && !normalizedFotos.includes(primaryImg)) {
@@ -4567,7 +4569,7 @@ export async function upsertBoat(boat: any) {
     if (rawComprimento !== null) {
       await currentPool.query("UPDATE Embarcacoes SET comprimento = ? WHERE id = ?", [rawComprimento, boat.id]);
     }
-  } catch (e) {}
+  } catch (e) { }
 
   try {
     await currentPool.query(
@@ -4580,7 +4582,7 @@ export async function upsertBoat(boat: any) {
         boat.id
       ]
     );
-  } catch (e) {}
+  } catch (e) { }
 
   if (boat.dataAlteracaoStatus !== undefined) {
     try {
@@ -4588,7 +4590,7 @@ export async function upsertBoat(boat: any) {
         "UPDATE Embarcacoes SET dataAlteracaoStatus = ? WHERE id = ?",
         [boat.dataAlteracaoStatus || null, boat.id]
       );
-    } catch (e) {}
+    } catch (e) { }
   }
 
   if (boat.previsaoLiberacao !== undefined) {
@@ -4597,7 +4599,7 @@ export async function upsertBoat(boat: any) {
         "UPDATE Embarcacoes SET previsaoLiberacao = ? WHERE id = ?",
         [boat.previsaoLiberacao || null, boat.id]
       );
-    } catch (e) {}
+    } catch (e) { }
   }
 
   if (boat.status !== undefined) {
@@ -4607,7 +4609,7 @@ export async function upsertBoat(boat: any) {
         "UPDATE Embarcacoes SET status = ? WHERE id = ?",
         [normalizedStatus, boat.id]
       );
-    } catch (e) {}
+    } catch (e) { }
   }
 
   if (boat.id && boat.empresas && Array.isArray(boat.empresas)) {
@@ -5048,7 +5050,7 @@ export async function bulkSyncDatabase(payload: { clients: any[]; boats: any[]; 
       const fotosExtrasDescidaStr = res.fotosExtrasDescida ? JSON.stringify(res.fotosExtrasDescida) : null;
       const fotosExtrasSubidaStr = res.fotosExtrasSubida ? JSON.stringify(res.fotosExtrasSubida) : null;
       const checklistEquipamentosStr = res.checklistEquipamentos ? JSON.stringify(res.checklistEquipamentos) : null;
-      
+
       await connection.query(`
         INSERT INTO Reservas (id, embarcacaoId, clienteId, data, periodo, observacoes, googleEventId, status, createdAt,
           somRetirado, somTesteSaida, somTesteRetorno, horaSaida, horaChegada, fotosChecklistSaida, fotosChecklistChegada,
@@ -5353,7 +5355,7 @@ export async function upsertClientAuth(clienteId: string, passwordHash: string) 
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
   await currentPool.query(
-     `INSERT INTO ClienteAuth (clienteId, passwordHash, tokenVersion) VALUES (?, ?, 1)
+    `INSERT INTO ClienteAuth (clienteId, passwordHash, tokenVersion) VALUES (?, ?, 1)
       ON DUPLICATE KEY UPDATE passwordHash = VALUES(passwordHash), tokenVersion = COALESCE(tokenVersion, 1) + 1`,
     [clienteId, passwordHash]
   );
@@ -5466,7 +5468,7 @@ export async function upsertTransacao(t: any, connection?: any) {
   if (!connection) await ensureConferenciaColumn();
   const dbConfig = connection || currentPool;
 
-  const idToUse = t.id || `trans_${Date.now()}_${Math.random().toString(36).substring(2,7)}`;
+  const idToUse = t.id || `trans_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const createdAtToUse = t.createdAt || new Date().toISOString();
 
   // Clean description: remove "[IMPORTADO]" or "[IMPORTADO] " prefix case-insensitively
@@ -5490,19 +5492,19 @@ export async function upsertTransacao(t: any, connection?: any) {
           [idToUse]
         );
         existingRow = existingRows?.[0] || null;
-      } catch {}
+      } catch { }
     }
 
     let baseMeta: Record<string, any> = {};
     if (existingRow?.metadata) {
       try {
         baseMeta = typeof existingRow.metadata === 'string' ? JSON.parse(existingRow.metadata) : existingRow.metadata;
-      } catch {}
+      } catch { }
     }
     if (metaToSave && typeof metaToSave === 'object') {
       baseMeta = { ...baseMeta, ...metaToSave };
     } else if (typeof metaToSave === 'string') {
-      try { baseMeta = { ...baseMeta, ...JSON.parse(metaToSave) }; } catch {}
+      try { baseMeta = { ...baseMeta, ...JSON.parse(metaToSave) }; } catch { }
     }
 
     metaToSave = {
@@ -5623,7 +5625,7 @@ export async function deleteTransacoesByIds(ids: string[]) {
       for (const r of rows as any[]) {
         if (r.clienteId) affectedClientIds.add(r.clienteId);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     await currentPool.query("DELETE FROM TransacoesFinanceiras WHERE id IN (?)", [chunk]);
   }
@@ -5631,7 +5633,7 @@ export async function deleteTransacoesByIds(ids: string[]) {
   for (const cId of affectedClientIds) {
     try {
       await syncClientFinancialStatus(cId);
-    } catch (_) {}
+    } catch (_) { }
   }
 
   invalidateDbCache();
@@ -5722,7 +5724,7 @@ export async function syncClientFinancialStatus(clienteId: string) {
        AND ${SQL_BLOCKING_OVERDUE_CONDITION}`,
     [clienteId, graceCutoffStr, todayStr]
   );
-  
+
   const hasOverdue = ((rows as any[])[0]?.cnt || 0) > 0;
   const newStatus = hasOverdue ? 'inadimplente' : 'em_dia';
 
@@ -5737,17 +5739,17 @@ export async function syncClientFinancialStatus(clienteId: string) {
 export async function getAllAtividades(setor?: string) {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
-  
+
   let query = "SELECT * FROM AtividadesFinanceiras";
   const params: any[] = [];
-  
+
   if (setor) {
     query += " WHERE setor = ?";
     params.push(setor);
   }
-  
+
   query += " ORDER BY createdAt DESC";
-  
+
   const [rows] = await currentPool.query(query, params);
   return rows;
 }
@@ -5864,8 +5866,8 @@ export async function upsertManutencao(m: any) {
   const dataConclusao = m.dataConclusao || m.concluidoEm || null;
   const orcamentoAprovadoFlag =
     m.orcamentoStatus === 'aprovado' ? 1 :
-    m.orcamentoStatus === 'reprovado' ? 0 :
-    (m.orcamentoAprovado ? 1 : 0);
+      m.orcamentoStatus === 'reprovado' ? 0 :
+        (m.orcamentoAprovado ? 1 : 0);
 
   const [prevRows]: any = await currentPool.query(
     `SELECT dataInicioBloqueio, dataFimBloqueio, ultimoRetornoClienteEm, ultimoRetornoResumo, proximoRetornoClienteEm
@@ -6578,7 +6580,7 @@ export async function getFuelInventoryFromDb(): Promise<any | null> {
     const jsonStr = await getConfigValue("marina_fuel_inventory");
     return jsonStr ? JSON.parse(jsonStr) : null;
   }
-  
+
   const [rows] = await pool.query(`SELECT * FROM CombustivelEstoque WHERE id = 1`) as any;
   if (rows.length > 0) {
     const row = rows[0];
@@ -6619,7 +6621,7 @@ export async function saveFuelInventoryInDb(inv: any): Promise<void> {
     inv.galoesCapacidadeLitros || 20,
     inv.galaoParcialLitros || 0
   ]);
-  
+
   await setConfigValue("marina_fuel_inventory", JSON.stringify(inv));
 }
 
@@ -6705,8 +6707,8 @@ export async function getFuelHistoryFromDb(options?: FuelHistoryQueryOptions): P
       const validDate = !Number.isNaN(dateObj.getTime());
       const dateStr = validDate
         ? dateObj.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
-          ' ' +
-          dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+        ' ' +
+        dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
         : String(r.data_hora || '');
 
       return {
@@ -6747,7 +6749,7 @@ export async function saveFuelHistoryInDb(history: any[]): Promise<void> {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    
+
     if (!history || history.length === 0) {
       await connection.query('TRUNCATE TABLE CombustivelMovimentacoes');
       await connection.query('TRUNCATE TABLE CombustivelHistorico');
@@ -6779,7 +6781,7 @@ export async function saveFuelHistoryInDb(history: any[]): Promise<void> {
 
     for (const h of history) {
       if (!h.id || !h.tipo) continue;
-      
+
       const dbDate = parseDate(h.dataHora);
 
       await connection.query(`
@@ -6787,7 +6789,7 @@ export async function saveFuelHistoryInDb(history: any[]): Promise<void> {
         (id, tipo, litros, galoes, fornecedor, nota_fiscal, valor_total, barco_nome, operador, data_hora, detalhes, diferenca_litros)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
-        h.id.toString(), 
+        h.id.toString(),
         h.tipo,
         h.litros || 0,
         h.galoes || 0,
@@ -7262,7 +7264,7 @@ export async function getAllContasBancarias(empresa?: string): Promise<any[]> {
 export async function upsertContaBancaria(c: any): Promise<void> {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
-  const idToUse = c.id || `conta_${Date.now()}_${Math.random().toString(36).substring(2,7)}`;
+  const idToUse = c.id || `conta_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const splitAtivo = c.asaasSplitAtivo !== undefined && c.asaasSplitAtivo !== null
     ? (c.asaasSplitAtivo ? 1 : 0)
     : (c.asaasWalletId ? 1 : 0);
@@ -7341,7 +7343,7 @@ export async function upsertPlanoDeConta(p: any): Promise<void> {
        origemSistema=COALESCE(VALUES(origemSistema), PlanosDeContas.origemSistema),
        updatedAt=VALUES(updatedAt)`,
     [
-      p.id || `plano_${Date.now()}_${Math.random().toString(36).substring(2,7)}`,
+      p.id || `plano_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       p.codigoContabil || null,
       p.descricao,
       p.tipo,
@@ -7387,7 +7389,7 @@ export async function upsertCentroDeCusto(p: any): Promise<void> {
        origemSistema=COALESCE(VALUES(origemSistema), CentrosDeCusto.origemSistema),
        updatedAt=VALUES(updatedAt)`,
     [
-      p.id || `centro_${Date.now()}_${Math.random().toString(36).substring(2,7)}`,
+      p.id || `centro_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       p.nome,
       p.empresa,
       p.status || 'ativo',
@@ -7422,7 +7424,7 @@ export async function upsertFornecedor(f: any): Promise<void> {
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
 
-  const id = f.id || `forn_${Date.now()}_${Math.random().toString(36).substring(2,7)}`;
+  const id = f.id || `forn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   f.id = id;
 
   const dadosBancariosStr = typeof f.dadosBancarios === 'string'
@@ -7475,13 +7477,13 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    
+
     // Lock row for update
     const [rows] = await connection.query('SELECT * FROM CombustivelEstoque WHERE id = 1 FOR UPDATE') as any;
     if (!rows || rows.length === 0) {
-       throw new Error("Estoque de combustivel nao inicializado.");
+      throw new Error("Estoque de combustivel nao inicializado.");
     }
-    
+
     const row = rows[0];
     let tanquePrincipal = Number(row.tanque_principal || 0);
     let galoesPierQuantidade = Number(row.galoes_qtd || 0);
@@ -7489,7 +7491,7 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
     let galaoParcialLitros = Number(row.galao_parcial || 0);
 
     let remainingToDeduct = litros;
-  
+
     // 1. Abate primeiro do galão aberto em uso
     if (galaoParcialLitros > 0) {
       if (galaoParcialLitros >= remainingToDeduct) {
@@ -7500,7 +7502,7 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
         galaoParcialLitros = 0;
       }
     }
-    
+
     // 2. Abate dos galões cheios no píer (20L cada)
     if (remainingToDeduct > 0) {
       const galoesNecessarios = Math.ceil(remainingToDeduct / galoesCapacidade);
@@ -7523,25 +7525,25 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
 
     const idHist = "hist_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6);
     const computedDetalhes = detalhes || `Abastecimento de ${litros}L na embarcação ${barcoNome}`;
-    
+
     await connection.query(`
       INSERT INTO CombustivelMovimentacoes (
         id, tipo, litros, barco_nome, operador, data_hora, detalhes
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `, [
-       idHist,
-       'abastecimento_embarcacao',
-       litros,
-       barcoNome || "",
-       operador || "",
-       new Date(),
-       computedDetalhes
+      idHist,
+      'abastecimento_embarcacao',
+      litros,
+      barcoNome || "",
+      operador || "",
+      new Date(),
+      computedDetalhes
     ]);
 
     await connection.commit();
     invalidateDbCache();
     return true;
-  } catch(e: any) {
+  } catch (e: any) {
     await connection.rollback();
     console.error("Erro na baixa de combustivel (atomic):", e.message);
     throw e;
@@ -7559,12 +7561,12 @@ export async function restoreFuelAtomicDb(litros: number, motivo: string, operad
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    
+
     const [rows] = await connection.query('SELECT * FROM CombustivelEstoque WHERE id = 1 FOR UPDATE') as any;
     if (!rows || rows.length === 0) {
-       throw new Error("Estoque de combustivel nao inicializado.");
+      throw new Error("Estoque de combustivel nao inicializado.");
     }
-    
+
     const row = rows[0];
     let galoesPierQuantidade = Number(row.galoes_qtd || 0);
     const galoesCapacidade = Number(row.galoes_capacidade || 20);
@@ -7584,25 +7586,25 @@ export async function restoreFuelAtomicDb(litros: number, motivo: string, operad
     `, [galoesPierQuantidade, galaoParcialLitros, new Date().toLocaleDateString('pt-BR')]);
 
     const idHist = "hist_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6);
-    
+
     await connection.query(`
       INSERT INTO CombustivelMovimentacoes (
         id, tipo, litros, operador, data_hora, detalhes, diferenca_litros
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `, [
-       idHist,
-       'estorno_abastecimento',
-       litros,
-       operador || "",
-       new Date(),
-       `Estorno de combustível: ${motivo} (+${litros}L devolvidos aos galões do píer)`,
-       litros
+      idHist,
+      'estorno_abastecimento',
+      litros,
+      operador || "",
+      new Date(),
+      `Estorno de combustível: ${motivo} (+${litros}L devolvidos aos galões do píer)`,
+      litros
     ]);
 
     await connection.commit();
     invalidateDbCache();
     return true;
-  } catch(e: any) {
+  } catch (e: any) {
     await connection.rollback();
     console.error("Erro no estorno de combustivel (atomic):", e.message);
     throw e;
@@ -7727,8 +7729,8 @@ export async function getFuelMovementsByBrasiliaDate(dataYmd: string): Promise<{
         operador: r.operador,
         dataHora: valid
           ? dateObj.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
-            ' ' +
-            dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+          ' ' +
+          dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
           : String(r.data_hora || ''),
         dataHoraIso: valid ? dateObj.toISOString() : undefined,
         detalhes: r.detalhes,
@@ -9516,7 +9518,7 @@ export async function getAllLeadsComercial(): Promise<any[]> {
       let perfilNautico = null;
       let embarcacoesInteresse = [];
       let timeline = [];
-      try { if (r.perfilNautico) perfilNautico = JSON.parse(r.perfilNautico); } catch {}
+      try { if (r.perfilNautico) perfilNautico = JSON.parse(r.perfilNautico); } catch { }
       try {
         if (r.embarcacoesInteresse) {
           if (typeof r.embarcacoesInteresse === 'string') {
@@ -9532,7 +9534,7 @@ export async function getAllLeadsComercial(): Promise<any[]> {
       } catch {
         embarcacoesInteresse = typeof r.embarcacoesInteresse === 'string' && r.embarcacoesInteresse ? [r.embarcacoesInteresse] : [];
       }
-      try { if (r.timeline) timeline = JSON.parse(r.timeline); } catch {}
+      try { if (r.timeline) timeline = JSON.parse(r.timeline); } catch { }
 
       return {
         ...r,
@@ -9680,7 +9682,7 @@ export async function addLeadTimelineEvent(leadId: string, event: {
   let timeline: any[] = [];
   try {
     if (rows[0].timeline) timeline = JSON.parse(rows[0].timeline);
-  } catch {}
+  } catch { }
 
   const newEntry = {
     id: `tl_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
@@ -9837,9 +9839,9 @@ export async function getAllPropostasComerciais(): Promise<any[]> {
       let baloesIntermediarios = [];
       let permutaInfo = null;
       let comparativoCustoInfo = null;
-      try { if (r.baloesIntermediarios) baloesIntermediarios = JSON.parse(r.baloesIntermediarios); } catch {}
-      try { if (r.permutaInfo) permutaInfo = JSON.parse(r.permutaInfo); } catch {}
-      try { if (r.comparativoCustoInfo) comparativoCustoInfo = JSON.parse(r.comparativoCustoInfo); } catch {}
+      try { if (r.baloesIntermediarios) baloesIntermediarios = JSON.parse(r.baloesIntermediarios); } catch { }
+      try { if (r.permutaInfo) permutaInfo = JSON.parse(r.permutaInfo); } catch { }
+      try { if (r.comparativoCustoInfo) comparativoCustoInfo = JSON.parse(r.comparativoCustoInfo); } catch { }
       return {
         ...r,
         embarcacaoNome: r.barcoNome || r.embarcacaoId,
@@ -9885,9 +9887,9 @@ export async function getPropostaByIdOrToken(identifier: string): Promise<any | 
     let baloesIntermediarios = [];
     let permutaInfo = null;
     let comparativoCustoInfo = null;
-    try { if (r.baloesIntermediarios) baloesIntermediarios = JSON.parse(r.baloesIntermediarios); } catch {}
-    try { if (r.permutaInfo) permutaInfo = JSON.parse(r.permutaInfo); } catch {}
-    try { if (r.comparativoCustoInfo) comparativoCustoInfo = JSON.parse(r.comparativoCustoInfo); } catch {}
+    try { if (r.baloesIntermediarios) baloesIntermediarios = JSON.parse(r.baloesIntermediarios); } catch { }
+    try { if (r.permutaInfo) permutaInfo = JSON.parse(r.permutaInfo); } catch { }
+    try { if (r.comparativoCustoInfo) comparativoCustoInfo = JSON.parse(r.comparativoCustoInfo); } catch { }
 
     return {
       ...r,
@@ -10031,7 +10033,7 @@ export async function upsertPropostaComercial(data: any): Promise<any> {
         autorNome: data.vendedorNome || 'Comercial'
       });
       await updateLeadEtapa(data.leadId, 'proposta_enviada', undefined, data.vendedorNome);
-    } catch {}
+    } catch { }
   }
 
   return getPropostaByIdOrToken(id);
@@ -10080,7 +10082,7 @@ export async function getActiveCotasReservadas(): Promise<any[]> {
         SET status = 'expirada'
         WHERE status = 'ativa' AND expiraEm <= ?
       `, [nowIso]);
-    } catch (e) {}
+    } catch (e) { }
 
     const [rows]: any = await currentPool.query(`
       SELECT r.*, b.nome AS barcoNome, b.numero AS barcoNumero, b.modelo AS barcoModelo
@@ -10226,7 +10228,7 @@ export async function createCotaReserva(data: {
       data.vendedorNome || 'Comercial',
       createdAt
     ]);
-  } catch (e) {}
+  } catch (e) { }
 
   invalidateDbCache();
   return { id, expiraEm, cota: normalizedCota, ...data };
@@ -10261,7 +10263,7 @@ export async function cancelCotaReserva(id: string, operadorNome = 'Comercial'):
         operadorNome,
         nowIso
       ]);
-    } catch (e) {}
+    } catch (e) { }
   }
 
   invalidateDbCache();
@@ -10346,7 +10348,7 @@ export async function marcarCotaRepasse(data: {
       data.operadorNome || 'Comercial',
       nowIso
     ]);
-  } catch (e) {}
+  } catch (e) { }
 
   invalidateDbCache();
   return { success: true, clienteId: data.clienteId, embarcacaoId: data.embarcacaoId, cota: normalizedCota, emRepasse: data.emRepasse };
@@ -10502,7 +10504,7 @@ export async function getFrotaConsolidadaComCotas(): Promise<any> {
       SET status = 'expirada'
       WHERE status = 'ativa' AND expiraEm <= ?
     `, [nowIso]);
-  } catch (e) {}
+  } catch (e) { }
 
   const [boats]: any = await currentPool.query("SELECT * FROM Embarcacoes");
   const [empRows]: any = await currentPool.query("SELECT * FROM EmbarcacaoEmpresas");
@@ -10702,7 +10704,7 @@ export async function getFrotaConsolidadaComCotas(): Promise<any> {
     if (b.acessorios) {
       try {
         parsedAcessorios = typeof b.acessorios === 'string' ? JSON.parse(b.acessorios) : b.acessorios;
-      } catch (e) {}
+      } catch (e) { }
     }
 
     let fotosList: string[] = [];
@@ -10714,7 +10716,7 @@ export async function getFrotaConsolidadaComCotas(): Promise<any> {
             if (f && typeof f === 'string' && !fotosList.includes(f)) fotosList.push(f);
           });
         }
-      } catch {}
+      } catch { }
     }
     if (fotosList.length === 0 && parsedAcessorios && Array.isArray((parsedAcessorios as any).fotos)) {
       (parsedAcessorios as any).fotos.forEach((f: any) => {
@@ -10785,8 +10787,8 @@ export async function getAllPermutas(): Promise<any[]> {
     return rows.map((r: any) => {
       let fotos = [];
       let documentos = [];
-      try { if (r.fotos) fotos = JSON.parse(r.fotos); } catch {}
-      try { if (r.documentos) documentos = JSON.parse(r.documentos); } catch {}
+      try { if (r.fotos) fotos = JSON.parse(r.fotos); } catch { }
+      try { if (r.documentos) documentos = JSON.parse(r.documentos); } catch { }
       return {
         ...r,
         fotos,
@@ -10946,7 +10948,7 @@ export async function createCheckinVisita(data: any): Promise<any> {
         descricao: `Temperatura: ${data.temperaturaLead || 'quente'} | Avaliação: ${data.avaliacaoLead || 5}/5. Feedback: ${data.feedbackLead || 'Sem observações'}`,
         autorNome: data.vendedorNome || 'Comercial'
       });
-    } catch {}
+    } catch { }
   }
 
   const all = await getAllCheckinsVisita();
@@ -11050,8 +11052,19 @@ export async function hasNotificacaoLog(
 
   query += ` LIMIT 1`;
 
-  const [rows] = await currentPool.query(query, params);
-  return (rows as any[]).length > 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const [rows] = await currentPool.query(query, params);
+      return (rows as any[]).length > 0;
+    } catch (err) {
+      if (attempt === 0 && isTransientDbNetworkError(err)) {
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+      throw err;
+    }
+  }
+  return false;
 }
 
 // ==========================================
@@ -11090,7 +11103,7 @@ function parseJsonArray<T = any>(val: any): T[] {
     try {
       const parsed = JSON.parse(val);
       if (Array.isArray(parsed)) return parsed as T[];
-    } catch {}
+    } catch { }
   }
   return [];
 }
@@ -12070,7 +12083,7 @@ export async function listChecklistDraftsDb(maxAgeMs = 72 * 60 * 60 * 1000): Pro
     return out.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
   }
 
-  await currentPool.query("DELETE FROM ChecklistRascunhos WHERE updatedAt < ?", [cutoff]).catch(() => {});
+  await currentPool.query("DELETE FROM ChecklistRascunhos WHERE updatedAt < ?", [cutoff]).catch(() => { });
   const [rows] = await currentPool.query(
     "SELECT * FROM ChecklistRascunhos WHERE updatedAt >= ? ORDER BY updatedAt DESC",
     [cutoff]

@@ -1363,7 +1363,7 @@ export default function MarinaFilaPierView({
                     }`}
                     title={finStatus.blocksLaunch ? finStatus.detail : 'Embarcação sempre na água — registrar saída'}
                   >
-                    {finStatus.blocksLaunch ? 'Bloqueado' : 'Saída'}
+                    {finStatus.blocksLaunch ? 'Saída (Alerta)' : 'Saída'}
                   </button>
                 ) : (
                   <button
@@ -1380,7 +1380,7 @@ export default function MarinaFilaPierView({
                     }`}
                     title={finStatus.blocksLaunch ? finStatus.detail : 'Baixar embarcação para o píer'}
                   >
-                    {finStatus.blocksLaunch ? 'Bloqueado' : 'Baixar'}
+                    {finStatus.blocksLaunch ? 'Baixar (Alerta)' : 'Baixar'}
                   </button>
                 )}
               </>
@@ -2919,7 +2919,7 @@ export default function MarinaFilaPierView({
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-bold text-rose-950 leading-tight">
-                      Descida Bloqueada — Inadimplência
+                      Alerta Financeiro — Inadimplência na Descida
                     </h3>
                     <p className="text-xs text-rose-800 truncate mt-0.5">
                       {boatTitle} · {clientTitle}
@@ -2978,7 +2978,7 @@ export default function MarinaFilaPierView({
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setBlockedLaunchModal(null)}
@@ -3008,10 +3008,28 @@ export default function MarinaFilaPierView({
                         setBlockedLaunchModal({ reserva, finStatus: nextFin });
                       }
                     }}
-                    className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    className="h-9 px-3.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${effectiveRefreshingFinance ? 'animate-spin' : ''}`} />
                     <span>Reverificar Financeiro</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBlockedLaunchModal(null);
+                      if (reserva.origem === 'passeios_vale') {
+                        onMarcarSaida(reserva);
+                      } else {
+                        onBaixarBarco(reserva);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <span>
+                      {reserva.origem === 'passeios_vale'
+                        ? 'Registrar Saída Mesmo Assim'
+                        : 'Baixar Mesmo Assim'}
+                    </span>
                   </button>
                 </div>
               </div>

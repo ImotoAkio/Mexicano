@@ -37,7 +37,7 @@ import {
   getConfigValue,
   setConfigValue
 } from "../server-db";
-import { uploadToR2 } from "../server-r2";
+import { uploadToR2, isR2Configured } from "../server-r2";
 
 const router = Router();
 const uploadsDir = path.join(process.cwd(), 'uploads');
@@ -84,10 +84,15 @@ router.post("/preferences", requireAdminAuth, upload.fields([{ name: 'logo', max
     if (files && files['logo'] && files['logo'][0]) {
       const file = files['logo'][0];
       const filename = `logo_${Date.now()}_${Buffer.from(file.originalname, 'latin1').toString('utf8').replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-      try {
-        logoUrl = await uploadToR2(file.buffer, `comercial/${filename}`, file.mimetype);
-      } catch (e) {
-        console.error("R2 fail:", e);
+      if (isR2Configured()) {
+        try {
+          logoUrl = await uploadToR2(file.buffer, `comercial/${filename}`, file.mimetype);
+        } catch (e) {
+          console.error("R2 fail:", e);
+        }
+      }
+      if (!logoUrl || logoUrl === req.body.logoUrl) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
         fs.writeFileSync(path.join(uploadsDir, filename), file.buffer);
         logoUrl = `/uploads/${filename}`;
       }
@@ -96,10 +101,15 @@ router.post("/preferences", requireAdminAuth, upload.fields([{ name: 'logo', max
     if (files && files['background'] && files['background'][0]) {
       const file = files['background'][0];
       const filename = `bg_${Date.now()}_${Buffer.from(file.originalname, 'latin1').toString('utf8').replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-      try {
-        backgroundUrl = await uploadToR2(file.buffer, `comercial/${filename}`, file.mimetype);
-      } catch (e) {
-        console.error("R2 fail:", e);
+      if (isR2Configured()) {
+        try {
+          backgroundUrl = await uploadToR2(file.buffer, `comercial/${filename}`, file.mimetype);
+        } catch (e) {
+          console.error("R2 fail:", e);
+        }
+      }
+      if (!backgroundUrl || backgroundUrl === req.body.backgroundUrl) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
         fs.writeFileSync(path.join(uploadsDir, filename), file.buffer);
         backgroundUrl = `/uploads/${filename}`;
       }

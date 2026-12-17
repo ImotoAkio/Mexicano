@@ -719,109 +719,121 @@ export async function processReservasConfirmationCycle(options?: {
       const telefone = res.clienteTelefone || res.telefoneAvulso;
       const clienteNome = res.clienteNome || res.nomeAvulso || "Cliente";
 
-      if (!telefone) {
-        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "sem_telefone" });
-        continue;
-      }
-
-      // Evita duplicar no mesmo slot de horário hoje
-      const jaEnviadoNoSlot = await hasNotificacaoLog("reserva_confirmacao", res.id, currentSlot, effectiveDate);
-      if (jaEnviadoNoSlot && !options?.isManual) {
-        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "ja_enviado_no_slot" });
-        continue;
-      }
-
-      // Evita disparo duplicado se houve notificação recente (ex: notificação imediata de reserva no mesmo dia)
-      if (!options?.isManual && isWithinAutoNotificationCooldown(res.ultimaTentativaConfirmacao)) {
-        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "aguardando_intervalo_minimo" });
-        continue;
-      }
-
-      const boatCode = res.embarcacaoNumero ? `M${res.embarcacaoNumero}` : (res.embarcacaoNome || "Embarcação");
-      const clientFirstName = formatFirstName(clienteNome);
-      const quando = "hoje";
-
-      // Verifica se o cliente possui débito financeiro vencido
-      const clientDebtInfo = res.clienteId ? debtMap.get(String(res.clienteId)) : undefined;
-      // O modelo com débito só é usado quando existem faturas vencidas reais (evita enviar "R$ 0,00"
-      // para clientes marcados manualmente como inadimplentes sem nenhuma fatura em aberto).
-      const isInadimplente = Boolean(
-        clientDebtInfo && clientDebtInfo.hasDebt && clientDebtInfo.totalAberto > 0
-      );
-      const valorDebito = clientDebtInfo?.totalAberto || 0;
-      const qtdFaturas = clientDebtInfo?.qtdFaturasVencidas || 0;
-
-      // 5. Gera Magic Link exclusivo do cliente para entrar direto no app e abrir o check-in (ou regularização PIX in-place)
-      const magicLink = await generateClientMagicLink(res.clienteId, clienteNome, res.id, options?.origin);
-
-      // 6. Seleciona o modelo de acordo com o número da tentativa (1 a 10) e situação financeira
-      const tentativaAtual = Number(res.tentativasConfirmacao || 0) + 1;
-      const activeTemplatesList = (isInadimplente && usarMensagemDebito) ? templatesDebt : templatesRegular;
-      const templateIndex = Math.min(Math.max(tentativaAtual - 1, 0), activeTemplatesList.length - 1);
-      const chosenTemplate = activeTemplatesList[templateIndex] || activeTemplatesList[0];
-
-      const messageText = formatConfirmationMessage(chosenTemplate, {
-        clienteNome,
-        boatCode,
-        quando,
-        dataIso: effectiveDate,
-        magicLink,
-        valorDebito,
-        qtdFaturas,
-        boatInfo: {
-          tipo: res.embarcacaoTipo,
-          nome: res.embarcacaoNome,
-          modelo: res.embarcacaoModelo,
-          fabricante: res.embarcacaoFabricante
+      try {
+        if (!telefone) {
+          detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "sem_telefone" });
+          continue;
         }
-      });
 
-      const logTipo = (isInadimplente && usarMensagemDebito) ? "reserva_confirmacao_debito" : "reserva_confirmacao";
+        // Evita duplicar no mesmo slot de horário hoje
+        const jaEnviadoNoSlot = options?.isManual
+          ? false
+          : await hasNotificacaoLog("reserva_confirmacao", res.id, currentSlot, effectiveDate);
+        if (jaEnviadoNoSlot) {
+          detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "ja_enviado_no_slot" });
+          continue;
+        }
 
-      const delivery = await deliverConfirmationNotification({
-        pool,
-        reservaId: res.id,
-        clienteId: res.clienteId,
-        clienteNome,
-        telefone,
-        boatCode,
-        magicLink,
-        messageText,
-        logTipo,
-        horarioSlot: currentSlot,
-        pushTitle: isInadimplente
-          ? `Pendência Financeira · Reserva ${boatCode} ⚠️`
-          : (tentativaAtual <= 1 ? "Seu passeio é hoje ⚓" : "Confirme sua saída de hoje"),
-        pushBody: isInadimplente
-          ? `${clientFirstName}, regularize via PIX e libere a saída de ${boatCode} em 1 toque.`
-          : `${clientFirstName}, confirme a saída de ${boatCode} em um toque.`,
-        sandboxAtiva,
-        sandboxTelefone,
-        sandboxHeaderTitle: "🧪 *[TESTE ROBÔ - MODO SANDBOX]*",
-        sandboxSituationLabel: isInadimplente ? `COM DÉBITO (R$ ${valorDebito.toFixed(2)})` : "EM DIA"
-      });
+        // Evita disparo duplicado se houve notificação recente (ex: notificação imediata de reserva no mesmo dia)
+        if (!options?.isManual && isWithinAutoNotificationCooldown(res.ultimaTentativaConfirmacao)) {
+          detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "aguardando_intervalo_minimo" });
+          continue;
+        }
 
-      if (delivery.success) {
-        disparos++;
+        const boatCode = res.embarcacaoNumero ? `M${res.embarcacaoNumero}` : (res.embarcacaoNome || "Embarcação");
+        const clientFirstName = formatFirstName(clienteNome);
+        const quando = "hoje";
+
+        // Verifica se o cliente possui débito financeiro vencido
+        const clientDebtInfo = res.clienteId ? debtMap.get(String(res.clienteId)) : undefined;
+        // O modelo com débito só é usado quando existem faturas vencidas reais (evita enviar "R$ 0,00"
+        // para clientes marcados manualmente como inadimplentes sem nenhuma fatura em aberto).
+        const isInadimplente = Boolean(
+          clientDebtInfo && clientDebtInfo.hasDebt && clientDebtInfo.totalAberto > 0
+        );
+        const valorDebito = clientDebtInfo?.totalAberto || 0;
+        const qtdFaturas = clientDebtInfo?.qtdFaturasVencidas || 0;
+
+        // 5. Gera Magic Link exclusivo do cliente para entrar direto no app e abrir o check-in (ou regularização PIX in-place)
+        const magicLink = await generateClientMagicLink(res.clienteId, clienteNome, res.id, options?.origin);
+
+        // 6. Seleciona o modelo de acordo com o número da tentativa (1 a 10) e situação financeira
+        const tentativaAtual = Number(res.tentativasConfirmacao || 0) + 1;
+        const activeTemplatesList = (isInadimplente && usarMensagemDebito) ? templatesDebt : templatesRegular;
+        const templateIndex = Math.min(Math.max(tentativaAtual - 1, 0), activeTemplatesList.length - 1);
+        const chosenTemplate = activeTemplatesList[templateIndex] || activeTemplatesList[0];
+
+        const messageText = formatConfirmationMessage(chosenTemplate, {
+          clienteNome,
+          boatCode,
+          quando,
+          dataIso: effectiveDate,
+          magicLink,
+          valorDebito,
+          qtdFaturas,
+          boatInfo: {
+            tipo: res.embarcacaoTipo,
+            nome: res.embarcacaoNome,
+            modelo: res.embarcacaoModelo,
+            fabricante: res.embarcacaoFabricante
+          }
+        });
+
+        const logTipo = (isInadimplente && usarMensagemDebito) ? "reserva_confirmacao_debito" : "reserva_confirmacao";
+
+        const delivery = await deliverConfirmationNotification({
+          pool,
+          reservaId: res.id,
+          clienteId: res.clienteId,
+          clienteNome,
+          telefone,
+          boatCode,
+          magicLink,
+          messageText,
+          logTipo,
+          horarioSlot: currentSlot,
+          pushTitle: isInadimplente
+            ? `Pendência Financeira · Reserva ${boatCode} ⚠️`
+            : (tentativaAtual <= 1 ? "Seu passeio é hoje ⚓" : "Confirme sua saída de hoje"),
+          pushBody: isInadimplente
+            ? `${clientFirstName}, regularize via PIX e libere a saída de ${boatCode} em 1 toque.`
+            : `${clientFirstName}, confirme a saída de ${boatCode} em um toque.`,
+          sandboxAtiva,
+          sandboxTelefone,
+          sandboxHeaderTitle: "🧪 *[TESTE ROBÔ - MODO SANDBOX]*",
+          sandboxSituationLabel: isInadimplente ? `COM DÉBITO (R$ ${valorDebito.toFixed(2)})` : "EM DIA"
+        });
+
+        if (delivery.success) {
+          disparos++;
+          detalhes.push({
+            reservaId: res.id,
+            cliente: clienteNome,
+            telefone,
+            tentativa: tentativaAtual,
+            modeloUsado: templateIndex + 1,
+            comDebito: isInadimplente,
+            valorDebito,
+            canal: delivery.canalUsado,
+            status: "sucesso"
+          });
+
+          console.log(`[Robô Notificações] Confirmação (${isInadimplente ? 'COM DÉBITO - ' : ''}Modelo ${templateIndex + 1}) enviada para ${clienteNome} (${telefone}).`);
+
+          // Intervalo entre clientes diferentes para proteção do número
+          await sleep(3500);
+        } else {
+          console.error(`[Robô Notificações] Erro ao enviar para reserva ${res.id}:`, delivery.errorMessage);
+          detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "erro", erro: delivery.errorMessage });
+        }
+      } catch (itemErr: any) {
+        console.error(`[Robô Notificações] Falha ao processar reserva ${res.id} (${clienteNome}):`, itemErr);
         detalhes.push({
           reservaId: res.id,
           cliente: clienteNome,
-          telefone,
-          tentativa: tentativaAtual,
-          modeloUsado: templateIndex + 1,
-          comDebito: isInadimplente,
-          valorDebito,
-          canal: delivery.canalUsado,
-          status: "sucesso"
+          status: "erro",
+          erro: itemErr?.message || String(itemErr),
         });
-
-        console.log(`[Robô Notificações] Confirmação (${isInadimplente ? 'COM DÉBITO - ' : ''}Modelo ${templateIndex + 1}) enviada para ${clienteNome} (${telefone}).`);
-
-        // Intervalo entre clientes diferentes para proteção do número
-        await sleep(3500);
-      } else {
-        console.error(`[Robô Notificações] Erro ao enviar para reserva ${res.id}:`, delivery.errorMessage);
-        detalhes.push({ reservaId: res.id, cliente: clienteNome, status: "erro", erro: delivery.errorMessage });
       }
     }
 

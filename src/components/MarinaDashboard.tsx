@@ -3320,6 +3320,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
         isOpen={isAddFilaOpen}
         onClose={() => setIsAddFilaOpen(false)}
         targetDate={selectedDate}
+        allowFinancialOverride={true}
         onSuccess={() => {
           fetchData();
           showToast('Embarcação colocada na fila de descida com sucesso!', 'success');

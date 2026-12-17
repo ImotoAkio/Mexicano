@@ -565,7 +565,7 @@ export default function MarinaFilaSequenciaView({
                               }`}
                               title={finStatus?.blocksLaunch ? finStatus.detail : 'Registrar saída'}
                             >
-                              {finStatus?.blocksLaunch ? 'Bloqueado' : 'Saída'}
+                              {finStatus?.blocksLaunch ? 'Saída (Alerta)' : 'Saída'}
                             </button>
                           ) : (
                             <button
@@ -582,7 +582,7 @@ export default function MarinaFilaSequenciaView({
                               }`}
                               title={finStatus?.blocksLaunch ? finStatus.detail : 'Baixar embarcação'}
                             >
-                              {finStatus?.blocksLaunch ? 'Bloqueado' : 'Baixar'}
+                              {finStatus?.blocksLaunch ? 'Baixar (Alerta)' : 'Baixar'}
                             </button>
                           )}
                         </div>

@@ -210,10 +210,7 @@ export default function MarinaAgendamentoModal({
     e.preventDefault();
     setErrorMsg('');
 
-    if (activeBlockInfo?.blocked) {
-      setErrorMsg(activeBlockInfo.motivo || 'Embarcação bloqueada por pendência financeira.');
-      return;
-    }
+    // Gerente da Marina pode agendar mesmo com alerta financeiro; o aviso permanece visível no formulário.
 
     if (tipoAgendamento === 'marina' && !selectedBoatId) {
       setErrorMsg('Por favor, selecione uma embarcação da marina.');
@@ -807,9 +804,12 @@ export default function MarinaAgendamentoModal({
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div>
                   <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
-                    Bloqueio Financeiro Ativo — Agendamento Impedido
+                    Alerta Financeiro — Embarcação/Cliente Inadimplente
                   </div>
                   <p className="text-xs font-medium text-rose-800 mt-0.5">{activeBlockInfo.motivo}</p>
+                  <p className="text-[11px] font-semibold text-rose-700 mt-1">
+                    Registro liberado para a gerência da marina. Confira com o financeiro antes de autorizar a descida.
+                  </p>
                 </div>
               </div>
               {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
@@ -841,15 +841,27 @@ export default function MarinaAgendamentoModal({
             </button>
             <button
               type="submit"
-              disabled={loading || Boolean(activeBlockInfo?.blocked)}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-md shadow-blue-600/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={loading}
+              className={`px-5 py-2.5 rounded-xl text-white text-xs font-bold flex items-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                activeBlockInfo?.blocked
+                  ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
+                  : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/20'
+              }`}
             >
               {loading ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
               ) : (
                 <Save className="w-4 h-4" />
               )}
-              <span>{editingAgendamento ? 'Salvar Alterações' : 'Confirmar Agendamento'}</span>
+              <span>
+                {editingAgendamento
+                  ? activeBlockInfo?.blocked
+                    ? 'Salvar Alterações (c/ Alerta)'
+                    : 'Salvar Alterações'
+                  : activeBlockInfo?.blocked
+                  ? 'Confirmar Agendamento (c/ Alerta)'
+                  : 'Confirmar Agendamento'}
+              </span>
             </button>
           </div>
         </form>

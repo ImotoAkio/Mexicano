@@ -58,6 +58,7 @@ export default function FinanceGempMigrationPage() {
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [importing, setImporting] = useState(false);
   const [syncingDaily, setSyncingDaily] = useState(false);
+  const [syncingClientsOnly, setSyncingClientsOnly] = useState(false);
   const [autoSyncAtiva, setAutoSyncAtiva] = useState(false);
   const [togglingAutoSync, setTogglingAutoSync] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -71,6 +72,12 @@ export default function FinanceGempMigrationPage() {
   const [empresaLocalFilter, setEmpresaLocalFilter] = useState<string>('todas');
   const [tipoLocalFilter, setTipoLocalFilter] = useState<string>('todos');
   const [situacaoFilter, setSituacaoFilter] = useState<string>('todos');
+  const [vinculoFilter, setVinculoFilter] = useState<
+    'todos' | 'apenas_clientes' | 'clientes_vinculados' | 'clientes_sem_vinculo' | 'com_embarcacao' | 'apenas_fornecedores'
+  >('todos');
+  const [categoriaFilter, setCategoriaFilter] = useState<string>('todas');
+  const [tipoDocFilter, setTipoDocFilter] = useState<string>('todos');
+  const [clienteLocalFilter, setClienteLocalFilter] = useState<string>('todos');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Abas principais do módulo GEMP
@@ -534,6 +541,45 @@ export default function FinanceGempMigrationPage() {
     setSelectedClientCodes(next);
   };
 
+  const availableCategorias = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of previewData?.items || []) {
+      const cat = (item.categoria || 'Sem Categoria').trim();
+      map.set(cat, (map.get(cat) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => a.value.localeCompare(b.value, 'pt-BR'));
+  }, [previewData]);
+
+  const availableTiposDoc = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of previewData?.items || []) {
+      const doc = (item.tipoDocumento || 'Sem Tipo').trim();
+      map.set(doc, (map.get(doc) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => a.value.localeCompare(b.value, 'pt-BR'));
+  }, [previewData]);
+
+  const availableClientes = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; count: number; linked: boolean }>();
+    for (const item of previewData?.items || []) {
+      if (item.tipo !== 'receita') continue;
+      const key = item.clienteId || item.gempFavorecidoNome || '';
+      if (!key) continue;
+      const label = item.clienteNomeLocal || item.gempFavorecidoNome || 'Cliente sem nome';
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { key, label, count: 1, linked: Boolean(item.clienteId) });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+  }, [previewData]);
+
   const filteredItems = useMemo(() => {
     if (!previewData?.items) return [];
     const q = searchTerm.toLowerCase().trim();
@@ -558,6 +604,19 @@ export default function FinanceGempMigrationPage() {
       if (situacaoFilter === 'pago' && item.status !== 'pago') return false;
       if (situacaoFilter === 'negociado' && item.status !== 'negociado') return false;
 
+      if (vinculoFilter === 'apenas_clientes' && item.tipo !== 'receita') return false;
+      if (vinculoFilter === 'clientes_vinculados' && !(item.tipo === 'receita' && item.clienteId)) return false;
+      if (vinculoFilter === 'clientes_sem_vinculo' && !(item.tipo === 'receita' && !item.clienteId)) return false;
+      if (vinculoFilter === 'com_embarcacao' && !(item.embarcacaoId || item.gempEmbarcacaoVaga)) return false;
+      if (vinculoFilter === 'apenas_fornecedores' && item.tipo !== 'despesa') return false;
+
+      if (categoriaFilter !== 'todas' && (item.categoria || 'Sem Categoria').trim() !== categoriaFilter) return false;
+      if (tipoDocFilter !== 'todos' && (item.tipoDocumento || 'Sem Tipo').trim() !== tipoDocFilter) return false;
+      if (clienteLocalFilter !== 'todos') {
+        const cliKey = item.clienteId || item.gempFavorecidoNome || '';
+        if (item.tipo !== 'receita' || cliKey !== clienteLocalFilter) return false;
+      }
+
       if (q) {
         const hay = `${item.gempFavorecidoNome} ${item.gempFavorecidoDoc} ${item.clienteNomeLocal || ''} ${
           item.fornecedorNomeLocal || ''
@@ -565,18 +624,76 @@ export default function FinanceGempMigrationPage() {
           item.id || ''
         } ${item.embarcacaoNomeLocal || ''} ${item.gempEmbarcacaoVaga || ''} ${item.gempServicosItens || ''} ${
           item.categoria || ''
-        } ${item.planoContasCodigoLocal || ''} ${item.planoContasNomeLocal || ''}`.toLowerCase();
+        } ${item.tipoDocumento || ''} ${item.planoContasCodigoLocal || ''} ${item.planoContasNomeLocal || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
       return true;
     });
-  }, [previewData, searchTerm, acaoFilter, empresaLocalFilter, tipoLocalFilter, situacaoFilter]);
+  }, [
+    previewData,
+    searchTerm,
+    acaoFilter,
+    empresaLocalFilter,
+    tipoLocalFilter,
+    situacaoFilter,
+    vinculoFilter,
+    categoriaFilter,
+    tipoDocFilter,
+    clienteLocalFilter,
+  ]);
 
   const selectableFilteredItems = useMemo(
     () => filteredItems.filter((item: any) => item.acaoSincronizacao !== 'protegido_asaas'),
     [filteredItems]
   );
+
+  const selectedInFilteredCount = useMemo(
+    () => filteredItems.filter((item: any) => selectedIds.has(item.id)).length,
+    [filteredItems, selectedIds]
+  );
+
+  const hasActiveLocalFilters = Boolean(
+    searchTerm.trim() ||
+      acaoFilter !== 'pendentes' ||
+      empresaLocalFilter !== 'todas' ||
+      tipoLocalFilter !== 'todos' ||
+      situacaoFilter !== 'todos' ||
+      vinculoFilter !== 'todos' ||
+      categoriaFilter !== 'todas' ||
+      tipoDocFilter !== 'todos' ||
+      clienteLocalFilter !== 'todos'
+  );
+
+  const handleResetLocalFilters = () => {
+    setSearchTerm('');
+    setAcaoFilter('pendentes');
+    setEmpresaLocalFilter('todas');
+    setTipoLocalFilter('todos');
+    setSituacaoFilter('todos');
+    setVinculoFilter('todos');
+    setCategoriaFilter('todas');
+    setTipoDocFilter('todos');
+    setClienteLocalFilter('todos');
+  };
+
+  const handleSelectOnlyFiltered = () => {
+    const next = new Set<string>();
+    selectableFilteredItems.forEach((i: any) => next.add(i.id));
+    setSelectedIds(next);
+  };
+
+  const pendingClientTitlesFromView = useMemo(() => {
+    if (!previewData?.items) return [];
+    const baseList = hasActiveLocalFilters ? filteredItems : previewData.items;
+    return baseList.filter(
+      (item: any) =>
+        item.tipo === 'receita' &&
+        (item.acaoSincronizacao === 'novo' ||
+          item.acaoSincronizacao === 'atualizar' ||
+          item.acaoSincronizacao === 'conciliar_gemp')
+    );
+  }, [previewData, filteredItems, hasActiveLocalFilters]);
 
   const allFilteredSelected = useMemo(() => {
     if (selectableFilteredItems.length === 0) return false;
@@ -692,6 +809,127 @@ export default function FinanceGempMigrationPage() {
     }
   };
 
+  const handleSyncClientesOnly = async () => {
+    setSyncingClientsOnly(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await fetch('/api/financeiro/gemp/sync-incremental', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          apenasClientes: true,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao sincronizar títulos de clientes do ERP GEMP.');
+      }
+
+      const syncErrors = Array.isArray(data.errors) ? data.errors : [];
+      if (syncErrors.length > 0) {
+        const formattedErrors = syncErrors
+          .map((e: any) =>
+            typeof e === 'string'
+              ? e
+              : `${e.empresa || 'GEMP'}${e.tipo ? ` (${e.tipo})` : ''}: ${e.message || String(e)}`
+          )
+          .join(' | ');
+        setErrorMsg(`Erros durante a sincronização de clientes: ${formattedErrors}`);
+      }
+
+      if (data.insertedOrUpdated > 0) {
+        setSuccessMsg(
+          `Títulos de clientes atualizados: ${data.novos} novos e ${data.atualizados} atualizados/baixados (${data.affectedClients} clientes afetados). Despesas e fornecedores não foram alterados.`
+        );
+      } else if (syncErrors.length === 0) {
+        setSuccessMsg('Títulos de clientes já estão 100% atualizados nos últimos 90 dias + abertos!');
+      }
+
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      await handleFetchPreview();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Erro ao sincronizar títulos de clientes.');
+    } finally {
+      setSyncingClientsOnly(false);
+    }
+  };
+
+  const handleUpdateClientTitlesOnly = async () => {
+    if (pendingClientTitlesFromView.length === 0) {
+      setSuccessMsg('Nenhum título de cliente pendente de importação ou atualização nos filtros atuais.');
+      return;
+    }
+
+    const escopoTexto = hasActiveLocalFilters
+      ? 'nos filtros aplicados atualmente'
+      : 'na pré-visualização carregada';
+
+    if (
+      !window.confirm(
+        `Deseja atualizar/importar APENAS os ${pendingClientTitlesFromView.length} títulos de clientes encontrados ${escopoTexto}? Despesas e fornecedores não serão alterados.`
+      )
+    ) {
+      return;
+    }
+
+    setImporting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await fetch('/api/financeiro/gemp/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          items: pendingClientTitlesFromView,
+          contaBancariaIdPadrao: contaBancariaIdPadrao || null,
+          planoContasReceitaIdPadrao: planoContasReceitaIdPadrao || null,
+          planoContasDespesaIdPadrao: planoContasDespesaIdPadrao || null,
+          centroCustoIdPadrao: centroCustoIdPadrao || null,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.message || 'Falha ao atualizar títulos de clientes.');
+      }
+
+      setSuccessMsg(
+        `Apenas títulos de clientes atualizados: ${data.insertedOrUpdated} lançamento(s) sincronizado(s) e ${data.affectedClients} cliente(s) atualizado(s)!`
+      );
+      window.dispatchEvent(new CustomEvent('finance_updated'));
+      await handleFetchPreview();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Erro ao atualizar títulos de clientes.');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleInspectClientTitles = (client: any) => {
+    setActiveTab('titulos');
+    setVinculoFilter('apenas_clientes');
+    setTipoLocalFilter('receita');
+    setAcaoFilter('todos');
+    if (client?.localClientId) {
+      setClienteLocalFilter(client.localClientId);
+      setSearchTerm('');
+    } else if (client?.nome) {
+      setClienteLocalFilter('todos');
+      setSearchTerm(client.nome);
+    }
+  };
+
   const handleClearImported = async (target: 'TODOS' | 'MEXICANO' | 'VALE_ADMINISTRADORA' | 'MARINA') => {
     const label =
       target === 'MEXICANO'
@@ -793,13 +1031,24 @@ export default function FinanceGempMigrationPage() {
           </button>
           <button
             type="button"
-            disabled={syncingDaily}
+            disabled={syncingDaily || syncingClientsOnly}
             onClick={handleSyncDailyIncremental}
             className="h-9 px-3.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 shadow-xs"
             title="Verifica títulos novos e atualizações/baixas dos últimos 90 dias em 1 clique"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingDaily ? 'animate-spin' : ''}`} />
             <span>{syncingDaily ? 'Sincronizando...' : 'Sincronizar Agora'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={syncingClientsOnly || syncingDaily}
+            onClick={handleSyncClientesOnly}
+            className="h-9 px-3.5 rounded-xl border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+            title="Atualiza apenas títulos a receber de clientes (últimos 90 dias + abertos), sem mexer em despesas ou fornecedores"
+          >
+            <Users className={`w-3.5 h-3.5 ${syncingClientsOnly ? 'animate-pulse' : ''}`} />
+            <span>{syncingClientsOnly ? 'Atualizando Clientes...' : 'Só Títulos de Clientes'}</span>
           </button>
 
           <button
@@ -1533,19 +1782,31 @@ export default function FinanceGempMigrationPage() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            {c.statusLocal === 'ja_vinculado' ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <Check className="w-3 h-3" /> Já vinculado ({c.localClientEmpresas.join(' + ')})
-                              </span>
-                            ) : c.statusLocal === 'existe_outra_empresa' ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                Já existe na {c.localClientEmpresas.join(', ')} → Vincular Ambas
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                Novo Cliente
-                              </span>
-                            )}
+                            <div className="flex flex-col items-center gap-1.5">
+                              {c.statusLocal === 'ja_vinculado' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  <Check className="w-3 h-3" /> Já vinculado ({c.localClientEmpresas.join(' + ')})
+                                </span>
+                              ) : c.statusLocal === 'existe_outra_empresa' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Já existe na {c.localClientEmpresas.join(', ')} → Vincular Ambas
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                  Novo Cliente
+                                </span>
+                              )}
+                              {c.totalTitulos > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleInspectClientTitles(c)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 border border-stone-200 transition-colors cursor-pointer"
+                                  title="Filtrar títulos deste cliente na aba Títulos"
+                                >
+                                  <Eye className="w-3 h-3" /> Ver Títulos ({c.totalTitulos})
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1697,80 +1958,185 @@ export default function FinanceGempMigrationPage() {
       {/* 4. Tabela de Pré-Visualização e Seleção para Importação */}
       <div className="bg-white rounded-2xl border border-stone-200/80 shadow-xs overflow-hidden">
         {/* Barra Superior da Tabela: Ações em Lote e Filtros Locais */}
-        <div className="p-4 border-b border-stone-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-stone-50/50">
-          <div className="flex flex-wrap items-center gap-2 flex-1">
-            <div className="relative min-w-[200px] flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar cliente, CODREC/DOC, serviço, barco..."
-                className="w-full h-9 pl-9 pr-3 rounded-xl bg-white border border-stone-200 text-xs text-stone-800 focus:outline-none focus:border-stone-400"
-              />
+        <div className="p-4 border-b border-stone-200/80 space-y-3 bg-stone-50/50">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="relative min-w-[200px] flex-1 max-w-sm">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Buscar cliente, CODREC/DOC, serviço, barco..."
+                  className="w-full h-9 pl-9 pr-3 rounded-xl bg-white border border-stone-200 text-xs text-stone-800 focus:outline-none focus:border-stone-400"
+                />
+              </div>
+
+              <select
+                value={acaoFilter}
+                onChange={(e) => setAcaoFilter(e.target.value)}
+                className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
+              >
+                <option value="pendentes">Pendentes de Importação</option>
+                <option value="novo">Apenas Novos</option>
+                <option value="atualizar">Apenas Atualizações</option>
+                <option value="conciliar_gemp">Conciliar GEMP</option>
+                <option value="protegido_asaas">Protegidos Asaas</option>
+                <option value="inalterado">Já Importados</option>
+                <option value="todos">Todos os Registros</option>
+              </select>
+
+              <select
+                value={empresaLocalFilter}
+                onChange={(e) => setEmpresaLocalFilter(e.target.value)}
+                className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
+              >
+                <option value="todas">Todas as Origens</option>
+                <option value="MARINA">Marina Velho Chico</option>
+                <option value="VALE_ADMINISTRADORA">Vale Administradora</option>
+                <option value="MEXICANO">Mexicano</option>
+              </select>
+
+              <select
+                value={tipoLocalFilter}
+                onChange={(e) => setTipoLocalFilter(e.target.value)}
+                className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
+              >
+                <option value="todos">Receitas e Despesas</option>
+                <option value="receita">Apenas Receitas</option>
+                <option value="despesa">Apenas Despesas</option>
+              </select>
+
+              <select
+                value={situacaoFilter}
+                onChange={(e) => setSituacaoFilter(e.target.value)}
+                className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
+              >
+                <option value="todos">Todas as Situações</option>
+                <option value="aberto">Em Aberto</option>
+                <option value="pago">Quitados</option>
+                <option value="negociado">Negociados (N)</option>
+              </select>
             </div>
 
-            <select
-              value={acaoFilter}
-              onChange={(e) => setAcaoFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
-            >
-              <option value="pendentes">Pendentes de Importação</option>
-              <option value="novo">Apenas Novos</option>
-              <option value="atualizar">Apenas Atualizações</option>
-              <option value="conciliar_gemp">Conciliar GEMP</option>
-              <option value="protegido_asaas">Protegidos Asaas</option>
-              <option value="inalterado">Já Importados</option>
-              <option value="todos">Todos os Registros</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="text-xs text-stone-500 flex items-center gap-1.5">
+                <span>
+                  Marcados: <strong className="text-stone-900">{selectedInFilteredCount}</strong>/{filteredItems.length}
+                </span>
+                {selectedIds.size > selectedInFilteredCount && (
+                  <button
+                    type="button"
+                    onClick={handleSelectOnlyFiltered}
+                    className="px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold cursor-pointer"
+                    title="Há itens selecionados fora do filtro atual. Clique para selecionar apenas os itens visíveis."
+                  >
+                    +{selectedIds.size - selectedInFilteredCount} ocultos • Focar só nos filtrados
+                  </button>
+                )}
+              </div>
 
-            <select
-              value={empresaLocalFilter}
-              onChange={(e) => setEmpresaLocalFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
-            >
-              <option value="todas">Todas as Origens</option>
-              <option value="MARINA">Marina Velho Chico</option>
-              <option value="VALE_ADMINISTRADORA">Vale Administradora</option>
-              <option value="MEXICANO">Mexicano</option>
-            </select>
+              <button
+                type="button"
+                onClick={handleUpdateClientTitlesOnly}
+                disabled={importing || pendingClientTitlesFromView.length === 0}
+                className="h-9 px-3.5 rounded-xl border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Atualiza/importa apenas os títulos de clientes (Receitas) visíveis/pendentes, ignorando despesas e fornecedores"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Atualizar Só Clientes ({pendingClientTitlesFromView.length})</span>
+              </button>
 
-            <select
-              value={tipoLocalFilter}
-              onChange={(e) => setTipoLocalFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
-            >
-              <option value="todos">Receitas e Despesas</option>
-              <option value="receita">Apenas Receitas</option>
-              <option value="despesa">Apenas Despesas</option>
-            </select>
-
-            <select
-              value={situacaoFilter}
-              onChange={(e) => setSituacaoFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
-            >
-              <option value="todos">Todas as Situações</option>
-              <option value="aberto">Em Aberto</option>
-              <option value="pago">Quitados</option>
-              <option value="negociado">Negociados (N)</option>
-            </select>
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                disabled={importing || selectedIds.size === 0}
+                className="h-9 px-4 rounded-xl bg-mx-ink hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                <ArrowDownToLine className="w-4 h-4" />
+                <span>{importing ? 'Sincronizando...' : `Importar Selecionados (${selectedIds.size})`}</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs text-stone-500">
-              Selecionados: <strong className="text-stone-900">{selectedIds.size}</strong> de {filteredItems.length}
+          {/* Segunda linha de filtros: Público/Vínculo, Categoria/Tipo, Tipo Documento e Cliente Específico */}
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-200/70">
+            <span className="text-[11px] font-semibold text-stone-500 flex items-center gap-1 mr-1">
+              <Filter className="w-3.5 h-3.5" /> Filtros avançados:
             </span>
 
-            <button
-              type="button"
-              onClick={handleConfirmImport}
-              disabled={importing || selectedIds.size === 0}
-              className="h-9 px-4 rounded-xl bg-mx-ink hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50 shadow-xs"
+            <select
+              value={vinculoFilter}
+              onChange={(e) => setVinculoFilter(e.target.value as any)}
+              className="h-8 px-2.5 rounded-lg bg-white border border-stone-200 text-xs text-stone-700"
             >
-              <ArrowDownToLine className="w-4 h-4" />
-              <span>{importing ? 'Sincronizando...' : `Importar Selecionados (${selectedIds.size})`}</span>
-            </button>
+              <option value="todos">Público: Todos (Clientes + Fornec.)</option>
+              <option value="apenas_clientes">Apenas Títulos de Clientes (Receber)</option>
+              <option value="clientes_vinculados">Clientes Já Cadastrados/Vinculados</option>
+              <option value="clientes_sem_vinculo">Clientes Sem Cadastro Local</option>
+              <option value="com_embarcacao">Com Embarcação Vinculada</option>
+              <option value="apenas_fornecedores">Apenas Fornecedores (Pagar)</option>
+            </select>
+
+            <select
+              value={categoriaFilter}
+              onChange={(e) => setCategoriaFilter(e.target.value)}
+              className="h-8 px-2.5 rounded-lg bg-white border border-stone-200 text-xs text-stone-700 max-w-[220px]"
+            >
+              <option value="todas">Todos os Tipos / Categorias</option>
+              {availableCategorias.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.value} ({c.count})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={tipoDocFilter}
+              onChange={(e) => setTipoDocFilter(e.target.value)}
+              className="h-8 px-2.5 rounded-lg bg-white border border-stone-200 text-xs text-stone-700 max-w-[190px]"
+            >
+              <option value="todos">Todos os Tipos Doc.</option>
+              {availableTiposDoc.map((d) => (
+                <option key={d.value} value={d.value}>
+                  {d.value} ({d.count})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={clienteLocalFilter}
+              onChange={(e) => setClienteLocalFilter(e.target.value)}
+              className="h-8 px-2.5 rounded-lg bg-white border border-stone-200 text-xs text-stone-700 max-w-[240px]"
+            >
+              <option value="todos">Todos os Clientes ({availableClientes.length})</option>
+              {availableClientes.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label} ({c.count}){c.linked ? '' : ' • sem vínculo'}
+                </option>
+              ))}
+            </select>
+
+            {hasActiveLocalFilters && (
+              <button
+                type="button"
+                onClick={handleResetLocalFilters}
+                className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 text-xs font-medium flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Limpar Filtros</span>
+              </button>
+            )}
+
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 text-xs font-medium cursor-pointer ml-auto"
+              >
+                Desmarcar Todos ({selectedIds.size})
+              </button>
+            )}
           </div>
         </div>
 

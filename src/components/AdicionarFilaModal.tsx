@@ -35,6 +35,7 @@ interface AdicionarFilaModalProps {
   onClose: () => void;
   onSuccess: (reserva: any) => void;
   targetDate?: string;
+  allowFinancialOverride?: boolean;
 }
 
 const DESTINO_SUGESTOES = [
@@ -48,7 +49,8 @@ export default function AdicionarFilaModal({
   isOpen,
   onClose,
   onSuccess,
-  targetDate
+  targetDate,
+  allowFinancialOverride = false,
 }: AdicionarFilaModalProps) {
   const [tipo, setTipo] = useState<'marina' | 'avulso'>('marina');
 
@@ -223,11 +225,13 @@ export default function AdicionarFilaModal({
     return null;
   }, [tipo, selectedBoatId, selectedClienteId, boatBlocks]);
 
+  const isHardBlocked = Boolean(activeBlockInfo?.blocked) && !allowFinancialOverride;
+
   const handleSubmit = async (action: 'save' | 'print') => {
     setErrorMsg('');
 
-    if (activeBlockInfo?.blocked) {
-      setErrorMsg(activeBlockInfo.motivo || 'Embarcação bloqueada por pendência financeira.');
+    if (isHardBlocked) {
+      setErrorMsg(activeBlockInfo?.motivo || 'Embarcação bloqueada por pendência financeira.');
       return;
     }
 
@@ -737,9 +741,16 @@ export default function AdicionarFilaModal({
               <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
               <div>
                 <div className="text-xs font-extrabold uppercase tracking-wider">
-                  Bloqueio Financeiro — Descida Impedida
+                  {allowFinancialOverride
+                    ? 'Alerta Financeiro — Embarcação/Cliente Inadimplente'
+                    : 'Bloqueio Financeiro — Descida Impedida'}
                 </div>
                 <p className="text-xs font-medium mt-0.5 opacity-90">{activeBlockInfo.motivo}</p>
+                {allowFinancialOverride && (
+                  <p className="text-[11px] font-semibold mt-1 text-rose-800 dark:text-rose-300">
+                    Movimentação liberada para a gerência da marina. Confira com o financeiro antes de autorizar a descida.
+                  </p>
+                )}
               </div>
             </div>
             {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
@@ -770,21 +781,21 @@ export default function AdicionarFilaModal({
               variant="outline"
               size="sm"
               onClick={() => handleSubmit('save')}
-              disabled={loading || Boolean(activeBlockInfo?.blocked)}
+              disabled={loading || isHardBlocked}
             >
               {loading && loadingAction === 'save' ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <ArrowDownCircle className="w-4 h-4" />
               )}
-              <span>Adicionar na Fila</span>
+              <span>{activeBlockInfo?.blocked && allowFinancialOverride ? 'Adicionar na Fila (c/ Alerta)' : 'Adicionar na Fila'}</span>
             </Button>
 
             <Button
               type="button"
               size="sm"
               onClick={() => handleSubmit('print')}
-              disabled={loading || Boolean(activeBlockInfo?.blocked)}
+              disabled={loading || isHardBlocked}
             >
               {loading && loadingAction === 'print' ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

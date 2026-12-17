@@ -1260,7 +1260,33 @@ router.post("/gemp/import", requireAdminAuth, sensitiveLimiter, async (req, res)
 
 router.post("/gemp/sync-incremental", requireAdminAuth, sensitiveLimiter, async (req, res) => {
   try {
-    const result = await syncGempDailyIncremental();
+    const allowedEmpresa = getGlobalEmpresaFromRole((req as any).user?.role || "");
+    const { apenasClientes, apenasClientesVinculados, empresas, tipos } = req.body || {};
+
+    let targetEmpresas: GempEmpresaKey[] | undefined = undefined;
+    if (allowedEmpresa === "Mexicano") {
+      targetEmpresas = ["MEXICANO"];
+    } else if (allowedEmpresa === "Vale Administradora") {
+      targetEmpresas = ["VALE_ADMINISTRADORA"];
+    } else if (allowedEmpresa === "Marina Velho Chico") {
+      targetEmpresas = ["MARINA"];
+    } else if (Array.isArray(empresas) && empresas.length > 0) {
+      const valid = empresas
+        .map((s: any) => String(s).trim().toUpperCase())
+        .filter((s: string): s is GempEmpresaKey => s === "MEXICANO" || s === "VALE_ADMINISTRADORA" || s === "MARINA");
+      if (valid.length > 0) targetEmpresas = valid;
+    }
+
+    const validTipos = Array.isArray(tipos)
+      ? tipos.filter((t: any): t is "receita" | "despesa" => t === "receita" || t === "despesa")
+      : undefined;
+
+    const result = await syncGempDailyIncremental({
+      apenasClientes: Boolean(apenasClientes),
+      apenasClientesVinculados: Boolean(apenasClientesVinculados),
+      empresas: targetEmpresas,
+      tipos: validTipos && validTipos.length > 0 ? validTipos : undefined,
+    });
     const io = (req.app as any)?.locals?.io;
     if (io && result.insertedOrUpdated > 0) {
       io.emit("finance_updated", { source: "gemp_incremental_sync", count: result.insertedOrUpdated });

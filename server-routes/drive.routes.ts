@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { requireAdminAuth, upload } from "./middlewares";
 import { getDbPool } from "../server-db";
-import { uploadToR2 } from "../server-r2";
+import { uploadToR2, isR2Configured } from "../server-r2";
 
 const router = Router();
 const driveUploadsDir = path.join(process.cwd(), 'uploads', 'drive');
@@ -81,10 +81,14 @@ router.post("/drive/upload", requireAdminAuth, upload.single('file'), async (req
     const uniqueFilename = `${Date.now()}_${req.file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
     let publicUrl = "";
 
-    try {
-      publicUrl = await uploadToR2(req.file.buffer, `drive/${uniqueFilename}`, req.file.mimetype);
-    } catch (r2Err) {
-      console.error("R2 Upload Failed:", r2Err);
+    if (isR2Configured()) {
+      try {
+        publicUrl = await uploadToR2(req.file.buffer, `drive/${uniqueFilename}`, req.file.mimetype);
+      } catch (r2Err) {
+        console.error("R2 Upload Failed:", r2Err);
+      }
+    }
+    if (!publicUrl) {
       const filePath = path.join(driveUploadsDir, uniqueFilename);
       fs.writeFileSync(filePath, req.file.buffer);
       publicUrl = uniqueFilename; // keep old format if local

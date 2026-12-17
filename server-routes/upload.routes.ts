@@ -14,6 +14,17 @@ const checklistUploadsDir = path.join(uploadsDir, 'checklists');
 const comprovantesUploadsDir = path.join(uploadsDir, 'comprovantes');
 const maintenanceUploadsDir = path.join(uploadsDir, 'maintenance');
 
+/** Envia para o R2 quando configurado; retorna null caso não esteja configurado ou falhe (para fallback local). */
+async function tryUploadToR2(buffer: Buffer, key: string, mimeType: string): Promise<string | null> {
+  if (!isR2Configured()) return null;
+  try {
+    return await uploadToR2(buffer, key, mimeType);
+  } catch (r2Err) {
+    console.error(`R2 Upload Failed (${key}):`, r2Err);
+    return null;
+  }
+}
+
 // R2: Gerar Presigned URL para upload direto de vídeos via Client-side
 router.post("/presigned-url", requireAdminAuth, async (req, res) => {
   try {
@@ -41,11 +52,11 @@ router.post("/boat-image", requireAdminAuth, upload.single('image'), async (req,
     const filename = `boat_${Date.now()}.webp`;
     const outBuf = await sharp(req.file.buffer).rotate().resize({ width: 1200, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
 
-    try {
-      const publicUrl = await uploadToR2(outBuf, `boats/${filename}`, "image/webp");
+    const publicUrl = await tryUploadToR2(outBuf, `boats/${filename}`, "image/webp");
+    if (publicUrl) {
       res.json({ success: true, imageUrl: publicUrl });
-    } catch (r2Err) {
-      console.error("R2 Upload Failed:", r2Err);
+    } else {
+      fs.mkdirSync(boatsUploadsDir, { recursive: true });
       const outputPath = path.join(boatsUploadsDir, filename);
       fs.writeFileSync(outputPath, outBuf);
       res.json({ success: true, imageUrl: `/uploads/boats/${filename}` });
@@ -72,11 +83,11 @@ router.post("/boat-document", requireAdminAuth, upload.single('document'), async
       mime = "image/webp";
     }
 
-    try {
-      const publicUrl = await uploadToR2(outBuf, `boats/${filename}`, mime);
+    const publicUrl = await tryUploadToR2(outBuf, `boats/${filename}`, mime);
+    if (publicUrl) {
       res.json({ success: true, documentUrl: publicUrl });
-    } catch (r2Err) {
-      console.error("R2 Upload Failed:", r2Err);
+    } else {
+      fs.mkdirSync(boatsUploadsDir, { recursive: true });
       const outputPath = path.join(boatsUploadsDir, filename);
       fs.writeFileSync(outputPath, outBuf);
       res.json({ success: true, documentUrl: `/uploads/boats/${filename}` });
@@ -118,11 +129,10 @@ router.post("/checklist-image", requireAdminAuth, upload.single('image'), async 
       outMime = req.file.mimetype || "image/jpeg";
     }
 
-    try {
-      const publicUrl = await uploadToR2(outBuf, `checklists/${filename}`, outMime);
+    const publicUrl = await tryUploadToR2(outBuf, `checklists/${filename}`, outMime);
+    if (publicUrl) {
       res.json({ success: true, imageUrl: publicUrl });
-    } catch (r2Err) {
-      console.error("R2 Upload Failed:", r2Err);
+    } else {
       // Fallback local
       fs.mkdirSync(checklistUploadsDir, { recursive: true });
       fs.writeFileSync(path.join(checklistUploadsDir, filename), outBuf);
@@ -161,11 +171,10 @@ router.post("/maintenance-media", requireAnyAuth, upload.array('images', 5), asy
         outMime = file.mimetype || "image/jpeg";
       }
 
-      try {
-        const publicUrl = await uploadToR2(outBuf, `maintenance/${filename}`, outMime);
+      const publicUrl = await tryUploadToR2(outBuf, `maintenance/${filename}`, outMime);
+      if (publicUrl) {
         urls.push(publicUrl);
-      } catch (r2Err) {
-        console.error("R2 Upload Failed in maintenance-media:", r2Err);
+      } else {
         fs.mkdirSync(maintenanceUploadsDir, { recursive: true });
         fs.writeFileSync(path.join(maintenanceUploadsDir, filename), outBuf);
         urls.push(`/uploads/maintenance/${filename}`);
@@ -202,11 +211,11 @@ router.post("/comprovante", requireAdminAuth, upload.single('comprovante'), asyn
       filename = `comp_${Date.now()}_${originalNameClean}`;
     }
 
-    try {
-      const publicUrl = await uploadToR2(outBuf, `comprovantes/${filename}`, mime);
+    const publicUrl = await tryUploadToR2(outBuf, `comprovantes/${filename}`, mime);
+    if (publicUrl) {
       res.json({ success: true, url: publicUrl });
-    } catch (r2Err) {
-      console.error("R2 Upload Failed:", r2Err);
+    } else {
+      fs.mkdirSync(comprovantesUploadsDir, { recursive: true });
       fs.writeFileSync(path.join(comprovantesUploadsDir, filename), outBuf);
       res.json({ success: true, url: `/uploads/comprovantes/${filename}` });
     }
