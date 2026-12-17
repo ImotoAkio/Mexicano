@@ -41,12 +41,14 @@ import {
   Info,
   Play,
   Bell,
-  Calendar
+  Calendar,
+  AlertTriangle,
+  RefreshCw
 } from 'lucide-react';
 import Logo from './Logo';
 import { io } from 'socket.io-client';
 import { notifyServerBuildId } from '../lib/appUpdater';
-import { logAction } from '../db';
+import { logAction, getAdminToken } from '../db';
 import { consumeFuelForEmbarcacao, restoreFuelForEmbarcacao, getFuelInventory } from '../utils/fuelInventory';
 import { getFuelPrice } from '../utils/constants';
 import { OperationsTab } from './MarinaOperador/OperationsTab';
@@ -95,6 +97,14 @@ import {
 } from '../utils/checklistDraftStore';
 import { mergeChecklistEquipamentosByStage } from '../utils/checklistConfig';
 import AdicionarFilaModal from './AdicionarFilaModal';
+import {
+  EMPTY_MARINA_FINANCIAL_BLOCKS,
+  fetchMarinaFinancialBlocks,
+  formatDueDateBR,
+  getReservationFinancialStatus,
+  type MarinaFinancialBlocksMap,
+  type ReservationFinancialStatus,
+} from '../utils/marinaFinancialStatus';
 
 // Jet Ski Reference Images
 // import refJetFrente from '../assets/images/checklist/jet/frente.svg';
@@ -224,11 +234,16 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
     description: string;
     boatCode?: string;
     boatName?: string;
-    icon?: 'anchor' | 'navigation' | 'check' | 'down';
+    icon?: 'anchor' | 'navigation' | 'check' | 'down' | 'alert';
     confirmLabel: string;
-    confirmColor: 'amber' | 'blue' | 'emerald';
+    confirmColor: 'amber' | 'blue' | 'emerald' | 'rose';
+    financialStatus?: ReservationFinancialStatus;
+    hideConfirm?: boolean;
+    onRecheckFinance?: () => Promise<void>;
     onConfirm: () => Promise<void> | void;
   } | null>(null);
+  const [boatBlocks, setBoatBlocks] = useState<MarinaFinancialBlocksMap>(EMPTY_MARINA_FINANCIAL_BLOCKS);
+  const [isRefreshingFinance, setIsRefreshingFinance] = useState(false);
 
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
@@ -236,6 +251,7 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
   const [notifications, setNotifications] = useState<MarinaNotificationItem[]>([]);
   const [pushState, setPushState] = useState<StaffPushState>(() => getStaffPushState());
   const [isActivatingPush, setIsActivatingPush] = useState(false);
+  const [atividadesBadge, setAtividadesBadge] = useState<{ open: number; refacoes: number }>({ open: 0, refacoes: 0 });
   const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
   const currentAdminUserIdRef = useRef<string>('');
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
@@ -247,6 +263,34 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
   const currentUser = { 
     nome: operadorNome || localStorage.getItem('admin_name') || localStorage.getItem('admin_username') || 'Operador' 
   };
+
+  const fetchResumoAtividades = useCallback(async () => {
+    try {
+      const token = getAdminToken();
+      const res = await fetch(
+        `/api/atividades-operacionais/resumo-operador?data=${encodeURIComponent(
+          selectedDate
+        )}&classe=marinheiro&operadorNome=${encodeURIComponent(currentUser.nome)}`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        setAtividadesBadge({
+          open: Number(json.minhasAbertas ?? json.totalAbertas ?? 0),
+          refacoes: Number(json.refacoes ?? 0),
+        });
+      }
+    } catch {}
+  }, [selectedDate, currentUser.nome]);
+
+  useEffect(() => {
+    void fetchResumoAtividades();
+    const onRefresh = () => {
+      void fetchResumoAtividades();
+    };
+    window.addEventListener('atividades-resumo-refresh', onRefresh);
+    return () => window.removeEventListener('atividades-resumo-refresh', onRefresh);
+  }, [fetchResumoAtividades]);
 
 const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' | 'warning' } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -407,6 +451,24 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     return { ok: true, delivered: 0 };
   }, []);
 
+  const fetchBoatBlocks = useCallback(async (forceRefresh = false): Promise<MarinaFinancialBlocksMap | null> => {
+    setIsRefreshingFinance(true);
+    try {
+      const result = await fetchMarinaFinancialBlocks(forceRefresh);
+      if (result) {
+        setBoatBlocks(result);
+      }
+      return result;
+    } finally {
+      setIsRefreshingFinance(false);
+    }
+  }, []);
+
+  const fetchBoatBlocksRef = useRef(fetchBoatBlocks);
+  useEffect(() => {
+    fetchBoatBlocksRef.current = fetchBoatBlocks;
+  }, [fetchBoatBlocks]);
+
   const fetchData = useCallback(async (isInitial = false, forceRefresh = false) => {
     if (isInitial && !dataRef.current) setLoading(true);
     try {
@@ -428,6 +490,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       if (!res.ok) throw new Error('Falha ao obter dados operacionais.');
       const json = await res.json();
       setData(json);
+      void fetchBoatBlocksRef.current(forceRefresh);
     } catch (err: any) {
       if (isInitial && !dataRef.current) setError(err.message);
       showToast("Erro ao conectar ao servidor.", "warning");
@@ -447,6 +510,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     } catch {}
 
     void fetchDataRef.current(true);
+    void fetchBoatBlocksRef.current(false);
     void fetchOperadorNotificationsRef.current();
     void syncStaffPushSubscription().then(() => {
       setPushState(getStaffPushState());
@@ -568,6 +632,19 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       void fetchDataRef.current(false);
     });
 
+    socket.on('finance_updated', () => {
+      void fetchBoatBlocksRef.current(true);
+    });
+
+    const handleFinanceUpdatedWindow = () => {
+      void fetchBoatBlocksRef.current(true);
+    };
+    window.addEventListener('finance_updated', handleFinanceUpdatedWindow);
+
+    socket.on('atividades_operacionais_update', () => {
+      window.dispatchEvent(new CustomEvent('atividades-resumo-refresh'));
+    });
+
     socket.on('config_updated', (payload: any) => {
       if (payload && payload.marina_datas_fechadas !== undefined) {
         setCachedMarinaClosedDates(payload.marina_datas_fechadas);
@@ -632,6 +709,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('finance_updated', handleFinanceUpdatedWindow);
       socket.off('app_version', handleAppVersion);
       socket.disconnect();
     };
@@ -790,7 +868,43 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
 
   const handleMarcarDescida = (reserva: any) => {
     const boat = getEmbarcacao(reserva.embarcacaoId);
+    const client = getCliente(reserva.clienteId);
     const code = getStrictBoatCode(boat, reserva);
+    const finStatus = getReservationFinancialStatus({ reserva, client, boatBlocks });
+
+    if (finStatus.blocksLaunch) {
+      setConfirmModal({
+        isOpen: true,
+        title: 'Descida Bloqueada — Inadimplência',
+        description: finStatus.detail || 'Cliente possui pendência financeira vencida. Conferir com o financeiro ou gerente antes de descer.',
+        boatCode: code,
+        boatName: boat?.nome || reserva.barcoNome,
+        icon: 'alert',
+        confirmLabel: 'Reverificar',
+        confirmColor: 'rose',
+        financialStatus: finStatus,
+        hideConfirm: true,
+        onRecheckFinance: async () => {
+          const freshMap = await fetchBoatBlocks(true);
+          const nextStatus = getReservationFinancialStatus({
+            reserva,
+            client: getCliente(reserva.clienteId),
+            boatBlocks: freshMap || boatBlocks,
+          });
+          if (!nextStatus.blocksLaunch) {
+            setConfirmModal(null);
+            showToast(`Financeiro de ${code} regularizado! Liberado para descida.`, 'success');
+          } else {
+            setConfirmModal((prev) =>
+              prev ? { ...prev, description: nextStatus.detail, financialStatus: nextStatus } : prev
+            );
+            showToast(`Ainda consta inadimplência para ${code}.`, 'warning');
+          }
+        },
+        onConfirm: () => setConfirmModal(null),
+      });
+      return;
+    }
 
     setConfirmModal({
       isOpen: true,
@@ -801,8 +915,10 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       icon: 'down',
       confirmLabel: 'Confirmar Descida',
       confirmColor: 'blue',
+      financialStatus: finStatus,
       onConfirm: async () => {
         setConfirmModal(null);
+        const previousReserva = reserva;
         const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         const updatedReserva = {
           ...reserva,
@@ -820,19 +936,38 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           return { ...prev, reservations };
         });
 
-        showToast(`Descida de ${code} para o píer registrada com sucesso!`, 'success');
-        void markReservationNotificationsRead(reserva.id);
-
         try {
-          await fetch('/api/db/save', {
+          const res = await fetch('/api/db/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
             body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
           });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            setData((prev: any) => {
+              if (!prev) return prev;
+              const reservations = (prev.reservations || []).map((r: any) =>
+                r.id === previousReserva.id ? previousReserva : r
+              );
+              return { ...prev, reservations };
+            });
+            showToast(errData.message || 'Descida bloqueada por pendência financeira.', 'warning');
+            void fetchBoatBlocks(true);
+            return;
+          }
+          showToast(`Descida de ${code} para o píer registrada com sucesso!`, 'success');
+          void markReservationNotificationsRead(reserva.id);
           if (boat) {
             await logAction(currentUser.nome, 'MARCAR_DESCIDA', `Embarcação ${code} desceu para o píer às ${horaAtual}`);
           }
         } catch (err) {
+          setData((prev: any) => {
+            if (!prev) return prev;
+            const reservations = (prev.reservations || []).map((r: any) =>
+              r.id === previousReserva.id ? previousReserva : r
+            );
+            return { ...prev, reservations };
+          });
           showToast('Erro ao sincronizar descida com o servidor.', 'warning');
         }
       }
@@ -854,6 +989,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       confirmColor: 'blue',
       onConfirm: async () => {
         setConfirmModal(null);
+        const previousReserva = reserva;
         const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         const updatedReserva = {
           ...reserva,
@@ -871,20 +1007,39 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           return { ...prev, reservations };
         });
 
-        showToast(`Saída de ${code} registrada com sucesso!`, 'success');
-        void markReservationNotificationsRead(reserva.id);
-
-        // 2. Salva no banco de dados em segundo plano silencioso
+        // 2. Salva no banco de dados
         try {
-          await fetch('/api/db/save', {
+          const res = await fetch('/api/db/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
             body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
           });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            setData((prev: any) => {
+              if (!prev) return prev;
+              const reservations = (prev.reservations || []).map((r: any) =>
+                r.id === previousReserva.id ? previousReserva : r
+              );
+              return { ...prev, reservations };
+            });
+            showToast(errData.message || 'Saída bloqueada por pendência financeira.', 'warning');
+            void fetchBoatBlocks(true);
+            return;
+          }
+          showToast(`Saída de ${code} registrada com sucesso!`, 'success');
+          void markReservationNotificationsRead(reserva.id);
           if (boat) {
             await logAction(currentUser.nome, 'MARCAR_SAIDA', `Embarcação ${code} marcou saída ${horaAtual}`);
           }
         } catch (err) {
+          setData((prev: any) => {
+            if (!prev) return prev;
+            const reservations = (prev.reservations || []).map((r: any) =>
+              r.id === previousReserva.id ? previousReserva : r
+            );
+            return { ...prev, reservations };
+          });
           showToast('Erro ao sincronizar saída com o servidor.', 'warning');
         }
       }
@@ -1649,6 +1804,9 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             onResumeDraft={handleResumeDraft}
             onDiscardDraft={handleDiscardDraft}
             closedDateInfo={getClosedDate(selectedDate) || null}
+            boatBlocks={boatBlocks}
+            onRefreshFinance={() => void fetchBoatBlocks(true)}
+            isRefreshingFinance={isRefreshingFinance}
           />
         )}
 
@@ -1662,6 +1820,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             onOpenAvulsoModal={() => setIsAvulsoModalOpen(true)}
             onViewChecklist={(reserva) => setSelectedViewReserva(reserva)}
             draftSummaries={draftSummaries}
+            boatBlocks={boatBlocks}
           />
         )}
 
@@ -1784,7 +1943,20 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               : 'text-slate-400 hover:text-slate-700'
           }`}
         >
-          <CheckCircle2 className={`w-6 h-6`} />
+          <div className="relative">
+            <CheckCircle2 className={`w-6 h-6`} />
+            {(atividadesBadge.open > 0 || atividadesBadge.refacoes > 0) && (
+              <span
+                className={`absolute -top-2 -right-3 text-[9px] px-1.5 py-0.5 rounded-full font-bold font-mono tabular-nums ${
+                  atividadesBadge.refacoes > 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-teal-100 text-teal-800'
+                }`}
+              >
+                {atividadesBadge.open}
+              </span>
+            )}
+          </div>
           <span className="text-[10px] font-bold uppercase tracking-wider mt-1">Atividades</span>
         </button>
 
@@ -1989,13 +2161,17 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             {/* Ícone e Cabeçalho */}
             <div className="flex items-center gap-3">
               <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 shadow-sm ${
-                confirmModal.confirmColor === 'amber'
+                confirmModal.confirmColor === 'rose'
+                  ? 'bg-rose-100 text-rose-600 border border-rose-200'
+                  : confirmModal.confirmColor === 'amber'
                   ? 'bg-amber-100 text-amber-600 border border-amber-200'
                   : confirmModal.confirmColor === 'emerald'
                   ? 'bg-emerald-100 text-emerald-600 border border-emerald-200'
                   : 'bg-blue-100 text-blue-600 border border-blue-200'
               }`}>
-                {confirmModal.icon === 'anchor' ? (
+                {confirmModal.icon === 'alert' ? (
+                  <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
+                ) : confirmModal.icon === 'anchor' ? (
                   <Anchor className="w-6 h-6 stroke-[2.2]" />
                 ) : confirmModal.icon === 'navigation' ? (
                   <Navigation className="w-6 h-6 stroke-[2.2]" />
@@ -2029,32 +2205,116 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               {confirmModal.description}
             </p>
 
+            {/* Situação Financeira na Descida */}
+            {confirmModal.financialStatus && confirmModal.financialStatus.status !== 'nao_aplicavel' && (
+              confirmModal.financialStatus.status === 'em_dia' ? (
+                <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Financeiro: Em dia — Liberado para descida</span>
+                </div>
+              ) : confirmModal.financialStatus.status === 'alerta_cliente' ? (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Pendência Financeira (outro vínculo)</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800 leading-snug">{confirmModal.financialStatus.detail}</p>
+                </div>
+              ) : confirmModal.financialStatus.status === 'inadimplente' ? (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-rose-950 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>Títulos Vencidos ({confirmModal.financialStatus.blockInfo?.qtdTitulosVencidos || 1})</span>
+                    </span>
+                    {confirmModal.financialStatus.blockInfo?.totalVencido !== undefined && (
+                      <span className="font-mono font-black text-rose-800">
+                        {Number(confirmModal.financialStatus.blockInfo.totalVencido).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  {confirmModal.financialStatus.blockInfo?.oldestDueDate && (
+                    <p className="text-[11px] text-rose-800 font-semibold">
+                      Vencimento mais antigo: {formatDueDateBR(confirmModal.financialStatus.blockInfo.oldestDueDate)}
+                    </p>
+                  )}
+                  {Array.isArray(confirmModal.financialStatus.blockInfo?.titulos) &&
+                    confirmModal.financialStatus.blockInfo!.titulos.length > 0 && (
+                      <div className="space-y-1 max-h-32 overflow-y-auto pt-1 border-t border-rose-200/80">
+                        {confirmModal.financialStatus.blockInfo!.titulos.slice(0, 3).map((t) => (
+                          <div key={t.id} className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="truncate font-medium text-rose-900">{t.descricao}</span>
+                            <span className="font-mono font-bold text-rose-800 shrink-0">
+                              {formatDueDateBR(t.dataVencimento)} ·{' '}
+                              {Number(t.valor || 0).toLocaleString('pt-BR', {
+                                style: 'currency',
+                                currency: 'BRL',
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              ) : null
+            )}
+
             {/* Botões Grandes para Uso Rápido e Seguro no Celular */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmModal(null)}
-                className="py-3.5 px-4 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider transition active:scale-95 cursor-pointer text-center"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const onConf = confirmModal.onConfirm;
-                  onConf();
-                }}
-                className={`py-3.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider text-white shadow-md transition active:scale-95 cursor-pointer text-center ${
-                  confirmModal.confirmColor === 'amber'
-                    ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/30'
-                    : confirmModal.confirmColor === 'emerald'
-                    ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/30'
-                    : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/30'
-                }`}
-              >
-                {confirmModal.confirmLabel}
-              </button>
-            </div>
+            {confirmModal.hideConfirm ? (
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal(null)}
+                  className="py-3.5 px-4 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider transition active:scale-95 cursor-pointer text-center"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="button"
+                  disabled={isRefreshingFinance}
+                  onClick={() => {
+                    if (confirmModal.onRecheckFinance) {
+                      void confirmModal.onRecheckFinance();
+                    }
+                  }}
+                  className="py-3.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider text-white bg-rose-600 hover:bg-rose-700 shadow-md shadow-rose-600/30 transition active:scale-95 cursor-pointer text-center inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingFinance ? 'animate-spin' : ''}`} />
+                  <span>Reverificar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal(null)}
+                  className="py-3.5 px-4 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider transition active:scale-95 cursor-pointer text-center"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const onConf = confirmModal.onConfirm;
+                    onConf();
+                  }}
+                  className={`py-3.5 px-4 rounded-xl font-black text-xs uppercase tracking-wider text-white shadow-md transition active:scale-95 cursor-pointer text-center ${
+                    confirmModal.confirmColor === 'rose'
+                      ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/30'
+                      : confirmModal.confirmColor === 'amber'
+                      ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/30'
+                      : confirmModal.confirmColor === 'emerald'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/30'
+                      : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/30'
+                  }`}
+                >
+                  {confirmModal.confirmLabel}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

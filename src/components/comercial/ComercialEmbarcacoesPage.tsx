@@ -1156,6 +1156,9 @@ export default function ComercialEmbarcacoesPage({
         isReadOnly={!canEditBoat(selectedBoatForEdit)}
         userRole={effectiveRole}
         onDelete={handleDeleteBoat}
+        onOpenProposta={(boatId, cota, lead) => onOpenProposta?.(lead || null, boatId, cota)}
+        onOpenVenda={(boatId, cota, clienteId) => onOpenVenda?.(boatId, cota, clienteId)}
+        onOpenSeaTrial={(boatId) => onOpenSeaTrial?.(null, boatId)}
         onClose={() => setSelectedBoatForEdit(null)}
         onSave={saved => {
           setSelectedBoatForEdit(null);

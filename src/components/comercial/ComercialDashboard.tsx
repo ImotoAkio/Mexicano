@@ -50,6 +50,7 @@ import {
 import ComercialClientesPage from './ComercialClientesPage';
 import ComercialAtivosPage from './ComercialAtivosPage';
 import ComercialEmbarcacoesPage from './ComercialEmbarcacoesPage';
+import ComercialReservasPage from './ComercialReservasPage';
 import ComercialContratosPage from './ComercialContratosPage';
 import ComercialVendasPage from './ComercialVendasPage';
 import ComercialVendaDrawer from './ComercialVendaDrawer';
@@ -411,6 +412,10 @@ export default function ComercialDashboard({ onLogout, operadorNome, embedded = 
           e.preventDefault();
           handleNavSelect('comissoes');
           showToast('Atalho Alt + M → Comissões & Bônus');
+        } else if (key === 'r') {
+          e.preventDefault();
+          handleNavSelect('reservas');
+          showToast('Atalho Alt + R → Reservas');
         }
       }
     };
@@ -459,6 +464,7 @@ export default function ComercialDashboard({ onLogout, operadorNome, embedded = 
       { id: 'nav-dashboard', label: 'Ir para Dashboard', shortcut: 'Alt + D', nav: 'dashboard' },
       { id: 'nav-ativos', label: 'Ir para Ativos & Cotas (Estoque Mexicano)', shortcut: 'Alt + A', nav: 'ativos' },
       { id: 'nav-embarcacoes', label: 'Ir para Frota de Embarcações (Gestão)', shortcut: 'Alt + E', nav: 'embarcacoes' },
+      { id: 'nav-reservas', label: 'Ir para Reservas (Cotas El Mexicano)', shortcut: 'Alt + R', nav: 'reservas' },
       { id: 'nav-vendas', label: 'Ir para Lançamento de Vendas', shortcut: 'Alt + V', nav: 'vendas' },
       { id: 'nav-comissoes', label: 'Ir para Motor de Comissões & Bonificações', shortcut: 'Alt + M', nav: 'comissoes' },
       { id: 'nav-clientes', label: 'Ir para Cadastro de Clientes', shortcut: 'Alt + C', nav: 'clientes' },
@@ -861,6 +867,8 @@ export default function ComercialDashboard({ onLogout, operadorNome, embedded = 
                   setSeaTrialModalOpen(true);
                 }}
               />
+            ) : activeNav === 'reservas' ? (
+              <ComercialReservasPage operadorNome={operadorNome} />
             ) : activeNav === 'contratos' ? (
               <ComercialContratosPage />
             ) : activeNav === 'dashboard' ? (
@@ -1259,7 +1267,7 @@ export default function ComercialDashboard({ onLogout, operadorNome, embedded = 
         preselectedClientId={vendaClientId}
         onSuccess={() => {
           setVendaDrawerOpen(false);
-          fetchDashboardVendas();
+          fetchDashboardData();
         }}
       />
 
@@ -1270,7 +1278,9 @@ export default function ComercialDashboard({ onLogout, operadorNome, embedded = 
         initialLead={seaTrialLead}
         initialBoatId={seaTrialBoatId}
         providedBoats={allBoats}
-        onSuccess={() => setSeaTrialModalOpen(false)}
+        onSuccess={() => {
+          fetchDashboardData();
+        }}
       />
 
       {/* Modal de Catálogo Digital e Captação */}

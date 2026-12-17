@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import {
   AlertTriangle,
   Anchor,
-  Bot,
+  ArrowLeft,
   Calendar,
   Check,
   CheckCheck,
@@ -11,16 +11,18 @@ import {
   CreditCard,
   Edit3,
   Eye,
+  Info,
+  MessageSquare,
   PanelRightClose,
   PanelRightOpen,
   Pause,
+  PenLine,
   Phone,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
-  Sparkles,
   Trash2,
   User,
   UserCheck,
@@ -55,9 +57,41 @@ interface AtendimentoTicket {
   lastMessagePreview: string | null;
   lastMessageAt: number;
   pendingDraftText: string | null;
+  pendingActionJson?: string | null;
   assignedTo: string | null;
   handoffReason: string | null;
 }
+
+interface PendingSystemAction {
+  type:
+    | 'criar_reserva_cliente'
+    | 'cancelar_reserva_cliente'
+    | 'abrir_chamado_cliente'
+    | 'registrar_lead_comercial'
+    | string;
+  summary?: string;
+  payload?: Record<string, any>;
+}
+
+function safeParseAction(raw?: string | null): PendingSystemAction | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') {
+      return parsed as PendingSystemAction;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const ACTION_TYPE_LABELS: Record<string, string> = {
+  criar_reserva_cliente: 'Criar reserva',
+  cancelar_reserva_cliente: 'Cancelar reserva',
+  abrir_chamado_cliente: 'Abrir chamado técnico',
+  registrar_lead_comercial: 'Registrar lead comercial',
+};
 
 interface AtendimentoMessage {
   id: string;
@@ -152,11 +186,41 @@ function formatDateTimeShort(ts?: number | null): string {
   });
 }
 
+function formatDayDivider(ts: number): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86400000);
+  if (diffDays === 0) return 'Hoje';
+  if (diffDays === 1) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function getDayKey(ts: number): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
 function formatCurrencyBr(val: number): string {
   return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function renderInlineWhatsappTokens(line: string, keyPrefix: string): React.ReactNode[] {
+function getInitials(name?: string | null, fallback = 'C'): string {
+  const cleaned = String(name || '').trim();
+  if (!cleaned) return fallback;
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function renderInlineWhatsappTokens(
+  line: string,
+  keyPrefix: string,
+  isDarkBubble: boolean
+): React.ReactNode[] {
   const tokenRegex = /(https?:\/\/[^\s]+)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)|(`[^`\n]+`)/g;
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
@@ -176,7 +240,9 @@ function renderInlineWhatsappTokens(line: string, keyPrefix: string): React.Reac
           href={full}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline text-sky-600 dark:text-sky-300 break-all"
+          className={`underline underline-offset-2 break-all ${
+            isDarkBubble ? 'text-white/95 hover:text-white' : 'text-[#186b77] hover:text-[#135660]'
+          }`}
         >
           {full}
         </a>
@@ -201,7 +267,12 @@ function renderInlineWhatsappTokens(line: string, keyPrefix: string): React.Reac
       );
     } else if (match[5]) {
       parts.push(
-        <code key={key} className="px-1 py-0.5 rounded bg-black/10 font-mono text-[0.85em]">
+        <code
+          key={key}
+          className={`px-1 py-0.5 rounded font-mono text-[0.85em] ${
+            isDarkBubble ? 'bg-white/15' : 'bg-slate-100 text-slate-800'
+          }`}
+        >
           {full.slice(1, -1)}
         </code>
       );
@@ -215,14 +286,28 @@ function renderInlineWhatsappTokens(line: string, keyPrefix: string): React.Reac
   return parts;
 }
 
-function renderWhatsappText(text: string): React.ReactNode {
+function renderWhatsappText(text: string, isDarkBubble = false): React.ReactNode {
   const lines = String(text || '').split('\n');
   return lines.map((line, i) => (
     <React.Fragment key={i}>
-      {renderInlineWhatsappTokens(line, `l${i}`)}
+      {renderInlineWhatsappTokens(line, `l${i}`, isDarkBubble)}
       {i < lines.length - 1 && <br />}
     </React.Fragment>
   ));
+}
+
+function getTicketStatusMeta(t: AtendimentoTicket): { label: string; dotClass: string } {
+  const paused = Boolean(t.aiPausedUntil && Number(t.aiPausedUntil) > Date.now());
+  if (t.status === 'resolvido') {
+    return { label: 'Resolvido', dotClass: 'bg-slate-400' };
+  }
+  if (!t.aiEnabled || t.status === 'em_atendimento') {
+    return { label: paused ? 'Pausado' : 'Em atendimento', dotClass: 'bg-[#186b77]' };
+  }
+  if (t.status === 'aguardando_humano') {
+    return { label: 'Aguardando', dotClass: 'bg-amber-500' };
+  }
+  return { label: 'Automático', dotClass: 'bg-emerald-500' };
 }
 
 export const WhaticketInboxView: React.FC = () => {
@@ -246,11 +331,18 @@ export const WhaticketInboxView: React.FC = () => {
   const [xray, setXray] = useState<TicketXRayData | null>(null);
   const [loadingXray, setLoadingXray] = useState(false);
   const [showXray, setShowXray] = useState(true);
+  const [xrayTab, setXrayTab] = useState<'resumo' | 'registros'>('resumo');
+  const [mobilePane, setMobilePane] = useState<'list' | 'chat' | 'info'>('list');
 
   const [draftEditMode, setDraftEditMode] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [customInstruction, setCustomInstruction] = useState('');
   const [draftBusy, setDraftBusy] = useState(false);
+
+  const [actionPayload, setActionPayload] = useState<Record<string, any>>({});
+  const [sendActionWhatsapp, setSendActionWhatsapp] = useState(true);
+  const [actionWhatsappText, setActionWhatsappText] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
 
   const [manualText, setManualText] = useState('');
   const [pauseOnManualSend, setPauseOnManualSend] = useState(true);
@@ -350,6 +442,7 @@ export const WhaticketInboxView: React.FC = () => {
       setDraftEditMode(false);
       return;
     }
+    setXrayTab('resumo');
     loadTicketThread(selectedTicketId);
     loadTicketXRay(selectedTicketId);
   }, [selectedTicketId, loadTicketThread, loadTicketXRay]);
@@ -358,7 +451,6 @@ export const WhaticketInboxView: React.FC = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, selectedTicketId]);
 
-  // Socket.io tempo real
   useEffect(() => {
     const token = getAdminToken();
     if (!token) return;
@@ -394,6 +486,11 @@ export const WhaticketInboxView: React.FC = () => {
     };
   }, [loadTickets, loadTicketThread, loadTicketXRay]);
 
+  const handleSelectTicket = (ticketId: string) => {
+    setSelectedTicketId(ticketId);
+    setMobilePane('chat');
+  };
+
   const handleToggleAi = async () => {
     if (!selectedTicket) return;
     const nextEnabled = !Boolean(selectedTicket.aiEnabled);
@@ -405,16 +502,16 @@ export const WhaticketInboxView: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.message || 'Falha ao alternar IA.');
+        throw new Error(data.message || 'Falha ao alternar automação.');
       }
       setSelectedTicket(data.ticket);
       loadTickets(true);
       notify(
         'success',
-        nextEnabled ? 'IA reativada neste atendimento.' : 'IA pausada — modo manual ativo.'
+        nextEnabled ? 'Automação reativada neste atendimento.' : 'Automação pausada. Modo manual ativo.'
       );
     } catch (err: any) {
-      notify('error', err.message || 'Erro ao atualizar IA.');
+      notify('error', err.message || 'Erro ao atualizar automação.');
     }
   };
 
@@ -435,10 +532,10 @@ export const WhaticketInboxView: React.FC = () => {
       setSelectedTicket(data.ticket);
       loadTickets(true);
       const labels: Record<string, string> = {
-        bot: 'Atendimento devolvido para a IA.',
+        bot: 'Atendimento reaberto.',
         em_atendimento: 'Atendimento assumido por você.',
         resolvido: 'Atendimento marcado como resolvido.',
-        aguardando_humano: 'Movido para fila aguardando humano.',
+        aguardando_humano: 'Movido para fila aguardando atendimento.',
       };
       notify('success', labels[nextStatus] || 'Status atualizado.');
     } catch (err: any) {
@@ -471,7 +568,7 @@ export const WhaticketInboxView: React.FC = () => {
         loadTicketXRay(selectedTicket.id, true),
         loadTickets(true),
       ]);
-      notify('success', 'Rascunho aprovado e enviado no WhatsApp.');
+      notify('success', 'Resposta enviada no WhatsApp.');
     } catch (err: any) {
       notify('error', err.message || 'Falha ao enviar rascunho.');
     } finally {
@@ -521,16 +618,16 @@ export const WhaticketInboxView: React.FC = () => {
       );
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.message || 'Falha ao gerar sugestão IA.');
+        throw new Error(data.message || 'Falha ao gerar sugestão.');
       }
       if (instructionOverride === undefined) setCustomInstruction('');
       setDraftText(data.draftText || '');
       setSelectedTicket(data.ticket);
       loadTicketXRay(selectedTicket.id, true);
       loadTickets(true);
-      notify('success', `Sugestão gerada (${data.model}, ${data.latencyMs}ms).`);
+      notify('success', `Sugestão gerada em ${data.latencyMs}ms.`);
     } catch (err: any) {
-      notify('error', err.message || 'Erro ao gerar sugestão do Copiloto.');
+      notify('error', err.message || 'Erro ao gerar sugestão de resposta.');
     } finally {
       setDraftBusy(false);
     }
@@ -554,10 +651,7 @@ export const WhaticketInboxView: React.FC = () => {
         throw new Error(data.message || 'Falha ao enviar mensagem.');
       }
       setManualText('');
-      await Promise.all([
-        loadTicketThread(selectedTicket.id, true),
-        loadTickets(true),
-      ]);
+      await Promise.all([loadTicketThread(selectedTicket.id, true), loadTickets(true)]);
     } catch (err: any) {
       notify('error', err.message || 'Erro ao enviar mensagem.');
     } finally {
@@ -565,17 +659,109 @@ export const WhaticketInboxView: React.FC = () => {
     }
   };
 
-  const filterTabs: Array<{ key: TicketFilterKey; label: string; count: number; highlight?: boolean }> =
+  const pendingAction = useMemo(
+    () => safeParseAction(selectedTicket?.pendingActionJson),
+    [selectedTicket?.pendingActionJson]
+  );
+
+  useEffect(() => {
+    if (!pendingAction) {
+      setActionPayload({});
+      setActionWhatsappText('');
+      return;
+    }
+    setActionPayload({ ...(pendingAction.payload || {}) });
+    const draftFallback = selectedTicket?.pendingDraftText?.trim();
+    if (draftFallback) {
+      setActionWhatsappText(draftFallback);
+    } else if (pendingAction.type === 'criar_reserva_cliente') {
+      setActionWhatsappText(
+        `✅ Reserva confirmada para *${pendingAction.payload?.data || ''}* na embarcação *${pendingAction.payload?.embarcacaoNome || ''}*. Qualquer ajuste, conte com a gente!`
+      );
+    } else if (pendingAction.type === 'cancelar_reserva_cliente') {
+      setActionWhatsappText(
+        `✅ Sua reserva do dia *${pendingAction.payload?.data || ''}* foi cancelada conforme solicitado.`
+      );
+    } else if (pendingAction.type === 'abrir_chamado_cliente') {
+      setActionWhatsappText(
+        `✅ Chamado técnico registrado para *${pendingAction.payload?.embarcacaoNome || ''}* (*${pendingAction.payload?.titulo || ''}*). Nossa equipe já está acompanhando.`
+      );
+    } else {
+      setActionWhatsappText(
+        `✅ Seus dados foram registrados com sucesso. Nossa equipe comercial dará continuidade por aqui!`
+      );
+    }
+  }, [pendingAction, selectedTicket?.pendingDraftText]);
+
+  const handleConfirmAction = async () => {
+    if (!selectedTicket || !pendingAction) return;
+    setActionBusy(true);
+    try {
+      const res = await fetchWithAuth(
+        `/api/wa-atendimento/tickets/${selectedTicket.id}/action/confirm`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            payload: actionPayload,
+            sendWhatsappConfirmation: sendActionWhatsapp,
+            confirmationMessage: actionWhatsappText,
+            clearDraft: true,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Falha ao confirmar ação no sistema.');
+      }
+      await Promise.all([
+        loadTicketThread(selectedTicket.id, true),
+        loadTicketXRay(selectedTicket.id, true),
+        loadTickets(true),
+      ]);
+      notify('success', data.resultSummary || 'Ação executada no sistema.');
+    } catch (err: any) {
+      notify('error', err.message || 'Erro ao executar ação.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRejectAction = async () => {
+    if (!selectedTicket || !pendingAction) return;
+    setActionBusy(true);
+    try {
+      const res = await fetchWithAuth(
+        `/api/wa-atendimento/tickets/${selectedTicket.id}/action/reject`,
+        { method: 'POST' }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Falha ao recusar ação.');
+      }
+      await Promise.all([
+        loadTicketThread(selectedTicket.id, true),
+        loadTickets(true),
+      ]);
+      notify('success', 'Ação pendente descartada.');
+    } catch (err: any) {
+      notify('error', err.message || 'Erro ao recusar ação.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const filterTabs: Array<{ key: TicketFilterKey; label: string; count: number; hasAlert?: boolean }> =
     useMemo(
       () => [
         { key: 'todos', label: 'Todos', count: counts.todos },
         {
           key: 'aguardando',
-          label: 'Aprovar / Fila',
+          label: 'Aprovar',
           count: counts.aguardando,
-          highlight: counts.aguardando > 0,
+          hasAlert: counts.aguardando > 0,
         },
-        { key: 'bot', label: 'IA', count: counts.bot },
+        { key: 'bot', label: 'Automático', count: counts.bot },
         { key: 'em_atendimento', label: 'Atendendo', count: counts.em_atendimento },
         { key: 'resolvido', label: 'Resolvidos', count: counts.resolvido },
       ],
@@ -589,66 +775,84 @@ export const WhaticketInboxView: React.FC = () => {
   const activeDraft = selectedTicket?.pendingDraftText || '';
 
   return (
-    <div className="flex flex-col flex-1 h-full min-h-[520px] bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-0 h-full bg-white overflow-hidden">
       {banner && (
         <div
-          className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b ${
+          className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b shrink-0 ${
             banner.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-rose-50 text-rose-800 border-rose-200'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
+              : 'bg-rose-50 text-rose-800 border-rose-200/80'
           }`}
         >
           <span>{banner.text}</span>
-          <button onClick={() => setBanner(null)} className="p-0.5 hover:opacity-70">
-            <X className="w-3.5 h-3.5" />
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="p-0.5 rounded hover:bg-black/5 transition-colors"
+            aria-label="Fechar aviso"
+          >
+            <X className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
         </div>
       )}
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
-        {/* COLUNA 1: FILA DE TICKETS */}
-        <div className="lg:col-span-3 border-r border-slate-200 flex flex-col min-h-0 bg-slate-50/40">
-          <div className="p-3 border-b border-slate-200 space-y-2.5 bg-white">
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* COLUNA 1: FILA DE CONVERSAS */}
+        <aside
+          className={`${
+            mobilePane === 'list' ? 'flex' : 'hidden lg:flex'
+          } w-full lg:w-[320px] xl:w-[340px] shrink-0 border-r border-slate-200/80 flex-col min-h-0 bg-white`}
+        >
+          <div className="p-3 border-b border-slate-200/80 space-y-2.5 shrink-0">
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                  strokeWidth={1.5}
+                />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Buscar contato ou número..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
+                  placeholder="Buscar por nome ou telefone"
+                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#186b77]/20 focus:border-[#186b77] transition-colors"
                 />
               </div>
               <button
+                type="button"
                 onClick={() => loadTickets()}
                 disabled={loadingTickets}
                 title="Atualizar fila"
-                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 inline-flex items-center justify-center disabled:opacity-50 transition-colors"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingTickets ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`w-4 h-4 ${loadingTickets ? 'animate-spin' : ''}`}
+                  strokeWidth={1.5}
+                />
               </button>
             </div>
 
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+            <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
               {filterTabs.map((t) => {
                 const active = filter === t.key;
                 return (
                   <button
                     key={t.key}
+                    type="button"
                     onClick={() => setFilter(t.key)}
-                    className={`shrink-0 px-2 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1 ${
+                    className={`shrink-0 h-7 px-2.5 rounded-md text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
                       active
-                        ? 'bg-teal-600 text-white shadow-sm'
-                        : t.highlight
-                          ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? 'bg-[#186b77]/10 text-[#186b77]'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
+                    {t.hasAlert && !active && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                    )}
                     <span>{t.label}</span>
                     <span
-                      className={`px-1 rounded text-[10px] ${
-                        active ? 'bg-white/20 text-white' : 'bg-white/80 text-slate-700'
+                      className={`text-[11px] tabular-nums ${
+                        active ? 'text-[#186b77]/80' : 'text-slate-400'
                       }`}
                     >
                       {t.count}
@@ -659,81 +863,88 @@ export const WhaticketInboxView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-            {tickets.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-400">
-                Nenhum atendimento encontrado nesta fila.
+          <div className="flex-1 overflow-y-auto light-scrollbar divide-y divide-slate-100">
+            {loadingTickets && tickets.length === 0 ? (
+              <div className="p-3 space-y-2">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div key={idx} className="p-3 rounded-lg bg-slate-50 animate-pulse space-y-2">
+                    <div className="flex justify-between">
+                      <div className="h-3.5 w-32 bg-slate-200 rounded" />
+                      <div className="h-3 w-10 bg-slate-200 rounded" />
+                    </div>
+                    <div className="h-3 w-48 bg-slate-200/80 rounded" />
+                    <div className="h-3 w-24 bg-slate-200/60 rounded" />
+                  </div>
+                ))}
+              </div>
+            ) : tickets.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                Nenhuma conversa encontrada nesta fila.
               </div>
             ) : (
               tickets.map((t) => {
                 const selected = t.id === selectedTicketId;
                 const hasDraft = Boolean(t.pendingDraftText && t.pendingDraftText.trim());
-                const paused = Boolean(t.aiPausedUntil && Number(t.aiPausedUntil) > Date.now());
+                const statusMeta = getTicketStatusMeta(t);
 
                 return (
                   <button
                     key={t.id}
-                    onClick={() => setSelectedTicketId(t.id)}
-                    className={`w-full text-left px-3 py-2.5 transition-colors flex flex-col gap-1 ${
-                      selected
-                        ? 'bg-teal-50/90 border-l-4 border-l-teal-600'
-                        : 'hover:bg-white bg-transparent border-l-4 border-l-transparent'
+                    type="button"
+                    onClick={() => handleSelectTicket(t.id)}
+                    className={`w-full text-left px-4 py-3 transition-colors flex flex-col gap-1 focus:outline-none focus-visible:bg-slate-50 ${
+                      selected ? 'bg-[#186b77]/[0.07]' : 'hover:bg-slate-50/80 bg-white'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-xs text-slate-800 truncate">
+                      <span
+                        className={`text-[13px] truncate ${
+                          selected ? 'font-semibold text-slate-900' : 'font-medium text-slate-900'
+                        }`}
+                      >
                         {t.contactName || t.phoneDigits || t.remoteJid}
                       </span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
+                      <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
                         {formatTimeShort(t.lastMessageAt)}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500 truncate">
+                      <span className="text-xs text-slate-500 truncate">
                         {t.lastMessagePreview || 'Sem mensagens'}
                       </span>
                       {Number(t.unreadCount || 0) > 0 && (
-                        <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-600 text-white text-[10px] font-bold flex items-center justify-center">
+                        <span className="shrink-0 min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#186b77] text-white text-[11px] font-medium tabular-nums inline-flex items-center justify-center">
                           {t.unreadCount}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 truncate">
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                        <span>{statusMeta.label}</span>
+                      </span>
+
                       {hasDraft && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">
-                          <Sparkles className="w-2.5 h-2.5" />
-                          Rascunho IA
-                        </span>
-                      )}
-                      {t.status === 'resolvido' ? (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-medium">
-                          Resolvido
-                        </span>
-                      ) : !t.aiEnabled || t.status === 'em_atendimento' ? (
-                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-medium">
-                          {paused ? 'IA Pausada' : 'Humano'}
-                        </span>
-                      ) : t.status === 'aguardando_humano' ? (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-medium">
-                          Aguardando
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-medium">
-                          IA Ativa
+                        <span className="inline-flex items-center gap-1 text-amber-700 font-medium shrink-0">
+                          <span aria-hidden="true">·</span>
+                          <span>Rascunho</span>
                         </span>
                       )}
 
                       {t.clienteId && (
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                          className={`inline-flex items-center gap-1 shrink-0 ${
                             t.clienteStatusFinanceiro === 'inadimplente'
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-teal-100 text-teal-800'
+                              ? 'text-rose-600 font-medium'
+                              : 'text-slate-500'
                           }`}
                         >
-                          {t.clienteStatusFinanceiro === 'inadimplente' ? 'Inadimplente' : 'Cotista'}
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t.clienteStatusFinanceiro === 'inadimplente' ? 'Inadimplente' : 'Cotista'}
+                          </span>
                         </span>
                       )}
                     </div>
@@ -742,235 +953,366 @@ export const WhaticketInboxView: React.FC = () => {
               })
             )}
           </div>
-        </div>
+        </aside>
 
-        {/* COLUNA 2: CHAT + COPILOTO */}
-        <div
+        {/* COLUNA 2: CONVERSA E RESPOSTA */}
+        <section
           className={`${
-            showXray ? 'lg:col-span-6' : 'lg:col-span-9'
-          } flex flex-col min-h-0 bg-slate-100/70`}
+            mobilePane === 'chat' ? 'flex' : 'hidden lg:flex'
+          } flex-1 min-w-0 flex-col min-h-0 bg-[#f6f8f9]`}
         >
           {!selectedTicket ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
-              <Bot className="w-10 h-10 mb-3 text-slate-300" />
-              <p className="text-sm font-semibold text-slate-600">Selecione uma conversa na fila</p>
-              <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                Aqui você acompanha o histórico em tempo real, aprova ou edita rascunhos do Copiloto IA e
-                responde diretamente pelo WhatsApp.
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+              <div className="w-11 h-11 rounded-full bg-white border border-slate-200/80 flex items-center justify-center text-slate-400 mb-3">
+                <MessageSquare className="w-5 h-5" strokeWidth={1.5} />
+              </div>
+              <p className="text-sm font-medium text-slate-800">Selecione uma conversa</p>
+              <p className="text-xs text-slate-500 mt-1 max-w-sm leading-relaxed">
+                Escolha um atendimento na lista ao lado para ler o histórico, revisar rascunhos
+                sugeridos ou responder pelo WhatsApp.
               </p>
             </div>
           ) : (
             <>
-              {/* Header do Ticket */}
-              <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-sm text-slate-800 truncate">
-                      {selectedTicket.contactName || selectedTicket.phoneDigits}
-                    </h3>
-                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono">
-                      {selectedTicket.instanceName}
-                    </span>
-                    {isPausedNow && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium">
-                        <Clock className="w-2.5 h-2.5" />
-                        IA pausada até {formatTimeShort(selectedTicket.aiPausedUntil)}
-                      </span>
-                    )}
+              {/* Cabeçalho da conversa */}
+              <div className="px-4 py-3 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePane('list')}
+                    className="lg:hidden h-8 w-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center shrink-0"
+                    aria-label="Voltar para lista"
+                  >
+                    <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
+                  </button>
+                  <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200/70 text-slate-700 flex items-center justify-center text-xs font-medium shrink-0">
+                    {getInitials(selectedTicket.contactName || selectedTicket.phoneDigits)}
                   </div>
-                  <p className="text-[11px] text-slate-500 flex items-center gap-2">
-                    <span>+{selectedTicket.phoneDigits || selectedTicket.canonicalPhoneKey}</span>
-                    {selectedTicket.assignedTo && (
-                      <span className="text-sky-700">• Responsável: {selectedTicket.assignedTo}</span>
-                    )}
-                  </p>
+                  <div className="min-w-0">
+                    <h2 className="font-semibold text-sm text-slate-900 truncate">
+                      {selectedTicket.contactName || selectedTicket.phoneDigits}
+                    </h2>
+                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                      <span className="tabular-nums">
+                        +{selectedTicket.phoneDigits || selectedTicket.canonicalPhoneKey}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{selectedTicket.instanceName}</span>
+                      {isPausedNow && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-amber-700 font-medium tabular-nums">
+                            <Clock className="w-3 h-3" strokeWidth={1.5} />
+                            Pausado até {formatTimeShort(selectedTicket.aiPausedUntil)}
+                          </span>
+                        </>
+                      )}
+                      {selectedTicket.assignedTo && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-600">{selectedTicket.assignedTo}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={() => handleRegenerateDraft('')}
                     disabled={draftBusy}
-                    title="Gerar sugestão de resposta com a IA para revisar antes de enviar"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-medium disabled:opacity-50"
+                    title="Gerar sugestão de resposta para revisar antes de enviar"
+                    className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium disabled:opacity-50 transition-colors"
                   >
-                    <Sparkles className={`w-3.5 h-3.5 ${draftBusy ? 'animate-spin' : ''}`} />
-                    Sugerir IA
+                    <PenLine
+                      className={`w-3.5 h-3.5 ${draftBusy ? 'opacity-50' : ''}`}
+                      strokeWidth={1.5}
+                    />
+                    <span>Sugerir resposta</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={handleToggleAi}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
-                      selectedTicket.aiEnabled
-                        ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                    }`}
+                    className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium transition-colors"
                   >
                     {selectedTicket.aiEnabled ? (
                       <>
-                        <Pause className="w-3.5 h-3.5" />
-                        Pausar IA
+                        <Pause className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+                        <span>Pausar automação</span>
                       </>
                     ) : (
                       <>
-                        <Play className="w-3.5 h-3.5" />
-                        Reativar IA
+                        <Play className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                        <span>Reativar automação</span>
                       </>
                     )}
                   </button>
 
                   {selectedTicket.status !== 'em_atendimento' && (
                     <button
+                      type="button"
                       onClick={() => handleStatusChange('em_atendimento')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-medium"
+                      className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium transition-colors"
                     >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      Assumir
+                      <UserCheck className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+                      <span>Assumir</span>
                     </button>
                   )}
 
                   {selectedTicket.status !== 'resolvido' ? (
                     <button
+                      type="button"
                       onClick={() => handleStatusChange('resolvido')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                      className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#186b77] hover:bg-[#135660] text-white text-xs font-medium transition-colors"
                     >
-                      <CheckCheck className="w-3.5 h-3.5" />
-                      Resolver
+                      <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>Resolver</span>
                     </button>
                   ) : (
                     <button
+                      type="button"
                       onClick={() => handleStatusChange('bot')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-medium"
+                      className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium transition-colors"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Reabrir
+                      <RotateCcw className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+                      <span>Reabrir</span>
                     </button>
                   )}
 
                   <button
+                    type="button"
+                    onClick={() => setMobilePane('info')}
+                    className="lg:hidden h-8 w-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center"
+                    title="Detalhes do cliente"
+                    aria-label="Detalhes do cliente"
+                  >
+                    <Info className="w-4 h-4" strokeWidth={1.5} />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setShowXray((v) => !v)}
-                    title={showXray ? 'Ocultar Raio-X do Cliente' : 'Mostrar Raio-X do Cliente'}
-                    className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    title={showXray ? 'Ocultar detalhes do cliente' : 'Mostrar detalhes do cliente'}
+                    className="hidden lg:inline-flex h-8 w-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 items-center justify-center transition-colors"
                   >
                     {showXray ? (
-                      <PanelRightClose className="w-4 h-4" />
+                      <PanelRightClose className="w-4 h-4" strokeWidth={1.5} />
                     ) : (
-                      <PanelRightOpen className="w-4 h-4" />
+                      <PanelRightOpen className="w-4 h-4" strokeWidth={1.5} />
                     )}
                   </button>
                 </div>
               </div>
 
               {/* Lista de mensagens */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex-1 overflow-y-auto light-scrollbar px-4 sm:px-6 py-4 space-y-3">
                 {loadingMessages && messages.length === 0 ? (
-                  <div className="text-center text-xs text-slate-400 py-8">Carregando mensagens...</div>
+                  <div className="space-y-3 py-4">
+                    <div className="h-12 w-60 bg-white border border-slate-200/70 rounded-2xl animate-pulse" />
+                    <div className="h-14 w-72 bg-slate-200/70 rounded-2xl ml-auto animate-pulse" />
+                    <div className="h-10 w-52 bg-white border border-slate-200/70 rounded-2xl animate-pulse" />
+                  </div>
                 ) : messages.length === 0 ? (
-                  <div className="text-center text-xs text-slate-400 py-8">
-                    Nenhuma mensagem registrada ainda.
+                  <div className="text-center text-xs text-slate-500 py-10">
+                    Nenhuma mensagem registrada nesta conversa.
                   </div>
                 ) : (
-                  messages.map((m) => {
+                  messages.map((m, idx) => {
                     const isOut = m.direction === 'out';
                     const isAi = m.senderType === 'ai';
+                    const isDarkBubble = isOut && !isAi;
                     const textBody = m.body || m.transcript || `[${m.messageType}]`;
 
+                    const currentDayKey = getDayKey(m.createdAt);
+                    const prevDayKey = idx > 0 ? getDayKey(messages[idx - 1].createdAt) : '';
+                    const showDaySeparator = idx === 0 || currentDayKey !== prevDayKey;
+
                     return (
-                      <div
-                        key={m.id}
-                        className={`flex flex-col ${isOut ? 'items-end' : 'items-start'}`}
-                      >
-                        <div
-                          className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
-                            !isOut
-                              ? 'bg-white text-slate-800 border border-slate-200 rounded-tl-sm'
-                              : isAi
-                                ? 'bg-indigo-600 text-white rounded-tr-sm'
-                                : 'bg-teal-700 text-white rounded-tr-sm'
-                          }`}
-                        >
-                          {m.quotedText && (
-                            <div
-                              className={`mb-1.5 px-2 py-1 rounded border-l-2 text-[11px] opacity-85 ${
-                                isOut
-                                  ? 'bg-black/15 border-white/60'
-                                  : 'bg-slate-100 border-teal-500 text-slate-600'
-                              }`}
-                            >
-                              {m.quotedText}
-                            </div>
-                          )}
-                          <div className="whitespace-pre-wrap break-words">
-                            {renderWhatsappText(textBody)}
+                      <React.Fragment key={m.id}>
+                        {showDaySeparator && (
+                          <div className="flex justify-center py-1">
+                            <span className="px-2.5 py-0.5 rounded-full bg-white border border-slate-200/80 text-[11px] text-slate-500 tabular-nums">
+                              {formatDayDivider(m.createdAt)}
+                            </span>
                           </div>
+                        )}
+
+                        <div className={`flex flex-col ${isOut ? 'items-end' : 'items-start'}`}>
+                          <div
+                            className={`max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                              !isOut
+                                ? 'bg-white text-slate-800 border border-slate-200/80 rounded-tl-sm shadow-[0_1px_1px_rgba(0,0,0,0.02)]'
+                                : isAi
+                                  ? 'bg-[#eaf1f2] text-slate-900 border border-[#d5e3e5] rounded-tr-sm'
+                                  : 'bg-[#186b77] text-white rounded-tr-sm'
+                            }`}
+                          >
+                            {m.quotedText && (
+                              <div
+                                className={`mb-2 px-2.5 py-1.5 rounded-lg text-xs ${
+                                  isDarkBubble
+                                    ? 'bg-white/15 text-white/90'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {m.quotedText}
+                              </div>
+                            )}
+                            <div className="whitespace-pre-wrap break-words">
+                              {renderWhatsappText(textBody, isDarkBubble)}
+                            </div>
+                          </div>
+                          <span className="mt-1 px-1 text-[11px] text-slate-400 tabular-nums">
+                            {isOut
+                              ? isAi
+                                ? m.senderName || 'Assistente automático'
+                                : m.senderName || 'Você'
+                              : m.senderName || 'Cliente'}{' '}
+                            · {formatTimeShort(m.createdAt)}
+                          </span>
                         </div>
-                        <span className="mt-1 px-1 text-[10px] text-slate-400">
-                          {isOut ? (isAi ? m.senderName || 'IA' : m.senderName || 'Você') : m.senderName || 'Cliente'}{' '}
-                          • {formatTimeShort(m.createdAt)}
-                        </span>
-                      </div>
+                      </React.Fragment>
                     );
                   })
                 )}
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* CARD COPILOTO IA */}
+              {/* Painel de confirmação de ação no sistema */}
+              {pendingAction && (
+                <div className="mx-4 mb-3 rounded-xl border border-[#186b77]/30 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.04)] overflow-hidden shrink-0">
+                  <div className="px-3.5 py-2 bg-[#186b77]/[0.06] border-b border-[#186b77]/15 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
+                      <span className="w-2 h-2 rounded-full bg-[#186b77] shrink-0" />
+                      <span>
+                        Ação aguardando confirmação ·{' '}
+                        {ACTION_TYPE_LABELS[pendingAction.type] || pendingAction.type}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRejectAction}
+                      disabled={actionBusy}
+                      className="h-7 px-2 rounded-md bg-white hover:bg-rose-50 border border-slate-200 text-rose-600 text-[11px] font-medium disabled:opacity-50 transition-colors"
+                    >
+                      Descartar
+                    </button>
+                  </div>
+
+                  <div className="p-3 space-y-2.5 text-xs">
+                    {pendingAction.summary && (
+                      <p className="text-slate-700 leading-relaxed">{pendingAction.summary}</p>
+                    )}
+
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={sendActionWhatsapp}
+                        onChange={(e) => setSendActionWhatsapp(e.target.checked)}
+                        className="rounded border-slate-300 text-[#186b77] focus:ring-[#186b77]"
+                      />
+                      <span>Enviar mensagem de confirmação ao cliente no WhatsApp</span>
+                    </label>
+
+                    {sendActionWhatsapp && (
+                      <textarea
+                        value={actionWhatsappText}
+                        onChange={(e) => setActionWhatsappText(e.target.value)}
+                        rows={2}
+                        className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#186b77]/20 focus:border-[#186b77]"
+                      />
+                    )}
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleConfirmAction}
+                        disabled={actionBusy}
+                        className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#186b77] hover:bg-[#135660] text-white text-xs font-medium disabled:opacity-50 transition-colors"
+                      >
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{actionBusy ? 'Executando...' : 'Confirmar e executar'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Painel de revisão de rascunho */}
               {activeDraft && (
-                <div className="mx-3 mb-2 rounded-xl border-2 border-amber-300 bg-amber-50/95 shadow-sm overflow-hidden">
-                  <div className="px-3 py-2 bg-amber-100/80 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Copiloto IA — Rascunho para aprovação</span>
+                <div className="mx-4 mb-3 rounded-xl border border-amber-200/90 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.04)] overflow-hidden shrink-0">
+                  <div className="px-3.5 py-2 bg-amber-50/60 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                      <span>Rascunho aguardando aprovação</span>
                     </div>
                     <div className="flex items-center gap-1">
                       <button
+                        type="button"
                         onClick={() => {
                           if (!draftEditMode) setDraftText(activeDraft);
                           setDraftEditMode((v) => !v);
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-medium"
+                        className="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition-colors"
                       >
                         {draftEditMode ? (
                           <>
-                            <Eye className="w-3 h-3" />
-                            Prévia
+                            <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>Prévia</span>
                           </>
                         ) : (
                           <>
-                            <Edit3 className="w-3 h-3" />
-                            Editar
+                            <Edit3 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>Editar</span>
                           </>
                         )}
                       </button>
                       <button
-                        onClick={() => handleRegenerateDraft('Reescreva de forma mais curta e direta, mantendo formatação WhatsApp.')}
+                        type="button"
+                        onClick={() =>
+                          handleRegenerateDraft(
+                            'Reescreva de forma mais curta e direta, mantendo formatação WhatsApp.'
+                          )
+                        }
                         disabled={draftBusy}
-                        className="px-2 py-1 rounded bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-medium disabled:opacity-50"
+                        className="h-7 px-2 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium disabled:opacity-50 transition-colors"
                       >
                         Mais curto
                       </button>
                       <button
-                        onClick={() => handleRegenerateDraft('Reescreva em tom mais formal e institucional, mantendo formatação WhatsApp.')}
+                        type="button"
+                        onClick={() =>
+                          handleRegenerateDraft(
+                            'Reescreva em tom mais formal e institucional, mantendo formatação WhatsApp.'
+                          )
+                        }
                         disabled={draftBusy}
-                        className="px-2 py-1 rounded bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-medium disabled:opacity-50"
+                        className="h-7 px-2 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium disabled:opacity-50 transition-colors"
                       >
                         Mais formal
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleRegenerateDraft('')}
                         disabled={draftBusy}
-                        title="Gerar outra opção"
-                        className="p-1 rounded bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 disabled:opacity-50"
+                        title="Gerar nova sugestão"
+                        className="h-7 w-7 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 inline-flex items-center justify-center disabled:opacity-50 transition-colors"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 ${draftBusy ? 'animate-spin' : ''}`} />
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${draftBusy ? 'animate-spin' : ''}`}
+                          strokeWidth={1.5}
+                        />
                       </button>
                       <button
+                        type="button"
                         onClick={handleDiscardDraft}
                         disabled={draftBusy}
                         title="Descartar rascunho"
-                        className="p-1 rounded bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 disabled:opacity-50"
+                        className="h-7 w-7 rounded-md bg-white hover:bg-rose-50 border border-slate-200 text-rose-600 inline-flex items-center justify-center disabled:opacity-50 transition-colors"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
                     </div>
                   </div>
@@ -981,11 +1323,11 @@ export const WhaticketInboxView: React.FC = () => {
                         value={draftText}
                         onChange={(e) => setDraftText(e.target.value)}
                         rows={4}
-                        className="w-full p-2.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        className="w-full p-2.5 text-[13px] bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#186b77]/20 focus:border-[#186b77]"
                       />
                     ) : (
-                      <div className="p-2.5 rounded-lg bg-white border border-amber-200 text-xs text-slate-800 max-h-40 overflow-y-auto leading-relaxed">
-                        {renderWhatsappText(draftText || activeDraft)}
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[13px] text-slate-800 max-h-36 overflow-y-auto light-scrollbar leading-relaxed">
+                        {renderWhatsappText(draftText || activeDraft, false)}
                       </div>
                     )}
 
@@ -1000,35 +1342,37 @@ export const WhaticketInboxView: React.FC = () => {
                             handleRegenerateDraft();
                           }
                         }}
-                        placeholder="Instrução rápida para a IA ajustar (ex: peça o horário da saída)..."
-                        className="flex-1 min-w-[200px] px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400/40"
+                        placeholder="Instrução rápida para ajustar (ex: peça o horário da saída)"
+                        className="flex-1 min-w-[200px] h-8 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#186b77]/20 focus:border-[#186b77]"
                       />
                       {customInstruction.trim() && (
                         <button
+                          type="button"
                           onClick={() => handleRegenerateDraft()}
                           disabled={draftBusy}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium disabled:opacity-50"
+                          className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium disabled:opacity-50 transition-colors"
                         >
-                          Ajustar IA
+                          Aplicar
                         </button>
                       )}
                       <button
+                        type="button"
                         onClick={handleApproveDraft}
                         disabled={draftBusy}
-                        className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
+                        className="ml-auto h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#186b77] hover:bg-[#135660] text-white text-xs font-medium disabled:opacity-50 transition-colors"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        Aprovar e Enviar
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>Aprovar e enviar</span>
                       </button>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* COMPOSER MANUAL */}
+              {/* Campo de resposta manual */}
               <form
                 onSubmit={handleSendManual}
-                className="p-3 bg-white border-t border-slate-200 space-y-2"
+                className="px-4 py-3 bg-white border-t border-slate-200/80 space-y-2 shrink-0"
               >
                 <div className="flex items-end gap-2">
                   <textarea
@@ -1041,273 +1385,364 @@ export const WhaticketInboxView: React.FC = () => {
                       }
                     }}
                     rows={2}
-                    placeholder="Escreva uma resposta manual para o WhatsApp (Enter envia, Shift+Enter quebra linha)..."
-                    className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl resize-none focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
+                    placeholder="Escreva uma mensagem para o WhatsApp"
+                    className="flex-1 px-3 py-2 text-[13px] bg-slate-50 border border-slate-200 rounded-lg resize-none text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#186b77]/20 focus:border-[#186b77] transition-colors"
                   />
                   <button
                     type="submit"
                     disabled={sendingManual || !manualText.trim()}
-                    className="h-[52px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                    className="h-[54px] px-4 rounded-lg bg-[#186b77] hover:bg-[#135660] text-white text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-45 shrink-0 transition-colors"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    Enviar
+                    <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>Enviar</span>
                   </button>
                 </div>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={pauseOnManualSend}
-                    onChange={(e) => setPauseOnManualSend(e.target.checked)}
-                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                  />
-                  Pausar IA automaticamente pelo tempo configurado ao enviar manualmente
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={pauseOnManualSend}
+                      onChange={(e) => setPauseOnManualSend(e.target.checked)}
+                      className="rounded border-slate-300 text-[#186b77] focus:ring-[#186b77]"
+                    />
+                    <span>Pausar automação ao enviar manualmente</span>
+                  </label>
+                  <span className="hidden sm:inline text-slate-400">
+                    Enter envia · Shift+Enter quebra linha
+                  </span>
+                </div>
               </form>
             </>
           )}
-        </div>
+        </section>
 
-        {/* COLUNA 3: RAIO-X DO CLIENTE */}
-        {showXray && (
-          <div className="lg:col-span-3 border-l border-slate-200 bg-white flex flex-col min-h-0 overflow-y-auto">
-            <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                Raio-X do Cliente
-              </span>
+        {/* COLUNA 3: DETALHES DO CLIENTE */}
+        {(showXray || mobilePane === 'info') && (
+          <aside
+            className={`${
+              mobilePane === 'info' ? 'flex' : showXray ? 'hidden lg:flex' : 'hidden'
+            } w-full lg:w-[310px] xl:w-[336px] shrink-0 border-l border-slate-200/80 bg-white flex-col min-h-0`}
+          >
+            <div className="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobilePane('chat')}
+                  className="lg:hidden h-7 w-7 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center"
+                  aria-label="Voltar para conversa"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+                <span className="text-xs font-semibold text-slate-900">Detalhes do cliente</span>
+              </div>
+
               {selectedTicketId && (
                 <button
+                  type="button"
                   onClick={() => loadTicketXRay(selectedTicketId)}
                   disabled={loadingXray}
-                  className="p-1 rounded hover:bg-slate-100 text-slate-500"
-                  title="Recarregar Raio-X"
+                  className="h-7 w-7 rounded-md hover:bg-slate-100 text-slate-500 inline-flex items-center justify-center transition-colors"
+                  title="Atualizar dados"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingXray ? 'animate-spin' : ''}`} />
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${loadingXray ? 'animate-spin' : ''}`}
+                    strokeWidth={1.5}
+                  />
                 </button>
               )}
             </div>
 
-            {!selectedTicket ? (
-              <div className="p-5 text-center text-xs text-slate-400">
-                Selecione um ticket para ver ficha do cotista, embarcações, reservas e financeiro.
-              </div>
-            ) : !xray ? (
-              <div className="p-5 text-center text-xs text-slate-400">Carregando dados...</div>
-            ) : (
-              <div className="p-3.5 space-y-4 text-xs">
-                {/* Ficha Cliente */}
-                {xray.cliente ? (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-8 h-8 rounded-full bg-teal-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
-                          {xray.cliente.nome.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-800 truncate">{xray.cliente.nome}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {xray.cliente.plano || 'Plano padrão'} • {xray.cliente.status || 'ativo'}
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          xray.cliente.statusFinanceiro === 'inadimplente'
-                            ? 'bg-rose-100 text-rose-700'
-                            : 'bg-emerald-100 text-emerald-700'
-                        }`}
-                      >
-                        {xray.cliente.statusFinanceiro === 'inadimplente' ? 'Inadimplente' : 'Em dia'}
-                      </span>
-                    </div>
-
-                    <div className="pt-1 space-y-1 text-[11px] text-slate-600">
-                      <div className="flex items-center gap-1.5">
-                        <Phone className="w-3 h-3 text-slate-400" />
-                        <span>{xray.cliente.telefone || selectedTicket.phoneDigits}</span>
-                      </div>
-                      {xray.cliente.email && (
-                        <div className="flex items-center gap-1.5 truncate">
-                          <User className="w-3 h-3 text-slate-400" />
-                          <span className="truncate">{xray.cliente.email}</span>
-                        </div>
-                      )}
-                      {xray.cliente.observacoesFinanceiras && (
-                        <div className="mt-1.5 p-2 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
-                          {xray.cliente.observacoesFinanceiras}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-slate-500 space-y-1">
-                    <p className="font-semibold text-slate-700">Visitante / Sem cadastro</p>
-                    <p className="text-[11px]">
-                      Número +{selectedTicket.phoneDigits || selectedTicket.canonicalPhoneKey} não
-                      vinculado a um cotista no cadastro.
-                    </p>
-                  </div>
-                )}
-
-                {/* Embarcações */}
-                <div>
-                  <h4 className="font-bold text-slate-700 flex items-center gap-1.5 mb-2">
-                    <Anchor className="w-3.5 h-3.5 text-teal-600" />
-                    Embarcações ({xray.embarcacoes.length})
-                  </h4>
-                  {xray.embarcacoes.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">Nenhuma embarcação vinculada.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {xray.embarcacoes.map((b) => (
-                        <div
-                          key={`${b.id}-${b.cota}`}
-                          className="p-2 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold text-slate-800 truncate">{b.nome}</p>
-                            <p className="text-[10px] text-slate-500 truncate">
-                              {b.tipo} {b.cota ? `• Cota ${b.cota}` : ''}
-                            </p>
-                          </div>
-                          {b.emManutencao && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium shrink-0">
-                              <Wrench className="w-2.5 h-2.5" />
-                              Manutenção
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+            {selectedTicket && (
+              <div className="px-4 pt-2 border-b border-slate-200/80 flex items-center gap-4 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setXrayTab('resumo')}
+                  className={`pb-2 text-xs font-medium border-b-2 transition-colors ${
+                    xrayTab === 'resumo'
+                      ? 'border-[#186b77] text-slate-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Resumo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setXrayTab('registros')}
+                  className={`pb-2 text-xs font-medium border-b-2 transition-colors inline-flex items-center gap-1.5 ${
+                    xrayTab === 'registros'
+                      ? 'border-[#186b77] text-slate-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <span>Registros</span>
+                  {xray && (
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      {xray.logs.length}
+                    </span>
                   )}
-                </div>
-
-                {/* Próximas Reservas */}
-                <div>
-                  <h4 className="font-bold text-slate-700 flex items-center gap-1.5 mb-2">
-                    <Calendar className="w-3.5 h-3.5 text-teal-600" />
-                    Próximas Reservas ({xray.proximasReservas.length})
-                  </h4>
-                  {xray.proximasReservas.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">Sem reservas futuras.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {xray.proximasReservas.map((r) => (
-                        <div
-                          key={r.id}
-                          className="p-2 rounded-lg border border-slate-200 bg-white space-y-0.5"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-800">
-                              {r.data} ({r.periodo})
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-medium">
-                              {r.statusMarina || r.status}
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-slate-500 truncate">
-                            {r.embarcacaoNome || 'Embarcação'}
-                            {r.previsaoSaida ? ` • Saída ${r.previsaoSaida}` : ''}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Financeiro */}
-                <div>
-                  <h4 className="font-bold text-slate-700 flex items-center gap-1.5 mb-2">
-                    <CreditCard className="w-3.5 h-3.5 text-teal-600" />
-                    Financeiro em Aberto
-                  </h4>
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 mb-2 flex items-center justify-between">
-                    <div>
-                      <p className="text-[10px] text-slate-500">Total pendente/atrasado</p>
-                      <p className="font-bold text-sm text-slate-800">
-                        {formatCurrencyBr(xray.financeiro.totalEmAberto)}
-                      </p>
-                    </div>
-                    <div className="text-right text-[10px]">
-                      <p className="text-slate-600">{xray.financeiro.qtdEmAberto} título(s)</p>
-                      {xray.financeiro.qtdAtrasado > 0 && (
-                        <p className="text-rose-600 font-semibold">
-                          {xray.financeiro.qtdAtrasado} atrasado(s)
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  {xray.financeiro.itens.length > 0 && (
-                    <div className="space-y-1.5">
-                      {xray.financeiro.itens.map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="p-2 rounded-lg border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-medium text-slate-800 truncate">
-                              {tx.descricao || tx.categoria}
-                            </p>
-                            <p className="text-[10px] text-slate-500">Venc: {tx.dataVencimento}</p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <p className="font-semibold text-slate-800">{formatCurrencyBr(tx.valor)}</p>
-                            <span
-                              className={`text-[10px] font-medium ${
-                                tx.status === 'atrasado' ? 'text-rose-600' : 'text-amber-700'
-                              }`}
-                            >
-                              {tx.status}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Logs recentes de IA */}
-                <div>
-                  <h4 className="font-bold text-slate-700 flex items-center gap-1.5 mb-2">
-                    <Bot className="w-3.5 h-3.5 text-teal-600" />
-                    Logs recentes da IA ({xray.logs.length})
-                  </h4>
-                  {xray.logs.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">Nenhuma execução registrada.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {xray.logs.map((l) => (
-                        <div
-                          key={l.id}
-                          className={`p-2 rounded-lg border text-[10px] ${
-                            l.status === 'error'
-                              ? 'bg-rose-50 border-rose-200 text-rose-800'
-                              : 'bg-slate-50 border-slate-200 text-slate-600'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between font-semibold">
-                            <span className="truncate">{l.model}</span>
-                            <span className="uppercase">{l.status}</span>
-                          </div>
-                          <div className="flex items-center justify-between text-slate-500 mt-0.5">
-                            <span>
-                              {l.inputTokens + l.outputTokens} tok • {l.latencyMs}ms
-                            </span>
-                            <span>{formatDateTimeShort(l.createdAt)}</span>
-                          </div>
-                          {l.errorMessage && (
-                            <p className="mt-1 flex items-start gap-1 text-rose-700">
-                              <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
-                              <span className="break-words">{l.errorMessage}</span>
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                </button>
               </div>
             )}
-          </div>
+
+            <div className="flex-1 overflow-y-auto light-scrollbar">
+              {!selectedTicket ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  Selecione uma conversa para consultar ficha do cotista, embarcações, reservas e
+                  títulos em aberto.
+                </div>
+              ) : !xray ? (
+                <div className="p-4 space-y-3">
+                  <div className="h-24 rounded-xl bg-slate-50 animate-pulse" />
+                  <div className="h-20 rounded-xl bg-slate-50 animate-pulse" />
+                  <div className="h-20 rounded-xl bg-slate-50 animate-pulse" />
+                </div>
+              ) : xrayTab === 'resumo' ? (
+                <div className="p-4 space-y-5 text-xs">
+                  {/* Ficha do cliente */}
+                  {xray.cliente ? (
+                    <div className="space-y-3 pb-4 border-b border-slate-100">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200/80 text-slate-700 flex items-center justify-center font-semibold text-xs shrink-0">
+                            {getInitials(xray.cliente.nome)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">
+                              {xray.cliente.nome}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {xray.cliente.plano || 'Plano padrão'} · {xray.cliente.status || 'ativo'}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 ${
+                            xray.cliente.statusFinanceiro === 'inadimplente'
+                              ? 'text-rose-600'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              xray.cliente.statusFinanceiro === 'inadimplente'
+                                ? 'bg-rose-500'
+                                : 'bg-emerald-500'
+                            }`}
+                          />
+                          {xray.cliente.statusFinanceiro === 'inadimplente'
+                            ? 'Inadimplente'
+                            : 'Em dia'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 text-[11px] text-slate-600">
+                        <div className="flex items-center gap-2">
+                          <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
+                          <span className="tabular-nums">
+                            {xray.cliente.telefone || selectedTicket.phoneDigits}
+                          </span>
+                        </div>
+                        {xray.cliente.email && (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
+                            <span className="truncate">{xray.cliente.email}</span>
+                          </div>
+                        )}
+                        {xray.cliente.observacoesFinanceiras && (
+                          <div className="mt-2 p-2.5 rounded-lg bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-900 leading-relaxed">
+                            {xray.cliente.observacoesFinanceiras}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-600 space-y-1">
+                      <p className="font-medium text-slate-800">Visitante sem cadastro</p>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Número{' '}
+                        <span className="tabular-nums">
+                          +{selectedTicket.phoneDigits || selectedTicket.canonicalPhoneKey}
+                        </span>{' '}
+                        não vinculado a um cotista.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Embarcações */}
+                  <div className="space-y-2">
+                    <h4 className="font-semibold text-slate-900 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Anchor className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+                        <span>Embarcações</span>
+                      </span>
+                      <span className="text-[11px] font-normal text-slate-400 tabular-nums">
+                        {xray.embarcacoes.length}
+                      </span>
+                    </h4>
+                    {xray.embarcacoes.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">Nenhuma embarcação vinculada.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-lg overflow-hidden">
+                        {xray.embarcacoes.map((b) => (
+                          <div
+                            key={`${b.id}-${b.cota}`}
+                            className="px-3 py-2 bg-white flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-slate-800 truncate">{b.nome}</p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {b.tipo} {b.cota ? `· Cota ${b.cota}` : ''}
+                              </p>
+                            </div>
+                            {b.emManutencao && (
+                              <span className="inline-flex items-center gap-1 text-amber-700 text-[11px] font-medium shrink-0">
+                                <Wrench className="w-3 h-3" strokeWidth={1.5} />
+                                Manutenção
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Próximas reservas */}
+                  <div className="space-y-2">
+                    <h4 className="font-semibold text-slate-900 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+                        <span>Próximas reservas</span>
+                      </span>
+                      <span className="text-[11px] font-normal text-slate-400 tabular-nums">
+                        {xray.proximasReservas.length}
+                      </span>
+                    </h4>
+                    {xray.proximasReservas.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">Sem reservas futuras.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-lg overflow-hidden">
+                        {xray.proximasReservas.map((r) => (
+                          <div key={r.id} className="px-3 py-2 bg-white space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-slate-800 tabular-nums">
+                                {r.data} ({r.periodo})
+                              </span>
+                              <span className="text-[11px] font-medium text-[#186b77]">
+                                {r.statusMarina || r.status}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {r.embarcacaoNome || 'Embarcação'}
+                              {r.previsaoSaida ? ` · Saída ${r.previsaoSaida}` : ''}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Financeiro */}
+                  <div className="space-y-2">
+                    <h4 className="font-semibold text-slate-900 flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+                      <span>Financeiro em aberto</span>
+                    </h4>
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+                      <div>
+                        <p className="text-[11px] text-slate-500">Total em aberto</p>
+                        <p className="font-semibold text-sm text-slate-900 tabular-nums mt-0.5">
+                          {formatCurrencyBr(xray.financeiro.totalEmAberto)}
+                        </p>
+                      </div>
+                      <div className="text-right text-[11px] tabular-nums">
+                        <p className="text-slate-600">{xray.financeiro.qtdEmAberto} título(s)</p>
+                        {xray.financeiro.qtdAtrasado > 0 && (
+                          <p className="text-rose-600 font-medium">
+                            {xray.financeiro.qtdAtrasado} atrasado(s)
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {xray.financeiro.itens.length > 0 && (
+                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-lg overflow-hidden">
+                        {xray.financeiro.itens.map((tx) => (
+                          <div
+                            key={tx.id}
+                            className="px-3 py-2 bg-white flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-slate-800 truncate">
+                                {tx.descricao || tx.categoria}
+                              </p>
+                              <p className="text-slate-500 tabular-nums">Venc: {tx.dataVencimento}</p>
+                            </div>
+                            <div className="text-right shrink-0 tabular-nums">
+                              <p className="font-medium text-slate-900">
+                                {formatCurrencyBr(tx.valor)}
+                              </p>
+                              <span
+                                className={
+                                  tx.status === 'atrasado' ? 'text-rose-600 font-medium' : 'text-amber-700'
+                                }
+                              >
+                                {tx.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 space-y-2">
+                  {xray.logs.length === 0 ? (
+                    <p className="text-center text-xs text-slate-500 py-6">
+                      Nenhuma execução registrada nesta conversa.
+                    </p>
+                  ) : (
+                    xray.logs.map((l) => (
+                      <div
+                        key={l.id}
+                        className={`p-2.5 rounded-lg border text-[11px] ${
+                          l.status === 'error'
+                            ? 'bg-rose-50/70 border-rose-200 text-rose-800'
+                            : 'bg-slate-50 border-slate-200/80 text-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-medium text-slate-800">
+                          <span className="truncate font-mono text-[11px]">{l.model}</span>
+                          <span
+                            className={`text-[11px] ${
+                              l.status === 'error'
+                                ? 'text-rose-600'
+                                : l.status === 'fallback'
+                                  ? 'text-amber-700'
+                                  : 'text-emerald-700'
+                            }`}
+                          >
+                            {l.status}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-500 mt-1 tabular-nums">
+                          <span>
+                            {l.inputTokens + l.outputTokens} tok · {l.latencyMs}ms
+                          </span>
+                          <span>{formatDateTimeShort(l.createdAt)}</span>
+                        </div>
+                        {l.errorMessage && (
+                          <p className="mt-1.5 flex items-start gap-1 text-rose-700">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
+                            <span className="break-words">{l.errorMessage}</span>
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
         )}
       </div>
     </div>

@@ -245,6 +245,8 @@ function isInternalEntityRef(idOrName?: string | null): boolean {
   const s = String(idOrName || '').toLowerCase().trim();
   if (!s) return true;
   return (
+    s === 'cli_112' ||
+    s === 'cliente_passeios_vale' ||
     s === 'mexicano' ||
     s === 'cliente_avulso' ||
     s === 'cliente_marina' ||
@@ -408,9 +410,8 @@ export function getBoatFinancialBlockInfo(params: {
       // Caso B: Embarcação de Cota (Vale Administradora) ou compartilhada com Vale
       if (targetClientId) {
         // Bloqueio individualizado para o cotista que está solicitando saída/reserva
-        if (txBoatId === String(boat.id) && (!txClientId || txClientId === targetClientId)) {
+        if (txBoatId === String(boat.id) && txClientId === targetClientId) {
           matchedTxs.push(tx);
-          if (!txClientId) isBoatWideBlock = true;
           blockedOwnersSet.add(targetClientId);
         } else if (!txBoatId && txScope === 'VALE' && txClientId === targetClientId) {
           matchedTxs.push(tx);
@@ -418,13 +419,13 @@ export function getBoatFinancialBlockInfo(params: {
         }
       } else {
         // Visão agregada por embarcação (painel da Marina / lista de frota)
+        // Em embarcações de cota (Vale), apenas títulos vinculados a cotistas ativos da embarcação
+        // devem compor o bloqueio agregado; títulos sem clienteId (ex: ex-cotista inativo do GEMP)
+        // não podem gerar bloqueio geral da embarcação nem bloquear os demais cotistas.
         if (txBoatId === String(boat.id)) {
-          matchedTxs.push(tx);
-          if (txClientId) {
+          if (txClientId && (ownerSet.size === 0 || ownerSet.has(txClientId))) {
+            matchedTxs.push(tx);
             blockedOwnersSet.add(txClientId);
-          } else {
-            isBoatWideBlock = true;
-            ownerIds.forEach((oid) => blockedOwnersSet.add(oid));
           }
         } else if (!txBoatId && txScope === 'VALE' && txClientId && ownerSet.has(txClientId)) {
           matchedTxs.push(tx);

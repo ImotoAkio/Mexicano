@@ -47,6 +47,7 @@ export default function ServicosGeraisDashboard({
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [activeTab, setActiveTab] = useState<'atividades' | 'perfil'>('atividades');
   const [isSocketConnected, setIsSocketConnected] = useState<boolean>(false);
+  const [atividadesBadge, setAtividadesBadge] = useState<{ open: number; refacoes: number }>({ open: 0, refacoes: 0 });
   const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' | 'warning' } | null>(null);
 
   const nomeColaborador =
@@ -60,15 +61,41 @@ export default function ServicosGeraisDashboard({
     setTimeout(() => setToast(null), 4000);
   }, []);
 
+  const fetchResumoAtividades = useCallback(async () => {
+    try {
+      const token = getAdminToken();
+      const res = await fetch(
+        `/api/atividades-operacionais/resumo-operador?data=${encodeURIComponent(
+          selectedDate
+        )}&classe=servicos_gerais&operadorNome=${encodeURIComponent(nomeColaborador)}`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        setAtividadesBadge({
+          open: Number(json.minhasAbertas ?? json.totalAbertas ?? 0),
+          refacoes: Number(json.refacoes ?? 0),
+        });
+      }
+    } catch {}
+  }, [selectedDate, nomeColaborador]);
+
+  useEffect(() => {
+    void fetchResumoAtividades();
+  }, [fetchResumoAtividades]);
+
   useEffect(() => {
     const token = getAdminToken();
     const socket = io('/', { path: '/socket.io', auth: { token } });
     socket.on('connect', () => setIsSocketConnected(true));
     socket.on('disconnect', () => setIsSocketConnected(false));
+    socket.on('atividades_operacionais_update', () => {
+      void fetchResumoAtividades();
+    });
     return () => {
       socket.disconnect();
     };
-  }, []);
+  }, [fetchResumoAtividades]);
 
   const handlePrevDay = () => {
     const d = new Date(`${selectedDate}T12:00:00`);
@@ -178,7 +205,20 @@ export default function ServicosGeraisDashboard({
             activeTab === 'atividades' ? 'text-[#186b77]' : 'text-slate-400 hover:text-slate-700'
           }`}
         >
-          <CheckCircle2 className="w-6 h-6" />
+          <div className="relative">
+            <CheckCircle2 className="w-6 h-6" />
+            {(atividadesBadge.open > 0 || atividadesBadge.refacoes > 0) && (
+              <span
+                className={`absolute -top-2 -right-3 text-[9px] px-1.5 py-0.5 rounded-full font-bold font-mono tabular-nums ${
+                  atividadesBadge.refacoes > 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-teal-100 text-teal-800'
+                }`}
+              >
+                {atividadesBadge.open}
+              </span>
+            )}
+          </div>
           <span className="text-[10px] font-bold uppercase tracking-wider">Minhas Atividades</span>
         </button>
 

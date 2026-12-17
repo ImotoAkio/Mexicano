@@ -953,3 +953,69 @@ export function calculateEstoqueCotasConsolidado(
     embarcacoesCount: boats.length || 11,
   };
 }
+
+export interface BoatMexicanoQuotaInfo {
+  hasMexicanoQuota: boolean;
+  mexicanoCount: number;
+  mexicanoCotas: string[];
+  totalCotas: number;
+  realOccupiedCount: number;
+  isVale: boolean;
+}
+
+/**
+ * Retorna informações sobre a elegibilidade de cotas da El Mexicano em uma embarcação.
+ * Considera exclusivamente embarcações geridas pela Vale com saldo real de cotas não vendidas
+ * (ignorando bloqueios comerciais 48h e sem incluir cotas em repasse de clientes reais).
+ */
+export function getBoatMexicanoQuotaInfo(
+  boat: Partial<Embarcacao> | null | undefined,
+  clients: Cliente[]
+): BoatMexicanoQuotaInfo {
+  if (!boat?.id) {
+    return {
+      hasMexicanoQuota: false,
+      mexicanoCount: 0,
+      mexicanoCotas: [],
+      totalCotas: 0,
+      realOccupiedCount: 0,
+      isVale: false,
+    };
+  }
+
+  const diagnostics = getBoatCotaDiagnostics(boat.id, clients, boat);
+  const statusList = getBoatCotasStatusList(boat.id, clients, boat);
+  const mexicanoCotas = statusList
+    .filter(s => s.status === 'disponivel_mexicano')
+    .map(s => s.cota);
+
+  const hasMexicanoQuota =
+    diagnostics.isVale &&
+    diagnostics.mexicanoAllowance > 0 &&
+    mexicanoCotas.length > 0;
+
+  return {
+    hasMexicanoQuota,
+    mexicanoCount: diagnostics.mexicanoAllowance,
+    mexicanoCotas,
+    totalCotas: diagnostics.configuredTotalCotas,
+    realOccupiedCount: diagnostics.realOccupiedCount,
+    isVale: diagnostics.isVale,
+  };
+}
+
+/**
+ * Filtra e ordena alfabeticamente apenas embarcações que possuem pelo menos uma cota da El Mexicano.
+ */
+export function getBoatsWithMexicanoQuota(
+  boats: Embarcacao[],
+  clients: Cliente[]
+): Array<{ boat: Embarcacao; quotaInfo: BoatMexicanoQuotaInfo }> {
+  return (boats || [])
+    .map(boat => ({
+      boat,
+      quotaInfo: getBoatMexicanoQuotaInfo(boat, clients),
+    }))
+    .filter(item => item.quotaInfo.hasMexicanoQuota)
+    .sort((a, b) => (a.boat.nome || '').localeCompare(b.boat.nome || ''));
+}

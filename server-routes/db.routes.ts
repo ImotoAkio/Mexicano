@@ -18,7 +18,12 @@ import {
   listChecklistDraftsDb,
   findChecklistDraftDb,
   deleteChecklistDraftDb,
-  syncReservaToPasseiosVale
+  syncReservaToPasseiosVale,
+  getConfigValue,
+  MEXICANO_INTERNAL_CLIENT_ID,
+  isInternalMexicanoEntity,
+  ensureInternalMexicanoClient,
+  getBoatMexicanoQuotaInfo
 } from "../server-db";
 import { io } from "../server";
 import { notifyReservationChangeForOperador } from "../server-marina-notifications";
@@ -134,6 +139,7 @@ router.post("/save", requireAdminAuth, async (req, res) => {
     } else if (type === "reservations") {
       const socketIo = (req.app?.locals?.io || io);
       const user = (req as any).user;
+      const userRole = String(user?.role || "").toLowerCase().trim();
       const actorUserId = String(user?.id || user?.username || "");
       const actorName = user?.nome || user?.username;
       const currentPoolForPrev = getDbPool();
@@ -147,6 +153,19 @@ router.post("/save", requireAdminAuth, async (req, res) => {
       }
 
       if (action === "delete") {
+        if (userRole === "comercial") {
+          const isExistingComercial = Boolean(
+            existingRes &&
+            (isInternalMexicanoEntity(existingRes.clienteId) ||
+              String(existingRes.origem || "").toLowerCase() === "comercial")
+          );
+          if (!isExistingComercial) {
+            return res.status(403).json({
+              error: true,
+              message: "Usuário comercial só pode excluir reservas comerciais da El Mexicano."
+            });
+          }
+        }
         await deleteReservation(targetId);
         socketIo?.emit("marina_update", { action: 'delete', reservation: data });
         if (existingRes) {
@@ -162,6 +181,99 @@ router.post("/save", requireAdminAuth, async (req, res) => {
           actorName,
         }).catch(() => {});
       } else {
+        if (userRole === "comercial") {
+          if (existingRes) {
+            const isExistingComercial =
+              isInternalMexicanoEntity(existingRes.clienteId) ||
+              String(existingRes.origem || "").toLowerCase() === "comercial";
+            if (!isExistingComercial) {
+              return res.status(403).json({
+                error: true,
+                message: "Usuário comercial não tem permissão para alterar reservas de cotistas."
+              });
+            }
+          }
+
+          if (!data.embarcacaoId || data.embarcacaoId === "embarcacao_avulsa") {
+            return res.status(400).json({
+              error: true,
+              message: "Embarcação obrigatória para reserva comercial."
+            });
+          }
+
+          if (currentPoolForPrev) {
+            const quotaInfo = await getBoatMexicanoQuotaInfo(currentPoolForPrev, data.embarcacaoId);
+            if (!quotaInfo.exists) {
+              return res.status(404).json({
+                error: true,
+                message: "Embarcação não encontrada."
+              });
+            }
+
+            if (data.status !== "cancelado" && (!quotaInfo.isVale || quotaInfo.mexicanoAllowance <= 0)) {
+              return res.status(403).json({
+                error: true,
+                message: "Apenas embarcações que possuem cota da El Mexicano podem ser reservadas pelo usuário comercial."
+              });
+            }
+
+            data.clienteId = MEXICANO_INTERNAL_CLIENT_ID;
+            data.origem = "comercial";
+            await ensureInternalMexicanoClient(currentPoolForPrev);
+
+            if (data.status !== "cancelado") {
+              const dateStr = String(data.data || "").slice(0, 10);
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+                return res.status(400).json({
+                  error: true,
+                  message: "Data da reserva inválida."
+                });
+              }
+              data.data = dateStr;
+
+              const datasFechadasRaw = await getConfigValue("marina_datas_fechadas");
+              if (datasFechadasRaw) {
+                try {
+                  const datasFechadas: Array<{ data: string; motivo?: string }> = JSON.parse(datasFechadasRaw);
+                  const fechamento = Array.isArray(datasFechadas)
+                    ? datasFechadas.find(item => String(item?.data || "").slice(0, 10) === dateStr)
+                    : null;
+                  if (fechamento) {
+                    const motivoStr = fechamento.motivo ? ` (${fechamento.motivo})` : "";
+                    return res.status(400).json({
+                      error: true,
+                      message: `A Marina estará fechada nesta data${motivoStr}. Agendamentos não permitidos.`
+                    });
+                  }
+                } catch {}
+              }
+
+              const [overlapRows]: any = await currentPoolForPrev.query(
+                "SELECT id, clienteId, origem FROM Reservas WHERE embarcacaoId = ? AND data = ? AND status != 'cancelado' AND id != ? LIMIT 1",
+                [data.embarcacaoId, dateStr, data.id || ""]
+              );
+              if (Array.isArray(overlapRows) && overlapRows.length > 0) {
+                return res.status(409).json({
+                  error: true,
+                  message: "Esta embarcação já possui uma reserva ativa nesta data."
+                });
+              }
+
+              const normalizedCota = String(data.cotaUtilizada || "").trim().toUpperCase();
+              if (!normalizedCota || !quotaInfo.availableMexicanoCotas.includes(normalizedCota)) {
+                data.cotaUtilizada = quotaInfo.availableMexicanoCotas[0] || "C1";
+              } else {
+                data.cotaUtilizada = normalizedCota;
+              }
+
+              const validFinalidades = new Set(["sea_trial", "evento", "midia", "institucional"]);
+              if (!data.finalidadeComercial || !validFinalidades.has(String(data.finalidadeComercial))) {
+                data.finalidadeComercial = "sea_trial";
+              }
+            }
+          }
+        }
+
         if (
           currentPoolForPrev &&
           data.origem !== "avulso" &&
@@ -169,6 +281,14 @@ router.post("/save", requireAdminAuth, async (req, res) => {
           data.embarcacaoId !== "embarcacao_avulsa" &&
           data.status !== "cancelado"
         ) {
+          const normClientId = String(data.clienteId || "").toLowerCase().trim();
+          const isInternalOrCommercial =
+            data.origem === "comercial" ||
+            data.origem === "passeios_vale" ||
+            normClientId === "cli_112" ||
+            normClientId === "cliente_passeios_vale" ||
+            normClientId === "mexicano" ||
+            normClientId.startsWith("mexicano_");
           const nextSt = String(data.statusMarina || "").toLowerCase().trim();
           const prevSt = String(existingRes?.statusMarina || "").toLowerCase().trim();
           const isNewReservation = !existingRes;
@@ -177,7 +297,13 @@ router.post("/save", requireAdminAuth, async (req, res) => {
             (!existingRes?.horaDescida && Boolean(data.horaDescida)) ||
             (!existingRes?.horaSaida && Boolean(data.horaSaida));
 
-          if (isNewReservation || isEnteringLaunch) {
+          const isAdminUser = userRole === "admin";
+          const isAdminBypass =
+            isAdminUser &&
+            (Boolean(req.body?.bypassFinancialBlock || data?.bypassFinancialBlock) ||
+              (!isEnteringLaunch && data.origem !== "marina"));
+
+          if (!isInternalOrCommercial && !isAdminBypass && (isNewReservation || isEnteringLaunch)) {
             const blockInfo = await checkMarinaBoatBlock(currentPoolForPrev, data.embarcacaoId, data.clienteId);
             if (blockInfo) {
               return res.status(403).json({
@@ -241,7 +367,14 @@ router.post("/save", requireAdminAuth, async (req, res) => {
           actorName,
         }).catch(() => {});
 
-        if ((savedMeta.wasNew || action === 'create') && enrichedRes.status !== 'cancelado' && enrichedRes.status !== 'confirmado') {
+        const isCommercialNotificationSkip =
+          enrichedRes.origem === "comercial" || isInternalMexicanoEntity(enrichedRes.clienteId);
+        if (
+          !isCommercialNotificationSkip &&
+          (savedMeta.wasNew || action === 'create') &&
+          enrichedRes.status !== 'cancelado' &&
+          enrichedRes.status !== 'confirmado'
+        ) {
           void triggerSameDayReservationNotification({
             reserva: enrichedRes,
             client,

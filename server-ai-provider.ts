@@ -29,8 +29,11 @@ export interface AiToolDeclaration {
 }
 
 export interface AiMessage {
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "tool";
   content: string;
+  toolCalls?: AiToolCall[];
+  toolCallId?: string;
+  toolName?: string;
 }
 
 export interface AiToolCall {
@@ -147,8 +150,23 @@ function isRetryableProviderError(err: any): boolean {
     msg.includes("quota") ||
     msg.includes("503") ||
     msg.includes("502") ||
-    msg.includes("429")
+    msg.includes("429") ||
+    msg.includes("tool use") ||
+    msg.includes("support tool") ||
+    msg.includes("tool_calls")
   );
+}
+
+function parseToolResultObject(raw: string): Record<string, any> {
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+    return { result: parsed };
+  } catch {
+    return { result: String(raw || "") };
+  }
 }
 
 async function runGeminiCompletion(
@@ -157,9 +175,56 @@ async function runGeminiCompletion(
   startedAt: number
 ): Promise<AiCompletionResult> {
   const ai = new GoogleGenAI({ apiKey: config.apiKey });
-  const contents: any[] = req.messages.map((m, idx) => {
+  let lastUserIdx = -1;
+  for (let i = req.messages.length - 1; i >= 0; i--) {
+    if (req.messages[i].role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+
+  const contents: any[] = [];
+  for (let i = 0; i < req.messages.length; i++) {
+    const m = req.messages[i];
+    if (m.role === "tool") {
+      const toolParts: any[] = [];
+      while (i < req.messages.length && req.messages[i].role === "tool") {
+        const tm = req.messages[i];
+        toolParts.push({
+          functionResponse: {
+            name: tm.toolName || "tool",
+            response: parseToolResultObject(tm.content),
+          },
+        });
+        i++;
+      }
+      i--;
+      contents.push({ role: "user", parts: toolParts });
+      continue;
+    }
+
+    if (m.role === "assistant") {
+      const parts: any[] = [];
+      if (m.content && m.content.trim()) {
+        parts.push({ text: m.content });
+      }
+      if (m.toolCalls?.length) {
+        for (const tc of m.toolCalls) {
+          parts.push({
+            functionCall: {
+              name: tc.name,
+              args: tc.args || {},
+            },
+          });
+        }
+      }
+      if (parts.length === 0) parts.push({ text: "" });
+      contents.push({ role: "model", parts });
+      continue;
+    }
+
     const parts: any[] = [{ text: m.content }];
-    if (idx === req.messages.length - 1 && m.role === "user" && req.mediaParts?.length) {
+    if (i === lastUserIdx && req.mediaParts?.length) {
       for (const media of req.mediaParts) {
         parts.push({
           inlineData: {
@@ -169,11 +234,8 @@ async function runGeminiCompletion(
         });
       }
     }
-    return {
-      role: m.role === "assistant" ? "model" : "user",
-      parts,
-    };
-  });
+    contents.push({ role: "user", parts });
+  }
 
   const functionDeclarations =
     req.tools && req.tools.length > 0
@@ -231,7 +293,31 @@ async function runOpenAiCompatibleCompletion(
 
   const messages: any[] = [
     { role: "system", content: req.systemPrompt },
-    ...req.messages.map((m) => ({ role: m.role, content: m.content })),
+    ...req.messages.map((m) => {
+      if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+        return {
+          role: "assistant",
+          content: m.content || null,
+          tool_calls: m.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: {
+              name: tc.name,
+              arguments: JSON.stringify(tc.args || {}),
+            },
+          })),
+        };
+      }
+      if (m.role === "tool") {
+        return {
+          role: "tool",
+          tool_call_id: m.toolCallId || "call_0",
+          ...(m.toolName ? { name: m.toolName } : {}),
+          content: m.content,
+        };
+      }
+      return { role: m.role, content: m.content };
+    }),
   ];
 
   const payload: any = {
@@ -323,15 +409,51 @@ async function runAnthropicCompletion(
   const baseUrl = (config.baseUrl || "https://api.anthropic.com/v1").trim().replace(/\/+$/, "");
   const endpoint = baseUrl.endsWith("/messages") ? baseUrl : `${baseUrl}/messages`;
 
+  const anthropicMessages: any[] = [];
+  for (let i = 0; i < req.messages.length; i++) {
+    const m = req.messages[i];
+    if (m.role === "tool") {
+      const blocks: any[] = [];
+      while (i < req.messages.length && req.messages[i].role === "tool") {
+        const tm = req.messages[i];
+        blocks.push({
+          type: "tool_result",
+          tool_use_id: tm.toolCallId || "tool_0",
+          content: tm.content,
+        });
+        i++;
+      }
+      i--;
+      anthropicMessages.push({ role: "user", content: blocks });
+      continue;
+    }
+
+    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      const blocks: any[] = [];
+      if (m.content && m.content.trim()) {
+        blocks.push({ type: "text", text: m.content });
+      }
+      for (const tc of m.toolCalls) {
+        blocks.push({
+          type: "tool_use",
+          id: tc.id,
+          name: tc.name,
+          input: tc.args || {},
+        });
+      }
+      anthropicMessages.push({ role: "assistant", content: blocks });
+      continue;
+    }
+
+    anthropicMessages.push({ role: m.role, content: m.content });
+  }
+
   const payload: any = {
     model: config.model || DEFAULT_PROVIDER_MODELS.anthropic,
     system: req.systemPrompt,
     max_tokens: config.maxTokens ?? 1024,
     temperature: config.temperature ?? 0.4,
-    messages: req.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    })),
+    messages: anthropicMessages,
   };
 
   if (req.tools && req.tools.length > 0) {

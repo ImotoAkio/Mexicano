@@ -37,13 +37,14 @@ import {
   Sparkles
 } from 'lucide-react';
 import { Embarcacao, Cliente, Reserva, LeadComercial, RegrasOperacaoEmbarcacao } from '../../types';
-import { boatDB, getAdminToken, syncWithRemote } from '../../db';
+import { boatDB, getAdminToken, syncWithRemote, onDbUpdate, reservationDB } from '../../db';
 import {
   DEFAULT_TOTAL_COTAS,
   getBoatCotasStatusList,
   getBoatEstoqueResumo,
   getConfiguredTotalCotas,
-  getBoatCotaDiagnostics
+  getBoatCotaDiagnostics,
+  getBoatMexicanoQuotaInfo
 } from '../../utils/cotaUtils';
 import { isInternalMexicano } from '../../utils/constants';
 import { isJetSkiBoat, getBoatCode } from '../../utils/boatUtils';
@@ -334,6 +335,20 @@ export default function ComercialBoatDrawer({
     }
   };
 
+  useEffect(() => {
+    if (!open || !editingBoat?.id) return;
+    const unsub = onDbUpdate(() => {
+      const todayStr = new Date().toISOString().split('T')[0];
+      const boatSaidas = reservationDB
+        .getAll()
+        .filter((r: Reserva) => r.embarcacaoId === editingBoat.id && r.data >= todayStr && r.status !== 'cancelado')
+        .sort((a: Reserva, b: Reserva) => a.data.localeCompare(b.data))
+        .slice(0, 15);
+      setProximasSaidas(boatSaidas);
+    });
+    return unsub;
+  }, [open, editingBoat?.id]);
+
   // Liberar bloqueio de 48h
   const handleLiberarCota = async (reservaId: string, cotaCode: string) => {
     if (!confirm(`Deseja realmente liberar a cota ${cotaCode} de volta para o estoque disponível da El Mexicano?`)) return;
@@ -408,6 +423,11 @@ export default function ComercialBoatDrawer({
     if (!editingBoat) return null;
     return getBoatEstoqueResumo(editingBoat.id, clients, editingBoat, activeReservas);
   }, [editingBoat, clients, activeReservas]);
+
+  const mexicanoQuotaInfo = useMemo(
+    () => getBoatMexicanoQuotaInfo(editingBoat, clients),
+    [editingBoat, clients]
+  );
 
   // Status Físico na Marina (Discreto, sem pílula colorida gritante no estado normal)
   const statusMarina = useMemo(() => {
@@ -1156,16 +1176,23 @@ export default function ComercialBoatDrawer({
                   </h3>
                   <button
                     type="button"
-                    onClick={() => onOpenSeaTrial && editingBoat && onOpenSeaTrial(editingBoat.id)}
-                    className="h-8 px-3 rounded-lg bg-[#2D0A16] hover:bg-[#3B0D1E] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    disabled={!mexicanoQuotaInfo.hasMexicanoQuota}
+                    onClick={() => onOpenSeaTrial && editingBoat && mexicanoQuotaInfo.hasMexicanoQuota && onOpenSeaTrial(editingBoat.id)}
+                    className="h-8 px-3 rounded-lg bg-[#2D0A16] hover:bg-[#3B0D1E] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Anchor className="w-3.5 h-3.5 opacity-80" />
                     <span>Agendar Visita / Test Drive</span>
                   </button>
                 </div>
-                <p className="text-xs text-stone-500 leading-relaxed">
-                  Como a <strong className="font-semibold text-stone-700">El Mexicano</strong> é titular das cotas em estoque, a equipe comercial possui direito de uso para realizar apresentações a bordo e <em>Test Drive</em> com clientes, desde que não haja reserva de cotista no mesmo horário.
-                </p>
+                {mexicanoQuotaInfo.hasMexicanoQuota ? (
+                  <p className="text-xs text-stone-500 leading-relaxed">
+                    Como a <strong className="font-semibold text-stone-700">El Mexicano</strong> é titular {mexicanoQuotaInfo.mexicanoCount === 1 ? 'da cota' : 'das cotas'} em estoque ({mexicanoQuotaInfo.mexicanoCotas.join(', ')}), a equipe comercial possui direito de uso para realizar apresentações a bordo e <em>Test Drive</em> com clientes, desde que não haja reserva no mesmo dia.
+                  </p>
+                ) : (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-900 text-xs leading-relaxed">
+                    Esta embarcação não possui cota da <strong className="font-semibold">El Mexicano</strong> disponível no momento. Reservas comerciais são permitidas apenas em embarcações com cota ativa da El Mexicano.
+                  </div>
+                )}
               </div>
 
               {/* Status Atual na Marina */}

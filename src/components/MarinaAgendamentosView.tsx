@@ -14,6 +14,13 @@ import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
 import { Embarcacao, Cliente, Reserva } from '../types';
 import { boatDB, clientDB, reservationDB } from '../db';
 import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
+import {
+  EMPTY_MARINA_FINANCIAL_BLOCKS,
+  fetchMarinaFinancialBlocks,
+  getReservationFinancialStatus,
+  type MarinaFinancialBlocksMap,
+} from '../utils/marinaFinancialStatus';
+import { FinancialStatusBadge } from './shared/FinancialStatusBadge';
 
 type ViewMode = 'calendar' | 'list';
 
@@ -30,10 +37,7 @@ export default function MarinaAgendamentosView() {
   // Data
   const [reservas, setReservas] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
-    byBoatId: {},
-    byBoatClient: {},
-  });
+  const [boatBlocks, setBoatBlocks] = useState<MarinaFinancialBlocksMap>(EMPTY_MARINA_FINANCIAL_BLOCKS);
 
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -46,29 +50,21 @@ export default function MarinaAgendamentosView() {
   const [selectedDayDate, setSelectedDayDate] = useState<string | null>(null);
   const { getClosedDate } = useMarinaClosedDates();
 
-  const fetchBoatBlocks = async () => {
-    try {
-      const token = localStorage.getItem('admin_token');
-      if (!token) return;
-      const res = await fetch('/api/marina/bloqueios-financeiros', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
-      }
-    } catch {}
+  const fetchBoatBlocks = async (forceRefresh = false) => {
+    const result = await fetchMarinaFinancialBlocks(forceRefresh);
+    if (result) {
+      setBoatBlocks(result);
+    }
   };
 
-  const getReservaBlockInfo = (r: any) => {
-    if (!r || r.origem === 'avulso' || !r.embarcacaoId || r.embarcacaoId === 'embarcacao_avulsa') return null;
-    if (r.clienteId && r.clienteId !== 'cliente_avulso' && r.clienteId !== 'cliente_marina') {
-      const bc = boatBlocks.byBoatClient[`${r.embarcacaoId}::${r.clienteId}`];
-      if (bc?.blocked) return bc;
-    }
-    const bb = boatBlocks.byBoatId[r.embarcacaoId];
-    if (bb?.isBoatWideBlock) return bb;
-    return null;
+  const getReservaFinStatus = (r: any) => {
+    if (!r || r.status === 'cancelado') return null;
+    const client = r.clienteId ? clientDB.getById(r.clienteId) : undefined;
+    return getReservationFinancialStatus({
+      reserva: r,
+      client,
+      boatBlocks,
+    });
   };
 
   const fetchAgendamentos = async (showLoadingAnimation = true) => {
@@ -114,7 +110,15 @@ export default function MarinaAgendamentosView() {
       fetchAgendamentos(false);
     });
 
+    socket.on('finance_updated', () => {
+      void fetchBoatBlocks(true);
+    });
+
+    const handleFinWindow = () => void fetchBoatBlocks(true);
+    window.addEventListener('finance_updated', handleFinWindow);
+
     return () => {
+      window.removeEventListener('finance_updated', handleFinWindow);
       socket.disconnect();
     };
   }, []);
@@ -850,16 +854,8 @@ export default function MarinaAgendamentosView() {
                               </span>
                             ) : null}
                             {(() => {
-                              const bInfo = getReservaBlockInfo(res);
-                              if (!bInfo) return null;
-                              return (
-                                <span
-                                  className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-200 uppercase"
-                                  title={bInfo.motivo}
-                                >
-                                  <AlertCircle className="w-2.5 h-2.5" /> Bloqueio Fin.
-                                </span>
-                              );
+                              const finStatus = getReservaFinStatus(res);
+                              return <FinancialStatusBadge finStatus={finStatus} compact />;
                             })()}
                           </div>
                           {res.embarcacaoVaga && (
@@ -994,16 +990,8 @@ export default function MarinaAgendamentosView() {
                                 {res.embarcacaoNome || res.modeloAvulso}
                               </span>
                               {(() => {
-                                const bInfo = getReservaBlockInfo(res);
-                                if (!bInfo) return null;
-                                return (
-                                  <span
-                                    className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-200 uppercase"
-                                    title={bInfo.motivo}
-                                  >
-                                    <AlertCircle className="w-2.5 h-2.5" /> Bloqueio Fin.
-                                  </span>
-                                );
+                                const finStatus = getReservaFinStatus(res);
+                                return <FinancialStatusBadge finStatus={finStatus} compact />;
                               })()}
                             </div>
                             {res.embarcacaoVaga ? (
@@ -1165,6 +1153,15 @@ export default function MarinaAgendamentosView() {
                           {res.clienteNome || res.nomeAvulso}
                           {res.clienteTelefone ? ` • ${res.clienteTelefone}` : ''}
                         </p>
+                        {(() => {
+                          const finStatus = getReservaFinStatus(res);
+                          if (!finStatus || finStatus.status === 'nao_aplicavel') return null;
+                          return (
+                            <div className="mt-1">
+                              <FinancialStatusBadge finStatus={finStatus} compact />
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <span className={`shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${

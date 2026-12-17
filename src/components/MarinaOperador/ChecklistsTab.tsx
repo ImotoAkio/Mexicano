@@ -10,6 +10,11 @@ import {
 import { getBoatCode } from '../../utils/boatUtils';
 import { ChecklistDraftSummary, matchDraftSummaryForBoat } from '../../utils/checklistDraftStore';
 import { countChecklistPhotos } from '../../utils/checklistConfig';
+import {
+  getReservationFinancialStatus,
+  type MarinaFinancialBlocksMap,
+} from '../../utils/marinaFinancialStatus';
+import { FinancialStatusBadge } from '../shared/FinancialStatusBadge';
 
 export interface ChecklistsTabProps {
   totalDayReservations: any[];
@@ -20,6 +25,7 @@ export interface ChecklistsTabProps {
   selectedDate?: string;
   formatDisplayDate?: (date: string) => string;
   draftSummaries?: ChecklistDraftSummary[];
+  boatBlocks?: MarinaFinancialBlocksMap;
 }
 
 export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
@@ -31,6 +37,7 @@ export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
   selectedDate,
   formatDisplayDate,
   draftSummaries
+  ,boatBlocks
 }) => {
   return (
     <main className="flex-1 p-4 max-w-7xl mx-auto w-full pb-8 space-y-3">
@@ -102,6 +109,9 @@ export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
             const hasDescidaFotos = descidaCount > 0;
             const hasSubidaFotos = subidaCount > 0;
             const litrosAbastecidos = Number(reserva.abastecimentoLitros) || 0;
+            const finStatus = isCancelado
+              ? null
+              : getReservationFinancialStatus({ reserva, client, boatBlocks });
 
             return (
               <div
@@ -135,9 +145,10 @@ export const ChecklistsTab: React.FC<ChecklistsTabProps> = ({
                         </span>
                       )}
                     </div>
-                    <p className={`text-xs font-bold uppercase mt-0.5 ${isCancelado ? 'text-rose-600' : 'text-blue-600'}`}>
-                      {client?.nome || reserva.clienteNome || 'Cliente'}
-                    </p>
+                    <div className={`text-xs font-bold uppercase mt-0.5 flex items-center gap-1.5 flex-wrap ${isCancelado ? 'text-rose-600' : 'text-blue-600'}`}>
+                      <span>{client?.nome || reserva.clienteNome || 'Cliente'}</span>
+                      {finStatus && <FinancialStatusBadge finStatus={finStatus} compact className="normal-case" />}
+                    </div>
                     {(descidaDraft || subidaDraft) && (
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         {descidaDraft && (

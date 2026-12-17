@@ -34,6 +34,9 @@ export function getDbPool(): mysql.Pool | null {
       database,
       waitForConnections: true,
       connectionLimit: 10,
+      maxIdle: 6,
+      idleTimeout: 60000,
+      connectTimeout: 10000,
       queueLimit: 0,
       enableKeepAlive: true,
       keepAliveInitialDelay: 10000,
@@ -46,6 +49,32 @@ export function getDbPool(): mysql.Pool | null {
     pool = null;
     return null;
   }
+}
+
+const TRANSIENT_DB_ERROR_CODES = new Set([
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EPIPE",
+  "PROTOCOL_CONNECTION_LOST",
+  "ER_CON_COUNT_ERROR",
+]);
+
+export function isTransientDbNetworkError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || "").toUpperCase().trim();
+  if (code && TRANSIENT_DB_ERROR_CODES.has(code)) return true;
+  const msg = String(err.message || "").toUpperCase();
+  return (
+    msg.includes("EHOSTUNREACH") ||
+    msg.includes("ENETUNREACH") ||
+    msg.includes("ETIMEDOUT") ||
+    msg.includes("ECONNRESET") ||
+    msg.includes("PROTOCOL_CONNECTION_LOST")
+  );
 }
 
 import { getFuelPrice } from "./src/utils/constants";
@@ -122,7 +151,7 @@ export async function getDbStatus() {
 }
 
 // Incremente esta versão sempre que adicionar novas tabelas, colunas ou migrações em initializeDatabase().
-export const CURRENT_SCHEMA_VERSION = "2026.12.13.1";
+export const CURRENT_SCHEMA_VERSION = "2026.12.16.1";
 
 let conferenciaColumnReady = false;
 let conferenciaColumnPromise: Promise<void> | null = null;
@@ -155,6 +184,7 @@ export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promi
         lastMessagePreview TEXT NULL,
         lastMessageAt BIGINT NOT NULL,
         pendingDraftText TEXT NULL,
+        pendingActionJson LONGTEXT NULL,
         tagsJson TEXT NULL,
         handoffReason TEXT NULL,
         assignedTo VARCHAR(120) NULL,
@@ -226,6 +256,10 @@ export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promi
         INDEX idx_wa_logs_ticket (ticketId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+
+    try {
+      await conn.query(`ALTER TABLE WhatsappAtendimentoTickets ADD COLUMN pendingActionJson LONGTEXT NULL;`);
+    } catch {}
 
     whatsappAtendimentoTablesReady = true;
   };
@@ -910,6 +944,12 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     } catch (e) {}
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN observacoesSubida TEXT;`);
+    } catch (e) {}
+    try {
+      await connection.query(`ALTER TABLE Reservas ADD COLUMN finalidadeComercial VARCHAR(50);`);
+    } catch (e) {}
+    try {
+      await connection.query(`ALTER TABLE Reservas ADD COLUMN cotaUtilizada VARCHAR(50);`);
     } catch (e) {}
 
     // Backfill idempotente: numeração de fila (posicaoFila) e statusMarina para reservas antigas/manuais
@@ -2477,73 +2517,10 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     logDb("✅ MagicLinks table ready.");
     emitActivity("db_modules", 0.75, "Validando Atividades & Checklists...");
 
-    // 27. AtividadesProgramadas Table (Recorrências de Atividades Operacionais: Marinheiros & Serviços Gerais)
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS AtividadesProgramadas (
-        id VARCHAR(80) PRIMARY KEY,
-        titulo VARCHAR(255) NOT NULL,
-        descricao TEXT NULL,
-        classeDestino VARCHAR(50) NOT NULL,
-        funcionarioDestinoId VARCHAR(80) NULL,
-        funcionarioDestinoNome VARCHAR(255) NULL,
-        embarcacaoId VARCHAR(80) NULL,
-        embarcacaoNome VARCHAR(255) NULL,
-        setorLocal VARCHAR(120) NULL,
-        prioridade VARCHAR(30) NOT NULL DEFAULT 'normal',
-        frequencia VARCHAR(30) NOT NULL DEFAULT 'diaria',
-        diasSemana JSON NULL,
-        diaMes INT NULL,
-        dataInicio VARCHAR(20) NOT NULL,
-        horarioLimite VARCHAR(20) NULL,
-        tempoEstimadoMinutos INT NULL,
-        fotoObrigatoria TINYINT(1) NOT NULL DEFAULT 0,
-        ativo TINYINT(1) NOT NULL DEFAULT 1,
-        criadoPor VARCHAR(120) NOT NULL,
-        createdAt VARCHAR(50) NOT NULL,
-        updatedAt VARCHAR(50) NOT NULL,
-        INDEX idx_atv_prog_classe (classeDestino),
-        INDEX idx_atv_prog_ativo (ativo)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-    logDb("✅ AtividadesProgramadas table ready.");
-
-    // 28. AtividadesOperacionais Table (Execução Diária com Timestamp Inicial/Final e Foto de Conferência)
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS AtividadesOperacionais (
-        id VARCHAR(120) PRIMARY KEY,
-        programacaoId VARCHAR(80) NULL,
-        titulo VARCHAR(255) NOT NULL,
-        descricao TEXT NULL,
-        classeDestino VARCHAR(50) NOT NULL,
-        funcionarioDestinoId VARCHAR(80) NULL,
-        funcionarioDestinoNome VARCHAR(255) NULL,
-        embarcacaoId VARCHAR(80) NULL,
-        embarcacaoNome VARCHAR(255) NULL,
-        setorLocal VARCHAR(120) NULL,
-        prioridade VARCHAR(30) NOT NULL DEFAULT 'normal',
-        frequenciaOrigem VARCHAR(30) NOT NULL DEFAULT 'avulsa',
-        dataProgramada VARCHAR(20) NOT NULL,
-        horarioLimite VARCHAR(20) NULL,
-        tempoEstimadoMinutos INT NULL,
-        fotoObrigatoria TINYINT(1) NOT NULL DEFAULT 0,
-        status VARCHAR(30) NOT NULL DEFAULT 'pendente',
-        iniciadoEm VARCHAR(50) NULL,
-        concluidoEm VARCHAR(50) NULL,
-        duracaoSegundos INT NULL,
-        executadoPorId VARCHAR(80) NULL,
-        executadoPorNome VARCHAR(255) NULL,
-        fotoConferenciaUrl TEXT NULL,
-        observacaoExecucao TEXT NULL,
-        criadoPor VARCHAR(120) NOT NULL,
-        createdAt VARCHAR(50) NOT NULL,
-        updatedAt VARCHAR(50) NOT NULL,
-        INDEX idx_atv_op_data (dataProgramada),
-        INDEX idx_atv_op_classe (classeDestino),
-        INDEX idx_atv_op_status (status),
-        INDEX idx_atv_op_prog (programacaoId)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-    logDb("✅ AtividadesOperacionais table ready.");
+    // 27 & 28. AtividadesProgramadas & AtividadesOperacionais (Marinheiros & Serviços Gerais)
+    atividadesTablesEnsured = false;
+    await ensureAtividadesOperacionaisTables(connection);
+    logDb("✅ AtividadesProgramadas & AtividadesOperacionais tables ready.");
 
     // 29. ChecklistRascunhos Table (Persistência em servidor de checklists em andamento)
     await connection.query(`
@@ -3135,6 +3112,7 @@ export async function getClientPortalData(userId: string) {
 }
 
 let lastPullOverdueUpdate = 0;
+let lastPullNetWarnAt = 0;
 
 // Fetch core operational database records (parallelized & deduplicated)
 export async function pullDatabase(forceFresh = false) {
@@ -3424,9 +3402,21 @@ export async function pullDatabase(forceFresh = false) {
     return result;
   };
 
-  inFlightPullPromise = runPull().finally(() => {
-    inFlightPullPromise = null;
-  });
+  inFlightPullPromise = runPull()
+    .catch((err) => {
+      if (isTransientDbNetworkError(err) && !forceFresh && dbCache?.data) {
+        const now = Date.now();
+        if (now - lastPullNetWarnAt > 30_000) {
+          lastPullNetWarnAt = now;
+          console.warn(`[pullDatabase] Banco inacessível (${err.code || err.message}); usando cache recente.`);
+        }
+        return dbCache.data;
+      }
+      throw err;
+    })
+    .finally(() => {
+      inFlightPullPromise = null;
+    });
 
   return inFlightPullPromise;
 }
@@ -4100,6 +4090,110 @@ export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, spec
   }
 }
 
+export async function getBoatMexicanoQuotaInfo(connectionOrPool: any, boatId: string): Promise<{
+  exists: boolean;
+  isVale: boolean;
+  totalCotas: number;
+  realOccupiedCount: number;
+  mexicanoAllowance: number;
+  availableMexicanoCotas: string[];
+  emManutencao: boolean;
+}> {
+  if (!boatId || !connectionOrPool) {
+    return {
+      exists: false,
+      isVale: false,
+      totalCotas: 0,
+      realOccupiedCount: 0,
+      mexicanoAllowance: 0,
+      availableMexicanoCotas: [],
+      emManutencao: false,
+    };
+  }
+
+  const [boatRows]: any = await connectionOrPool.query(
+    "SELECT id, nome, totalCotas, emManutencao FROM Embarcacoes WHERE id = ? LIMIT 1",
+    [boatId]
+  );
+  const boat = boatRows && boatRows[0];
+  if (!boat) {
+    return {
+      exists: false,
+      isVale: false,
+      totalCotas: 0,
+      realOccupiedCount: 0,
+      mexicanoAllowance: 0,
+      availableMexicanoCotas: [],
+      emManutencao: false,
+    };
+  }
+
+  const [empRows]: any = await connectionOrPool.query(
+    "SELECT empresa FROM EmbarcacaoEmpresas WHERE embarcacaoId = ?",
+    [boatId]
+  );
+  const empresas = (empRows || []).map((r: any) => String(r.empresa || '').toUpperCase().trim());
+  const isVale = empresas.includes('VALE') || empresas.length === 0;
+  const totalCotas =
+    Number(boat.totalCotas) > 0
+      ? Number(boat.totalCotas)
+      : (boat.nome === 'M55' || boat.id === 'boat_M55' ? 8 : 4);
+
+  const [clientRows]: any = await connectionOrPool.query(
+    "SELECT id, nome, embarcacaoId, cota, embarcacoes FROM Clientes WHERE (status IS NULL OR status != 'inativo') AND id != ?",
+    [MEXICANO_INTERNAL_CLIENT_ID]
+  );
+
+  const occupiedByRealClients = new Set<string>();
+  let realOccupiedCount = 0;
+
+  for (const cli of clientRows || []) {
+    let cliEbs: any[] = [];
+    if (cli.embarcacoes) {
+      try {
+        cliEbs = typeof cli.embarcacoes === 'string' ? JSON.parse(cli.embarcacoes) : cli.embarcacoes;
+        if (!Array.isArray(cliEbs)) cliEbs = [];
+      } catch {
+        cliEbs = [];
+      }
+    }
+    const matchingEbs = cliEbs.filter(eb => eb && eb.embarcacaoId === boatId);
+    if (matchingEbs.length > 0) {
+      matchingEbs.forEach(eb => {
+        realOccupiedCount++;
+        const explicit = parseExplicitCota(eb.cota);
+        if (explicit) occupiedByRealClients.add(explicit);
+      });
+    } else if (cli.embarcacaoId === boatId) {
+      realOccupiedCount++;
+      const explicit = parseExplicitCota(cli.cota);
+      if (explicit) occupiedByRealClients.add(explicit);
+    }
+  }
+
+  const mexicanoAllowance = isVale ? Math.max(0, totalCotas - realOccupiedCount) : 0;
+  const availableMexicanoCotas: string[] = [];
+  if (isVale && mexicanoAllowance > 0) {
+    for (let i = 1; i <= totalCotas; i++) {
+      if (availableMexicanoCotas.length >= mexicanoAllowance) break;
+      const code = `C${i}`;
+      if (!occupiedByRealClients.has(code)) {
+        availableMexicanoCotas.push(code);
+      }
+    }
+  }
+
+  return {
+    exists: true,
+    isVale,
+    totalCotas,
+    realOccupiedCount,
+    mexicanoAllowance,
+    availableMexicanoCotas,
+    emManutencao: Boolean(boat.emManutencao),
+  };
+}
+
 export async function reorganizeBoatCotasInDatabase(connectionOrPool: any, boatId: string) {
   if (!boatId) throw createValidationError("ID da embarcação é obrigatório.");
 
@@ -4656,8 +4750,8 @@ export async function upsertReservation(reserva: any): Promise<{
       abastecimentoLitros, abastecimentoStatusCobranca, abastecimentoFormaPagamento, abastecimentoValorTotal, abastecimentoComprovanteUrl, abastecimentoOperador,
       tipoReserva, contestadaPor, contestadaEm,
       origem, nomeAvulso, telefoneAvulso, modeloAvulso, tipoAvulso, posicaoFila, combustivelInicial, litrosAbastecerPrevio, marinheiroPiloto, observacoesDescida,
-      fotosExtrasDescida, fotosExtrasSubida, checklistEquipamentos, checklistObservacoes, observacoesSubida
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      fotosExtrasDescida, fotosExtrasSubida, checklistEquipamentos, checklistObservacoes, observacoesSubida, finalidadeComercial, cotaUtilizada
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       embarcacaoId = VALUES(embarcacaoId),
       clienteId = VALUES(clienteId),
@@ -4712,7 +4806,9 @@ export async function upsertReservation(reserva: any): Promise<{
       fotosExtrasSubida = VALUES(fotosExtrasSubida),
       checklistEquipamentos = VALUES(checklistEquipamentos),
       checklistObservacoes = VALUES(checklistObservacoes),
-      observacoesSubida = VALUES(observacoesSubida)
+      observacoesSubida = VALUES(observacoesSubida),
+      finalidadeComercial = VALUES(finalidadeComercial),
+      cotaUtilizada = VALUES(cotaUtilizada)
   `;
 
   const values = [
@@ -4771,7 +4867,9 @@ export async function upsertReservation(reserva: any): Promise<{
     fotosExtrasSubidaStr,
     checklistEquipamentosStr,
     reserva.checklistObservacoes || null,
-    reserva.observacoesSubida || null
+    reserva.observacoesSubida || null,
+    reserva.finalidadeComercial || null,
+    reserva.cotaUtilizada || null
   ];
 
   await currentPool.query(query, values);
@@ -10964,12 +11062,59 @@ let atividadesTablesEnsured = false;
 const memoryAtividadesProgramadas: any[] = [];
 const memoryAtividadesOperacionais: any[] = [];
 
-async function ensureAtividadesOperacionaisTables(): Promise<boolean> {
-  const currentPool = getDbPool();
-  if (!currentPool) return false;
-  if (atividadesTablesEnsured) return true;
+const ATIVIDADES_PROG_ALTERS = [
+  "ALTER TABLE AtividadesProgramadas ADD COLUMN exigenciaFoto VARCHAR(30) NULL",
+  "ALTER TABLE AtividadesProgramadas ADD COLUMN etapasPadrao JSON NULL",
+];
+
+const ATIVIDADES_OP_ALTERS = [
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN exigenciaFoto VARCHAR(30) NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN fotosAntes JSON NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN fotosDepois JSON NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN etapas JSON NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN pausadoEm VARCHAR(50) NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN tempoPausadoSegundos INT NOT NULL DEFAULT 0",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN motivoPausa VARCHAR(255) NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN duracaoBrutaSegundos INT NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN validacaoStatus VARCHAR(30) NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN validadoPor VARCHAR(120) NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN validadoEm VARCHAR(50) NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN observacaoValidacao TEXT NULL",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN contagemRefacoes INT NOT NULL DEFAULT 0",
+  "ALTER TABLE AtividadesOperacionais ADD COLUMN historicoEventos JSON NULL",
+];
+
+function parseJsonArray<T = any>(val: any): T[] {
+  if (Array.isArray(val)) return val as T[];
+  if (typeof val === 'string' && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) return parsed as T[];
+    } catch {}
+  }
+  return [];
+}
+
+function getTodayBrazilYmd(): string {
   try {
-    await currentPool.query(`
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+}
+
+async function ensureAtividadesOperacionaisTables(connOverride?: any): Promise<boolean> {
+  const executor = connOverride || getDbPool();
+  if (!executor) return false;
+  if (atividadesTablesEnsured && !connOverride) return true;
+  try {
+    await executor.query(`
       CREATE TABLE IF NOT EXISTS AtividadesProgramadas (
         id VARCHAR(80) PRIMARY KEY,
         titulo VARCHAR(255) NOT NULL,
@@ -10988,6 +11133,8 @@ async function ensureAtividadesOperacionaisTables(): Promise<boolean> {
         horarioLimite VARCHAR(20) NULL,
         tempoEstimadoMinutos INT NULL,
         fotoObrigatoria TINYINT(1) NOT NULL DEFAULT 0,
+        exigenciaFoto VARCHAR(30) NULL,
+        etapasPadrao JSON NULL,
         ativo TINYINT(1) NOT NULL DEFAULT 1,
         criadoPor VARCHAR(120) NOT NULL,
         createdAt VARCHAR(50) NOT NULL,
@@ -10997,7 +11144,7 @@ async function ensureAtividadesOperacionaisTables(): Promise<boolean> {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    await currentPool.query(`
+    await executor.query(`
       CREATE TABLE IF NOT EXISTS AtividadesOperacionais (
         id VARCHAR(120) PRIMARY KEY,
         programacaoId VARCHAR(80) NULL,
@@ -11015,14 +11162,28 @@ async function ensureAtividadesOperacionaisTables(): Promise<boolean> {
         horarioLimite VARCHAR(20) NULL,
         tempoEstimadoMinutos INT NULL,
         fotoObrigatoria TINYINT(1) NOT NULL DEFAULT 0,
+        exigenciaFoto VARCHAR(30) NULL,
         status VARCHAR(30) NOT NULL DEFAULT 'pendente',
         iniciadoEm VARCHAR(50) NULL,
         concluidoEm VARCHAR(50) NULL,
+        pausadoEm VARCHAR(50) NULL,
+        tempoPausadoSegundos INT NOT NULL DEFAULT 0,
+        motivoPausa VARCHAR(255) NULL,
         duracaoSegundos INT NULL,
+        duracaoBrutaSegundos INT NULL,
         executadoPorId VARCHAR(80) NULL,
         executadoPorNome VARCHAR(255) NULL,
         fotoConferenciaUrl TEXT NULL,
+        fotosAntes JSON NULL,
+        fotosDepois JSON NULL,
+        etapas JSON NULL,
         observacaoExecucao TEXT NULL,
+        validacaoStatus VARCHAR(30) NULL,
+        validadoPor VARCHAR(120) NULL,
+        validadoEm VARCHAR(50) NULL,
+        observacaoValidacao TEXT NULL,
+        contagemRefacoes INT NOT NULL DEFAULT 0,
+        historicoEventos JSON NULL,
         criadoPor VARCHAR(120) NOT NULL,
         createdAt VARCHAR(50) NOT NULL,
         updatedAt VARCHAR(50) NOT NULL,
@@ -11032,6 +11193,17 @@ async function ensureAtividadesOperacionaisTables(): Promise<boolean> {
         INDEX idx_atv_op_prog (programacaoId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+
+    for (const stmt of [...ATIVIDADES_PROG_ALTERS, ...ATIVIDADES_OP_ALTERS]) {
+      try {
+        await executor.query(stmt);
+      } catch (alterErr: any) {
+        if (alterErr?.errno !== 1060 && alterErr?.code !== 'ER_DUP_FIELDNAME') {
+          console.warn(`[ensureAtividadesOperacionaisTables] Falha ao executar migração (${stmt}):`, alterErr?.message || alterErr);
+        }
+      }
+    }
+
     atividadesTablesEnsured = true;
     return true;
   } catch (err) {
@@ -11040,16 +11212,19 @@ async function ensureAtividadesOperacionaisTables(): Promise<boolean> {
   }
 }
 
-function mapRowToProgramacao(row: any): any {
-  let diasSemana: number[] = [];
-  if (Array.isArray(row.diasSemana)) {
-    diasSemana = row.diasSemana.map((n: any) => Number(n));
-  } else if (typeof row.diasSemana === 'string' && row.diasSemana.trim()) {
-    try {
-      const parsed = JSON.parse(row.diasSemana);
-      if (Array.isArray(parsed)) diasSemana = parsed.map((n: any) => Number(n));
-    } catch {}
+function resolveExigenciaFotoRow(row: any): 'nenhuma' | 'depois' | 'antes_e_depois' {
+  if (row.exigenciaFoto === 'antes_e_depois' || row.exigenciaFoto === 'depois' || row.exigenciaFoto === 'nenhuma') {
+    return row.exigenciaFoto;
   }
+  return row.fotoObrigatoria ? 'depois' : 'nenhuma';
+}
+
+function mapRowToProgramacao(row: any): any {
+  const diasSemana = parseJsonArray<any>(row.diasSemana).map((n: any) => Number(n));
+  const etapasPadrao = parseJsonArray<string>(row.etapasPadrao)
+    .map((s) => String(s || '').trim())
+    .filter(Boolean);
+  const exigenciaFoto = resolveExigenciaFotoRow(row);
   return {
     id: row.id,
     titulo: row.titulo,
@@ -11067,7 +11242,9 @@ function mapRowToProgramacao(row: any): any {
     dataInicio: row.dataInicio,
     horarioLimite: row.horarioLimite || null,
     tempoEstimadoMinutos: row.tempoEstimadoMinutos != null ? Number(row.tempoEstimadoMinutos) : null,
-    fotoObrigatoria: Boolean(row.fotoObrigatoria),
+    fotoObrigatoria: exigenciaFoto !== 'nenhuma',
+    exigenciaFoto,
+    etapasPadrao,
     ativo: row.ativo === undefined ? true : Boolean(row.ativo),
     criadoPor: row.criadoPor || 'Admin',
     createdAt: row.createdAt,
@@ -11076,6 +11253,30 @@ function mapRowToProgramacao(row: any): any {
 }
 
 function mapRowToAtividadeOperacional(row: any): any {
+  const exigenciaFoto = resolveExigenciaFotoRow(row);
+  const fotosAntes = parseJsonArray<any>(row.fotosAntes);
+  let fotosDepois = parseJsonArray<any>(row.fotosDepois);
+  if (fotosDepois.length === 0 && row.fotoConferenciaUrl) {
+    fotosDepois = [
+      {
+        id: 'legacy_after',
+        url: row.fotoConferenciaUrl,
+        capturadaEm: row.concluidoEm || row.updatedAt || row.createdAt || new Date().toISOString(),
+        capturadaPor: row.executadoPorNome || null,
+      },
+    ];
+  }
+  const etapas = parseJsonArray<any>(row.etapas).map((et: any, idx: number) => ({
+    id: et?.id || `etapa_${idx + 1}`,
+    titulo: String(et?.titulo || '').trim(),
+    concluida: Boolean(et?.concluida),
+    concluidaEm: et?.concluidaEm || null,
+    concluidaPor: et?.concluidaPor || null,
+  })).filter((et: any) => Boolean(et.titulo));
+
+  const status = row.status || 'pendente';
+  const validacaoStatus = row.validacaoStatus || (status === 'concluida' ? 'pendente' : null);
+
   return {
     id: row.id,
     programacaoId: row.programacaoId || null,
@@ -11092,15 +11293,29 @@ function mapRowToAtividadeOperacional(row: any): any {
     dataProgramada: row.dataProgramada,
     horarioLimite: row.horarioLimite || null,
     tempoEstimadoMinutos: row.tempoEstimadoMinutos != null ? Number(row.tempoEstimadoMinutos) : null,
-    fotoObrigatoria: Boolean(row.fotoObrigatoria),
-    status: row.status || 'pendente',
+    fotoObrigatoria: exigenciaFoto !== 'nenhuma',
+    exigenciaFoto,
+    status,
     iniciadoEm: row.iniciadoEm || null,
     concluidoEm: row.concluidoEm || null,
+    pausadoEm: row.pausadoEm || null,
+    tempoPausadoSegundos: row.tempoPausadoSegundos != null ? Number(row.tempoPausadoSegundos) : 0,
+    motivoPausa: row.motivoPausa || null,
     duracaoSegundos: row.duracaoSegundos != null ? Number(row.duracaoSegundos) : null,
+    duracaoBrutaSegundos: row.duracaoBrutaSegundos != null ? Number(row.duracaoBrutaSegundos) : null,
     executadoPorId: row.executadoPorId || null,
     executadoPorNome: row.executadoPorNome || null,
-    fotoConferenciaUrl: row.fotoConferenciaUrl || null,
+    fotoConferenciaUrl: row.fotoConferenciaUrl || fotosDepois[0]?.url || null,
+    fotosAntes,
+    fotosDepois,
+    etapas,
     observacaoExecucao: row.observacaoExecucao || null,
+    validacaoStatus,
+    validadoPor: row.validadoPor || null,
+    validadoEm: row.validadoEm || null,
+    observacaoValidacao: row.observacaoValidacao || null,
+    contagemRefacoes: row.contagemRefacoes != null ? Number(row.contagemRefacoes) : 0,
+    historicoEventos: parseJsonArray<any>(row.historicoEventos),
     criadoPor: row.criadoPor || 'Admin',
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -11174,8 +11389,9 @@ export async function upsertAtividadeProgramada(data: any): Promise<any> {
     `INSERT INTO AtividadesProgramadas (
       id, titulo, descricao, classeDestino, funcionarioDestinoId, funcionarioDestinoNome,
       embarcacaoId, embarcacaoNome, setorLocal, prioridade, frequencia, diasSemana, diaMes,
-      dataInicio, horarioLimite, tempoEstimadoMinutos, fotoObrigatoria, ativo, criadoPor, createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      dataInicio, horarioLimite, tempoEstimadoMinutos, fotoObrigatoria, exigenciaFoto, etapasPadrao,
+      ativo, criadoPor, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       titulo = VALUES(titulo),
       descricao = VALUES(descricao),
@@ -11193,6 +11409,8 @@ export async function upsertAtividadeProgramada(data: any): Promise<any> {
       horarioLimite = VALUES(horarioLimite),
       tempoEstimadoMinutos = VALUES(tempoEstimadoMinutos),
       fotoObrigatoria = VALUES(fotoObrigatoria),
+      exigenciaFoto = VALUES(exigenciaFoto),
+      etapasPadrao = VALUES(etapasPadrao),
       ativo = VALUES(ativo),
       updatedAt = VALUES(updatedAt)`,
     [
@@ -11213,6 +11431,8 @@ export async function upsertAtividadeProgramada(data: any): Promise<any> {
       record.horarioLimite || null,
       record.tempoEstimadoMinutos || null,
       record.fotoObrigatoria ? 1 : 0,
+      record.exigenciaFoto || 'nenhuma',
+      JSON.stringify(record.etapasPadrao || []),
       record.ativo ? 1 : 0,
       record.criadoPor || 'Admin',
       record.createdAt,
@@ -11246,6 +11466,23 @@ export async function materializeProgramacoesForDate(dateStr: string): Promise<v
 
   for (const prog of matching) {
     const instanceId = `atv_${prog.id}_${dateStr}`;
+    const etapas = (Array.isArray(prog.etapasPadrao) ? prog.etapasPadrao : []).map((t: string, idx: number) => ({
+      id: `etapa_${idx + 1}`,
+      titulo: t,
+      concluida: false,
+      concluidaEm: null,
+      concluidaPor: null,
+    }));
+    const historicoInicial = [
+      {
+        id: `evt_mat_${dateStr}`,
+        tipo: 'criada',
+        timestamp: now,
+        atorNome: prog.criadoPor || 'Sistema',
+        detalhe: `Gerada automaticamente da rotina ${prog.frequencia}`,
+      },
+    ];
+
     if (!hasDb || !currentPool) {
       const exists = memoryAtividadesOperacionais.some(a => a.id === instanceId);
       if (!exists) {
@@ -11266,6 +11503,9 @@ export async function materializeProgramacoesForDate(dateStr: string): Promise<v
           horarioLimite: prog.horarioLimite,
           tempoEstimadoMinutos: prog.tempoEstimadoMinutos,
           fotoObrigatoria: prog.fotoObrigatoria,
+          exigenciaFoto: prog.exigenciaFoto,
+          etapas,
+          historicoEventos: historicoInicial,
           status: 'pendente',
           criadoPor: prog.criadoPor,
           createdAt: now,
@@ -11277,8 +11517,9 @@ export async function materializeProgramacoesForDate(dateStr: string): Promise<v
         `INSERT IGNORE INTO AtividadesOperacionais (
           id, programacaoId, titulo, descricao, classeDestino, funcionarioDestinoId, funcionarioDestinoNome,
           embarcacaoId, embarcacaoNome, setorLocal, prioridade, frequenciaOrigem, dataProgramada,
-          horarioLimite, tempoEstimadoMinutos, fotoObrigatoria, status, criadoPor, createdAt, updatedAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?)`,
+          horarioLimite, tempoEstimadoMinutos, fotoObrigatoria, exigenciaFoto, etapas, historicoEventos,
+          status, criadoPor, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?, ?)`,
         [
           instanceId,
           prog.id,
@@ -11296,6 +11537,9 @@ export async function materializeProgramacoesForDate(dateStr: string): Promise<v
           prog.horarioLimite || null,
           prog.tempoEstimadoMinutos || null,
           prog.fotoObrigatoria ? 1 : 0,
+          prog.exigenciaFoto || (prog.fotoObrigatoria ? 'depois' : 'nenhuma'),
+          JSON.stringify(etapas),
+          JSON.stringify(historicoInicial),
           prog.criadoPor || 'Admin',
           now,
           now,
@@ -11328,6 +11572,39 @@ export async function getAtividadesOperacionaisByDate(dateStr?: string, classeDe
     params.push(classeDestino);
   }
   sql += ` ORDER BY COALESCE(horarioLimite, '99:99') ASC, createdAt DESC`;
+  const [rows] = await currentPool.query(sql, params);
+  return (rows as any[]).map(mapRowToAtividadeOperacional);
+}
+
+export async function getAtividadesOperacionaisByRange(
+  dataInicio: string,
+  dataFim: string,
+  classeDestino?: string
+): Promise<any[]> {
+  const todayStr = getTodayBrazilYmd();
+  if (todayStr >= dataInicio && todayStr <= dataFim) {
+    await materializeProgramacoesForDate(todayStr);
+  }
+  const hasDb = await ensureAtividadesOperacionaisTables();
+  const currentPool = getDbPool();
+  if (!hasDb || !currentPool) {
+    return memoryAtividadesOperacionais
+      .filter(
+        a =>
+          a.dataProgramada >= dataInicio &&
+          a.dataProgramada <= dataFim &&
+          (!classeDestino || a.classeDestino === classeDestino)
+      )
+      .sort((a, b) => b.dataProgramada.localeCompare(a.dataProgramada));
+  }
+
+  let sql = `SELECT * FROM AtividadesOperacionais WHERE dataProgramada >= ? AND dataProgramada <= ?`;
+  const params: any[] = [dataInicio, dataFim];
+  if (classeDestino) {
+    sql += ` AND classeDestino = ?`;
+    params.push(classeDestino);
+  }
+  sql += ` ORDER BY dataProgramada DESC, COALESCE(horarioLimite, '99:99') ASC`;
   const [rows] = await currentPool.query(sql, params);
   return (rows as any[]).map(mapRowToAtividadeOperacional);
 }
@@ -11365,10 +11642,12 @@ export async function upsertAtividadeOperacional(data: any): Promise<any> {
     `INSERT INTO AtividadesOperacionais (
       id, programacaoId, titulo, descricao, classeDestino, funcionarioDestinoId, funcionarioDestinoNome,
       embarcacaoId, embarcacaoNome, setorLocal, prioridade, frequenciaOrigem, dataProgramada,
-      horarioLimite, tempoEstimadoMinutos, fotoObrigatoria, status, iniciadoEm, concluidoEm,
-      duracaoSegundos, executadoPorId, executadoPorNome, fotoConferenciaUrl, observacaoExecucao,
-      criadoPor, createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      horarioLimite, tempoEstimadoMinutos, fotoObrigatoria, exigenciaFoto, status, iniciadoEm, concluidoEm,
+      pausadoEm, tempoPausadoSegundos, motivoPausa, duracaoSegundos, duracaoBrutaSegundos,
+      executadoPorId, executadoPorNome, fotoConferenciaUrl, fotosAntes, fotosDepois, etapas,
+      observacaoExecucao, validacaoStatus, validadoPor, validadoEm, observacaoValidacao,
+      contagemRefacoes, historicoEventos, criadoPor, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       titulo = VALUES(titulo),
       descricao = VALUES(descricao),
@@ -11384,14 +11663,28 @@ export async function upsertAtividadeOperacional(data: any): Promise<any> {
       horarioLimite = VALUES(horarioLimite),
       tempoEstimadoMinutos = VALUES(tempoEstimadoMinutos),
       fotoObrigatoria = VALUES(fotoObrigatoria),
+      exigenciaFoto = VALUES(exigenciaFoto),
       status = VALUES(status),
       iniciadoEm = VALUES(iniciadoEm),
       concluidoEm = VALUES(concluidoEm),
+      pausadoEm = VALUES(pausadoEm),
+      tempoPausadoSegundos = VALUES(tempoPausadoSegundos),
+      motivoPausa = VALUES(motivoPausa),
       duracaoSegundos = VALUES(duracaoSegundos),
+      duracaoBrutaSegundos = VALUES(duracaoBrutaSegundos),
       executadoPorId = VALUES(executadoPorId),
       executadoPorNome = VALUES(executadoPorNome),
       fotoConferenciaUrl = VALUES(fotoConferenciaUrl),
+      fotosAntes = VALUES(fotosAntes),
+      fotosDepois = VALUES(fotosDepois),
+      etapas = VALUES(etapas),
       observacaoExecucao = VALUES(observacaoExecucao),
+      validacaoStatus = VALUES(validacaoStatus),
+      validadoPor = VALUES(validadoPor),
+      validadoEm = VALUES(validadoEm),
+      observacaoValidacao = VALUES(observacaoValidacao),
+      contagemRefacoes = VALUES(contagemRefacoes),
+      historicoEventos = VALUES(historicoEventos),
       updatedAt = VALUES(updatedAt)`,
     [
       record.id,
@@ -11410,14 +11703,28 @@ export async function upsertAtividadeOperacional(data: any): Promise<any> {
       record.horarioLimite || null,
       record.tempoEstimadoMinutos || null,
       record.fotoObrigatoria ? 1 : 0,
+      record.exigenciaFoto || 'nenhuma',
       record.status || 'pendente',
       record.iniciadoEm || null,
       record.concluidoEm || null,
+      record.pausadoEm || null,
+      record.tempoPausadoSegundos ?? 0,
+      record.motivoPausa || null,
       record.duracaoSegundos ?? null,
+      record.duracaoBrutaSegundos ?? null,
       record.executadoPorId || null,
       record.executadoPorNome || null,
       record.fotoConferenciaUrl || null,
+      JSON.stringify(record.fotosAntes || []),
+      JSON.stringify(record.fotosDepois || []),
+      JSON.stringify(record.etapas || []),
       record.observacaoExecucao || null,
+      record.validacaoStatus || null,
+      record.validadoPor || null,
+      record.validadoEm || null,
+      record.observacaoValidacao || null,
+      record.contagemRefacoes ?? 0,
+      JSON.stringify(record.historicoEventos || []),
       record.criadoPor || 'Admin',
       record.createdAt,
       record.updatedAt,

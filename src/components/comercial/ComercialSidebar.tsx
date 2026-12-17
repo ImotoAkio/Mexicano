@@ -15,11 +15,13 @@ import {
   ArrowRight,
   Kanban,
   Compass,
-  Anchor
+  Anchor,
+  CalendarDays
 } from 'lucide-react';
 import logoMexicano from '../../assets/images/logo_mexicano_trim.png';
-import { clientDB, boatDB, onDbUpdate, getAdminToken } from '../../db';
-import { getBoatEstoqueResumo } from '../../utils/cotaUtils';
+import { clientDB, boatDB, reservationDB, onDbUpdate, getAdminToken } from '../../db';
+import { getBoatEstoqueResumo, getBoatsWithMexicanoQuota } from '../../utils/cotaUtils';
+import { isInternalMexicano } from '../../utils/constants';
 import { loadComercialSettings, ComercialSettings } from './ComercialSettingsModal';
 import { VendaComercial, ConfigMotorComissoes } from '../../types';
 import { DEFAULT_MOTOR_COMISSOES_CONFIG, calculateComissoesResumo, getCurrentMonthKey } from '../../utils/comissaoUtils';
@@ -36,6 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'crm', label: 'CRM & Funil', icon: Kanban },
   { id: 'ativos', label: 'Ativos & Cotas', icon: Anchor },
   { id: 'embarcacoes', label: 'Embarcações', icon: Ship },
+  { id: 'reservas', label: 'Reservas', icon: CalendarDays },
   { id: 'vendas', label: 'Propostas & Vendas', icon: DollarSign },
   { id: 'catalogo', label: 'Catálogo & Captação', icon: Compass },
   { id: 'comissoes', label: 'Comissões', icon: Wallet },
@@ -202,6 +205,28 @@ export default function ComercialSidebar({
     }
   });
 
+  const computeReservasComerciaisCount = () => {
+    try {
+      const boats = boatDB.getAll();
+      const clients = clientDB.getAll();
+      const eligibleIds = new Set(getBoatsWithMexicanoQuota(boats, clients).map(item => item.boat.id));
+      const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+      return reservationDB.getAll().filter(
+        r =>
+          eligibleIds.has(r.embarcacaoId) &&
+          r.status !== 'cancelado' &&
+          r.data >= todayStr &&
+          (isInternalMexicano(r.clienteId) || r.origem === 'comercial')
+      ).length;
+    } catch {
+      return 0;
+    }
+  };
+
+  const [reservasComerciaisCount, setReservasComerciaisCount] = useState<number>(() =>
+    computeReservasComerciaisCount()
+  );
+
   useEffect(() => {
     const updateCount = () => {
       try {
@@ -213,9 +238,11 @@ export default function ComercialSidebar({
           return acc + (res.cotasDisponiveisMexicano ?? res.cotasDisponiveis);
         }, 0);
         setCotasMexicanoCount(total);
+        setReservasComerciaisCount(computeReservasComerciaisCount());
       } catch {
         setPendingContractsCount(0);
         setCotasMexicanoCount(0);
+        setReservasComerciaisCount(0);
       }
     };
     updateCount();
@@ -229,6 +256,7 @@ export default function ComercialSidebar({
       item.id === 'contratos' && pendingContractsCount > 0 && metaSettings.notificarContratosPendentes;
     const showComissoesBadge = item.id === 'comissoes' && totalCotasMes > 0;
     const showAtivosBadge = item.id === 'ativos' && cotasMexicanoCount > 0;
+    const showReservasBadge = item.id === 'reservas' && reservasComerciaisCount > 0;
 
     let badgeText: string | undefined = undefined;
     let badgeType: 'contracts' | 'comissoes' | 'ativos' | 'default' = 'default';
@@ -242,6 +270,9 @@ export default function ComercialSidebar({
     } else if (showAtivosBadge) {
       badgeText = `${cotasMexicanoCount} ${cotasMexicanoCount === 1 ? 'cota' : 'cotas'}`;
       badgeType = 'ativos';
+    } else if (showReservasBadge) {
+      badgeText = String(reservasComerciaisCount);
+      badgeType = 'default';
     } else if (item.badge) {
       badgeText = item.badge;
     }

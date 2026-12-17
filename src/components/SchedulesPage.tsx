@@ -746,9 +746,12 @@ export default function SchedulesPage() {
           boats={boats}
           marinaDatasFechadas={marinaDatasFechadas}
           onClose={() => setIsNewBookingModalOpen(false)}
-          onSuccess={(msg) => {
+          onSuccess={(msg, createdDates) => {
             setIsNewBookingModalOpen(false);
-            loadData();
+            if (createdDates && createdDates.length > 0) {
+              handleSelectDateSynced(createdDates[0]);
+            }
+            loadData(false, true);
             showToast(msg);
           }}
         />
@@ -761,7 +764,7 @@ export default function SchedulesPage() {
           onClose={() => setStatusModalEvent(null)}
           onSuccess={(msg) => {
             setStatusModalEvent(null);
-            loadData();
+            loadData(false, true);
             showToast(msg);
           }}
           onError={(msg) => showToast(msg, 'error')}
@@ -1827,12 +1830,80 @@ function DayAgendaSection({
 /* ========================================================================= */
 /* NEW BOOKING MODAL (REALIZAR AGENDAMENTOS RESERVAS)                        */
 /* ========================================================================= */
+async function persistReservationCreate(
+  payload: Omit<Reserva, 'id' | 'createdAt'>,
+  options?: { bypassFinancialBlock?: boolean }
+): Promise<Reserva> {
+  if (typeof (reservationDB as any).createAsync === 'function') {
+    return await reservationDB.createAsync(payload, options);
+  }
+  const newReservation: Reserva = {
+    ...payload,
+    statusMarina: payload.statusMarina || 'agendado',
+    id: `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    createdAt: new Date().toISOString()
+  };
+  const token = localStorage.getItem('admin_token') || localStorage.getItem('client_token');
+  const res = await fetch('/api/db/save', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify({
+      type: 'reservations',
+      action: 'create',
+      data: newReservation,
+      ...(options?.bypassFinancialBlock ? { bypassFinancialBlock: true } : {})
+    })
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Erro HTTP ${res.status} ao salvar reserva.`);
+  }
+  await syncWithRemote(true).catch(() => {});
+  return (json?.reservation as Reserva) || newReservation;
+}
+
+async function persistReservationUpdate(
+  id: string,
+  updatedFields: Partial<Omit<Reserva, 'id' | 'createdAt'>>,
+  options?: { bypassFinancialBlock?: boolean }
+): Promise<Reserva> {
+  if (typeof (reservationDB as any).updateAsync === 'function') {
+    return await reservationDB.updateAsync(id, updatedFields, options);
+  }
+  const existing = reservationDB.getById(id);
+  if (!existing) throw new Error('Reserva não encontrada.');
+  const updated: Reserva = { ...existing, ...updatedFields };
+  const token = localStorage.getItem('admin_token') || localStorage.getItem('client_token');
+  const res = await fetch('/api/db/save', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify({
+      type: 'reservations',
+      action: 'update',
+      data: updated,
+      ...(options?.bypassFinancialBlock ? { bypassFinancialBlock: true } : {})
+    })
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Erro HTTP ${res.status} ao atualizar reserva.`);
+  }
+  await syncWithRemote(true).catch(() => {});
+  return (json?.reservation as Reserva) || updated;
+}
+
 interface NewBookingModalProps {
   defaultDate: string;
   boats: Embarcacao[];
   marinaDatasFechadas?: MarinaClosedDate[];
   onClose: () => void;
-  onSuccess: (msg: string) => void;
+  onSuccess: (msg: string, createdDates?: string[]) => void;
 }
 
 function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose, onSuccess }: NewBookingModalProps) {
@@ -1845,6 +1916,28 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
   const [observacoes, setObservacoes] = useState('');
   const [finalidadeComercial, setFinalidadeComercial] = useState<'sea_trial' | 'evento' | 'midia' | 'institucional'>('sea_trial');
   const [cotaUtilizada, setCotaUtilizada] = useState<string>('');
+  const [boatBlocks, setBoatBlocks] = useState<{
+    byBoatId: Record<string, any>;
+    byBoatClient: Record<string, any>;
+  }>({ byBoatId: {}, byBoatClient: {} });
+
+  useEffect(() => {
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
+    fetch('/api/marina/bloqueios-financeiros', {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (d) {
+          setBoatBlocks({
+            byBoatId: d.byBoatId || {},
+            byBoatClient: d.byBoatClient || {}
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1975,7 +2068,10 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
 
   const handleFinish = () => {
     if (confirmedData) {
-      onSuccess(`Reserva de ${getBoatCode(confirmedData.boat)} realizada com sucesso para ${confirmedData.dates.length} data(s)!`);
+      onSuccess(
+        `Reserva de ${getBoatCode(confirmedData.boat)} realizada com sucesso para ${confirmedData.dates.length} data(s)!`,
+        confirmedData.dates
+      );
     } else {
       onClose();
     }
@@ -2036,8 +2132,38 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
 
     setIsSubmitting(true);
     try {
+      const isComercial = isInternalMexicano(selectedClientId) || isInternalMexicano(client.nome);
+      const finalObs = isComercial
+        ? `[COMERCIAL: ${
+            finalidadeComercial === 'sea_trial'
+              ? 'Test Drive de Venda'
+              : finalidadeComercial === 'evento'
+                ? 'Evento Comercial'
+                : finalidadeComercial === 'midia'
+                  ? 'Captação de Mídia'
+                  : 'Uso Institucional'
+          }${cotaUtilizada ? ` • Cota ${cotaUtilizada}` : ''}] ${observacoes}`.trim()
+        : observacoes;
+
+      const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
+
       for (const d of datesToBook) {
-        let googleEventId: string | undefined = undefined;
+        const saved = await persistReservationCreate(
+          {
+            embarcacaoId: selectedBoatId,
+            clienteId: selectedClientId,
+            data: d,
+            periodo: 'dia_inteiro',
+            observações: finalObs,
+            status: 'agendado',
+            statusMarina: 'agendado',
+            origem: isComercial ? 'comercial' : isMarinaOnlyBoat ? 'marina' : 'cota',
+            finalidadeComercial: isComercial ? finalidadeComercial : undefined,
+            cotaUtilizada: isComercial ? (cotaUtilizada || boatStockResumo?.listaDisponiveis[0] || 'C1') : undefined,
+          },
+          { bypassFinancialBlock: true }
+        );
+
         try {
           if (isCalendarConnected()) {
             const gResult = await createGoogleCalendarEvent(boat, client, {
@@ -2045,42 +2171,18 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
               clienteId: selectedClientId,
               data: d,
               periodo: 'dia_inteiro',
-              observações: observacoes,
+              observações: finalObs,
               status: 'agendado'
             });
-            googleEventId = gResult?.eventId;
+            if (gResult?.eventId) {
+              await persistReservationUpdate(saved.id, { googleEventId: gResult.eventId }).catch((gUpdErr) => {
+                console.warn('Google Calendar eventId link warning:', gUpdErr);
+              });
+            }
           }
         } catch (gErr) {
           console.warn('Google Calendar creation warning:', gErr);
         }
-
-        const isComercial = isInternalMexicano(selectedClientId) || isInternalMexicano(client.nome);
-        const finalObs = isComercial
-          ? `[COMERCIAL: ${
-              finalidadeComercial === 'sea_trial'
-                ? 'Test Drive de Venda'
-                : finalidadeComercial === 'evento'
-                  ? 'Evento Comercial'
-                  : finalidadeComercial === 'midia'
-                    ? 'Captação de Mídia'
-                    : 'Uso Institucional'
-            }${cotaUtilizada ? ` • Cota ${cotaUtilizada}` : ''}] ${observacoes}`.trim()
-          : observacoes;
-
-        const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
-        reservationDB.create({
-          embarcacaoId: selectedBoatId,
-          clienteId: selectedClientId,
-          data: d,
-          periodo: 'dia_inteiro',
-          observações: finalObs,
-          status: 'agendado',
-          statusMarina: 'agendado',
-          origem: isComercial ? 'comercial' : isMarinaOnlyBoat ? 'marina' : 'cota',
-          finalidadeComercial: isComercial ? finalidadeComercial : undefined,
-          cotaUtilizada: isComercial ? (cotaUtilizada || boatStockResumo?.listaDisponiveis[0] || 'C1') : undefined,
-          googleEventId
-        });
       }
 
       setConfirmedData({
@@ -2190,6 +2292,7 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
                   initialDate={dates[0]}
                   autoExport={false}
                   providedBoats={boats}
+                  providedReservations={reservationDB.getAll()}
                   marinaDatasFechadas={marinaDatasFechadas}
                   clientName={client.nome}
                   reservationDates={dates.map(d => {
@@ -2274,17 +2377,27 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
                 searchPlaceholder="Pesquisar por nome ou telefone..."
                 buttonClassName="w-full bg-card border border-input rounded-lg px-3.5 py-2.5 text-sm text-foreground outline-none flex items-center justify-between disabled:bg-muted disabled:text-muted-foreground"
               />
-              {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.statusFinanceiro === 'inadimplente' && (
-                <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-lg text-rose-800 dark:text-rose-300 text-xs mt-1.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso Financeiro</span>
-                    <span className="leading-tight">
-                      Cliente com pendência financeira (Inadimplente). {availableOwners.find(o => o.id === selectedClientId)?.observacoesFinanceiras}
-                    </span>
+              {selectedClientId && (() => {
+                const selectedOwner = availableOwners.find(o => o.id === selectedClientId);
+                const clientBlockInfo = selectedBoatId ? boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClientId}`] : null;
+                const isOverdue = selectedOwner?.statusFinanceiro === 'inadimplente' || Boolean(clientBlockInfo?.blocked);
+                if (!isOverdue) return null;
+                return (
+                  <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-lg text-rose-800 dark:text-rose-300 text-xs mt-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso Financeiro</span>
+                      <span className="leading-tight">
+                        {clientBlockInfo?.motivo
+                          ? `${clientBlockInfo.motivo} `
+                          : 'Cliente com pendência financeira (Inadimplente). '}
+                        {selectedOwner?.observacoesFinanceiras ? `${selectedOwner.observacoesFinanceiras} ` : ''}
+                        <span className="opacity-80">(Como administrador, você ainda pode confirmar esta reserva.)</span>
+                      </span>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
               {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.status === 'inativo' && (
                 <div className="flex items-start gap-2 bg-muted border border-border p-2.5 rounded-lg text-foreground text-xs mt-1.5">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" />
@@ -2587,7 +2700,7 @@ function EditStatusModal({ reserva, onClose, onSuccess, onError }: EditStatusMod
     e.preventDefault();
     setIsUpdating(true);
     try {
-      const updated = reservationDB.update(reserva.id, {
+      await persistReservationUpdate(reserva.id, {
         status: statusVal,
         statusMarina: reserva.statusMarina || 'agendado',
         posicaoFila: reserva.posicaoFila,

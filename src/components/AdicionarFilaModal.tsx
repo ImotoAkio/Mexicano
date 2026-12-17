@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  X, Ship, User, Phone, Droplets,
-  Search, Sparkles, Check, AlertCircle, ArrowDownCircle,
-  Compass, Printer, Clock, MapPin, Users
+  Ship, User, Sparkles, Check, AlertCircle, ArrowDownCircle,
+  Compass, Printer, Clock, MapPin, Users, Loader2
 } from 'lucide-react';
 import { boatDB, clientDB } from '../db';
 import { Embarcacao, Cliente } from '../types';
@@ -10,6 +9,26 @@ import { generateAvisoSaidaPDF } from '../utils/pdfGenerator';
 import { getBoatCode } from '../utils/boatUtils';
 import { isInternalMexicano } from '../utils/constants';
 import logoMarinaSrc from '../../logos/logo_marina.svg';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  Button,
+  Badge,
+  Input,
+  Label,
+  Combobox,
+  type ComboboxOption,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 interface AdicionarFilaModalProps {
   isOpen: boolean;
@@ -36,8 +55,6 @@ export default function AdicionarFilaModal({
   // Marina boat
   const [selectedBoatId, setSelectedBoatId] = useState('');
   const [selectedClienteId, setSelectedClienteId] = useState('');
-  const [boatSearch, setBoatSearch] = useState('');
-  const [isSelectOpen, setIsSelectOpen] = useState(false);
 
   // Avulso fields
   const [nomeAvulso, setNomeAvulso] = useState('');
@@ -74,8 +91,6 @@ export default function AdicionarFilaModal({
       setClients(clientDB.getAll() || []);
       setSelectedBoatId('');
       setSelectedClienteId('');
-      setBoatSearch('');
-      setIsSelectOpen(false);
       setNomeAvulso('');
       setTelefoneAvulso('');
       setModeloAvulso('');
@@ -112,57 +127,73 @@ export default function AdicionarFilaModal({
   const isBoatMarina = (b: Embarcacao) => {
     const bEmpresas = b.empresas || ['VALE'];
     if (bEmpresas.includes('MARINA')) return true;
-    return clients.some(c => 
-      (c.embarcacaoId === b.id || (Array.isArray(c.embarcacoes) && c.embarcacoes.some(eb => eb.embarcacaoId === b.id)) || (Array.isArray(b.donos) && b.donos.includes(c.id))) &&
+    return clients.some(c =>
+      (c.embarcacaoId === b.id ||
+        (Array.isArray(c.embarcacoes) && c.embarcacoes.some(eb => eb.embarcacaoId === b.id)) ||
+        (Array.isArray(b.donos) && b.donos.includes(c.id))) &&
       (c.empresas || ['VALE']).includes('MARINA')
     );
   };
 
-  const filteredBoats = useMemo(() => {
-    const term = boatSearch.toLowerCase().trim();
-    return boats.filter(b => {
-      if (!isBoatMarina(b)) return false;
-      return (
-        !term ||
-        b.nome.toLowerCase().includes(term) ||
-        (b.vaga && b.vaga.toLowerCase().includes(term)) ||
-        (b.modelo && b.modelo.toLowerCase().includes(term))
-      );
-    }).sort((a, b) => a.nome.localeCompare(b.nome));
-  }, [boats, clients, boatSearch]);
+  const marinaBoats = useMemo(() => {
+    return boats
+      .filter(b => isBoatMarina(b))
+      .sort((a, b) => a.nome.localeCompare(b.nome));
+  }, [boats, clients]);
+
+  const boatOptions: ComboboxOption[] = useMemo(() => {
+    return marinaBoats.map(b => {
+      const bBlock = boatBlocks.byBoatId[b.id];
+      return {
+        value: b.id,
+        label: b.nome,
+        sublabel: [b.vaga ? `Vaga ${b.vaga}` : '', b.modelo || ''].filter(Boolean).join(' • ') || undefined,
+        keywords: `${b.nome} ${b.vaga || ''} ${b.modelo || ''}`,
+        badge: (
+          <div className="flex items-center gap-1">
+            {bBlock?.isBoatWideBlock && (
+              <Badge variant="destructive" className="text-[9px] uppercase">Bloqueada</Badge>
+            )}
+            <Badge variant="warning" className="text-[9px] uppercase">Marina</Badge>
+          </div>
+        ),
+      };
+    });
+  }, [marinaBoats, boatBlocks]);
 
   const selectedBoat = boats.find(b => b.id === selectedBoatId);
 
-  // Identify owners/cotistas for the selected boat (ignoring internal Mexicano entity)
   const boatOwners = useMemo(() => {
     if (!selectedBoat) return [];
-    const directOwners: string[] = Array.isArray(selectedBoat.donos) 
-      ? selectedBoat.donos.filter(id => !isInternalMexicano(id)) 
+    const directOwners: string[] = Array.isArray(selectedBoat.donos)
+      ? selectedBoat.donos.filter(id => !isInternalMexicano(id))
       : [];
     if (selectedBoat.clienteId && !directOwners.includes(selectedBoat.clienteId) && !isInternalMexicano(selectedBoat.clienteId)) {
       directOwners.push(selectedBoat.clienteId);
     }
-    const matched = clients.filter(c => 
+    return clients.filter(c =>
       !isInternalMexicano(c.id) && !isInternalMexicano(c.nome) &&
       (directOwners.includes(c.id) ||
-      (Array.isArray(c.embarcacoes) && c.embarcacoes.some(eb => eb.embarcacaoId === selectedBoat.id)))
+        (Array.isArray(c.embarcacoes) && c.embarcacoes.some(eb => eb.embarcacaoId === selectedBoat.id)))
     );
-    return matched;
   }, [selectedBoat, clients]);
 
-  // Update default client and capacity when boat changes
-  const handleSelectBoat = (boat: Embarcacao) => {
-    setSelectedBoatId(boat.id);
-    setIsSelectOpen(false);
+  const handleSelectBoat = (boatId: string) => {
+    setSelectedBoatId(boatId);
+    const boat = boats.find(b => b.id === boatId);
+    if (!boat) {
+      setSelectedClienteId('');
+      setMarinheiroPiloto('');
+      return;
+    }
 
-    // Auto-select first owner (ignoring internal Mexicano)
-    const owners: string[] = Array.isArray(boat.donos) 
-      ? boat.donos.filter(id => !isInternalMexicano(id)) 
+    const owners: string[] = Array.isArray(boat.donos)
+      ? boat.donos.filter(id => !isInternalMexicano(id))
       : [];
     if (boat.clienteId && !owners.includes(boat.clienteId) && !isInternalMexicano(boat.clienteId)) {
       owners.push(boat.clienteId);
     }
-    const firstClient = clients.find(c => 
+    const firstClient = clients.find(c =>
       !isInternalMexicano(c.id) && !isInternalMexicano(c.nome) &&
       (owners.includes(c.id) || (Array.isArray(c.embarcacoes) && c.embarcacoes.some(eb => eb.embarcacaoId === boat.id)))
     );
@@ -253,7 +284,6 @@ export default function AdicionarFilaModal({
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || 'Erro ao colocar barco na fila.');
 
-      // If user chose to print the navigation plan immediately
       if (action === 'print') {
         try {
           const effectiveDateStr = targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)
@@ -262,7 +292,7 @@ export default function AdicionarFilaModal({
           const [year, month, day] = effectiveDateStr.split('-');
           const formattedDate = `${day} / ${month} / ${year}`;
 
-          const effectiveClientName = tipo === 'marina' 
+          const effectiveClientName = tipo === 'marina'
             ? (selectedClient?.nome || selectedBoat?.nome || 'Cliente')
             : (nomeAvulso.trim() || 'Visitante Avulso');
 
@@ -317,213 +347,142 @@ export default function AdicionarFilaModal({
 
   if (!isOpen) return null;
 
+  const todayBr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden text-slate-800 flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header - Executive & Quiet */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !loading) onClose();
+      }}
+    >
+      <DialogContent className="max-w-2xl max-h-[92dvh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-6 py-4 border-b border-border bg-muted/40 shrink-0 pr-12">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#B69D74]/15 text-[#B69D74] flex items-center justify-center border border-[#B69D74]/20">
+            <div className="w-9 h-9 rounded-xl bg-[#B69D74]/15 text-[#B69D74] flex items-center justify-center border border-[#B69D74]/25 shrink-0">
               <ArrowDownCircle className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 leading-tight">
-                Inserir Embarcação na Fila de Descida
-              </h2>
-              <p className="text-xs text-slate-500">
+              <DialogTitle className="text-base">Inserir Embarcação na Fila de Descida</DialogTitle>
+              <DialogDescription className="text-xs">
                 Inclusão imediata no trator com Plano de Navegação (NORMAM-211)
-              </p>
-              {(() => {
-                const todayBr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-                if (targetDate && targetDate !== todayBr) {
-                  return (
-                    <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                      Data selecionada: {targetDate.split('-').reverse().join('/')}
-                    </span>
-                  );
-                }
-                return null;
-              })()}
+              </DialogDescription>
+              {targetDate && targetDate !== todayBr && (
+                <Badge variant="warning" className="mt-1.5 text-[11px]">
+                  Data selecionada: {targetDate.split('-').reverse().join('/')}
+                </Badge>
+              )}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        </DialogHeader>
 
         {/* Form Body */}
-        <div className="p-6 space-y-6 overflow-y-auto subtle-scrollbar text-xs">
+        <div className="p-6 space-y-6 overflow-y-auto subtle-scrollbar text-xs flex-1 min-h-0">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {/* Origem Toggle */}
-          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
-            <button
+          <div className="grid grid-cols-2 gap-2 p-1 bg-muted rounded-xl border border-border">
+            <Button
               type="button"
+              size="sm"
+              variant={tipo === 'marina' ? 'secondary' : 'ghost'}
               onClick={() => setTipo('marina')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                tipo === 'marina'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={cn('gap-2 font-bold', tipo === 'marina' && 'bg-card shadow-2xs')}
             >
               <Ship className="w-4 h-4 text-[#B69D74]" />
               <span>Embarcação da Marina</span>
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="sm"
+              variant={tipo === 'avulso' ? 'secondary' : 'ghost'}
               onClick={() => setTipo('avulso')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                tipo === 'avulso'
-                  ? 'bg-white text-amber-800 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={cn(
+                'gap-2 font-bold',
+                tipo === 'avulso' && 'bg-card text-amber-700 dark:text-amber-300 shadow-2xs'
+              )}
             >
               <Sparkles className="w-4 h-4 text-amber-500" />
               <span>Visitante Avulso / Rampa</span>
-            </button>
+            </Button>
           </div>
 
           {/* Section 1: Embarcação e Cliente */}
           {tipo === 'marina' ? (
             <div className="space-y-3">
-              <div className="relative">
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Selecione o Barco da Marina <span className="text-rose-500">*</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setIsSelectOpen(!isSelectOpen)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-[#B69D74]/20 shadow-xs"
-                >
-                  {selectedBoat ? (
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="font-extrabold text-slate-900">{selectedBoat.nome}</span>
-                      {selectedBoat.vaga && <span className="text-[#B69D74] font-bold">• Vaga {selectedBoat.vaga}</span>}
-                      {selectedBoat.modelo && <span className="text-slate-400 font-normal">({selectedBoat.modelo})</span>}
-                    </div>
-                  ) : (
-                    <span className="text-slate-400">Buscar barco por nome, vaga ou modelo...</span>
-                  )}
-                  <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                </button>
-
-                {isSelectOpen && (
-                  <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
-                    <div className="p-2 border-b border-slate-100 bg-slate-50">
-                      <input
-                        type="text"
-                        autoFocus
-                        placeholder="Filtrar barco ou vaga..."
-                        value={boatSearch}
-                        onChange={(e) => setBoatSearch(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-[#B69D74]"
-                      />
-                    </div>
-                    <div className="max-h-48 overflow-y-auto p-1 space-y-0.5 subtle-scrollbar">
-                      {filteredBoats.length > 0 ? (
-                        filteredBoats.map(b => {
-                          const bBlock = boatBlocks.byBoatId[b.id];
-                          return (
-                            <button
-                              key={b.id}
-                              type="button"
-                              onClick={() => handleSelectBoat(b)}
-                              className={`w-full flex items-center justify-between p-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
-                                bBlock?.isBoatWideBlock
-                                  ? 'bg-rose-50/70 text-rose-900 hover:bg-rose-50'
-                                  : b.id === selectedBoatId
-                                  ? 'bg-[#B69D74]/10 text-slate-900 font-bold'
-                                  : 'hover:bg-slate-50 text-slate-700'
-                              }`}
-                            >
-                              <div className="truncate font-semibold">{b.nome}</div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {bBlock?.isBoatWideBlock && (
-                                  <span className="text-[9px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded uppercase">
-                                    Bloqueada
-                                  </span>
-                                )}
-                                {b.vaga && <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-bold">Vaga {b.vaga}</span>}
-                                <span className="text-[9px] font-extrabold bg-[#B69D74]/15 text-[#8f774e] px-1.5 py-0.5 rounded uppercase">Marina</span>
-                              </div>
-                            </button>
-                          );
-                        })
-                      ) : (
-                        <div className="p-3 text-center text-xs text-slate-400">
-                          Nenhuma embarcação vinculada à Marina encontrada.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold">
+                  Selecione o Barco da Marina <span className="text-destructive">*</span>
+                </Label>
+                <Combobox
+                  options={boatOptions}
+                  value={selectedBoatId}
+                  onValueChange={handleSelectBoat}
+                  placeholder="Buscar barco por nome, vaga ou modelo..."
+                  searchPlaceholder="Filtrar barco ou vaga..."
+                  emptyText="Nenhuma embarcação vinculada à Marina encontrada."
+                  clearable
+                />
               </div>
 
-              {/* Seletor de Cotista / Responsável se a embarcação ainda não tem donos cadastrados */}
               {selectedBoat && boatOwners.length === 0 && (
-                <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
-                      <User className="w-3.5 h-3.5 text-amber-700" />
+                <div className="bg-amber-500/10 p-3 rounded-xl border border-amber-500/30 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-[11px] font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
                       <span>Responsável / Condutor na Descida:</span>
-                    </label>
-                    <span className="text-[10px] text-amber-800 font-bold bg-amber-100 px-2 py-0.5 rounded">
-                      Sem dono vinculado
-                    </span>
+                    </Label>
+                    <Badge variant="warning" className="text-[10px]">Sem dono vinculado</Badge>
                   </div>
-                  <select
-                    value={selectedClienteId}
-                    onChange={e => {
-                      const cId = e.target.value;
+                  <Select
+                    value={selectedClienteId || '__none__'}
+                    onValueChange={(val) => {
+                      const cId = val === '__none__' ? '' : val;
                       setSelectedClienteId(cId);
                       const cli = clients.find(c => c.id === cId);
                       if (cli) setMarinheiroPiloto(cli.nome);
                     }}
-                    className="w-full h-9 px-3 rounded-lg bg-white border border-amber-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   >
-                    <option value="">Selecione o cliente responsável para este passeio...</option>
-                    {clients
-                      .filter(c => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome))
-                      .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
-                      .map(c => (
-                        <option key={c.id} value={c.id}>
-                          {c.nome} {c.telefone ? `(${c.telefone})` : ''}
-                        </option>
-                      ))
-                    }
-                  </select>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione o cliente responsável para este passeio..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Selecione o cliente responsável para este passeio...</SelectItem>
+                      {clients
+                        .filter(c => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome))
+                        .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
+                        .map(c => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.nome} {c.telefone ? `(${c.telefone})` : ''}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
 
-              {/* Seletor de Cotista / Responsável se houver cotistas */}
               {selectedBoat && boatOwners.length > 0 && (
-                <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-100 space-y-2">
+                <div className="bg-muted/50 p-3 rounded-xl border border-border space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <Label className="text-[11px] font-bold flex items-center gap-1.5">
                       <User className="w-3.5 h-3.5 text-[#B69D74]" />
                       <span>Responsável / Cotista a Bordo:</span>
-                    </label>
-                    <span className="text-[10px] text-slate-400">
+                    </Label>
+                    <span className="text-[10px] text-muted-foreground">
                       {boatOwners.length > 1 ? `${boatOwners.length} cotistas vinculados` : 'Proprietário único'}
                     </span>
                   </div>
 
                   {boatOwners.length === 1 ? (
-                    <div className="flex items-center justify-between px-3 py-2 bg-white rounded-lg border border-slate-200 text-xs">
-                      <span className="font-bold text-slate-900">{boatOwners[0].nome}</span>
+                    <div className="flex items-center justify-between px-3 py-2 bg-card rounded-lg border border-border text-xs">
+                      <span className="font-bold text-foreground">{boatOwners[0].nome}</span>
                       {boatOwners[0].telefone && (
-                        <span className="text-slate-500 font-medium">{boatOwners[0].telefone}</span>
+                        <span className="text-muted-foreground font-medium">{boatOwners[0].telefone}</span>
                       )}
                     </div>
                   ) : (
@@ -536,11 +495,12 @@ export default function AdicionarFilaModal({
                             setSelectedClienteId(owner.id);
                             setMarinheiroPiloto(owner.nome);
                           }}
-                          className={`flex items-center justify-between p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                          className={cn(
+                            'flex items-center justify-between p-2 rounded-lg border text-left transition-all cursor-pointer',
                             selectedClienteId === owner.id
-                              ? 'bg-[#B69D74]/10 border-[#B69D74] text-slate-900 font-bold'
-                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                          }`}
+                              ? 'bg-[#B69D74]/15 border-[#B69D74] text-foreground font-bold'
+                              : 'bg-card border-border text-muted-foreground hover:text-foreground'
+                          )}
                         >
                           <span className="truncate">{owner.nome}</span>
                           {selectedClienteId === owner.id && (
@@ -556,11 +516,11 @@ export default function AdicionarFilaModal({
           ) : (
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Nome do Visitante / Dono <span className="text-rose-500">*</span>
-                  </label>
-                  <input
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">
+                    Nome do Visitante / Dono <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
                     type="text"
                     placeholder="Nome completo do responsável"
                     value={nomeAvulso}
@@ -568,311 +528,274 @@ export default function AdicionarFilaModal({
                       setNomeAvulso(e.target.value);
                       if (!marinheiroPiloto) setMarinheiroPiloto(e.target.value);
                     }}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Telefone para Contato
-                  </label>
-                  <input
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Telefone para Contato</Label>
+                  <Input
                     type="text"
                     placeholder="(00) 00000-0000"
                     value={telefoneAvulso}
                     onChange={(e) => setTelefoneAvulso(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Modelo ou Nome da Embarcação <span className="text-rose-500">*</span>
-                  </label>
-                  <input
+                <div className="sm:col-span-2 space-y-1">
+                  <Label className="text-xs font-bold">
+                    Modelo ou Nome da Embarcação <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
                     type="text"
                     placeholder="Ex: Lancha Coral 26 / Jet GTI 130"
                     value={modeloAvulso}
                     onChange={(e) => setModeloAvulso(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Tipo de Embarcação
-                  </label>
-                  <select
-                    value={tipoAvulso}
-                    onChange={(e) => setTipoAvulso(e.target.value as any)}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
-                  >
-                    <option value="lancha">Lancha</option>
-                    <option value="jet">Jetski</option>
-                  </select>
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Tipo de Embarcação</Label>
+                  <Select value={tipoAvulso} onValueChange={(v) => setTipoAvulso(v as any)}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="lancha">Lancha</SelectItem>
+                      <SelectItem value="jet">Jetski</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Section 2: Dados do Plano de Navegação (NORMAM-211) */}
-          <div className="pt-2 border-t border-slate-100 space-y-4">
+          {/* Section 2: Dados do Plano de Navegação */}
+          <div className="pt-4 border-t border-border space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Compass className="w-4 h-4 text-[#B69D74]" />
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                <span className="text-xs font-bold uppercase tracking-wider text-foreground">
                   Plano de Navegação • NORMAM-211
                 </span>
               </div>
-              <span className="text-[10px] text-slate-400 font-medium">
+              <span className="text-[10px] text-muted-foreground font-medium">
                 Geração automática do Anexo 4-A
               </span>
             </div>
 
-            {/* Horários e Pessoas a Bordo */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Saída Prevista
-                </label>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Saída Prevista</Label>
                 <div className="relative">
-                  <Clock className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                  <input
+                  <Clock className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="time"
                     value={previsaoSaida}
                     onChange={(e) => setPrevisaoSaida(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                    className="pl-9 text-xs"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Retorno Previsto
-                </label>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Retorno Previsto</Label>
                 <div className="relative">
-                  <Clock className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                  <input
+                  <Clock className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="time"
                     value={previsaoChegada}
                     onChange={(e) => setPrevisaoChegada(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                    className="pl-9 text-xs"
                   />
                 </div>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700">
-                    Pessoas a Bordo
-                  </label>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-bold">Pessoas a Bordo</Label>
                   {selectedBoat?.capacidadePassageiros && (
-                    <span className="text-[10px] text-slate-400">
+                    <span className="text-[10px] text-muted-foreground">
                       Cap: {selectedBoat.capacidadePassageiros}
                     </span>
                   )}
                 </div>
                 <div className="relative">
-                  <Users className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                  <input
+                  <Users className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="number"
                     min="1"
                     max={selectedBoat?.capacidadePassageiros || 20}
                     value={pessoasABordo}
                     onChange={(e) => setPessoasABordo(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                    className="pl-9 text-xs"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Destino Previsto com Sugestões Rápidas */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-[#B69D74]" />
                   <span>Destino Previsto</span>
-                </label>
-                <span className="text-[10px] text-slate-400">Clique para preencher rápido</span>
+                </Label>
+                <span className="text-[10px] text-muted-foreground">Clique para preencher rápido</span>
               </div>
-              <input
+              <Input
                 type="text"
                 placeholder="Ex: Ilha do Maroto, Ilha do Rodeadouro, Ponte Presidente Dutra..."
                 value={destino}
                 onChange={(e) => setDestino(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74] mb-2"
               />
               <div className="flex flex-wrap gap-1.5">
                 {DESTINO_SUGESTOES.map(sugestao => (
-                  <button
+                  <Button
                     key={sugestao}
                     type="button"
+                    size="xs"
+                    variant={destino === sugestao ? 'default' : 'secondary'}
                     onClick={() => setDestino(sugestao)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                      destino === sugestao
-                        ? 'bg-[#B69D74] text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                    }`}
                   >
                     {sugestao}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
 
-            {/* Condutor / Marinheiro */}
-            <div>
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                Comandante / Marinheiro Condutor
-              </label>
-              <input
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Comandante / Marinheiro Condutor</Label>
+              <Input
                 type="text"
                 placeholder="Nome do marinheiro ou 'O próprio cliente'"
                 value={marinheiroPiloto}
                 onChange={(e) => setMarinheiroPiloto(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-[#B69D74]"
               />
             </div>
           </div>
 
-          {/* Section 3: Operação da Marina (Combustível & Observações) */}
-          <div className="pt-2 border-t border-slate-100 space-y-3">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-900 block">
+          {/* Section 3: Operação da Marina */}
+          <div className="pt-4 border-t border-border space-y-3">
+            <span className="text-xs font-bold uppercase tracking-wider text-foreground block">
               Instruções de Rampa / Trator
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Combustível Prévio
-                </label>
-                <select
-                  value={combustivelModo}
-                  onChange={(e) => setCombustivelModo(e.target.value as any)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
-                >
-                  <option value="nivel_atual">Descer no Nível Atual</option>
-                  <option value="tanque_cheio">Completar Tanque Cheio</option>
-                  <option value="especifico">Abastecer Litros Específicos</option>
-                </select>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Combustível Prévio</Label>
+                <Select value={combustivelModo} onValueChange={(v) => setCombustivelModo(v as any)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="nivel_atual">Descer no Nível Atual</SelectItem>
+                    <SelectItem value="tanque_cheio">Completar Tanque Cheio</SelectItem>
+                    <SelectItem value="especifico">Abastecer Litros Específicos</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {combustivelModo === 'especifico' ? (
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Litros a Abastecer:
-                  </label>
-                  <input
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Litros a Abastecer:</Label>
+                  <Input
                     type="number"
                     placeholder="Ex: 40"
                     value={litrosAbastecer}
                     onChange={(e) => setLitrosAbastecer(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                   />
                 </div>
               ) : (
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Observação de Descida
-                  </label>
-                  <input
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Observação de Descida</Label>
+                  <Input
                     type="text"
                     placeholder="Ex: Cliente aguardando no píer..."
                     value={observacoesDescida}
                     onChange={(e) => setObservacoesDescida(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-[#B69D74]"
                   />
                 </div>
               )}
             </div>
 
             {combustivelModo === 'especifico' && (
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Observação de Descida
-                </label>
-                <input
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Observação de Descida</Label>
+                <Input
                   type="text"
                   placeholder="Ex: Cliente aguardando no píer..."
                   value={observacoesDescida}
                   onChange={(e) => setObservacoesDescida(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-[#B69D74]"
                 />
               </div>
             )}
           </div>
         </div>
 
-          {activeBlockInfo?.blocked && (
-            <div className="mx-6 mb-3 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2">
-              <div className="flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
-                    Bloqueio Financeiro — Descida Impedida
-                  </div>
-                  <p className="text-xs font-medium text-rose-800 mt-0.5">{activeBlockInfo.motivo}</p>
+        {activeBlockInfo?.blocked && (
+          <div className="mx-6 mb-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-900 dark:text-rose-200 space-y-2 shrink-0">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider">
+                  Bloqueio Financeiro — Descida Impedida
                 </div>
+                <p className="text-xs font-medium mt-0.5 opacity-90">{activeBlockInfo.motivo}</p>
               </div>
-              {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
-                <div className="pl-6 space-y-1">
-                  {activeBlockInfo.titulos.slice(0, 4).map((t: any) => (
-                    <div key={t.id} className="text-[11px] bg-white/80 border border-rose-200/80 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
-                      <span className="truncate font-semibold text-rose-950">
-                        {t.descricao} <span className="text-rose-600 font-normal">({t.empresa || 'Financeiro'})</span>
-                      </span>
-                      <span className="shrink-0 font-mono font-bold text-rose-700">
-                        Venc. {t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '—'} • R$ {Number(t.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
-          )}
+            {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
+              <div className="pl-6 space-y-1">
+                {activeBlockInfo.titulos.slice(0, 4).map((t: any) => (
+                  <div key={t.id} className="text-[11px] bg-card/80 border border-rose-500/25 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="truncate font-semibold text-foreground">
+                      {t.descricao} <span className="text-rose-600 dark:text-rose-400 font-normal">({t.empresa || 'Financeiro'})</span>
+                    </span>
+                    <span className="shrink-0 font-mono font-bold text-rose-700 dark:text-rose-400">
+                      Venc. {t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '—'} • R$ {Number(t.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
-        {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={loading}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-          >
+        <DialogFooter className="px-6 py-4 border-t border-border bg-muted/40 flex flex-row flex-wrap items-center sm:justify-between gap-3 shrink-0">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={loading}>
             Cancelar
-          </button>
+          </Button>
 
-          <div className="flex items-center gap-2">
-            <button
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => handleSubmit('save')}
               disabled={loading || Boolean(activeBlockInfo?.blocked)}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && loadingAction === 'save' ? (
-                <div className="w-4 h-4 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <ArrowDownCircle className="w-4 h-4 text-slate-500" />
+                <ArrowDownCircle className="w-4 h-4" />
               )}
               <span>Adicionar na Fila</span>
-            </button>
+            </Button>
 
-            <button
+            <Button
               type="button"
+              size="sm"
               onClick={() => handleSubmit('print')}
               disabled={loading || Boolean(activeBlockInfo?.blocked)}
-              className="px-4 py-2.5 rounded-xl bg-[#B69D74] hover:bg-[#a38b63] text-white text-xs font-bold flex items-center gap-2 shadow-md shadow-[#B69D74]/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && loadingAction === 'print' ? (
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Printer className="w-4 h-4" />
               )}
               <span>Adicionar e Imprimir Plano NORMAM</span>
-            </button>
+            </Button>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1450,6 +1450,47 @@ export type FrequenciaAtividadeOperacional = 'avulsa' | 'diaria' | 'semanal' | '
 
 export type PrioridadeAtividadeOperacional = 'baixa' | 'normal' | 'alta' | 'urgente';
 
+export type ExigenciaFotoAtividade = 'nenhuma' | 'depois' | 'antes_e_depois';
+
+export type StatusAtividadeOperacional = 'pendente' | 'em_andamento' | 'pausada' | 'concluida';
+
+export type ValidacaoAtividadeStatus = 'pendente' | 'aprovada' | 'refacao';
+
+export interface FotoAtividadeItem {
+  id: string;
+  url: string;
+  capturadaEm: string;
+  capturadaPor?: string | null;
+  legenda?: string | null;
+}
+
+export interface EtapaAtividadeItem {
+  id: string;
+  titulo: string;
+  concluida: boolean;
+  concluidaEm?: string | null;
+  concluidaPor?: string | null;
+}
+
+export interface EventoAtividadeItem {
+  id: string;
+  tipo:
+    | 'criada'
+    | 'iniciada'
+    | 'pausada'
+    | 'retomada'
+    | 'foto_antes'
+    | 'foto_depois'
+    | 'concluida'
+    | 'aprovada'
+    | 'refacao'
+    | 'reaberta'
+    | 'reatribuida';
+  timestamp: string;
+  atorNome: string;
+  detalhe?: string | null;
+}
+
 export interface AtividadeProgramada {
   id: string;
   titulo: string;
@@ -1468,6 +1509,8 @@ export interface AtividadeProgramada {
   horarioLimite?: string | null; // HH:mm
   tempoEstimadoMinutos?: number | null;
   fotoObrigatoria: boolean;
+  exigenciaFoto?: ExigenciaFotoAtividade;
+  etapasPadrao?: string[];
   ativo: boolean;
   criadoPor: string;
   createdAt: string;
@@ -1491,17 +1534,96 @@ export interface AtividadeOperacional {
   horarioLimite?: string | null; // HH:mm
   tempoEstimadoMinutos?: number | null;
   fotoObrigatoria: boolean;
-  status: 'pendente' | 'em_andamento' | 'concluida';
+  exigenciaFoto?: ExigenciaFotoAtividade;
+  status: StatusAtividadeOperacional;
   iniciadoEm?: string | null; // ISO timestamp
   concluidoEm?: string | null; // ISO timestamp
-  duracaoSegundos?: number | null;
+  pausadoEm?: string | null; // ISO timestamp
+  tempoPausadoSegundos?: number;
+  motivoPausa?: string | null;
+  duracaoSegundos?: number | null; // Tempo líquido (descontando pausas)
+  duracaoBrutaSegundos?: number | null; // Tempo corrido total (início -> fim)
   executadoPorId?: string | null;
   executadoPorNome?: string | null;
   fotoConferenciaUrl?: string | null;
+  fotosAntes?: FotoAtividadeItem[];
+  fotosDepois?: FotoAtividadeItem[];
+  etapas?: EtapaAtividadeItem[];
   observacaoExecucao?: string | null;
+  validacaoStatus?: ValidacaoAtividadeStatus | null;
+  validadoPor?: string | null;
+  validadoEm?: string | null;
+  observacaoValidacao?: string | null;
+  contagemRefacoes?: number;
+  historicoEventos?: EventoAtividadeItem[];
   criadoPor: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AtividadesMetricasResponse {
+  success: boolean;
+  dataInicio: string;
+  dataFim: string;
+  kpis: {
+    total: number;
+    pendentes: number;
+    emAndamento: number;
+    pausadas: number;
+    concluidas: number;
+    atrasadas: number;
+    taxaConclusaoPct: number;
+    tempoMedioLiquidoSegundos: number | null;
+    tempoMedioBrutoSegundos: number | null;
+    tempoTotalTrabalhadoSegundos: number;
+    tempoMedioEstimadoSegundos: number | null;
+    desvioEstimadoPct: number | null;
+    dentroDoEstimadoPct: number | null;
+    dentroDoPrazoPct: number | null;
+    aprovadas: number;
+    aguardandoConferencia: number;
+    totalRefacoes: number;
+    taxaRefacaoPct: number;
+    coberturaAntesDepoisPct: number;
+    totalComAntesDepois: number;
+  };
+  porFuncionario: Array<{
+    nome: string;
+    classeDestino: string;
+    concluidas: number;
+    emAndamento: number;
+    pausadas: number;
+    tempoTotalSegundos: number;
+    tempoMedioSegundos: number | null;
+    dentroEstimadoPct: number | null;
+    comAntesDepois: number;
+    aprovadas: number;
+    refacoes: number;
+  }>;
+  porProcesso: Array<{
+    titulo: string;
+    setorLocal: string | null;
+    quantidade: number;
+    concluidas: number;
+    tempoMedioRealMin: number | null;
+    tempoMedioEstimadoMin: number | null;
+    refacoes: number;
+  }>;
+  porSetor: Array<{
+    setor: string;
+    quantidade: number;
+    concluidas: number;
+    tempoMedioRealMin: number | null;
+    tempoMedioEstimadoMin: number | null;
+  }>;
+  serieDiaria: Array<{
+    data: string;
+    total: number;
+    concluidas: number;
+    tempoMedioMin: number | null;
+    refacoes: number;
+  }>;
+  galeriaAntesDepois: AtividadeOperacional[];
 }
 
 export interface PasseiosValeEmbarcacao {

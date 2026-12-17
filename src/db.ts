@@ -69,6 +69,8 @@ export function getAdminToken(): string | null {
 export interface RemoteSaveResult {
   ok: boolean;
   error?: string;
+  code?: string;
+  reservation?: any;
 }
 
 const pendingSaves: Promise<any>[] = [];
@@ -79,7 +81,12 @@ export function getLastRemoteSavePromise(): Promise<RemoteSaveResult> {
 }
 
 // Shared remote background synchronizer helper (with JWT auth)
-async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manutencoes', action: 'create' | 'update' | 'delete', data: any): Promise<boolean> {
+async function saveToRemoteDBWithResult(
+  type: 'clients' | 'boats' | 'reservations' | 'manutencoes',
+  action: 'create' | 'update' | 'delete',
+  data: any,
+  extraPayload?: Record<string, any>
+): Promise<RemoteSaveResult> {
   const p = (async (): Promise<RemoteSaveResult> => {
     try {
       const token = getAdminToken();
@@ -91,13 +98,17 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
       const res = await fetch('/api/db/save', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ type, action, data })
+        body: JSON.stringify({ type, action, data, ...(extraPayload || {}) })
       });
       if (!res.ok) {
         const errJson = await res.json().catch(() => null);
         const errMsg = errJson?.message || errJson?.error || `Erro HTTP ${res.status} ao salvar ${type}.`;
         console.warn(`[Remote DB Sync Error] Failed to ${action} ${type} on server:`, errMsg);
-        return { ok: false, error: typeof errMsg === 'string' ? errMsg : `Erro ao salvar ${type}.` };
+        return {
+          ok: false,
+          error: typeof errMsg === 'string' ? errMsg : `Erro ao salvar ${type}.`,
+          code: errJson?.code
+        };
       }
       const json = await res.json().catch(() => null);
       if (type === 'reservations' && action !== 'delete' && json?.reservation?.id) {
@@ -112,7 +123,7 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
           notifyDbUpdate('reservation_synced');
         }
       }
-      return { ok: true };
+      return { ok: true, reservation: json?.reservation };
     } catch (err: any) {
       console.warn(`[Remote DB Connection Error] Could not reach server to ${action} ${type}:`, err);
       return { ok: false, error: err?.message || 'Não foi possível conectar ao servidor para salvar.' };
@@ -122,12 +133,21 @@ async function saveToRemoteDB(type: 'clients' | 'boats' | 'reservations' | 'manu
   lastRemoteSavePromise = p;
   pendingSaves.push(p);
   try {
-    const result = await p;
-    return result.ok;
+    return await p;
   } finally {
     const idx = pendingSaves.indexOf(p);
     if (idx !== -1) pendingSaves.splice(idx, 1);
   }
+}
+
+async function saveToRemoteDB(
+  type: 'clients' | 'boats' | 'reservations' | 'manutencoes',
+  action: 'create' | 'update' | 'delete',
+  data: any,
+  extraPayload?: Record<string, any>
+): Promise<boolean> {
+  const result = await saveToRemoteDBWithResult(type, action, data, extraPayload);
+  return result.ok;
 }
 
 /**
@@ -688,17 +708,98 @@ export const reservationDB = {
       createdAt: new Date().toISOString()
     };
     memoryReservations.push(newReservation);
-    saveToRemoteDB('reservations', 'create', newReservation);
+    void saveToRemoteDB('reservations', 'create', newReservation).then(ok => {
+      if (!ok) {
+        memoryReservations = memoryReservations.filter(r => r.id !== newReservation.id);
+        notifyDbUpdate('reservation_rollback');
+      }
+    });
     return newReservation;
+  },
+  createAsync: async (
+    reservation: Omit<Reserva, 'id' | 'createdAt'>,
+    options?: { bypassFinancialBlock?: boolean }
+  ): Promise<Reserva> => {
+    const newReservation: Reserva = {
+      ...reservation,
+      statusMarina: reservation.statusMarina || 'agendado',
+      id: `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      createdAt: new Date().toISOString()
+    };
+    const result = await saveToRemoteDBWithResult(
+      'reservations',
+      'create',
+      newReservation,
+      options?.bypassFinancialBlock ? { bypassFinancialBlock: true } : undefined
+    );
+    if (!result.ok) {
+      throw new Error(result.error || 'Erro ao salvar reserva no servidor.');
+    }
+    const savedReservation: Reserva = {
+      ...newReservation,
+      ...(result.reservation
+        ? {
+            posicaoFila: result.reservation.posicaoFila ?? newReservation.posicaoFila,
+            statusMarina: result.reservation.statusMarina ?? newReservation.statusMarina,
+            origem: result.reservation.origem ?? newReservation.origem
+          }
+        : {})
+    };
+    memoryReservations.push(savedReservation);
+    notifyDbUpdate('reservation_created');
+    return savedReservation;
   },
   update: (id: string, updatedFields: Partial<Omit<Reserva, 'id' | 'createdAt'>>): Reserva => {
     const idx = memoryReservations.findIndex(r => r.id === id);
     if (idx === -1) throw new Error('Reserva não encontrada.');
-    const updated = { ...memoryReservations[idx], ...updatedFields };
+    const previous = memoryReservations[idx];
+    const updated = { ...previous, ...updatedFields };
     memoryReservations[idx] = updated;
 
-    saveToRemoteDB('reservations', 'update', updated);
+    void saveToRemoteDB('reservations', 'update', updated).then(ok => {
+      if (!ok) {
+        const curIdx = memoryReservations.findIndex(r => r.id === id);
+        if (curIdx !== -1) {
+          memoryReservations[curIdx] = previous;
+          notifyDbUpdate('reservation_rollback');
+        }
+      }
+    });
     return updated;
+  },
+  updateAsync: async (
+    id: string,
+    updatedFields: Partial<Omit<Reserva, 'id' | 'createdAt'>>,
+    options?: { bypassFinancialBlock?: boolean }
+  ): Promise<Reserva> => {
+    const idx = memoryReservations.findIndex(r => r.id === id);
+    if (idx === -1) throw new Error('Reserva não encontrada.');
+    const updated: Reserva = { ...memoryReservations[idx], ...updatedFields };
+    const result = await saveToRemoteDBWithResult(
+      'reservations',
+      'update',
+      updated,
+      options?.bypassFinancialBlock ? { bypassFinancialBlock: true } : undefined
+    );
+    if (!result.ok) {
+      throw new Error(result.error || 'Erro ao atualizar reserva no servidor.');
+    }
+    const savedReservation: Reserva = {
+      ...updated,
+      ...(result.reservation
+        ? {
+            posicaoFila: result.reservation.posicaoFila ?? updated.posicaoFila,
+            statusMarina: result.reservation.statusMarina ?? updated.statusMarina,
+            origem: result.reservation.origem ?? updated.origem
+          }
+        : {})
+    };
+    const curIdx = memoryReservations.findIndex(r => r.id === id);
+    if (curIdx !== -1) {
+      memoryReservations[curIdx] = savedReservation;
+    }
+    notifyDbUpdate('reservation_updated');
+    return savedReservation;
   },
   cancel: (id: string): Reserva => {
     return reservationDB.update(id, { status: 'cancelado' });

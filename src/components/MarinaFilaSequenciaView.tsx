@@ -25,6 +25,8 @@ import {
   ReservationTimingInfo,
   shiftHHMM
 } from '../utils/pierForecastUtils';
+import type { ReservationFinancialStatus } from '../utils/marinaFinancialStatus';
+import { FinancialStatusBadge } from './shared/FinancialStatusBadge';
 
 interface MarinaFilaSequenciaViewProps {
   agendados: any[];
@@ -54,6 +56,8 @@ interface MarinaFilaSequenciaViewProps {
   onMarcarSaida: (reserva: any) => void;
   onOpenChegadaFuel: (reserva: any) => void;
   onSubirBarco: (reserva: any) => void;
+  getFinancialStatus?: (reserva: any) => ReservationFinancialStatus;
+  onBlockedLaunchClick?: (reserva: any, finStatus: ReservationFinancialStatus) => void;
 }
 
 function getToneClasses(tone: ForecastBadgeTone): string {
@@ -100,7 +104,9 @@ export default function MarinaFilaSequenciaView({
   onBaixarBarco,
   onMarcarSaida,
   onOpenChegadaFuel,
-  onSubirBarco
+  onSubirBarco,
+  getFinancialStatus,
+  onBlockedLaunchClick
 }: MarinaFilaSequenciaViewProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -243,6 +249,7 @@ export default function MarinaFilaSequenciaView({
                   const timing: ReservationTimingInfo | undefined = forecastPlan.timingById.get(
                     reserva.id
                   );
+                  const finStatus = getFinancialStatus?.(reserva);
 
                   const isDraggedOver = dragOverId === reserva.id && draggingId !== reserva.id;
                   const rowTint =
@@ -443,6 +450,7 @@ export default function MarinaFilaSequenciaView({
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 mt-0.5">
                           <span className="font-medium text-slate-700">{clientTitle}</span>
+                          {finStatus && <FinancialStatusBadge finStatus={finStatus} compact />}
                           {reserva.destino && (
                             <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
                               <span aria-hidden="true">·</span>
@@ -545,18 +553,36 @@ export default function MarinaFilaSequenciaView({
                           {reserva.origem === 'passeios_vale' ? (
                             <button
                               type="button"
-                              onClick={() => onMarcarSaida(reserva)}
-                              className="h-7 px-3 rounded-lg text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white transition-colors cursor-pointer"
+                              onClick={() => {
+                                if (finStatus?.blocksLaunch && onBlockedLaunchClick) {
+                                  onBlockedLaunchClick(reserva, finStatus);
+                                  return;
+                                }
+                                onMarcarSaida(reserva);
+                              }}
+                              className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
+                                finStatus?.blocksLaunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-700 hover:bg-teal-800'
+                              }`}
+                              title={finStatus?.blocksLaunch ? finStatus.detail : 'Registrar saída'}
                             >
-                              Saída
+                              {finStatus?.blocksLaunch ? 'Bloqueado' : 'Saída'}
                             </button>
                           ) : (
                             <button
                               type="button"
-                              onClick={() => onBaixarBarco(reserva)}
-                              className="h-7 px-3 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
+                              onClick={() => {
+                                if (finStatus?.blocksLaunch && onBlockedLaunchClick) {
+                                  onBlockedLaunchClick(reserva, finStatus);
+                                  return;
+                                }
+                                onBaixarBarco(reserva);
+                              }}
+                              className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
+                                finStatus?.blocksLaunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-900 hover:bg-slate-800'
+                              }`}
+                              title={finStatus?.blocksLaunch ? finStatus.detail : 'Baixar embarcação'}
                             >
-                              Baixar
+                              {finStatus?.blocksLaunch ? 'Bloqueado' : 'Baixar'}
                             </button>
                           )}
                         </div>
@@ -622,6 +648,7 @@ export default function MarinaFilaSequenciaView({
                   cliente?.nome || res.nomeAvulso || res.clienteNome || 'Cliente'
                 );
                 const timing = forecastPlan.timingById.get(res.id);
+                const finStatus = getFinancialStatus?.(res);
 
                 return (
                   <div
@@ -644,7 +671,10 @@ export default function MarinaFilaSequenciaView({
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-600 truncate">{clientTitle}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-[11px] text-slate-600 truncate">{clientTitle}</p>
+                        {finStatus && <FinancialStatusBadge finStatus={finStatus} compact />}
+                      </div>
                       <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-2 flex-wrap">
                         {waterStage === 'nopier' && (
                           <>

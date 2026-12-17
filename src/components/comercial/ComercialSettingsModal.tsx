@@ -1098,6 +1098,7 @@ export default function ComercialSettingsModal({
                   { label: 'Ir para Vendas', shortcut: 'Alt + V', action: 'vendas' },
                   { label: 'Ir para Clientes', shortcut: 'Alt + C', action: 'clientes' },
                   { label: 'Ir para Embarcações', shortcut: 'Alt + E', action: 'embarcacoes' },
+                  { label: 'Ir para Reservas (Cotas Mexicano)', shortcut: 'Alt + R', action: 'reservas' },
                   { label: 'Ir para Contratos', shortcut: 'Alt + T', action: 'contratos' },
                 ].map(item => (
                   <button

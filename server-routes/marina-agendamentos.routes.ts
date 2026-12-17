@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getDbPool, pullDatabase, upsertReservation, deleteReservation, parseReservationRow, invalidateDbCache, syncReservaToPasseiosVale } from "../server-db";
+import { getDbPool, pullDatabase, upsertReservation, deleteReservation, parseReservationRow, invalidateDbCache, syncReservaToPasseiosVale, isTransientDbNetworkError } from "../server-db";
 import { requireAdminAuth, requireMarinaManagerOrAdminAuth, requireMarinaStaffOrAdminAuth, writeAuditLog } from "./middlewares";
 import {
   getVapidKeys,
@@ -51,10 +51,17 @@ export async function checkMarinaBoatBlock(
   clienteId?: string | null
 ): Promise<BoatFinancialBlockInfo | null> {
   if (!embarcacaoId || embarcacaoId === "embarcacao_avulsa") return null;
-  const [dbData, openTxs] = await Promise.all([
-    pullDatabase(),
-    fetchOpenReceitaTransactions(pool)
-  ]);
+  const normClient = String(clienteId || "").toLowerCase().trim();
+  if (
+    normClient === "cli_112" ||
+    normClient === "cliente_passeios_vale" ||
+    normClient === "mexicano" ||
+    normClient.startsWith("mexicano_")
+  ) {
+    return null;
+  }
+  const dbData = await pullDatabase();
+  const openTxs = await fetchOpenReceitaTransactions(pool);
   const boat = (dbData.boats || []).find((b: any) => String(b.id) === String(embarcacaoId));
   if (!boat) return null;
   const info = getBoatFinancialBlockInfo({
@@ -83,33 +90,73 @@ async function getBoatAndClientById(pool: any, embarcacaoId?: string, clienteId?
   };
 }
 
+const BLOQUEIOS_CACHE_TTL_MS = 15_000;
+let bloqueiosCache: { payload: any; timestamp: number } | null = null;
+let inFlightBloqueiosPromise: Promise<any> | null = null;
+let lastBloqueiosErrorLogAt = 0;
+
 // 0. Bloqueios financeiros por embarcação e dono vinculado
-router.get("/bloqueios-financeiros", requireAdminAuth, async (_req, res) => {
+router.get("/bloqueios-financeiros", requireAdminAuth, async (req, res) => {
   try {
     const pool = getDbPool();
     if (!pool) return res.status(500).json({ error: true, message: "Banco de dados indisponível." });
 
-    const [dbData, openTxs] = await Promise.all([
-      pullDatabase(),
-      fetchOpenReceitaTransactions(pool)
-    ]);
+    const forceRefresh = req.query.forceRefresh === "true" || req.query.forceRefresh === "1";
 
-    const todayStr = getTodayBrasiliaStr();
-    const { byBoatId, byBoatClient } = buildAllBoatsFinancialBlocksMap({
-      boats: dbData.boats || [],
-      clients: dbData.clients || [],
-      transacoes: openTxs,
-      todayStr,
-    });
+    if (!forceRefresh && bloqueiosCache && Date.now() - bloqueiosCache.timestamp < BLOQUEIOS_CACHE_TTL_MS) {
+      return res.json(bloqueiosCache.payload);
+    }
 
-    res.json({
-      generatedAt: new Date().toISOString(),
-      todayStr,
-      byBoatId,
-      byBoatClient,
-    });
+    const computeBloqueiosPayload = async () => {
+      const dbData = await pullDatabase();
+      const openTxs = await fetchOpenReceitaTransactions(pool);
+      const todayStr = getTodayBrasiliaStr();
+      const { byBoatId, byBoatClient } = buildAllBoatsFinancialBlocksMap({
+        boats: dbData.boats || [],
+        clients: dbData.clients || [],
+        transacoes: openTxs,
+        todayStr,
+      });
+      const payload = {
+        generatedAt: new Date().toISOString(),
+        todayStr,
+        byBoatId,
+        byBoatClient,
+      };
+      bloqueiosCache = { payload, timestamp: Date.now() };
+      return payload;
+    };
+
+    if (forceRefresh) {
+      inFlightBloqueiosPromise = null;
+    }
+
+    if (!inFlightBloqueiosPromise) {
+      inFlightBloqueiosPromise = computeBloqueiosPayload().finally(() => {
+        inFlightBloqueiosPromise = null;
+      });
+    }
+
+    const payload = await inFlightBloqueiosPromise;
+    res.json(payload);
   } catch (err: any) {
-    console.error("[MARINA BLOQUEIOS FINANCEIROS ERROR]", err);
+    if (isTransientDbNetworkError(err)) {
+      const now = Date.now();
+      if (now - lastBloqueiosErrorLogAt > 30_000) {
+        lastBloqueiosErrorLogAt = now;
+        console.warn(`[MARINA BLOQUEIOS FINANCEIROS] Banco inacessível (${err.code || err.message}).`);
+      }
+      if (bloqueiosCache?.payload) {
+        return res.json({ ...bloqueiosCache.payload, stale: true });
+      }
+      return res.status(503).json({
+        error: true,
+        transient: true,
+        code: err.code || "DB_UNREACHABLE",
+        message: "Banco de dados temporariamente inacessível. Verifique a conexão com a internet/VPS.",
+      });
+    }
+    console.error("[MARINA BLOQUEIOS FINANCEIROS ERROR]", err?.message || err);
     res.status(500).json({ error: true, message: "Erro ao verificar bloqueios financeiros das embarcações." });
   }
 });
@@ -166,7 +213,8 @@ router.get("/agendamentos", requireAdminAuth, async (req, res) => {
         embarcacaoVaga: boat?.vaga || null,
         embarcacaoTipo: boat?.tipo || r.tipoAvulso || "lancha",
         clienteNome: client?.nome || r.nomeAvulso || "Visitante Avulso",
-        clienteTelefone: client?.telefone || r.telefoneAvulso || null
+        clienteTelefone: client?.telefone || r.telefoneAvulso || null,
+        clienteStatusFinanceiro: client?.statusFinanceiro || null
       };
     });
 

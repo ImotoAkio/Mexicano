@@ -16,7 +16,13 @@ import {
 } from 'lucide-react';
 import { LeadComercial, Embarcacao, Cliente } from '../../types';
 import { boatDB, clientDB, reservationDB, onDbUpdate, syncWithRemote } from '../../db';
-import { MEXICANO_INTERNAL_CLIENT_ID, MEXICANO_INTERNAL_CLIENT_NAME } from '../../utils/constants';
+import {
+  MEXICANO_INTERNAL_CLIENT_ID,
+  MEXICANO_INTERNAL_CLIENT_NAME,
+  MEXICANO_INTERNAL_DISPLAY_NAME,
+  isInternalMexicano
+} from '../../utils/constants';
+import { getBoatsWithMexicanoQuota, getBoatMexicanoQuotaInfo } from '../../utils/cotaUtils';
 import { createGoogleCalendarEvent } from '../../googleCalendar';
 import MonthlyCalendarGenerator from '../MonthlyCalendarGenerator';
 import { useMarinaClosedDates, formatClosedDateBR } from '../../hooks/useMarinaClosedDates';
@@ -210,12 +216,18 @@ export default function ComercialSeaTrialModal({
   providedBoats,
   onSuccess
 }: ComercialSeaTrialModalProps) {
-  // Lista de embarcações com reatividade total
-  const [boats, setBoats] = useState<Embarcacao[]>(() => {
-    const list = providedBoats && providedBoats.length > 0 ? providedBoats : (boatDB.getAll() as Embarcacao[]);
-    return [...list].sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
-  });
+  // Lista de embarcações elegíveis (com cota da El Mexicano) com reatividade total
+  const getEligibleList = (sourceBoats?: Embarcacao[]) => {
+    const rawList =
+      sourceBoats && sourceBoats.length > 0
+        ? sourceBoats
+        : (boatDB.getAll() as Embarcacao[]);
+    return getBoatsWithMexicanoQuota(rawList, clientDB.getAll()).map(item => item.boat);
+  };
+
+  const [boats, setBoats] = useState<Embarcacao[]>(() => getEligibleList(providedBoats));
   const [loadingBoats, setLoadingBoats] = useState<boolean>(false);
+  const [ineligibleBoatNotice, setIneligibleBoatNotice] = useState<string | null>(null);
 
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
   const [leadNome, setLeadNome] = useState<string>('');
@@ -234,17 +246,17 @@ export default function ComercialSeaTrialModal({
   // Atualiza boats quando providedBoats mudar ou quando o modal abrir
   useEffect(() => {
     if (providedBoats && providedBoats.length > 0) {
-      setBoats([...providedBoats].sort((a, b) => (a.nome || '').localeCompare(b.nome || '')));
+      setBoats(getEligibleList(providedBoats));
     } else {
       const current = boatDB.getAll() as Embarcacao[];
       if (current.length > 0) {
-        setBoats([...current].sort((a, b) => (a.nome || '').localeCompare(b.nome || '')));
+        setBoats(getEligibleList(current));
       } else if (isOpen) {
         setLoadingBoats(true);
         syncWithRemote()
           .then(() => {
             const fresh = boatDB.getAll() as Embarcacao[];
-            setBoats([...fresh].sort((a, b) => (a.nome || '').localeCompare(b.nome || '')));
+            setBoats(getEligibleList(fresh));
           })
           .finally(() => setLoadingBoats(false));
       }
@@ -256,13 +268,13 @@ export default function ComercialSeaTrialModal({
     const unsub = onDbUpdate(() => {
       const fresh = providedBoats && providedBoats.length > 0 ? providedBoats : (boatDB.getAll() as Embarcacao[]);
       if (fresh.length > 0) {
-        setBoats([...fresh].sort((a, b) => (a.nome || '').localeCompare(b.nome || '')));
+        setBoats(getEligibleList(fresh));
       }
     });
     return unsub;
   }, [providedBoats]);
 
-  // Helper para localizar embarcação por ID, código ou nome
+  // Helper para localizar embarcação elegível por ID, código ou nome
   const resolveBoatId = (rawIdOrName?: string | null): string => {
     if (!rawIdOrName || boats.length === 0) return '';
     const term = rawIdOrName.trim().toLowerCase();
@@ -271,7 +283,7 @@ export default function ComercialSeaTrialModal({
       boats.find(b => b.id.toLowerCase() === term) ||
       boats.find(b => b.nome.toLowerCase() === term) ||
       boats.find(b => b.nome.toLowerCase().includes(term));
-    return found ? found.id : rawIdOrName;
+    return found ? found.id : '';
   };
 
   // Sincroniza e pré-preenche sempre que o modal abre ou initialLead/initialBoatId mudam
@@ -280,74 +292,92 @@ export default function ComercialSeaTrialModal({
       setIsSuccessState(false);
       setWhatsappStatus('idle');
       setTextCopied(false);
+      setIneligibleBoatNotice(null);
+
+      const allRawBoats =
+        providedBoats && providedBoats.length > 0
+          ? providedBoats
+          : (boatDB.getAll() as Embarcacao[]);
+
+      const checkAndSelectTarget = (targetRef?: string | null) => {
+        if (!targetRef) {
+          setSelectedBoatId(boats.length > 0 ? boats[0].id : '');
+          return;
+        }
+        const resolved = resolveBoatId(targetRef);
+        if (resolved) {
+          setSelectedBoatId(resolved);
+          return;
+        }
+        const term = targetRef.trim().toLowerCase();
+        const rawMatch =
+          allRawBoats.find(b => b.id === targetRef) ||
+          allRawBoats.find(b => b.id.toLowerCase() === term) ||
+          allRawBoats.find(b => b.nome.toLowerCase() === term) ||
+          allRawBoats.find(b => b.nome.toLowerCase().includes(term));
+        if (rawMatch) {
+          setIneligibleBoatNotice(
+            `A embarcação "${rawMatch.nome}" não possui cota da El Mexicano disponível para reserva comercial. Selecione uma embarcação elegível abaixo.`
+          );
+          setSelectedBoatId('');
+        } else {
+          setSelectedBoatId(boats.length > 0 ? boats[0].id : '');
+        }
+      };
 
       if (initialLead) {
         setSelectedLeadId(initialLead.id || '');
         setLeadNome(initialLead.nome || '');
 
         const target =
-          (initialLead.embarcacoesInteresse && initialLead.embarcacoesInteresse.length > 0
+          initialLead.embarcacoesInteresse && initialLead.embarcacoesInteresse.length > 0
             ? initialLead.embarcacoesInteresse[0]
-            : initialBoatId) || (boats.length > 0 ? boats[0].id : '');
-
-        const resolved = resolveBoatId(target);
-        if (resolved) {
-          setSelectedBoatId(resolved);
-        } else if (boats.length > 0) {
-          setSelectedBoatId(boats[0].id);
-        }
+            : initialBoatId;
+        checkAndSelectTarget(target);
 
         if (initialLead.dataVisitaAgendada) {
           const dt = initialLead.dataVisitaAgendada.split('T')[0];
           if (dt) setDataVisita(dt);
         }
       } else if (initialBoatId) {
-        setSelectedBoatId(resolveBoatId(initialBoatId) || initialBoatId);
+        checkAndSelectTarget(initialBoatId);
       } else if (boats.length > 0) {
         setSelectedBoatId(boats[0].id);
+      } else {
+        setSelectedBoatId('');
       }
     }
   }, [isOpen, initialLead, initialBoatId, boats.length]);
 
-  // Se boats carregou depois e selectedBoatId ainda está vazio ou precisa de resolução
-  useEffect(() => {
-    if (boats.length > 0 && !selectedBoatId) {
-      const target =
-        (initialLead?.embarcacoesInteresse && initialLead.embarcacoesInteresse.length > 0
-          ? initialLead.embarcacoesInteresse[0]
-          : initialBoatId) || boats[0].id;
-      const resolved = resolveBoatId(target) || boats[0].id;
-      setSelectedBoatId(resolved);
-    }
-  }, [boats, selectedBoatId, initialLead, initialBoatId]);
-
   const selectedBoat = useMemo(() => {
-    if (!selectedBoatId) return boats[0];
+    if (!selectedBoatId) return undefined;
     const term = selectedBoatId.trim().toLowerCase();
     return (
       boats.find(b => b.id === selectedBoatId) ||
       boats.find(b => b.id.toLowerCase() === term) ||
       boats.find(b => b.nome.toLowerCase() === term) ||
-      boats.find(b => b.nome.toLowerCase().includes(term)) ||
-      boats[0]
+      boats.find(b => b.nome.toLowerCase().includes(term))
     );
   }, [boats, selectedBoatId]);
 
-  // Checagem em tempo real de reservas de cotistas na data selecionada
+  // Checagem em tempo real de TODAS as reservas ativas na data selecionada (cotistas e comerciais)
   const conflitoReserva = useMemo(() => {
     if (!selectedBoatId || !dataVisita) return null;
     const boatIdToMatch = selectedBoat?.id || selectedBoatId;
-    const cotistaReservas = reservationDB.getAll().filter(
-      r => r.embarcacaoId === boatIdToMatch &&
-           r.data === dataVisita &&
-           r.status !== 'cancelado' &&
-           r.clienteId !== MEXICANO_INTERNAL_CLIENT_ID
+    const matchingReservas = reservationDB.getAll().filter(
+      r =>
+        r.embarcacaoId === boatIdToMatch &&
+        r.data === dataVisita &&
+        r.status !== 'cancelado'
     );
-    if (cotistaReservas.length === 0) return null;
-    const cliente = clientDB.getById(cotistaReservas[0].clienteId);
+    if (matchingReservas.length === 0) return null;
+    const res = matchingReservas[0];
+    const isCom = isInternalMexicano(res.clienteId) || res.origem === 'comercial';
+    const cliente = clientDB.getById(res.clienteId);
     return {
-      reserva: cotistaReservas[0],
-      clienteNome: cliente?.nome || 'Cotista'
+      reserva: res,
+      isCommercial: isCom,
+      clienteNome: isCom ? MEXICANO_INTERNAL_DISPLAY_NAME : (cliente?.nome || 'Cotista')
     };
   }, [selectedBoatId, selectedBoat, dataVisita]);
 
@@ -357,14 +387,29 @@ export default function ComercialSeaTrialModal({
       return;
     }
     const boatIdFinal = selectedBoat?.id || selectedBoatId;
-    if (!boatIdFinal) {
-      alert("Selecione uma embarcação.");
+    if (!boatIdFinal || !selectedBoat) {
+      alert("Selecione uma embarcação elegível (com cota da El Mexicano).");
       return;
     }
     if (!dataVisita) {
       alert("Selecione a data da reserva.");
       return;
     }
+    if (closedDateInfo) {
+      alert(`A Marina estará fechada nesta data (${formatClosedDateBR(closedDateInfo.data)}).`);
+      return;
+    }
+    if (conflitoReserva) {
+      alert(`Já existe uma reserva ativa nesta embarcação e data (${conflitoReserva.clienteNome}).`);
+      return;
+    }
+
+    const quotaInfo = getBoatMexicanoQuotaInfo(selectedBoat, clientDB.getAll());
+    if (!quotaInfo.hasMexicanoQuota) {
+      alert("Esta embarcação não possui cota da El Mexicano disponível para reserva comercial.");
+      return;
+    }
+    const firstMexCota = quotaInfo.mexicanoCotas[0] || 'C1';
 
     setLoading(true);
     try {
@@ -373,20 +418,26 @@ export default function ComercialSeaTrialModal({
       const obsTexto = observacoes.trim();
       const obsFinal = `[VISITA COMERCIAL] Lead: ${leadIdentifier}${obsTexto ? ` - ${obsTexto}` : ''}`;
 
-      // 1. Criar reserva oficial no reservationDB (como qualquer reserva feita pela administração)
-      reservationDB.create({
+      const reservaPayload = {
         embarcacaoId: boatIdFinal,
         clienteId: MEXICANO_INTERNAL_CLIENT_ID,
         data: dataVisita,
-        periodo: 'dia_inteiro',
+        periodo: 'dia_inteiro' as const,
         observações: obsFinal,
-        status: 'agendado',
+        status: 'agendado' as const,
+        statusMarina: 'agendado' as const,
+        origem: 'comercial' as const,
+        finalidadeComercial: 'sea_trial' as const,
+        cotaUtilizada: firstMexCota,
         somRetirado: false,
         somTesteSaida: 'nao_realizado',
         somTesteRetorno: 'nao_realizado'
-      });
+      };
 
-      // 2. Se integrado ao Google Calendar, sincronizar evento
+      // 1. Criar reserva oficial no reservationDB aguardando confirmação do backend
+      const saved = await reservationDB.createAsync(reservaPayload);
+
+      // 2. Se integrado ao Google Calendar, sincronizar evento com assinatura correta (3 argumentos)
       try {
         const clienteMexicano = clientDB.getById(MEXICANO_INTERNAL_CLIENT_ID) || {
           id: MEXICANO_INTERNAL_CLIENT_ID,
@@ -396,10 +447,16 @@ export default function ComercialSeaTrialModal({
           cpf: '',
           status: 'ativo' as const
         };
-        if (selectedBoat) {
-          createGoogleCalendarEvent(selectedBoat, clienteMexicano as Cliente, dataVisita, 'dia_inteiro', obsFinal).catch(err => {
-            console.warn('Sincronização Google Calendar ignorada:', err);
-          });
+        const calResult = await createGoogleCalendarEvent(selectedBoat, clienteMexicano as Cliente, {
+          embarcacaoId: boatIdFinal,
+          clienteId: MEXICANO_INTERNAL_CLIENT_ID,
+          data: dataVisita,
+          periodo: 'dia_inteiro',
+          observações: obsFinal,
+          status: 'agendado'
+        });
+        if (calResult?.eventId) {
+          await reservationDB.updateAsync(saved.id, { googleEventId: calResult.eventId }).catch(() => {});
         }
       } catch (calErr) {
         console.warn('Erro ao invocar Google Calendar:', calErr);
@@ -710,16 +767,25 @@ export default function ComercialSeaTrialModal({
             />
           </div>
 
-          {/* Embarcação Pesquisável */}
+          {/* Embarcação Pesquisável (Apenas com Cota da El Mexicano) */}
           <div>
             <label className="font-semibold text-stone-700 block mb-1">
-              Embarcação <span className="text-rose-500">*</span>
+              Embarcação (Cota El Mexicano) <span className="text-rose-500">*</span>
             </label>
+            {ineligibleBoatNotice && (
+              <div className="mb-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2 text-[11px]">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{ineligibleBoatNotice}</span>
+              </div>
+            )}
             <SearchableBoatSelect
               boats={boats}
               selectedBoatId={selectedBoatId}
-              onSelect={setSelectedBoatId}
-              placeholder="Buscar e selecionar embarcação..."
+              onSelect={id => {
+                setSelectedBoatId(id);
+                setIneligibleBoatNotice(null);
+              }}
+              placeholder="Buscar e selecionar embarcação elegível..."
               loading={loadingBoats}
             />
 
@@ -731,19 +797,31 @@ export default function ComercialSeaTrialModal({
                   const bId = resolveBoatId(rawBoat);
                   const b = boats.find(boat => boat.id === bId) || boats.find(boat => boat.id === rawBoat);
                   const boatDisplayName = b ? b.nome : rawBoat;
-                  const isSelected = selectedBoat?.id === (b?.id || rawBoat) || selectedBoatId === (b?.id || rawBoat);
+                  const isSelected = Boolean(b && (selectedBoat?.id === b.id || selectedBoatId === b.id));
                   return (
                     <button
                       key={rawBoat}
                       type="button"
-                      onClick={() => setSelectedBoatId(b?.id || rawBoat)}
+                      onClick={() => {
+                        if (b) {
+                          setSelectedBoatId(b.id);
+                          setIneligibleBoatNotice(null);
+                        } else {
+                          setSelectedBoatId('');
+                          setIneligibleBoatNotice(
+                            `A embarcação "${boatDisplayName}" não possui cota da El Mexicano disponível para reserva comercial.`
+                          );
+                        }
+                      }}
                       className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer border ${
                         isSelected
                           ? 'bg-[#2D0A16] text-white border-[#2D0A16]'
-                          : 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
+                          : b
+                          ? 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
+                          : 'bg-stone-50 text-stone-400 border-stone-200/70'
                       }`}
                     >
-                      {boatDisplayName}
+                      {boatDisplayName}{!b ? ' (sem cota Mexicano)' : ''}
                     </button>
                   );
                 })}
@@ -779,10 +857,10 @@ export default function ComercialSeaTrialModal({
           )}
 
           {conflitoReserva ? (
-            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 text-amber-900 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="text-[11px] leading-tight">
-                <span className="font-bold">Aviso de Agenda:</span> Já existe reserva de cotista ({conflitoReserva.clienteNome}) nesta data. Alinhe com a Marina antes da demonstração.
+                <span className="font-bold">Reserva Bloqueada — Conflito de Agenda:</span> Já existe reserva ativa ({conflitoReserva.clienteNome}) nesta embarcação e data.
               </div>
             </div>
           ) : !closedDateInfo ? (
@@ -819,8 +897,8 @@ export default function ComercialSeaTrialModal({
           <button
             type="button"
             onClick={handleAgendar}
-            disabled={loading || !leadNome.trim() || !(selectedBoat?.id || selectedBoatId) || !dataVisita}
-            className="px-4 py-2 bg-[#2D0A16] hover:bg-[#3B0D1E] text-white rounded-xl cursor-pointer font-semibold text-xs shadow-xs transition-all disabled:opacity-50"
+            disabled={loading || !leadNome.trim() || !selectedBoat || !dataVisita || Boolean(closedDateInfo) || Boolean(conflitoReserva)}
+            className="px-4 py-2 bg-[#2D0A16] hover:bg-[#3B0D1E] text-white rounded-xl cursor-pointer font-semibold text-xs shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? 'Salvando...' : 'Confirmar Reserva'}
           </button>

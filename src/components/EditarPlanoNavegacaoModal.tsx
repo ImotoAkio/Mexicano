@@ -11,13 +11,12 @@ import {
   Printer,
   RotateCcw,
   Save,
-  Search,
   Ship,
   Sparkles,
   Trash2,
   User,
   Users,
-  X
+  Loader2,
 } from 'lucide-react';
 import { boatDB, clientDB } from '../db';
 import { Cliente, Embarcacao } from '../types';
@@ -27,6 +26,27 @@ import { generateAvisoSaidaPDF } from '../utils/pdfGenerator';
 import { normalizeHHMM } from '../utils/pierForecastUtils';
 import { parseAcessoriosSolicitados } from '../utils/acessoriosUtils';
 import logoMarinaSrc from '../../logos/logo_marina.svg';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  Button,
+  Badge,
+  Input,
+  Textarea,
+  Label,
+  Combobox,
+  type ComboboxOption,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 interface EditarPlanoNavegacaoModalProps {
   isOpen: boolean;
@@ -57,12 +77,9 @@ export default function EditarPlanoNavegacaoModal({
   const [boats, setBoats] = useState<Embarcacao[]>([]);
   const [clients, setClients] = useState<Cliente[]>([]);
 
-  // Identity fields (editable when Marina/Avulso or admin)
   const [tipo, setTipo] = useState<'marina' | 'avulso'>('marina');
   const [selectedBoatId, setSelectedBoatId] = useState('');
   const [selectedClienteId, setSelectedClienteId] = useState('');
-  const [boatSearch, setBoatSearch] = useState('');
-  const [isSelectOpen, setIsSelectOpen] = useState(false);
   const [data, setData] = useState('');
 
   // Avulso fields
@@ -125,8 +142,6 @@ export default function EditarPlanoNavegacaoModal({
     setTipo(isAv ? 'avulso' : 'marina');
     setSelectedBoatId(isAv ? '' : (reservation.embarcacaoId || ''));
     setSelectedClienteId(isAv ? '' : (reservation.clienteId || ''));
-    setBoatSearch('');
-    setIsSelectOpen(false);
     setData(reservation.data || '');
 
     setNomeAvulso(reservation.nomeAvulso || '');
@@ -144,8 +159,8 @@ export default function EditarPlanoNavegacaoModal({
       reservation.combustivelInicial === 'tanque_cheio'
         ? 'tanque_cheio'
         : reservation.litrosAbastecerPrevio && Number(reservation.litrosAbastecerPrevio) > 0
-        ? 'especifico'
-        : 'nivel_atual';
+          ? 'especifico'
+          : 'nivel_atual';
     setCombustivelModo(combMode);
     setLitrosAbastecer(
       reservation.litrosAbastecerPrevio ? String(reservation.litrosAbastecerPrevio) : ''
@@ -171,17 +186,6 @@ export default function EditarPlanoNavegacaoModal({
     setErrorMsg('');
   }, [isOpen, reservation, propBoats, propClients]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !loading) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, loading, onClose]);
-
   const isBoatMarina = (b: Embarcacao) => {
     const bEmpresas = b.empresas || ['VALE'];
     if (bEmpresas.includes('MARINA')) return true;
@@ -195,19 +199,20 @@ export default function EditarPlanoNavegacaoModal({
   };
 
   const filteredBoats = useMemo(() => {
-    const term = boatSearch.toLowerCase().trim();
     return boats
-      .filter((b) => {
-        if (!isAdmin && !isBoatMarina(b)) return false;
-        return (
-          !term ||
-          b.nome.toLowerCase().includes(term) ||
-          (b.vaga && b.vaga.toLowerCase().includes(term)) ||
-          (b.modelo && b.modelo.toLowerCase().includes(term))
-        );
-      })
+      .filter((b) => isAdmin || isBoatMarina(b))
       .sort((a, b) => a.nome.localeCompare(b.nome));
-  }, [boats, clients, boatSearch, isAdmin]);
+  }, [boats, clients, isAdmin]);
+
+  const boatOptions: ComboboxOption[] = useMemo(() => {
+    return filteredBoats.map((b) => ({
+      value: b.id,
+      label: b.nome,
+      sublabel: [b.vaga ? `Vaga ${b.vaga}` : '', b.modelo || ''].filter(Boolean).join(' • ') || undefined,
+      keywords: `${b.nome} ${b.vaga || ''} ${b.modelo || ''}`,
+      badge: <Badge variant="warning" className="text-[9px] uppercase">Marina</Badge>,
+    }));
+  }, [filteredBoats]);
 
   const selectedBoat = boats.find((b) => b.id === selectedBoatId);
 
@@ -233,9 +238,13 @@ export default function EditarPlanoNavegacaoModal({
     );
   }, [selectedBoat, clients]);
 
-  const handleSelectBoat = (boat: Embarcacao) => {
-    setSelectedBoatId(boat.id);
-    setIsSelectOpen(false);
+  const handleSelectBoat = (boatId: string) => {
+    setSelectedBoatId(boatId);
+    const boat = boats.find((b) => b.id === boatId);
+    if (!boat) {
+      setSelectedClienteId('');
+      return;
+    }
 
     const owners: string[] = Array.isArray(boat.donos)
       ? boat.donos.filter((id) => !isInternalMexicano(id))
@@ -250,11 +259,7 @@ export default function EditarPlanoNavegacaoModal({
         (owners.includes(c.id) ||
           (Array.isArray(c.embarcacoes) && c.embarcacoes.some((eb) => eb.embarcacaoId === boat.id)))
     );
-    if (firstClient) {
-      setSelectedClienteId(firstClient.id);
-    } else {
-      setSelectedClienteId('');
-    }
+    setSelectedClienteId(firstClient ? firstClient.id : '');
   };
 
   if (!isOpen || !reservation) return null;
@@ -333,8 +338,8 @@ export default function EditarPlanoNavegacaoModal({
         combustivelModo === 'tanque_cheio'
           ? 'tanque_cheio'
           : combustivelModo === 'especifico'
-          ? 'abastecer_previamente'
-          : 'descer_como_esta',
+            ? 'abastecer_previamente'
+            : 'descer_como_esta',
       litrosAbastecerPrevio:
         combustivelModo === 'especifico' && litrosAbastecer ? String(litrosAbastecer) : null,
       acessoriosSolicitados: isJet ? null : acessoriosPayload,
@@ -399,15 +404,15 @@ export default function EditarPlanoNavegacaoModal({
             tipo === 'avulso'
               ? modeloAvulso.trim() || 'Embarcação'
               : selectedBoat
-              ? getBoatCode(selectedBoat)
-              : updated?.embarcacaoNome || readOnlyBoatCode;
+                ? getBoatCode(selectedBoat)
+                : updated?.embarcacaoNome || readOnlyBoatCode;
 
           const effectiveBoatType =
             effectiveRawTipo === 'jet'
               ? 'Jetski'
               : effectiveRawTipo === 'catamara'
-              ? 'Catamarã'
-              : 'Lancha';
+                ? 'Catamarã'
+                : 'Lancha';
 
           const savedLogo = localStorage.getItem('avisos_saida_customLogo');
           const savedLogoOption = localStorage.getItem('avisos_saida_logoOption');
@@ -457,115 +462,96 @@ export default function EditarPlanoNavegacaoModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
-      onClick={() => !loading && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="editar-plano-title"
+    <Dialog
+      open={isOpen && Boolean(reservation)}
+      onOpenChange={(open) => {
+        if (!open && !loading) onClose();
+      }}
     >
-      <div
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden text-slate-800 flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
+      <DialogContent className="max-w-2xl max-h-[92dvh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-6 py-4 border-b border-border bg-muted/40 shrink-0 pr-12">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#B69D74]/15 text-[#B69D74] flex items-center justify-center border border-[#B69D74]/20 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#B69D74]/15 text-[#B69D74] flex items-center justify-center border border-[#B69D74]/25 shrink-0">
               <Compass className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 id="editar-plano-title" className="text-base font-bold text-slate-900 leading-tight truncate">
-                Editar Plano de Navegação
-              </h2>
-              <p className="text-xs text-slate-500 truncate">
+              <DialogTitle className="text-base truncate">Editar Plano de Navegação</DialogTitle>
+              <DialogDescription className="text-xs truncate">
                 {readOnlyBoatCode} · {readOnlyClientName}
-              </p>
+              </DialogDescription>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => !loading && onClose()}
-            disabled={loading}
-            className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-            title="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        </DialogHeader>
 
         {/* Form Body */}
-        <div className="p-6 space-y-6 overflow-y-auto subtle-scrollbar text-xs">
+        <div className="p-6 space-y-6 overflow-y-auto subtle-scrollbar text-xs flex-1 min-h-0">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {status === 'cancelado' && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
-              <span className="text-amber-900 font-medium">
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
+              <span className="text-amber-900 dark:text-amber-200 font-medium">
                 Este registro está marcado como <b>cancelado</b>.
               </span>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="xs"
                 onClick={() => setStatus('confirmado')}
-                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 transition-colors inline-flex items-center gap-1 cursor-pointer shrink-0"
+                className="shrink-0"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reativar na fila</span>
-              </button>
+              </Button>
             </div>
           )}
 
-          {/* Section 1: Embarcação, Cliente e Data */}
+          {/* Section 1 */}
           {canEditIdentity ? (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                <div className="sm:col-span-2">
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Tipo de Registro
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
-                    <button
+                <div className="sm:col-span-2 space-y-1">
+                  <Label className="text-xs font-bold">Tipo de Registro</Label>
+                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-xl border border-border">
+                    <Button
                       type="button"
+                      size="sm"
+                      variant={tipo === 'marina' ? 'secondary' : 'ghost'}
                       onClick={() => setTipo('marina')}
-                      className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                        tipo === 'marina'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={cn('gap-1.5 font-bold', tipo === 'marina' && 'bg-card shadow-2xs')}
                     >
                       <Ship className="w-3.5 h-3.5 text-[#B69D74]" />
                       <span>Embarcação Marina</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="sm"
+                      variant={tipo === 'avulso' ? 'secondary' : 'ghost'}
                       onClick={() => setTipo('avulso')}
-                      className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                        tipo === 'avulso'
-                          ? 'bg-white text-amber-800 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={cn(
+                        'gap-1.5 font-bold',
+                        tipo === 'avulso' && 'bg-card text-amber-700 dark:text-amber-300 shadow-2xs'
+                      )}
                     >
                       <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                       <span>Visitante Avulso</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Data da Descida
-                  </label>
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Data da Descida</Label>
                   <div className="relative">
-                    <Calendar className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                    <input
+                    <Calendar className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                    <Input
                       type="date"
                       value={data}
                       onChange={(e) => setData(e.target.value)}
-                      className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                      className="pl-9 text-xs"
                     />
                   </div>
                 </div>
@@ -573,111 +559,57 @@ export default function EditarPlanoNavegacaoModal({
 
               {tipo === 'marina' ? (
                 <div className="space-y-3">
-                  <div className="relative">
-                    <label className="text-xs font-bold text-slate-700 block mb-1">
-                      Embarcação <span className="text-rose-500">*</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsSelectOpen(!isSelectOpen)}
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-[#B69D74]/20 shadow-xs cursor-pointer"
-                    >
-                      {selectedBoat ? (
-                        <div className="flex items-center gap-2 truncate">
-                          <span className="font-extrabold text-slate-900">{selectedBoat.nome}</span>
-                          {selectedBoat.vaga && (
-                            <span className="text-[#B69D74] font-bold">• Vaga {selectedBoat.vaga}</span>
-                          )}
-                          {selectedBoat.modelo && (
-                            <span className="text-slate-400 font-normal">({selectedBoat.modelo})</span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-slate-400">Buscar barco por nome, vaga ou modelo...</span>
-                      )}
-                      <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                    </button>
-
-                    {isSelectOpen && (
-                      <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
-                        <div className="p-2 border-b border-slate-100 bg-slate-50">
-                          <input
-                            type="text"
-                            autoFocus
-                            placeholder="Filtrar barco ou vaga..."
-                            value={boatSearch}
-                            onChange={(e) => setBoatSearch(e.target.value)}
-                            className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-[#B69D74]"
-                          />
-                        </div>
-                        <div className="max-h-48 overflow-y-auto p-1 space-y-0.5 subtle-scrollbar">
-                          {filteredBoats.length > 0 ? (
-                            filteredBoats.map((b) => (
-                              <button
-                                key={b.id}
-                                type="button"
-                                onClick={() => handleSelectBoat(b)}
-                                className={`w-full flex items-center justify-between p-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
-                                  b.id === selectedBoatId
-                                    ? 'bg-[#B69D74]/10 text-slate-900 font-bold'
-                                    : 'hover:bg-slate-50 text-slate-700'
-                                }`}
-                              >
-                                <div className="truncate font-semibold">{b.nome}</div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {b.vaga && (
-                                    <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-bold">
-                                      Vaga {b.vaga}
-                                    </span>
-                                  )}
-                                  <span className="text-[9px] font-extrabold bg-[#B69D74]/15 text-[#8f774e] px-1.5 py-0.5 rounded uppercase">
-                                    Marina
-                                  </span>
-                                </div>
-                              </button>
-                            ))
-                          ) : (
-                            <div className="p-3 text-center text-xs text-slate-400">
-                              Nenhuma embarcação encontrada.
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold">
+                      Embarcação <span className="text-destructive">*</span>
+                    </Label>
+                    <Combobox
+                      options={boatOptions}
+                      value={selectedBoatId}
+                      onValueChange={handleSelectBoat}
+                      placeholder="Buscar barco por nome, vaga ou modelo..."
+                      searchPlaceholder="Filtrar barco ou vaga..."
+                      emptyText="Nenhuma embarcação encontrada."
+                      clearable
+                    />
                   </div>
 
                   {selectedBoat && boatOwners.length === 0 && (
-                    <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80 space-y-2">
-                      <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
-                        <User className="w-3.5 h-3.5 text-amber-700" />
+                    <div className="bg-amber-500/10 p-3 rounded-xl border border-amber-500/30 space-y-2">
+                      <Label className="text-[11px] font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                        <User className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
                         <span>Responsável / Condutor:</span>
-                      </label>
-                      <select
-                        value={selectedClienteId}
-                        onChange={(e) => setSelectedClienteId(e.target.value)}
-                        className="w-full h-9 px-3 rounded-lg bg-white border border-amber-200 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                      </Label>
+                      <Select
+                        value={selectedClienteId || '__none__'}
+                        onValueChange={(v) => setSelectedClienteId(v === '__none__' ? '' : v)}
                       >
-                        <option value="">Selecione o cliente responsável...</option>
-                        {clients
-                          .filter((c) => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome))
-                          .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.nome} {c.telefone ? `(${c.telefone})` : ''}
-                            </option>
-                          ))}
-                      </select>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Selecione o cliente responsável..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Selecione o cliente responsável...</SelectItem>
+                          {clients
+                            .filter((c) => !isInternalMexicano(c.id) && !isInternalMexicano(c.nome))
+                            .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
+                            .map((c) => (
+                              <SelectItem key={c.id} value={c.id}>
+                                {c.nome} {c.telefone ? `(${c.telefone})` : ''}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                   )}
 
                   {selectedBoat && boatOwners.length > 0 && (
-                    <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-100 space-y-2">
+                    <div className="bg-muted/50 p-3 rounded-xl border border-border space-y-2">
                       <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                        <Label className="text-[11px] font-bold flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 text-[#B69D74]" />
                           <span>Responsável / Cotista a Bordo:</span>
-                        </label>
-                        <span className="text-[10px] text-slate-400">
+                        </Label>
+                        <span className="text-[10px] text-muted-foreground">
                           {boatOwners.length > 1
                             ? `${boatOwners.length} cotistas vinculados`
                             : 'Proprietário único'}
@@ -685,10 +617,10 @@ export default function EditarPlanoNavegacaoModal({
                       </div>
 
                       {boatOwners.length === 1 ? (
-                        <div className="flex items-center justify-between px-3 py-2 bg-white rounded-lg border border-slate-200 text-xs">
-                          <span className="font-bold text-slate-900">{boatOwners[0].nome}</span>
+                        <div className="flex items-center justify-between px-3 py-2 bg-card rounded-lg border border-border text-xs">
+                          <span className="font-bold text-foreground">{boatOwners[0].nome}</span>
                           {boatOwners[0].telefone && (
-                            <span className="text-slate-500 font-medium">{boatOwners[0].telefone}</span>
+                            <span className="text-muted-foreground font-medium">{boatOwners[0].telefone}</span>
                           )}
                         </div>
                       ) : (
@@ -698,11 +630,12 @@ export default function EditarPlanoNavegacaoModal({
                               key={owner.id}
                               type="button"
                               onClick={() => setSelectedClienteId(owner.id)}
-                              className={`flex items-center justify-between p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                              className={cn(
+                                'flex items-center justify-between p-2 rounded-lg border text-left transition-all cursor-pointer',
                                 selectedClienteId === owner.id
-                                  ? 'bg-[#B69D74]/10 border-[#B69D74] text-slate-900 font-bold'
-                                  : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                              }`}
+                                  ? 'bg-[#B69D74]/15 border-[#B69D74] text-foreground font-bold'
+                                  : 'bg-card border-border text-muted-foreground hover:text-foreground'
+                              )}
                             >
                               <span className="truncate">{owner.nome}</span>
                               {selectedClienteId === owner.id && (
@@ -718,252 +651,235 @@ export default function EditarPlanoNavegacaoModal({
               ) : (
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-1">
-                        Nome do Visitante / Dono <span className="text-rose-500">*</span>
-                      </label>
-                      <input
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold">
+                        Nome do Visitante / Dono <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
                         type="text"
                         placeholder="Nome completo do responsável"
                         value={nomeAvulso}
                         onChange={(e) => setNomeAvulso(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                       />
                     </div>
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-1">
-                        Telefone para Contato
-                      </label>
-                      <input
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold">Telefone para Contato</Label>
+                      <Input
                         type="text"
                         placeholder="(00) 00000-0000"
                         value={telefoneAvulso}
                         onChange={(e) => setTelefoneAvulso(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="text-xs font-bold text-slate-700 block mb-1">
-                        Modelo ou Nome da Embarcação <span className="text-rose-500">*</span>
-                      </label>
-                      <input
+                    <div className="sm:col-span-2 space-y-1">
+                      <Label className="text-xs font-bold">
+                        Modelo ou Nome da Embarcação <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
                         type="text"
                         placeholder="Ex: Lancha Coral 26 / Jet GTI 130"
                         value={modeloAvulso}
                         onChange={(e) => setModeloAvulso(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                       />
                     </div>
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-1">
-                        Tipo de Embarcação
-                      </label>
-                      <select
-                        value={tipoAvulso}
-                        onChange={(e) => setTipoAvulso(e.target.value as 'jet' | 'lancha')}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
-                      >
-                        <option value="lancha">Lancha</option>
-                        <option value="jet">Jetski</option>
-                      </select>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold">Tipo de Embarcação</Label>
+                      <Select value={tipoAvulso} onValueChange={(v) => setTipoAvulso(v as 'jet' | 'lancha')}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="lancha">Lancha</SelectItem>
+                          <SelectItem value="jet">Jetski</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                 </div>
               )}
             </div>
           ) : (
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3.5 rounded-xl bg-muted/50 border border-border flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-bold text-sm text-slate-900">{readOnlyBoatCode}</span>
+                  <span className="font-bold text-sm text-foreground">{readOnlyBoatCode}</span>
                   {selectedBoat?.vaga && (
-                    <span className="text-[11px] text-slate-500">· Vaga {selectedBoat.vaga}</span>
+                    <span className="text-[11px] text-muted-foreground">· Vaga {selectedBoat.vaga}</span>
                   )}
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 uppercase">
+                  <Badge variant="outline" className="text-[10px] uppercase">
                     {reservation.origem || 'cota'}
-                  </span>
+                  </Badge>
                 </div>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Comandante: <b>{readOnlyClientName}</b>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Comandante: <b className="text-foreground">{readOnlyClientName}</b>
                   {data ? ` · Data: ${data.split('-').reverse().join('/')}` : ''}
                 </p>
               </div>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-muted-foreground">
                 Editando informações do plano de navegação
               </span>
             </div>
           )}
 
-          {/* Section 2: Dados do Plano de Navegação (NORMAM-211) */}
-          <div className="pt-2 border-t border-slate-100 space-y-4">
+          {/* Section 2 */}
+          <div className="pt-4 border-t border-border space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Compass className="w-4 h-4 text-[#B69D74]" />
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                <span className="text-xs font-bold uppercase tracking-wider text-foreground">
                   Plano de Navegação • NORMAM-211
                 </span>
               </div>
-              <span className="text-[10px] text-slate-400 font-medium">
+              <span className="text-[10px] text-muted-foreground font-medium">
                 Dados oficiais do Anexo 4-A
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Saída Prevista
-                </label>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Saída Prevista</Label>
                 <div className="relative">
-                  <Clock className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                  <input
+                  <Clock className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="time"
                     value={previsaoSaida}
                     onChange={(e) => setPrevisaoSaida(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                    className="pl-9 text-xs"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Retorno Previsto
-                </label>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Retorno Previsto</Label>
                 <div className="relative">
-                  <Clock className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                  <input
+                  <Clock className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="time"
                     value={previsaoChegada}
                     onChange={(e) => setPrevisaoChegada(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                    className="pl-9 text-xs"
                   />
                 </div>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700">Pessoas a Bordo</label>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-bold">Pessoas a Bordo</Label>
                   {selectedBoat?.capacidadePassageiros && (
-                    <span className="text-[10px] text-slate-400">
+                    <span className="text-[10px] text-muted-foreground">
                       Cap: {selectedBoat.capacidadePassageiros}
                     </span>
                   )}
                 </div>
                 <div className="relative">
-                  <Users className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                  <input
+                  <Users className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="number"
                     min="1"
                     max={selectedBoat?.capacidadePassageiros || 30}
                     value={pessoasABordo}
                     onChange={(e) => setPessoasABordo(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                    className="pl-9 text-xs"
                   />
                 </div>
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-[#B69D74]" />
                   <span>Destino Previsto</span>
-                </label>
-                <span className="text-[10px] text-slate-400">Clique para preencher rápido</span>
+                </Label>
+                <span className="text-[10px] text-muted-foreground">Clique para preencher rápido</span>
               </div>
-              <input
+              <Input
                 type="text"
                 placeholder="Ex: Ilha do Maroto, Ilha do Rodeadouro, Ponte Presidente Dutra..."
                 value={destino}
                 onChange={(e) => setDestino(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74] mb-2"
               />
               <div className="flex flex-wrap gap-1.5">
                 {DESTINO_SUGESTOES.map((sugestao) => (
-                  <button
+                  <Button
                     key={sugestao}
                     type="button"
+                    size="xs"
+                    variant={destino === sugestao ? 'default' : 'secondary'}
                     onClick={() => setDestino(sugestao)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                      destino === sugestao
-                        ? 'bg-[#B69D74] text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                    }`}
                   >
                     {sugestao}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Comandante / Marinheiro Condutor
-                </label>
-                <input
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Comandante / Marinheiro Condutor</Label>
+                <Input
                   type="text"
                   placeholder="Nome do marinheiro ou 'O próprio cliente'"
                   value={marinheiroPiloto}
                   onChange={(e) => setMarinheiroPiloto(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-[#B69D74]"
                 />
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Status do Plano
-                </label>
-                <select
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Status do Plano</Label>
+                <Select
                   value={status}
-                  onChange={(e) => setStatus(e.target.value as 'agendado' | 'confirmado' | 'cancelado')}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
+                  onValueChange={(v) => setStatus(v as 'agendado' | 'confirmado' | 'cancelado')}
                 >
-                  <option value="confirmado">Confirmado</option>
-                  <option value="agendado">Aguardando confirmação</option>
-                  <option value="cancelado">Cancelado</option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="confirmado">Confirmado</SelectItem>
+                    <SelectItem value="agendado">Aguardando confirmação</SelectItem>
+                    <SelectItem value="cancelado">Cancelado</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           </div>
 
-          {/* Section 3: Operação, Combustível, Acessórios e Observações */}
-          <div className="pt-2 border-t border-slate-100 space-y-4">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-900 block">
+          {/* Section 3 */}
+          <div className="pt-4 border-t border-border space-y-4">
+            <span className="text-xs font-bold uppercase tracking-wider text-foreground block">
               Preparo de Rampa & Observações
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-1">
-                  <Droplets className="w-3.5 h-3.5 text-slate-400" />
+              <div className="space-y-1">
+                <Label className="text-xs font-bold flex items-center gap-1">
+                  <Droplets className="w-3.5 h-3.5 text-muted-foreground" />
                   <span>Combustível Prévio</span>
-                </label>
-                <select
-                  value={combustivelModo}
-                  onChange={(e) => setCombustivelModo(e.target.value as any)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
-                >
-                  <option value="nivel_atual">Descer no Nível Atual</option>
-                  <option value="tanque_cheio">Completar Tanque Cheio</option>
-                  <option value="especifico">Abastecer Litros Específicos</option>
-                </select>
+                </Label>
+                <Select value={combustivelModo} onValueChange={(v) => setCombustivelModo(v as any)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="nivel_atual">Descer no Nível Atual</SelectItem>
+                    <SelectItem value="tanque_cheio">Completar Tanque Cheio</SelectItem>
+                    <SelectItem value="especifico">Abastecer Litros Específicos</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {combustivelModo === 'especifico' && (
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Litros a Abastecer
-                  </label>
-                  <input
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Litros a Abastecer</Label>
+                  <Input
                     type="number"
                     min="1"
                     placeholder="Ex: 40"
                     value={litrosAbastecer}
                     onChange={(e) => setLitrosAbastecer(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#B69D74]"
                   />
                 </div>
               )}
@@ -971,10 +887,10 @@ export default function EditarPlanoNavegacaoModal({
 
             {!isJet && (
               <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <Label className="text-xs font-bold flex items-center gap-1.5">
                   <Package className="w-3.5 h-3.5 text-[#B69D74]" />
                   <span>Acessórios do Passeio</span>
-                </label>
+                </Label>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {[
                     { key: 'tenda', label: 'Tenda', checked: acTenda, toggle: () => setAcTenda((v) => !v) },
@@ -987,109 +903,104 @@ export default function EditarPlanoNavegacaoModal({
                     },
                     { key: 'gelo', label: 'Gelo', checked: acGelo, toggle: () => setAcGelo((v) => !v) }
                   ].map((item) => (
-                    <button
+                    <Button
                       key={item.key}
                       type="button"
+                      size="sm"
+                      variant="outline"
                       onClick={item.toggle}
-                      className={`px-2.5 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        item.checked
-                          ? 'bg-amber-50 border-amber-300 text-amber-900'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
+                      className={cn(
+                        'justify-center gap-1.5 text-xs',
+                        item.checked &&
+                          'bg-amber-500/15 border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20'
+                      )}
                     >
-                      {item.checked && <Check className="w-3 h-3 text-amber-700" />}
+                      {item.checked && <Check className="w-3 h-3" />}
                       <span>{item.label}</span>
-                    </button>
+                    </Button>
                   ))}
 
-                  <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
-                    <span className="text-[11px] font-medium text-slate-600">Cad.:</span>
+                  <div className="flex items-center gap-1.5 bg-card border border-input rounded-lg px-2.5 h-8">
+                    <span className="text-[11px] font-medium text-muted-foreground">Cad.:</span>
                     <input
                       type="number"
                       min="0"
                       max="20"
                       value={acBancos}
                       onChange={(e) => setAcBancos(e.target.value)}
-                      className="w-full text-xs font-bold text-slate-900 outline-none bg-transparent text-center"
+                      className="w-full text-xs font-bold text-foreground outline-none bg-transparent text-center"
                     />
                   </div>
                 </div>
               </div>
             )}
 
-            <div>
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                Observações do Plano / Descida
-              </label>
-              <textarea
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold">Observações do Plano / Descida</Label>
+              <Textarea
                 rows={2}
                 placeholder="Ex: Cliente aguardando no píer, cuidados especiais na descida..."
                 value={observacoes}
                 onChange={(e) => setObservacoes(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-xl p-3 text-xs font-medium text-slate-800 outline-none focus:border-[#B69D74]"
               />
             </div>
           </div>
         </div>
 
-        {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <DialogFooter className="px-6 py-4 border-t border-border bg-muted/40 flex flex-row flex-wrap items-center sm:justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-2">
             {onRequestDelete && (
-              <button
+              <Button
                 type="button"
+                variant="destructive"
+                size="sm"
                 onClick={() => {
                   onClose();
                   onRequestDelete(reservation);
                 }}
                 disabled={loading}
-                className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Excluir / Cancelar</span>
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-            >
+            <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={loading}>
               Cancelar
-            </button>
+            </Button>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => handleSubmit('save')}
               disabled={loading}
-              className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs disabled:opacity-50"
             >
               {loading && loadingAction === 'save' ? (
-                <div className="w-3.5 h-3.5 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Save className="w-3.5 h-3.5 text-slate-600" />
+                <Save className="w-3.5 h-3.5" />
               )}
               <span>Salvar Alterações</span>
-            </button>
+            </Button>
 
-            <button
+            <Button
               type="button"
+              size="sm"
               onClick={() => handleSubmit('print')}
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#B69D74] hover:bg-[#a38b63] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-md shadow-[#B69D74]/20 transition-all cursor-pointer disabled:opacity-50"
             >
               {loading && loadingAction === 'print' ? (
-                <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Printer className="w-3.5 h-3.5" />
               )}
               <span>Salvar e Imprimir NORMAM</span>
-            </button>
+            </Button>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

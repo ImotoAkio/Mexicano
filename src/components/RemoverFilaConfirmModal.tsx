@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Ban, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Ban, Trash2 } from 'lucide-react';
 import { getReservationStage } from '../utils/pierForecastUtils';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  Button,
+  Badge,
+} from '@/components/ui';
 
 interface RemoverFilaConfirmModalProps {
   isOpen: boolean;
@@ -39,17 +49,6 @@ export default function RemoverFilaConfirmModal({
       setErrorMsg('');
     }
   }, [isOpen, reservation?.id]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyAction) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, busyAction, onClose]);
 
   if (!isOpen || !reservation) return null;
 
@@ -104,77 +103,62 @@ export default function RemoverFilaConfirmModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
-      onClick={() => !busyAction && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="remover-fila-title"
+    <Dialog
+      open={isOpen && Boolean(reservation)}
+      onOpenChange={(open) => {
+        if (!open && !busyAction) onClose();
+      }}
     >
-      <div
-        className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden text-slate-800"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
+      <DialogContent className="max-w-md p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-5 py-4 border-b border-border shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 pr-6">
+            <div className="w-8 h-8 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 flex items-center justify-center shrink-0">
               <Trash2 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 id="remover-fila-title" className="text-sm font-bold text-slate-900">
-                Remover ou Cancelar da Fila
-              </h3>
-              <p className="text-xs text-slate-500 truncate">
+              <DialogTitle className="text-sm">Remover ou Cancelar da Fila</DialogTitle>
+              <DialogDescription className="text-xs truncate">
                 {boatTitle} · {clientTitle}
-              </p>
+              </DialogDescription>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => !busyAction && onClose()}
-            disabled={Boolean(busyAction)}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-            aria-label="Fechar"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        </DialogHeader>
 
         <div className="p-5 space-y-4 text-xs">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 font-semibold">
               {errorMsg}
             </div>
           )}
 
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Embarcação</span>
-              <span className="font-bold text-slate-900">{boatTitle}</span>
+          <div className="p-3.5 rounded-xl bg-muted/50 border border-border space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Embarcação</span>
+              <span className="font-bold text-foreground">{boatTitle}</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Cliente / Comandante</span>
-              <span className="font-semibold text-slate-800">{clientTitle}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Cliente / Comandante</span>
+              <span className="font-semibold text-foreground">{clientTitle}</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Data e previsão</span>
-              <span className="font-mono font-medium text-slate-700">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Data e previsão</span>
+              <span className="font-mono font-medium text-foreground">
                 {formattedDate || 'Hoje'}
                 {reservation.previsaoSaida ? ` · ${reservation.previsaoSaida}` : ''}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Estágio atual</span>
-              <span className="font-semibold text-slate-700">{stageLabel}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Estágio atual</span>
+              <Badge variant="secondary" className="text-[11px]">{stageLabel}</Badge>
             </div>
           </div>
 
           {hasOperationalRecords && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="font-bold">Atenção: já existem registros operacionais</p>
-                <p className="text-[11px] text-amber-800">
+                <p className="text-[11px] opacity-90">
                   Esta movimentação já possui registro de píer/navegação
                   {Number(reservation.abastecimentoLitros) > 0
                     ? ` ou abastecimento (${reservation.abastecimentoLitros}L)`
@@ -185,14 +169,14 @@ export default function RemoverFilaConfirmModal({
             </div>
           )}
 
-          <p className="text-slate-600 leading-relaxed">
+          <p className="text-muted-foreground leading-relaxed">
             {reservation.status !== 'cancelado' ? (
               <>
-                Escolha <b>Cancelar saída</b> para manter o histórico em Canceladas
+                Escolha <strong className="text-foreground">Cancelar saída</strong> para manter o histórico em Canceladas
                 {canPermanentDelete ? (
                   <>
                     {' '}
-                    ou <b>Excluir definitivamente</b> para remover completamente da fila e do banco de dados.
+                    ou <strong className="text-foreground">Excluir definitivamente</strong> para remover completamente da fila e do banco de dados.
                   </>
                 ) : (
                   '.'
@@ -202,45 +186,48 @@ export default function RemoverFilaConfirmModal({
               'Este registro já está cancelado. Você pode excluí-lo definitivamente da fila.'
             )}
           </p>
-
-          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={Boolean(busyAction)}
-              className="h-9 px-3.5 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              Voltar
-            </button>
-
-            {reservation.status !== 'cancelado' && (
-              <button
-                type="button"
-                onClick={handleCancelClick}
-                disabled={Boolean(busyAction)}
-                className="h-9 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Ban className="w-3.5 h-3.5" />
-                <span>{busyAction === 'cancel' ? 'Cancelando...' : 'Cancelar saída'}</span>
-              </button>
-            )}
-
-            {canPermanentDelete && (
-              <button
-                type="button"
-                onClick={handleDeleteClick}
-                disabled={Boolean(busyAction)}
-                className="h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>
-                  {busyAction === 'delete' ? 'Excluindo...' : 'Excluir definitivamente'}
-                </span>
-              </button>
-            )}
-          </div>
         </div>
-      </div>
-    </div>
+
+        <DialogFooter className="px-5 py-3.5 border-t border-border bg-muted/40 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onClose}
+            disabled={Boolean(busyAction)}
+          >
+            Voltar
+          </Button>
+
+          {reservation.status !== 'cancelado' && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCancelClick}
+              disabled={Boolean(busyAction)}
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              <Ban className="w-3.5 h-3.5" />
+              <span>{busyAction === 'cancel' ? 'Cancelando...' : 'Cancelar saída'}</span>
+            </Button>
+          )}
+
+          {canPermanentDelete && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleDeleteClick}
+              disabled={Boolean(busyAction)}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>
+                {busyAction === 'delete' ? 'Excluindo...' : 'Excluir definitivamente'}
+              </span>
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

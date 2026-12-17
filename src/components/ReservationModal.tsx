@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { clientDB, boatDB, reservationDB } from '../db';
+import { clientDB, boatDB, reservationDB, syncWithRemote } from '../db';
 import { createGoogleCalendarEvent, CalendarSyncResult } from '../googleCalendar';
-import { Embarcacao, Cliente } from '../types';
+import { Embarcacao, Cliente, Reserva } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
 import {
   getBoatOperationRules,
@@ -46,6 +46,74 @@ function getFirstTwoNames(fullName: string): string {
   const parts = fullName.trim().replace(/\s+/g, ' ').split(' ');
   if (parts.length <= 2) return fullName;
   return `${parts[0]} ${parts[1]}`;
+}
+
+async function persistReservationCreate(
+  payload: Omit<Reserva, 'id' | 'createdAt'>,
+  options?: { bypassFinancialBlock?: boolean }
+): Promise<Reserva> {
+  if (typeof (reservationDB as any).createAsync === 'function') {
+    return await reservationDB.createAsync(payload, options);
+  }
+  const newReservation: Reserva = {
+    ...payload,
+    statusMarina: payload.statusMarina || 'agendado',
+    id: `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    createdAt: new Date().toISOString()
+  };
+  const token = localStorage.getItem('admin_token') || localStorage.getItem('client_token');
+  const res = await fetch('/api/db/save', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify({
+      type: 'reservations',
+      action: 'create',
+      data: newReservation,
+      ...(options?.bypassFinancialBlock ? { bypassFinancialBlock: true } : {})
+    })
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Erro HTTP ${res.status} ao salvar reserva.`);
+  }
+  await syncWithRemote(true).catch(() => {});
+  return (json?.reservation as Reserva) || newReservation;
+}
+
+async function persistReservationUpdate(
+  id: string,
+  updatedFields: Partial<Omit<Reserva, 'id' | 'createdAt'>>,
+  options?: { bypassFinancialBlock?: boolean }
+): Promise<Reserva> {
+  if (typeof (reservationDB as any).updateAsync === 'function') {
+    return await reservationDB.updateAsync(id, updatedFields, options);
+  }
+  const existing = reservationDB.getById(id);
+  if (!existing) throw new Error('Reserva não encontrada.');
+  const updated: Reserva = { ...existing, ...updatedFields };
+  const token = localStorage.getItem('admin_token') || localStorage.getItem('client_token');
+  const res = await fetch('/api/db/save', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify({
+      type: 'reservations',
+      action: 'update',
+      data: updated,
+      ...(options?.bypassFinancialBlock ? { bypassFinancialBlock: true } : {})
+    })
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Erro HTTP ${res.status} ao atualizar reserva.`);
+  }
+  await syncWithRemote(true).catch(() => {});
+  return (json?.reservation as Reserva) || updated;
 }
 
 export default function ReservationModal({ onClose, onSuccess }: ReservationModalProps) {
@@ -258,6 +326,24 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
       const createdList: Array<{ date: string; eventId: string; boatSynced: boolean; marinaSynced: boolean; isSimulated: boolean; boatCalId: string; marinaCalId: string }> = [];
 
       for (const d of datesToBook) {
+        const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
+        const saved = await persistReservationCreate(
+          {
+            embarcacaoId: selectedBoatId,
+            clienteId: selectedClientId,
+            data: d,
+            periodo: 'dia_inteiro',
+            observações,
+            status: 'agendado',
+            statusMarina: 'agendado',
+            origem: isMarinaOnlyBoat ? 'marina' : 'cota',
+            somRetirado: false,
+            somTesteSaida: 'nao_realizado',
+            somTesteRetorno: 'nao_realizado'
+          },
+          { bypassFinancialBlock: true }
+        );
+
         const result = await createGoogleCalendarEvent(boat, {
           ...client,
           nome: shortName
@@ -270,21 +356,11 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
           status: 'agendado'
         });
 
-        const isMarinaOnlyBoat = boat.empresas?.includes('MARINA') && !boat.empresas?.includes('VALE');
-        reservationDB.create({
-          embarcacaoId: selectedBoatId,
-          clienteId: selectedClientId,
-          data: d,
-          periodo: 'dia_inteiro',
-          observações,
-          googleEventId: result.eventId,
-          status: 'agendado',
-          statusMarina: 'agendado',
-          origem: isMarinaOnlyBoat ? 'marina' : 'cota',
-          somRetirado: false,
-          somTesteSaida: 'nao_realizado',
-          somTesteRetorno: 'nao_realizado'
-        });
+        if (result.eventId) {
+          await persistReservationUpdate(saved.id, { googleEventId: result.eventId }).catch((gUpdErr) => {
+            console.warn('Google Calendar eventId link warning:', gUpdErr);
+          });
+        }
 
         createdList.push({
           date: d,

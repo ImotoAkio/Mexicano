@@ -30,6 +30,8 @@ import {
   updateAtendimentoTicketStatus,
   markAtendimentoTicketRead,
   getAtendimentoTicketXRay,
+  confirmPendingTicketAction,
+  rejectPendingTicketAction,
 } from "../server-whatsapp-atendimento";
 
 const router = Router();
@@ -558,6 +560,52 @@ router.get("/wa-atendimento/tickets/:id/xray", requireAdminAuth, async (req, res
       return res.status(404).json({ success: false, message: "Ticket não encontrado." });
     }
     res.json({ success: true, ...data });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── Fase 3: Caixa de Confirmação de Ações no Sistema ─────────────────────────
+
+router.post("/wa-atendimento/tickets/:id/action/confirm", requireAdminAuth, whatsappLimiter, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const io = req.app?.locals?.io;
+    const result = await confirmPendingTicketAction({
+      ticketId: req.params.id,
+      editedPayload: req.body?.payload && typeof req.body.payload === "object" ? req.body.payload : undefined,
+      sendWhatsappConfirmation: Boolean(req.body?.sendWhatsappConfirmation),
+      confirmationMessage: req.body?.confirmationMessage ? String(req.body.confirmationMessage) : undefined,
+      clearDraft: req.body?.clearDraft !== false,
+      operatorName: user?.nome || user?.username || "Operador",
+      io,
+    });
+    writeAuditLog(
+      user?.username || "admin",
+      "admin",
+      "CONFIRM_WA_AI_SYSTEM_ACTION",
+      getClientIp(req),
+      `Ticket ${req.params.id} | ${result.resultSummary}`
+    );
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, message: err.message || "Falha ao executar ação." });
+  }
+});
+
+router.post("/wa-atendimento/tickets/:id/action/reject", requireAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const io = req.app?.locals?.io;
+    const ticket = await rejectPendingTicketAction(
+      req.params.id,
+      user?.nome || user?.username || "Operador",
+      io
+    );
+    if (!ticket) {
+      return res.status(404).json({ success: false, message: "Ticket não encontrado." });
+    }
+    res.json({ success: true, ticket });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }

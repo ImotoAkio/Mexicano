@@ -21,13 +21,23 @@ import {
   Camera,
   Trash2,
   Package,
-  CalendarOff
+  CalendarOff,
+  AlertTriangle,
+  RefreshCw
 } from 'lucide-react';
 import { getBoatCode } from '../../utils/boatUtils';
 import { ChecklistDraftSummary, matchDraftSummaryForBoat } from '../../utils/checklistDraftStore';
 import { analyzeReservaAcessorios, aggregateDayAcessorios } from '../../utils/acessoriosUtils';
 import { countChecklistPhotos } from '../../utils/checklistConfig';
 import { MarinaClosedDate, formatClosedDateBR } from '../../hooks/useMarinaClosedDates';
+import {
+  getReservationFinancialStatus,
+  type MarinaFinancialBlocksMap,
+} from '../../utils/marinaFinancialStatus';
+import {
+  FinancialLaunchAlertBox,
+  FinancialStatusBadge,
+} from '../shared/FinancialStatusBadge';
 
 export interface OperationsTabProps {
   reservasDoDia: any[];
@@ -60,6 +70,9 @@ export interface OperationsTabProps {
   onResumeDraft?: (draftKey: string) => void;
   onDiscardDraft?: (draftKey: string) => void;
   closedDateInfo?: MarinaClosedDate | null;
+  boatBlocks?: MarinaFinancialBlocksMap;
+  onRefreshFinance?: () => void;
+  isRefreshingFinance?: boolean;
 }
 
 // Removed generateAvatar as it's no longer used
@@ -92,18 +105,55 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
   draftSummaries = [],
   onResumeDraft,
   onDiscardDraft,
-  closedDateInfo = null
+  closedDateInfo = null,
+  boatBlocks,
+  onRefreshFinance,
+  isRefreshingFinance = false
 }) => {
   const [showFilters, setShowFilters] = useState(false);
   const [boatFilter, setBoatFilter] = useState<'todos' | 'jet' | 'lancha'>('todos');
   const [opStatusFilter, setOpStatusFilter] = useState<'todos' | 'pendente_descida' | 'pronto' | 'navegando' | 'retornou' | 'guardado' | 'cancelado'>('todos');
   const [acessoriosFilter, setAcessoriosFilter] = useState<'todos' | 'com_acessorios' | 'sem_acessorios'>('todos');
+  const [financeFilter, setFinanceFilter] = useState<'todos' | 'inadimplente' | 'em_dia'>('todos');
   const filterRef = useRef<HTMLDivElement>(null);
 
   const dayAcessorios = React.useMemo(
     () => aggregateDayAcessorios(reservasDoDia, getCliente, getEmbarcacao),
     [reservasDoDia, getCliente, getEmbarcacao]
   );
+
+  const dayFinancialSummary = React.useMemo(() => {
+    let inadimplentes = 0;
+    let alertas = 0;
+    let pendentesDescidaInadimplentes = 0;
+    for (const r of reservasDoDia || []) {
+      const isCancelado = r.status === 'cancelado' || r.statusMarina === 'cancelada';
+      if (isCancelado) continue;
+      const client = getCliente(r.clienteId);
+      const st = getReservationFinancialStatus({ reserva: r, client, boatBlocks });
+      if (st.status === 'inadimplente') {
+        inadimplentes += 1;
+        const isGuardado = r.statusMarina === 'guardada' || r.statusOperacional === 'guardado';
+        const isChegada = r.statusMarina === 'chegada' || r.statusOperacional === 'retornou';
+        const isPronto =
+          r.statusMarina === 'pronta' ||
+          r.statusOperacional === 'pronto_na_agua' ||
+          (r.horaDescida && !r.horaSubida && !isGuardado && !isChegada);
+        const isSaidaMar = !!r.horaSaida;
+        if (!isPronto && !isSaidaMar && !isChegada && !isGuardado) {
+          pendentesDescidaInadimplentes += 1;
+        }
+      } else if (st.status === 'alerta_cliente') {
+        alertas += 1;
+      }
+    }
+    return {
+      inadimplentes,
+      alertas,
+      totalComPendencia: inadimplentes + alertas,
+      pendentesDescidaInadimplentes,
+    };
+  }, [reservasDoDia, getCliente, boatBlocks]);
 
   // Fechar o filtro ao clicar fora
   useEffect(() => {
@@ -167,6 +217,16 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
       }
       if (acessoriosFilter === 'sem_acessorios' && acInfo.status !== 'sem_acessorios_confirmado') {
         return false;
+      }
+    }
+
+    // 4. Financeiro Filter
+    if (financeFilter !== 'todos') {
+      const finSt = getReservationFinancialStatus({ reserva, client, boatBlocks });
+      if (financeFilter === 'inadimplente') {
+        if (finSt.status !== 'inadimplente' && finSt.status !== 'alerta_cliente') return false;
+      } else if (financeFilter === 'em_dia') {
+        if (finSt.status !== 'em_dia') return false;
       }
     }
 
@@ -308,12 +368,12 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
           <button
             onClick={() => setShowFilters(!showFilters)}
             className={`p-3.5 rounded-xl border flex items-center justify-center transition-colors active:scale-95 ${
-              showFilters || showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' || acessoriosFilter !== 'todos'
+              showFilters || showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' || acessoriosFilter !== 'todos' || financeFilter !== 'todos'
                 ? 'bg-blue-50 border-blue-200 text-blue-700'
                 : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <Filter className={`w-5 h-5 ${showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' || acessoriosFilter !== 'todos' ? 'fill-blue-100' : ''}`} />
+            <Filter className={`w-5 h-5 ${showOnlyConfirmed || sortOrder !== 'hora' || boatFilter !== 'todos' || opStatusFilter !== 'todos' || acessoriosFilter !== 'todos' || financeFilter !== 'todos' ? 'fill-blue-100' : ''}`} />
           </button>
         </div>
 
@@ -478,6 +538,45 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                 </div>
               </div>
 
+              {/* Situação Financeira Filter */}
+              <div>
+                <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2.5 block">
+                  Situação Financeira
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    onClick={() => setFinanceFilter('todos')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      financeFilter === 'todos'
+                        ? 'bg-blue-600 border-blue-700 text-white shadow-md'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 shadow-sm'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    onClick={() => setFinanceFilter('inadimplente')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      financeFilter === 'inadimplente'
+                        ? 'bg-rose-600 border-rose-700 text-white shadow-md'
+                        : 'bg-white border-slate-200 text-rose-700 hover:bg-rose-50 shadow-sm'
+                    }`}
+                  >
+                    Inadimplentes
+                  </button>
+                  <button
+                    onClick={() => setFinanceFilter('em_dia')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] ${
+                      financeFilter === 'em_dia'
+                        ? 'bg-emerald-600 border-emerald-700 text-white shadow-md'
+                        : 'bg-white border-slate-200 text-emerald-700 hover:bg-emerald-50 shadow-sm'
+                    }`}
+                  >
+                    Em dia
+                  </button>
+                </div>
+              </div>
+
               {/* Confirmed Only Toggle */}
               <div>
                 <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2.5 block">
@@ -528,6 +627,54 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Faixa de Alerta Financeiro / Inadimplência do Dia */}
+      {(dayFinancialSummary.totalComPendencia > 0 || financeFilter === 'inadimplente') && (
+        <div className="bg-rose-50/90 border border-rose-200 rounded-2xl p-3 shadow-xs flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+            </div>
+            <div className="min-w-0 text-xs">
+              <span className="font-black uppercase tracking-wider text-rose-950 text-[11px] block">
+                Conferência Financeira: {dayFinancialSummary.totalComPendencia}{' '}
+                {dayFinancialSummary.totalComPendencia === 1 ? 'cliente com pendência' : 'clientes com pendência'}
+              </span>
+              {dayFinancialSummary.pendentesDescidaInadimplentes > 0 && (
+                <span className="text-[11px] font-bold text-rose-700">
+                  {dayFinancialSummary.pendentesDescidaInadimplentes} aguardando descida — conferir antes de descer
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onRefreshFinance && (
+              <button
+                type="button"
+                onClick={onRefreshFinance}
+                disabled={isRefreshingFinance}
+                className="px-2.5 py-1.5 rounded-xl bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingFinance ? 'animate-spin' : ''}`} />
+                <span>Reverificar</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                setFinanceFilter((prev) => (prev === 'inadimplente' ? 'todos' : 'inadimplente'))
+              }
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all active:scale-95 cursor-pointer ${
+                financeFilter === 'inadimplente'
+                  ? 'bg-rose-700 border-rose-800 text-white'
+                  : 'bg-white border-rose-300 text-rose-900 hover:bg-rose-100/70'
+              }`}
+            >
+              {financeFilter === 'inadimplente' ? 'Mostrar todos' : 'Filtrar'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Faixa Inteligente de Resumo de Acessórios do Dia */}
       {dayAcessorios.totalReservasComAcessorios > 0 && (
@@ -658,6 +805,10 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
             );
             const hasDescidaChecklist =
               descidaFotosCount > 0 || Boolean(reserva.checklistEquipamentos?.porEtapa?.descida);
+            const finStatus = isCancelado
+              ? null
+              : getReservationFinancialStatus({ reserva, client, boatBlocks });
+            const isLaunchPhase = !isCancelado && !isPronto && !isSaidaMar && !isChegada && !isGuardado;
 
             return (
               <div
@@ -665,6 +816,8 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                 className={`rounded-2xl border p-4 shadow-sm relative overflow-hidden space-y-4 transition-all duration-300 ${
                   isCancelado
                     ? 'bg-rose-50/25 border-rose-200/90 shadow-2xs'
+                    : finStatus?.status === 'inadimplente' && isLaunchPhase
+                    ? 'bg-white border-rose-300 ring-1 ring-rose-200'
                     : isGuardado
                     ? 'bg-slate-50/70 border-slate-200 opacity-90'
                     : 'bg-white border-slate-200'
@@ -737,6 +890,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                       <p className="text-xs text-slate-500 font-semibold uppercase flex items-center gap-1.5 mt-0.5 flex-wrap">
                         <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="truncate max-w-[180px]">{clientName}</span>
+                        {finStatus && <FinancialStatusBadge finStatus={finStatus} compact className="normal-case" />}
                         {isPasseiosVale && reserva.marinheiroPiloto && (
                           <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200 normal-case">
                             Marinheiro: {reserva.marinheiroPiloto}
@@ -893,6 +1047,17 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                   );
                 })()}
 
+                {/* Alerta Financeiro antes da descida */}
+                {isLaunchPhase && finStatus && (finStatus.status === 'inadimplente' || finStatus.status === 'alerta_cliente') && (
+                  <div className="pl-2">
+                    <FinancialLaunchAlertBox
+                      finStatus={finStatus}
+                      onRefreshFinance={finStatus.status === 'inadimplente' ? onRefreshFinance : undefined}
+                      isRefreshing={isRefreshingFinance}
+                    />
+                  </div>
+                )}
+
                 {/* Big Action Buttons - Phase logic included, sized up for dirty fingers */}
                 <div className="pl-2 space-y-3 pt-1">
                   {isCancelado ? (
@@ -930,10 +1095,20 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <button
                               onClick={() => onMarcarDescida(reserva)}
-                              className="w-full py-4 sm:py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2.5 transition-all shadow-md active:scale-[0.98] cursor-pointer"
+                              className={`w-full py-4 sm:py-5 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2.5 transition-all shadow-md active:scale-[0.98] cursor-pointer ${
+                                finStatus?.blocksLaunch
+                                  ? 'bg-rose-600 hover:bg-rose-700'
+                                  : 'bg-blue-600 hover:bg-blue-700'
+                              }`}
                             >
-                              <ArrowDownCircle className="w-6 h-6 shrink-0" />
-                              <span>Marcar Descida Píer</span>
+                              {finStatus?.blocksLaunch ? (
+                                <AlertTriangle className="w-6 h-6 shrink-0" />
+                              ) : (
+                                <ArrowDownCircle className="w-6 h-6 shrink-0" />
+                              )}
+                              <span>
+                                {finStatus?.blocksLaunch ? 'Bloqueado · Inadimplente' : 'Marcar Descida Píer'}
+                              </span>
                             </button>
 
                             <button

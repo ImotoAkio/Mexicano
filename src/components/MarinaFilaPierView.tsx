@@ -45,12 +45,25 @@ import {
 } from '../utils/pierForecastUtils';
 import QuickPrevisaoModal from './QuickPrevisaoModal';
 import MarinaFilaSequenciaView from './MarinaFilaSequenciaView';
+import {
+  EMPTY_MARINA_FINANCIAL_BLOCKS,
+  fetchMarinaFinancialBlocks,
+  formatDueDateBR,
+  getReservationFinancialStatus,
+  type MarinaFinancialBlocksMap,
+  type ReservationFinancialStatus,
+} from '../utils/marinaFinancialStatus';
+import {
+  FinancialLaunchAlertBox,
+  FinancialStatusBadge,
+} from './shared/FinancialStatusBadge';
 
 export type FilaSortBy = 'fila' | 'inteligente' | 'hora_saida' | 'alfabetica';
 export type ConfirmacaoFilter = 'todos' | 'confirmados' | 'aguardando';
 export type TipoBarcoFilter = 'todos' | 'lancha' | 'jet';
 export type OrigemFilter = 'todas' | 'cota' | 'marina' | 'avulso' | 'comercial' | 'passeios_vale';
 export type PrevisaoFilter = 'todas' | 'atrasadas' | 'urgentes' | 'sem_previsao' | 'retornos';
+export type FinanceiroFilter = 'todos' | 'inadimplentes' | 'em_dia';
 export type FilaViewMode = 'kanban' | 'sequencia';
 
 interface MarinaFilaPierViewProps {
@@ -90,6 +103,9 @@ interface MarinaFilaPierViewProps {
   onDropCard: (e: React.DragEvent<HTMLDivElement>, targetCol: string) => void;
   onDragStartCard: (e: React.DragEvent<HTMLDivElement>, reserva: any, originCol: string) => void;
   onDragOverCol: (e: React.DragEvent<HTMLDivElement>) => void;
+  boatBlocks?: MarinaFinancialBlocksMap;
+  onRefreshFinance?: () => void;
+  isRefreshingFinance?: boolean;
 }
 
 const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -241,13 +257,17 @@ export default function MarinaFilaPierView({
   onReorderFila,
   onDropCard,
   onDragStartCard,
-  onDragOverCol
+  onDragOverCol,
+  boatBlocks: propBoatBlocks,
+  onRefreshFinance: propOnRefreshFinance,
+  isRefreshingFinance: propIsRefreshingFinance = false
 }: MarinaFilaPierViewProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [confirmacaoFilter, setConfirmacaoFilter] = useState<ConfirmacaoFilter>('todos');
   const [tipoBarcoFilter, setTipoBarcoFilter] = useState<TipoBarcoFilter>('todos');
   const [origemFilter, setOrigemFilter] = useState<OrigemFilter>('todas');
   const [previsaoFilter, setPrevisaoFilter] = useState<PrevisaoFilter>('todas');
+  const [financeiroFilter, setFinanceiroFilter] = useState<FinanceiroFilter>('todos');
   const [onlyFuelPrep, setOnlyFuelPrep] = useState(false);
   const [onlyWithAccessories, setOnlyWithAccessories] = useState(false);
   const [sortBy, setSortBy] = useState<FilaSortBy>('fila');
@@ -277,10 +297,14 @@ export default function MarinaFilaPierView({
   const [secondaryDrawer, setSecondaryDrawer] = useState<'none' | 'guardadas' | 'canceladas'>('none');
   const [isReordering, setIsReordering] = useState(false);
   const [quickEditTarget, setQuickEditTarget] = useState<any | null>(null);
-  const [boatBlocks, setBoatBlocks] = useState<{ byBoatId: Record<string, any>; byBoatClient: Record<string, any> }>({
-    byBoatId: {},
-    byBoatClient: {},
-  });
+  const [localBoatBlocks, setLocalBoatBlocks] = useState<MarinaFinancialBlocksMap>(EMPTY_MARINA_FINANCIAL_BLOCKS);
+  const [localRefreshingFinance, setLocalRefreshingFinance] = useState(false);
+  const [blockedLaunchModal, setBlockedLaunchModal] = useState<{
+    reserva: any;
+    finStatus: ReservationFinancialStatus;
+  } | null>(null);
+  const effectiveBoatBlocks = propBoatBlocks ?? localBoatBlocks;
+  const effectiveRefreshingFinance = propBoatBlocks ? propIsRefreshingFinance : localRefreshingFinance;
 
   // Quick Confirmation Modal State
   const [confirmTarget, setConfirmTarget] = useState<any | null>(null);
@@ -313,36 +337,40 @@ export default function MarinaFilaPierView({
     } catch {}
   }, [viewMode]);
 
-  useEffect(() => {
-    const fetchBlocks = () => {
-      const token = localStorage.getItem('admin_token');
-      if (!token) return;
-      fetch('/api/marina/bloqueios-financeiros', {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d) setBoatBlocks({ byBoatId: d.byBoatId || {}, byBoatClient: d.byBoatClient || {} });
-        })
-        .catch(() => {});
-    };
-    fetchBlocks();
-    window.addEventListener('finance_updated', fetchBlocks);
-    return () => window.removeEventListener('finance_updated', fetchBlocks);
-  }, [allReservations.length]);
+  const fetchLocalBlocks = async (forceRefresh = false): Promise<MarinaFinancialBlocksMap | null> => {
+    setLocalRefreshingFinance(true);
+    try {
+      const result = await fetchMarinaFinancialBlocks(forceRefresh);
+      if (result) setLocalBoatBlocks(result);
+      return result;
+    } finally {
+      setLocalRefreshingFinance(false);
+    }
+  };
 
-  const getReservaBlockInfo = (reserva: any) => {
-    if (!reserva || reserva.origem === 'avulso' || !reserva.embarcacaoId || reserva.embarcacaoId === 'embarcacao_avulsa') {
-      return null;
+  useEffect(() => {
+    if (propBoatBlocks) return;
+    void fetchLocalBlocks(false);
+    const onFinUpdated = () => void fetchLocalBlocks(true);
+    window.addEventListener('finance_updated', onFinUpdated);
+    return () => window.removeEventListener('finance_updated', onFinUpdated);
+  }, [allReservations.length, Boolean(propBoatBlocks)]);
+
+  const handleRefreshFinance = async () => {
+    if (propOnRefreshFinance) {
+      propOnRefreshFinance();
+      return;
     }
-    const cId = reserva.clienteId;
-    if (cId && cId !== 'cliente_avulso' && cId !== 'cliente_marina') {
-      const bc = boatBlocks.byBoatClient[`${reserva.embarcacaoId}::${cId}`];
-      if (bc?.blocked) return bc;
-    }
-    const bb = boatBlocks.byBoatId[reserva.embarcacaoId];
-    if (bb?.isBoatWideBlock) return bb;
-    return null;
+    await fetchLocalBlocks(true);
+  };
+
+  const getReservaFinancialStatus = (reserva: any): ReservationFinancialStatus => {
+    const client = getCliente(reserva?.clienteId);
+    return getReservationFinancialStatus({
+      reserva,
+      client,
+      boatBlocks: effectiveBoatBlocks,
+    });
   };
 
   useEffect(() => {
@@ -492,6 +520,8 @@ export default function MarinaFilaPierView({
     let jets = 0;
     let fuelPrep = 0;
     let acessorios = 0;
+    let inadimplentes = 0;
+    let inadimplentesAgendados = 0;
     let hasComercial = false;
 
     for (const r of activeDayReservations) {
@@ -508,6 +538,18 @@ export default function MarinaFilaPierView({
       if (hasFuelPrepRequest(r)) fuelPrep += 1;
       if (analyzeReservaAcessorios(r, client, boat).status === 'com_acessorios') acessorios += 1;
       if (r.origem === 'comercial') hasComercial = true;
+
+      const finSt = getReservationFinancialStatus({
+        reserva: r,
+        client,
+        boatBlocks: effectiveBoatBlocks,
+      });
+      if (finSt.status === 'inadimplente' || finSt.status === 'alerta_cliente') {
+        inadimplentes += 1;
+        if (getReservationStage(r) === 'agendados') {
+          inadimplentesAgendados += 1;
+        }
+      }
     }
 
     return {
@@ -518,14 +560,17 @@ export default function MarinaFilaPierView({
       jets,
       fuelPrep,
       acessorios,
+      inadimplentes,
+      inadimplentesAgendados,
       hasComercial
     };
-  }, [activeDayReservations, getEmbarcacao, getCliente]);
+  }, [activeDayReservations, getEmbarcacao, getCliente, effectiveBoatBlocks]);
 
   const activeSecondaryFiltersCount =
     (tipoBarcoFilter !== 'todos' ? 1 : 0) +
     (origemFilter !== 'todas' ? 1 : 0) +
     (previsaoFilter !== 'todas' ? 1 : 0) +
+    (financeiroFilter !== 'todos' ? 1 : 0) +
     (onlyFuelPrep ? 1 : 0) +
     (onlyWithAccessories ? 1 : 0);
 
@@ -617,6 +662,19 @@ export default function MarinaFilaPierView({
       if (onlyWithAccessories && analyzeReservaAcessorios(r, client, boat).status !== 'com_acessorios') {
         return false;
       }
+      if (financeiroFilter !== 'todos') {
+        if (r.status === 'cancelado') return false;
+        const finSt = getReservationFinancialStatus({
+          reserva: r,
+          client,
+          boatBlocks: effectiveBoatBlocks,
+        });
+        if (financeiroFilter === 'inadimplentes') {
+          if (finSt.status !== 'inadimplente' && finSt.status !== 'alerta_cliente') return false;
+        } else if (financeiroFilter === 'em_dia') {
+          if (finSt.status !== 'em_dia') return false;
+        }
+      }
 
       return true;
     });
@@ -661,12 +719,14 @@ export default function MarinaFilaPierView({
     tipoBarcoFilter,
     origemFilter,
     previsaoFilter,
+    financeiroFilter,
     onlyFuelPrep,
     onlyWithAccessories,
     sortBy,
     forecastPlan.timingById,
     getEmbarcacao,
-    getCliente
+    getCliente,
+    effectiveBoatBlocks
   ]);
 
   const {
@@ -710,6 +770,7 @@ export default function MarinaFilaPierView({
     setTipoBarcoFilter('todos');
     setOrigemFilter('todas');
     setPrevisaoFilter('todas');
+    setFinanceiroFilter('todos');
     setOnlyFuelPrep(false);
     setOnlyWithAccessories(false);
   };
@@ -887,6 +948,7 @@ export default function MarinaFilaPierView({
     const needsFuelPrep = hasFuelPrepRequest(reserva);
     const posFila = Number(reserva.posicaoFila) || 0;
     const timing = forecastPlan.timingById.get(reserva.id);
+    const finStatus = getReservaFinancialStatus(reserva);
 
     const cardUrgencySurface =
       colId === 'agendados'
@@ -978,19 +1040,6 @@ export default function MarinaFilaPierView({
               <span className="text-[11px] text-slate-400 shrink-0">· Vaga {vaga}</span>
             )}
             {renderOrigemTag(reserva.origem)}
-            {(() => {
-              const bInfo = getReservaBlockInfo(reserva);
-              if (!bInfo) return null;
-              return (
-                <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold shrink-0"
-                  title={bInfo.motivo}
-                >
-                  <AlertTriangle className="w-3 h-3 text-rose-600" />
-                  Bloqueio Fin.
-                </span>
-              );
-            })()}
           </div>
 
           {/* Pílula clicável de previsão ou horário da etapa */}
@@ -1122,9 +1171,12 @@ export default function MarinaFilaPierView({
           </div>
         )}
 
-        {/* Linha 2: Cliente + Status + Destino/Passageiros */}
+        {/* Linha 2: Cliente + Status Financeiro + Destino/Passageiros */}
         <div className="space-y-1">
-          <p className="text-[13px] font-medium text-slate-700 truncate">{clientTitle}</p>
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[13px] font-medium text-slate-700 truncate">{clientTitle}</p>
+            <FinancialStatusBadge finStatus={finStatus} compact />
+          </div>
 
           {(colId === 'agendados' || reserva.destino || reserva.pessoasABordo) && (
             <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
@@ -1212,6 +1264,11 @@ export default function MarinaFilaPierView({
           </div>
         )}
 
+        {colId === 'agendados' &&
+          (finStatus.status === 'inadimplente' || finStatus.status === 'alerta_cliente') && (
+            <FinancialLaunchAlertBox finStatus={finStatus} compact />
+          )}
+
         {/* Rodapé do Cartão */}
         <div
           className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2"
@@ -1295,37 +1352,35 @@ export default function MarinaFilaPierView({
                   <button
                     type="button"
                     onClick={() => {
-                      const bInfo = getReservaBlockInfo(reserva);
-                      if (bInfo) {
-                        alert(bInfo.motivo || 'Saída bloqueada por pendência financeira.');
+                      if (finStatus.blocksLaunch) {
+                        setBlockedLaunchModal({ reserva, finStatus });
                         return;
                       }
                       onMarcarSaida(reserva);
                     }}
                     className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
-                      getReservaBlockInfo(reserva) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-700 hover:bg-teal-800'
+                      finStatus.blocksLaunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-700 hover:bg-teal-800'
                     }`}
-                    title={getReservaBlockInfo(reserva)?.motivo || 'Embarcação sempre na água — registrar saída'}
+                    title={finStatus.blocksLaunch ? finStatus.detail : 'Embarcação sempre na água — registrar saída'}
                   >
-                    Saída
+                    {finStatus.blocksLaunch ? 'Bloqueado' : 'Saída'}
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => {
-                      const bInfo = getReservaBlockInfo(reserva);
-                      if (bInfo) {
-                        alert(bInfo.motivo || 'Descida bloqueada por pendência financeira.');
+                      if (finStatus.blocksLaunch) {
+                        setBlockedLaunchModal({ reserva, finStatus });
                         return;
                       }
                       onBaixarBarco(reserva);
                     }}
                     className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
-                      getReservaBlockInfo(reserva) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-900 hover:bg-slate-800'
+                      finStatus.blocksLaunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-900 hover:bg-slate-800'
                     }`}
-                    title={getReservaBlockInfo(reserva)?.motivo || 'Baixar embarcação para o píer'}
+                    title={finStatus.blocksLaunch ? finStatus.detail : 'Baixar embarcação para o píer'}
                   >
-                    Baixar
+                    {finStatus.blocksLaunch ? 'Bloqueado' : 'Baixar'}
                   </button>
                 )}
               </>
@@ -2188,6 +2243,33 @@ export default function MarinaFilaPierView({
                     </div>
                   </div>
 
+                  {/* Situação Financeira */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-slate-500 block">
+                      Situação financeira
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg">
+                      {[
+                        { id: 'todos', label: 'Todos' },
+                        { id: 'inadimplentes', label: `Inadimp. (${dayCounters.inadimplentes})` },
+                        { id: 'em_dia', label: 'Em dia' }
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setFinanceiroFilter(f.id as FinanceiroFilter)}
+                          className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer truncate ${
+                            financeiroFilter === f.id
+                              ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Requisitos do Passeio */}
                   <div className="space-y-1.5">
                     <span className="text-xs font-medium text-slate-500 block">
@@ -2241,6 +2323,7 @@ export default function MarinaFilaPierView({
                           setTipoBarcoFilter('todos');
                           setOrigemFilter('todas');
                           setPrevisaoFilter('todas');
+                          setFinanceiroFilter('todos');
                           setOnlyFuelPrep(false);
                           setOnlyWithAccessories(false);
                         }}
@@ -2296,6 +2379,26 @@ export default function MarinaFilaPierView({
                 <span>Abastecer</span>
                 <span className="text-[11px] font-mono tabular-nums text-slate-400">
                   {dayCounters.fuelPrep}
+                </span>
+              </button>
+            )}
+
+            {(dayCounters.inadimplentes > 0 || financeiroFilter === 'inadimplentes') && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFinanceiroFilter((v) => (v === 'inadimplentes' ? 'todos' : 'inadimplentes'))
+                }
+                className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  financeiroFilter === 'inadimplentes'
+                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                    : 'bg-white border-rose-200/90 text-rose-700 hover:bg-rose-50'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                <span>Inadimplentes</span>
+                <span className="text-[11px] font-mono tabular-nums text-rose-500">
+                  {dayCounters.inadimplentes}
                 </span>
               </button>
             )}
@@ -2357,6 +2460,44 @@ export default function MarinaFilaPierView({
           </div>
         </div>
 
+        {/* Faixa de Alerta Financeiro do Dia */}
+        {dayCounters.inadimplentes > 0 && (
+          <div className="px-3.5 py-2 rounded-xl bg-rose-50/85 border border-rose-200/90 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap text-rose-950">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span className="font-semibold">
+                {dayCounters.inadimplentes} {dayCounters.inadimplentes === 1 ? 'cliente' : 'clientes'} com pendência/inadimplência hoje
+              </span>
+              {dayCounters.inadimplentesAgendados > 0 && (
+                <span className="text-rose-800 tabular-nums">
+                  · {dayCounters.inadimplentesAgendados} aguardando descida
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleRefreshFinance()}
+                disabled={effectiveRefreshingFinance}
+                className="text-xs font-medium text-rose-800 hover:text-rose-950 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3 h-3 ${effectiveRefreshingFinance ? 'animate-spin' : ''}`} />
+                <span>Reverificar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFinanceiroFilter((v) => (v === 'inadimplentes' ? 'todos' : 'inadimplentes'))
+                }
+                className="text-xs font-medium text-rose-900 hover:text-rose-950 hover:underline underline-offset-2 cursor-pointer"
+              >
+                {financeiroFilter === 'inadimplentes' ? 'Mostrar todos' : 'Filtrar'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Faixa Consolidada de Acessórios do Dia */}
         {dayAcessorios.totalReservasComAcessorios > 0 && (
           <div className="px-3.5 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2414,6 +2555,8 @@ export default function MarinaFilaPierView({
           onMarcarSaida={onMarcarSaida}
           onOpenChegadaFuel={onOpenChegadaFuel}
           onSubirBarco={onSubirBarco}
+          getFinancialStatus={getReservaFinancialStatus}
+          onBlockedLaunchClick={(reserva, finStatus) => setBlockedLaunchModal({ reserva, finStatus })}
         />
       ) : (
         <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
@@ -2754,6 +2897,128 @@ export default function MarinaFilaPierView({
           </div>
         </div>
       )}
+
+      {/* 7. MODAL DE BLOQUEIO FINANCEIRO NA DESCIDA */}
+      {blockedLaunchModal && (() => {
+        const { reserva, finStatus } = blockedLaunchModal;
+        const { boatTitle, clientTitle } = getBoatAndClientTitles(reserva);
+        const blockInfo = finStatus.blockInfo;
+        return (
+          <div
+            className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-slate-950/60"
+            onClick={() => setBlockedLaunchModal(null)}
+          >
+            <div
+              className="bg-white rounded-2xl border border-rose-200 shadow-2xl w-full max-w-md overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-rose-100 bg-rose-50/70 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-rose-950 leading-tight">
+                      Descida Bloqueada — Inadimplência
+                    </h3>
+                    <p className="text-xs text-rose-800 truncate mt-0.5">
+                      {boatTitle} · {clientTitle}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBlockedLaunchModal(null)}
+                  className="p-1.5 text-rose-500 hover:text-rose-800 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
+                  aria-label="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <p className="text-slate-700 font-medium leading-relaxed">
+                  {finStatus.detail}
+                </p>
+
+                {blockInfo && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 font-bold text-rose-950">
+                      <span>
+                        {blockInfo.qtdTitulosVencidos} título(s) vencido(s)
+                      </span>
+                      <span className="font-mono text-rose-800">
+                        {Number(blockInfo.totalVencido || 0).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })}
+                      </span>
+                    </div>
+                    {blockInfo.oldestDueDate && (
+                      <p className="text-[11px] text-rose-800">
+                        Vencimento mais antigo: <b>{formatDueDateBR(blockInfo.oldestDueDate)}</b>
+                      </p>
+                    )}
+                    {Array.isArray(blockInfo.titulos) && blockInfo.titulos.length > 0 && (
+                      <div className="space-y-1 max-h-40 overflow-y-auto pt-1.5 border-t border-rose-200/70">
+                        {blockInfo.titulos.map((t) => (
+                          <div key={t.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-rose-100">
+                            <span className="truncate font-medium text-slate-800">{t.descricao}</span>
+                            <span className="font-mono font-semibold text-rose-700 shrink-0 text-[11px]">
+                              {formatDueDateBR(t.dataVencimento)} ·{' '}
+                              {Number(t.valor || 0).toLocaleString('pt-BR', {
+                                style: 'currency',
+                                currency: 'BRL',
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBlockedLaunchModal(null)}
+                    className="h-9 px-3.5 rounded-lg border border-slate-200 text-slate-700 font-medium hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={effectiveRefreshingFinance}
+                    onClick={async () => {
+                      const fresh = await fetchMarinaFinancialBlocks(true);
+                      if (fresh && !propBoatBlocks) {
+                        setLocalBoatBlocks(fresh);
+                      }
+                      if (propOnRefreshFinance) {
+                        propOnRefreshFinance();
+                      }
+                      const nextFin = getReservationFinancialStatus({
+                        reserva,
+                        client: getCliente(reserva.clienteId),
+                        boatBlocks: fresh || effectiveBoatBlocks,
+                      });
+                      if (!nextFin.blocksLaunch) {
+                        setBlockedLaunchModal(null);
+                      } else {
+                        setBlockedLaunchModal({ reserva, finStatus: nextFin });
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${effectiveRefreshingFinance ? 'animate-spin' : ''}`} />
+                    <span>Reverificar Financeiro</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
