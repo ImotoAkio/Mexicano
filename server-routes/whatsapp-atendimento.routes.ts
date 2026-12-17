@@ -32,6 +32,8 @@ import {
   getAtendimentoTicketXRay,
   confirmPendingTicketAction,
   rejectPendingTicketAction,
+  getAtendimentoConnectionHealth,
+  restartEvolutionInstance,
 } from "../server-whatsapp-atendimento";
 
 const router = Router();
@@ -608,6 +610,39 @@ router.post("/wa-atendimento/tickets/:id/action/reject", requireAdminAuth, async
     res.json({ success: true, ticket });
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── Monitoramento de Saúde e Reinício da Instância Evolution ─────────────────
+
+router.get("/wa-atendimento/health", requireAdminAuth, async (_req, res) => {
+  try {
+    const health = await getAtendimentoConnectionHealth();
+    res.json({ success: true, ...health });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message || "Erro ao verificar saúde da conexão." });
+  }
+});
+
+router.post("/wa-atendimento/evolution/restart", requireStrictAdminAuth, async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const result = await restartEvolutionInstance(
+      typeof req.body?.instance === "string" ? req.body.instance : undefined
+    );
+    writeAuditLog(
+      user?.username || "admin",
+      "admin",
+      "RESTART_WA_EVOLUTION_INSTANCE",
+      getClientIp(req),
+      result.success ? `Instância Evolution reiniciada (state=${result.state || "unknown"})` : `Falha ao reiniciar: ${result.message}`
+    );
+    if (!result.success) {
+      return res.status(502).json(result);
+    }
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message || "Erro ao reiniciar instância Evolution." });
   }
 });
 

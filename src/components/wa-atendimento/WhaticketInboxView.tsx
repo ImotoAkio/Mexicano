@@ -349,6 +349,16 @@ export const WhaticketInboxView: React.FC = () => {
   const [sendingManual, setSendingManual] = useState(false);
 
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [connectionHealth, setConnectionHealth] = useState<{
+    evolutionState: string;
+    lastIncomingAt: number | null;
+    lastWebhookAt: number | null;
+    lastClientMessageAt: number | null;
+    stale: boolean;
+    staleReason: string | null;
+  } | null>(null);
+  const [restartingEvolution, setRestartingEvolution] = useState(false);
+  const [canRestartEvolution, setCanRestartEvolution] = useState(true);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const selectedIdRef = useRef<string | null>(null);
@@ -360,6 +370,50 @@ export const WhaticketInboxView: React.FC = () => {
       setBanner((prev) => (prev?.text === text ? null : prev));
     }, 4500);
   }, []);
+
+  const loadConnectionHealth = useCallback(async () => {
+    try {
+      const res = await fetchWithAuth('/api/wa-atendimento/health');
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        setConnectionHealth({
+          evolutionState: String(data.evolutionState || 'unknown'),
+          lastIncomingAt: data.lastIncomingAt ? Number(data.lastIncomingAt) : null,
+          lastWebhookAt: data.lastWebhookAt ? Number(data.lastWebhookAt) : null,
+          lastClientMessageAt: data.lastClientMessageAt ? Number(data.lastClientMessageAt) : null,
+          stale: Boolean(data.stale),
+          staleReason: data.staleReason ? String(data.staleReason) : null,
+        });
+      }
+    } catch {
+      // Silencioso para não poluir a tela em falhas transitórias de rede
+    }
+  }, []);
+
+  const handleRestartEvolution = useCallback(async () => {
+    if (restartingEvolution) return;
+    setRestartingEvolution(true);
+    try {
+      const res = await fetchWithAuth('/api/wa-atendimento/evolution/restart', {
+        method: 'POST',
+      });
+      if (res.status === 403) {
+        setCanRestartEvolution(false);
+        notify('error', 'Apenas administradores principais podem reiniciar a conexão.');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'Não foi possível reiniciar a conexão.');
+      }
+      notify('success', data.message || 'Conexão Evolution reiniciada.');
+      await loadConnectionHealth();
+    } catch (err: any) {
+      notify('error', err?.message || 'Erro ao reiniciar a conexão Evolution.');
+    } finally {
+      setRestartingEvolution(false);
+    }
+  }, [restartingEvolution, loadConnectionHealth, notify]);
 
   const loadTickets = useCallback(
     async (silent = false) => {
@@ -434,6 +488,14 @@ export const WhaticketInboxView: React.FC = () => {
   }, [loadTickets]);
 
   useEffect(() => {
+    loadConnectionHealth();
+    const timer = window.setInterval(() => {
+      loadConnectionHealth();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [loadConnectionHealth]);
+
+  useEffect(() => {
     if (!selectedTicketId) {
       setSelectedTicket(null);
       setMessages([]);
@@ -473,18 +535,29 @@ export const WhaticketInboxView: React.FC = () => {
       }
     };
 
+    const handleDraftFailed = (payload: { ticketId?: string; message?: string }) => {
+      const detail = payload?.message ? String(payload.message) : 'Erro inesperado ao gerar resposta.';
+      if (!payload?.ticketId || payload.ticketId === selectedIdRef.current) {
+        notify('error', `Não foi possível gerar a sugestão: ${detail}`);
+      } else {
+        notify('error', `Não foi possível gerar a sugestão em uma conversa: ${detail}`);
+      }
+    };
+
     socket.on('wa_atendimento:ticket_updated', handleTicketEvent);
     socket.on('wa_atendimento:message_created', handleTicketEvent);
     socket.on('wa_atendimento:draft_ready', handleTicketEvent);
+    socket.on('wa_atendimento:draft_failed', handleDraftFailed);
 
     return () => {
       if (refreshTimer) window.clearTimeout(refreshTimer);
       socket.off('wa_atendimento:ticket_updated', handleTicketEvent);
       socket.off('wa_atendimento:message_created', handleTicketEvent);
       socket.off('wa_atendimento:draft_ready', handleTicketEvent);
+      socket.off('wa_atendimento:draft_failed', handleDraftFailed);
       socket.disconnect();
     };
-  }, [loadTickets, loadTicketThread, loadTicketXRay]);
+  }, [loadTickets, loadTicketThread, loadTicketXRay, notify]);
 
   const handleSelectTicket = (ticketId: string) => {
     setSelectedTicketId(ticketId);
@@ -774,8 +847,41 @@ export const WhaticketInboxView: React.FC = () => {
 
   const activeDraft = selectedTicket?.pendingDraftText || '';
 
+  const staleHours = useMemo(() => {
+    const refTs = connectionHealth?.lastIncomingAt || connectionHealth?.lastClientMessageAt || null;
+    if (!refTs) return null;
+    return Math.max(1, Math.floor((Date.now() - refTs) / (60 * 60 * 1000)));
+  }, [connectionHealth]);
+
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full bg-white overflow-hidden">
+      {connectionHealth?.stale && (
+        <div className="px-4 py-1.5 text-xs bg-amber-50 text-amber-900 border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">
+              {connectionHealth.evolutionState !== 'open'
+                ? `Recebimento do WhatsApp parado (conexão: ${connectionHealth.evolutionState}). Reconecte o QR em Configurações.`
+                : `Recebimento do WhatsApp parado: nenhuma mensagem recebida há ${staleHours ?? '?'}h (conexão: ${connectionHealth.evolutionState}).`}
+            </span>
+          </div>
+          {canRestartEvolution && (
+            <button
+              type="button"
+              onClick={handleRestartEvolution}
+              disabled={restartingEvolution}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-white border border-amber-300 text-amber-900 hover:bg-amber-100/70 disabled:opacity-50 transition-colors shrink-0"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${restartingEvolution ? 'animate-spin' : ''}`}
+                strokeWidth={1.75}
+              />
+              <span>{restartingEvolution ? 'Reiniciando...' : 'Reiniciar conexão'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {banner && (
         <div
           className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b shrink-0 ${

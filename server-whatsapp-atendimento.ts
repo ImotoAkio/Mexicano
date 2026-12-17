@@ -1012,6 +1012,23 @@ const recentlySentBotMessageIds = new Map<string, number>();
 const pendingDebounceTimers = new Map<string, NodeJS.Timeout>();
 // Lock simples por ticket para evitar turnos concorrentes da IA na mesma conversa
 const activeTicketProcessing = new Set<string>();
+// Tickets que receberam nova mensagem durante um turno em andamento e precisam reprocessar
+const pendingRerunTickets = new Set<string>();
+
+// Monitoramento de saúde do recebimento via webhook Evolution
+let lastWebhookEventAt: number | null = null;
+let lastIncomingEventAt: number | null = null;
+let lastPersistedIncomingAt = 0;
+const STALE_INCOMING_THRESHOLD_MS = 3 * 60 * 60 * 1000;
+
+function normalizeWhatsappMarkdown(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
+    .replace(/\*\*([^\n]+?)\*\*/g, "*$1*")
+    .replace(/__([^\n]+?)__/g, "_$1_")
+    .replace(/~~([^\n]+?)~~/g, "~$1~");
+}
 
 function cleanupSentBotMessageIds() {
   const now = Date.now();
@@ -1918,8 +1935,12 @@ async function checkDailyRateLimits(
 }
 
 async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void> {
-  if (activeTicketProcessing.has(ticketId)) return;
+  if (activeTicketProcessing.has(ticketId)) {
+    pendingRerunTickets.add(ticketId);
+    return;
+  }
   activeTicketProcessing.add(ticketId);
+  let currentMode: AgentOperationMode | "webhook" = "webhook";
 
   try {
     await ensureWhatsappAtendimentoTables();
@@ -1927,6 +1948,7 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     if (!pool) return;
 
     const settings = await getWhatsappAtendimentoSettings();
+    currentMode = settings.mode;
     if (settings.mode === "desligado") return;
 
     const [tRows]: any = await pool.query(
@@ -1983,6 +2005,7 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     }
 
     if (!settings.aiApiKey) {
+      const errMsg = "Chave API do provedor de IA não configurada.";
       await insertLogEntry({
         ticketId: ticket.id,
         clienteId: ticket.clienteId || null,
@@ -1994,8 +2017,14 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
         estimatedCostUsd: 0,
         latencyMs: 0,
         status: "error",
-        errorMessage: "Chave API do provedor de IA não configurada.",
+        errorMessage: errMsg,
       });
+      if (settings.mode === "copiloto") {
+        io?.to("staff").emit("wa_atendimento:draft_failed", {
+          ticketId: ticket.id,
+          message: errMsg,
+        });
+      }
       return;
     }
 
@@ -2014,6 +2043,12 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
         status: "rate_limited",
         errorMessage: rateCheck.reason,
       });
+      if (settings.mode === "copiloto") {
+        io?.to("staff").emit("wa_atendimento:draft_failed", {
+          ticketId: ticket.id,
+          message: rateCheck.reason || "Limite diário atingido.",
+        });
+      }
       return;
     }
 
@@ -2058,8 +2093,12 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
       phoneDigits: ticket.phoneDigits || null,
     });
 
-    const replyText = (completion.text || "").trim();
+    const rawReplyText = (completion.text || "").trim();
+    const replyText = settings.whatsappFormattingEnabled
+      ? normalizeWhatsappMarkdown(rawReplyText)
+      : rawReplyText;
     if (!replyText) {
+      const emptyErr = `Modelo retornou resposta vazia (finish_reason=${completion.finishReason || "desconhecido"}).`;
       await insertLogEntry({
         ticketId: ticket.id,
         clienteId: ticket.clienteId || null,
@@ -2072,8 +2111,14 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
         latencyMs: completion.latencyMs,
         toolsExecuted: completion.toolsExecuted,
         status: "error",
-        errorMessage: `Modelo retornou resposta vazia (finish_reason=${completion.finishReason || "desconhecido"}).`,
+        errorMessage: emptyErr,
       });
+      if (settings.mode === "copiloto") {
+        io?.to("staff").emit("wa_atendimento:draft_failed", {
+          ticketId: ticket.id,
+          message: emptyErr,
+        });
+      }
       return;
     }
 
@@ -2110,13 +2155,11 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
              pendingActionJson = ?,
              status = 'aguardando_humano',
              handoffReason = COALESCE(?, handoffReason),
-             aiEnabled = CASE WHEN ? IS NOT NULL THEN 0 ELSE aiEnabled END,
              updatedAt = ?
          WHERE id = ?`,
         [
           replyText,
           nextActionJson,
-          completion.handoffReason || null,
           completion.handoffReason || null,
           now,
           ticket.id,
@@ -2201,27 +2244,42 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     io?.to("staff").emit("wa_atendimento:message_created", { ticketId: ticket.id, id: msgId });
     io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId: ticket.id });
   } catch (err: any) {
-    console.error("[WA-ATEND] Erro ao executar turno da IA:", err?.message || err);
+    const errMsg = err?.message || String(err);
+    console.error("[WA-ATEND] Erro ao executar turno da IA:", errMsg);
     await insertLogEntry({
       ticketId,
       clienteId: null,
       provider: "system",
       model: "-",
-      mode: "webhook",
+      mode: currentMode,
       inputTokens: 0,
       outputTokens: 0,
       estimatedCostUsd: 0,
       latencyMs: 0,
       status: "error",
-      errorMessage: err?.message || String(err),
+      errorMessage: errMsg,
     });
+    if (currentMode === "copiloto") {
+      io?.to("staff").emit("wa_atendimento:draft_failed", {
+        ticketId,
+        message: errMsg,
+      });
+    }
   } finally {
     activeTicketProcessing.delete(ticketId);
+    if (pendingRerunTickets.delete(ticketId)) {
+      setTimeout(() => {
+        executeAiTurnForTicket(ticketId, io).catch((err) =>
+          console.error("[WA-ATEND] Erro ao reprocessar ticket pendente:", err?.message || err)
+        );
+      }, 800);
+    }
   }
 }
 
 export async function handleEvolutionWebhookPayload(payload: any, io?: any): Promise<void> {
   if (!payload || typeof payload !== "object") return;
+  lastWebhookEventAt = Date.now();
   const rawEvent = String(payload.event || payload.type || "").toLowerCase().trim();
   if (rawEvent && rawEvent !== "messages.upsert" && rawEvent !== "messages_upsert") {
     return;
@@ -2251,6 +2309,16 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
     const { remoteJid, isGroup, isBroadcast, phoneDigits, canonicalKey } =
       resolveIncomingJidAndPhone(record);
     if (!remoteJid || isBroadcast) continue;
+
+    if (!fromMe) {
+      const incomingNow = Date.now();
+      lastIncomingEventAt = incomingNow;
+      if (incomingNow - lastPersistedIncomingAt >= 60_000) {
+        lastPersistedIncomingAt = incomingNow;
+        setConfigValue("wa_agent_last_incoming_at", String(incomingNow)).catch(() => {});
+      }
+    }
+
     if (isGroup && settings.ignoreGroups) continue;
 
     const extracted = extractWhatsAppMessageContent(record);
@@ -2627,8 +2695,12 @@ export async function runSimulatorTurn(params: {
     status: completion.usedFallback ? "fallback" : "ok",
   });
 
+  const replyText = settings.whatsappFormattingEnabled
+    ? normalizeWhatsappMarkdown(completion.text || "")
+    : (completion.text || "");
+
   return {
-    reply: completion.text,
+    reply: replyText,
     provider: completion.provider,
     model: completion.model,
     usedFallback: Boolean(completion.usedFallback),
@@ -2992,7 +3064,10 @@ export async function regenerateCopilotDraft(params: {
     phoneDigits: ticket.phoneDigits || null,
   });
 
-  const replyText = (completion.text || "").trim();
+  const rawReplyText = (completion.text || "").trim();
+  const replyText = settings.whatsappFormattingEnabled
+    ? normalizeWhatsappMarkdown(rawReplyText)
+    : rawReplyText;
   if (!replyText) {
     await insertLogEntry({
       ticketId: ticket.id,
@@ -3670,4 +3745,139 @@ export async function rejectPendingTicketAction(
   io?.to("staff").emit("wa_atendimento:message_created", { ticketId, id: sysMsgId });
   io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId });
   return updatedRows[0] || null;
+}
+
+export interface AtendimentoConnectionHealth {
+  evolutionState: string;
+  lastIncomingAt: number | null;
+  lastWebhookAt: number | null;
+  lastClientMessageAt: number | null;
+  stale: boolean;
+  staleReason: string | null;
+}
+
+export async function getAtendimentoConnectionHealth(): Promise<AtendimentoConnectionHealth> {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  const apiUrl = (process.env.EVOLUTION_API_URL || "").trim().replace(/\/+$/, "");
+  const apiKey = (process.env.EVOLUTION_API_KEY || "").trim();
+  const instance = resolveEvolutionInstance();
+
+  let evolutionState = "unknown";
+  if (!apiUrl || !apiKey) {
+    evolutionState = "not_configured";
+  } else {
+    try {
+      const response = await evolutionFetch(`${apiUrl}/instance/connectionState/${instance}`, {
+        method: "GET",
+        headers: { apikey: apiKey },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) {
+        evolutionState = response.status === 404 ? "not_created" : "close";
+      } else {
+        const data: any = await response.json().catch(() => ({}));
+        evolutionState = String(data?.instance?.state || data?.state || "unknown");
+      }
+    } catch {
+      evolutionState = "unreachable";
+    }
+  }
+
+  let lastIncomingAt = lastIncomingEventAt;
+  if (!lastIncomingAt) {
+    const rawSaved = await getConfigValue("wa_agent_last_incoming_at").catch(() => null);
+    const parsed = Number(rawSaved || 0);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      lastIncomingAt = parsed;
+    }
+  }
+
+  let lastClientMessageAt: number | null = null;
+  if (pool) {
+    try {
+      const [[row]]: any = await pool.query(
+        `SELECT MAX(createdAt) AS maxCreatedAt FROM WhatsappAtendimentoMensagens WHERE direction = 'in'`
+      );
+      const val = Number(row?.maxCreatedAt || 0);
+      if (Number.isFinite(val) && val > 0) {
+        lastClientMessageAt = val;
+      }
+    } catch {}
+  }
+
+  let stale = false;
+  let staleReason: string | null = null;
+  if (evolutionState !== "open") {
+    stale = true;
+    staleReason = `Conexão Evolution não está aberta (estado: ${evolutionState}).`;
+  } else {
+    const refTs = lastIncomingAt || lastClientMessageAt;
+    if (refTs && Date.now() - refTs > STALE_INCOMING_THRESHOLD_MS) {
+      stale = true;
+      const hours = Math.max(1, Math.floor((Date.now() - refTs) / (60 * 60 * 1000)));
+      staleReason = `Nenhuma mensagem recebida há ${hours}h (conexão: ${evolutionState}).`;
+    }
+  }
+
+  return {
+    evolutionState,
+    lastIncomingAt,
+    lastWebhookAt: lastWebhookEventAt,
+    lastClientMessageAt,
+    stale,
+    staleReason,
+  };
+}
+
+export async function restartEvolutionInstance(customInstance?: string): Promise<{
+  success: boolean;
+  message: string;
+  state?: string;
+}> {
+  const apiUrl = (process.env.EVOLUTION_API_URL || "").trim().replace(/\/+$/, "");
+  const apiKey = (process.env.EVOLUTION_API_KEY || "").trim();
+  const instance = resolveEvolutionInstance(customInstance);
+
+  if (!apiUrl || !apiKey) {
+    return { success: false, message: "Evolution API não configurada no servidor." };
+  }
+
+  try {
+    let response = await evolutionFetch(`${apiUrl}/instance/restart/${instance}`, {
+      method: "POST",
+      headers: { apikey: apiKey },
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (response.status === 404 || response.status === 405) {
+      response = await evolutionFetch(`${apiUrl}/instance/restart/${instance}`, {
+        method: "PUT",
+        headers: { apikey: apiKey },
+        signal: AbortSignal.timeout(12000),
+      });
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => response.statusText);
+      const parsed = parseEvolutionError(errText, response.statusText, instance);
+      return {
+        success: false,
+        message: parsed.message || `Falha ao reiniciar instância (${response.status}).`,
+      };
+    }
+
+    const data: any = await response.json().catch(() => ({}));
+    const state = data?.instance?.state || data?.state || undefined;
+    return {
+      success: true,
+      message: "Instância Evolution reiniciada com sucesso.",
+      state: state ? String(state) : undefined,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || "Erro ao reiniciar instância Evolution.",
+    };
+  }
 }
