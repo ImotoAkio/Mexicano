@@ -31,9 +31,10 @@ import {
 } from 'lucide-react';
 import { fetchWithAuth, getAdminToken } from '../../utils/apiAuth';
 
-export type TicketFilterKey = 'todos' | 'aguardando' | 'bot' | 'em_atendimento' | 'resolvido';
+export type TicketFilterKey = 'abertos' | 'aguardando' | 'em_atendimento' | 'resolvido' | 'todos';
 
 interface TicketCounts {
+  abertos: number;
   todos: number;
   aguardando: number;
   bot: number;
@@ -48,6 +49,7 @@ interface AtendimentoTicket {
   phoneDigits: string;
   canonicalPhoneKey: string;
   contactName: string | null;
+  whatsappPushName?: string | null;
   clienteId: string | null;
   clienteStatusFinanceiro?: string | null;
   status: 'bot' | 'aguardando_humano' | 'em_atendimento' | 'resolvido' | string;
@@ -97,7 +99,7 @@ interface AtendimentoMessage {
   id: string;
   ticketId: string;
   direction: 'in' | 'out';
-  senderType: 'client' | 'ai' | 'human';
+  senderType: 'client' | 'ai' | 'human' | 'system';
   senderName: string | null;
   messageType: string;
   body: string | null;
@@ -216,12 +218,21 @@ function getInitials(name?: string | null, fallback = 'C'): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+function hasDistinctPushName(contactName?: string | null, pushName?: string | null): boolean {
+  const cleanPush = String(pushName || '').trim();
+  const cleanContact = String(contactName || '').trim();
+  if (!cleanPush || !cleanContact) return false;
+  const firstPush = cleanPush.toLowerCase().split(/\s+/)[0];
+  return Boolean(firstPush) && !cleanContact.toLowerCase().includes(firstPush);
+}
+
 function renderInlineWhatsappTokens(
   line: string,
   keyPrefix: string,
   isDarkBubble: boolean
 ): React.ReactNode[] {
-  const tokenRegex = /(https?:\/\/[^\s]+)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)|(`[^`\n]+`)/g;
+  const tokenRegex =
+    /(https?:\/\/[^\s]+)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(_[^_\n]+_)|(~[^~\n]+~)|(`[^`\n]+`)/g;
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -250,22 +261,28 @@ function renderInlineWhatsappTokens(
     } else if (match[2]) {
       parts.push(
         <strong key={key} className="font-semibold">
-          {full.slice(1, -1)}
+          {full.slice(2, -2)}
         </strong>
       );
     } else if (match[3]) {
+      parts.push(
+        <strong key={key} className="font-semibold">
+          {full.slice(1, -1)}
+        </strong>
+      );
+    } else if (match[4]) {
       parts.push(
         <em key={key} className="italic">
           {full.slice(1, -1)}
         </em>
       );
-    } else if (match[4]) {
+    } else if (match[5]) {
       parts.push(
         <del key={key} className="line-through opacity-75">
           {full.slice(1, -1)}
         </del>
       );
-    } else if (match[5]) {
+    } else if (match[6]) {
       parts.push(
         <code
           key={key}
@@ -304,17 +321,21 @@ function getTicketStatusMeta(t: AtendimentoTicket): { label: string; dotClass: s
   if (!t.aiEnabled || t.status === 'em_atendimento') {
     return { label: paused ? 'Pausado' : 'Em atendimento', dotClass: 'bg-[#186b77]' };
   }
-  if (t.status === 'aguardando_humano') {
-    return { label: 'Aguardando', dotClass: 'bg-amber-500' };
+  const hasPending =
+    Boolean(t.pendingDraftText && t.pendingDraftText.trim()) ||
+    Boolean(t.pendingActionJson && t.pendingActionJson.trim());
+  if (t.status === 'aguardando_humano' || hasPending) {
+    return { label: 'Aprovar', dotClass: 'bg-amber-500' };
   }
-  return { label: 'Automático', dotClass: 'bg-emerald-500' };
+  return { label: 'Em andamento', dotClass: 'bg-emerald-500' };
 }
 
 export const WhaticketInboxView: React.FC = () => {
-  const [filter, setFilter] = useState<TicketFilterKey>('todos');
+  const [filter, setFilter] = useState<TicketFilterKey>('abertos');
   const [search, setSearch] = useState('');
   const [tickets, setTickets] = useState<AtendimentoTicket[]>([]);
   const [counts, setCounts] = useState<TicketCounts>({
+    abertos: 0,
     todos: 0,
     aguardando: 0,
     bot: 0,
@@ -322,6 +343,7 @@ export const WhaticketInboxView: React.FC = () => {
     resolvido: 0,
   });
   const [loadingTickets, setLoadingTickets] = useState(false);
+  const [resolvingStale, setResolvingStale] = useState(false);
 
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<AtendimentoTicket | null>(null);
@@ -363,6 +385,8 @@ export const WhaticketInboxView: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedTicketId;
+  const draftEditModeRef = useRef<boolean>(false);
+  draftEditModeRef.current = draftEditMode;
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setBanner({ type, text });
@@ -444,11 +468,14 @@ export const WhaticketInboxView: React.FC = () => {
       try {
         const res = await fetchWithAuth(`/api/wa-atendimento/tickets/${ticketId}/messages`);
         const data = await res.json();
+        if (selectedIdRef.current !== ticketId) return;
         if (res.ok && data.success && data.ticket) {
           setSelectedTicket(data.ticket);
           setMessages(data.messages || []);
           if (data.ticket.pendingDraftText !== undefined) {
-            setDraftText(data.ticket.pendingDraftText || '');
+            if (!silent || !draftEditModeRef.current) {
+              setDraftText(data.ticket.pendingDraftText || '');
+            }
             if (!data.ticket.pendingDraftText) {
               setDraftEditMode(false);
             }
@@ -462,7 +489,9 @@ export const WhaticketInboxView: React.FC = () => {
       } catch (err) {
         console.error('[WhaticketInbox] Erro ao carregar conversa:', err);
       } finally {
-        if (!silent) setLoadingMessages(false);
+        if (!silent && selectedIdRef.current === ticketId) {
+          setLoadingMessages(false);
+        }
       }
     },
     []
@@ -473,13 +502,16 @@ export const WhaticketInboxView: React.FC = () => {
     try {
       const res = await fetchWithAuth(`/api/wa-atendimento/tickets/${ticketId}/xray`);
       const data = await res.json();
+      if (selectedIdRef.current !== ticketId) return;
       if (res.ok && data.success) {
         setXray(data);
       }
     } catch (err) {
       console.error('[WhaticketInbox] Erro ao carregar Raio-X:', err);
     } finally {
-      if (!silent) setLoadingXray(false);
+      if (!silent && selectedIdRef.current === ticketId) {
+        setLoadingXray(false);
+      }
     }
   }, []);
 
@@ -560,8 +592,46 @@ export const WhaticketInboxView: React.FC = () => {
   }, [loadTickets, loadTicketThread, loadTicketXRay, notify]);
 
   const handleSelectTicket = (ticketId: string) => {
+    if (ticketId !== selectedTicketId) {
+      selectedIdRef.current = ticketId;
+      const previewTicket = tickets.find((t) => t.id === ticketId) || null;
+      setSelectedTicket(previewTicket);
+      setMessages([]);
+      setXray(null);
+      setDraftText(previewTicket?.pendingDraftText || '');
+      setDraftEditMode(false);
+      setCustomInstruction('');
+      setManualText('');
+    }
     setSelectedTicketId(ticketId);
     setMobilePane('chat');
+  };
+
+  const handleResolveStale = async () => {
+    if (resolvingStale) return;
+    setResolvingStale(true);
+    try {
+      const res = await fetchWithAuth('/api/wa-atendimento/tickets/resolve-stale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inactiveHours: 12 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Falha ao limpar conversas.');
+      }
+      await loadTickets(true);
+      notify(
+        'success',
+        data.resolvedCount > 0
+          ? `${data.resolvedCount} conversa(s) inativa(s) movida(s) para Resolvidos.`
+          : 'Nenhuma conversa inativa sem pendência para encerrar.'
+      );
+    } catch (err: any) {
+      notify('error', err.message || 'Erro ao limpar conversas inativas.');
+    } finally {
+      setResolvingStale(false);
+    }
   };
 
   const handleToggleAi = async () => {
@@ -616,7 +686,7 @@ export const WhaticketInboxView: React.FC = () => {
     }
   };
 
-  const handleApproveDraft = async () => {
+  const handleApproveDraft = async (resolveAfterSend = false) => {
     if (!selectedTicket) return;
     const textToSend = (draftEditMode ? draftText : selectedTicket.pendingDraftText || draftText).trim();
     if (!textToSend) {
@@ -628,7 +698,7 @@ export const WhaticketInboxView: React.FC = () => {
       const res = await fetchWithAuth(`/api/wa-atendimento/tickets/${selectedTicket.id}/draft/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: textToSend }),
+        body: JSON.stringify({ text: textToSend, resolveAfterSend }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -641,7 +711,10 @@ export const WhaticketInboxView: React.FC = () => {
         loadTicketXRay(selectedTicket.id, true),
         loadTickets(true),
       ]);
-      notify('success', 'Resposta enviada no WhatsApp.');
+      notify(
+        'success',
+        resolveAfterSend ? 'Resposta enviada e atendimento resolvido.' : 'Resposta enviada no WhatsApp.'
+      );
     } catch (err: any) {
       notify('error', err.message || 'Falha ao enviar rascunho.');
     } finally {
@@ -827,16 +900,16 @@ export const WhaticketInboxView: React.FC = () => {
   const filterTabs: Array<{ key: TicketFilterKey; label: string; count: number; hasAlert?: boolean }> =
     useMemo(
       () => [
-        { key: 'todos', label: 'Todos', count: counts.todos },
+        { key: 'abertos', label: 'Ativos', count: counts.abertos },
         {
           key: 'aguardando',
           label: 'Aprovar',
           count: counts.aguardando,
           hasAlert: counts.aguardando > 0,
         },
-        { key: 'bot', label: 'Automático', count: counts.bot },
         { key: 'em_atendimento', label: 'Atendendo', count: counts.em_atendimento },
         { key: 'resolvido', label: 'Resolvidos', count: counts.resolvido },
+        { key: 'todos', label: 'Todos', count: counts.todos },
       ],
       [counts]
     );
@@ -936,6 +1009,20 @@ export const WhaticketInboxView: React.FC = () => {
                   strokeWidth={1.5}
                 />
               </button>
+              {counts.abertos > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResolveStale}
+                  disabled={resolvingStale}
+                  title="Encerrar conversas inativas (+12h) sem pendências"
+                  className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 inline-flex items-center justify-center disabled:opacity-50 transition-colors"
+                >
+                  <CheckCheck
+                    className={`w-4 h-4 ${resolvingStale ? 'opacity-50' : ''}`}
+                    strokeWidth={1.5}
+                  />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
@@ -1014,6 +1101,12 @@ export const WhaticketInboxView: React.FC = () => {
                         {formatTimeShort(t.lastMessageAt)}
                       </span>
                     </div>
+
+                    {hasDistinctPushName(t.contactName, t.whatsappPushName) && (
+                      <span className="text-[11px] text-slate-400 truncate">
+                        WhatsApp: {t.whatsappPushName}
+                      </span>
+                    )}
 
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-500 truncate">
@@ -1102,6 +1195,14 @@ export const WhaticketInboxView: React.FC = () => {
                       <span className="tabular-nums">
                         +{selectedTicket.phoneDigits || selectedTicket.canonicalPhoneKey}
                       </span>
+                      {hasDistinctPushName(selectedTicket.contactName, selectedTicket.whatsappPushName) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-600">
+                            WhatsApp: {selectedTicket.whatsappPushName}
+                          </span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span>{selectedTicket.instanceName}</span>
                       {isPausedNow && (
@@ -1226,9 +1327,10 @@ export const WhaticketInboxView: React.FC = () => {
                   </div>
                 ) : (
                   messages.map((m, idx) => {
+                    const isSystem = m.senderType === 'system';
                     const isOut = m.direction === 'out';
                     const isAi = m.senderType === 'ai';
-                    const isDarkBubble = isOut && !isAi;
+                    const isDarkBubble = isOut && !isAi && !isSystem;
                     const textBody = m.body || m.transcript || `[${m.messageType}]`;
 
                     const currentDayKey = getDayKey(m.createdAt);
@@ -1245,7 +1347,14 @@ export const WhaticketInboxView: React.FC = () => {
                           </div>
                         )}
 
-                        <div className={`flex flex-col ${isOut ? 'items-end' : 'items-start'}`}>
+                        {isSystem ? (
+                          <div className="flex justify-center py-0.5">
+                            <div className="max-w-[90%] px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200/80 text-[11px] text-slate-600 text-center">
+                              {textBody} · <span className="tabular-nums">{formatTimeShort(m.createdAt)}</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={`flex flex-col ${isOut ? 'items-end' : 'items-start'}`}>
                           <div
                             className={`max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                               !isOut
@@ -1279,6 +1388,7 @@ export const WhaticketInboxView: React.FC = () => {
                             · {formatTimeShort(m.createdAt)}
                           </span>
                         </div>
+                        )}
                       </React.Fragment>
                     );
                   })
@@ -1293,7 +1403,7 @@ export const WhaticketInboxView: React.FC = () => {
                     <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
                       <span className="w-2 h-2 rounded-full bg-[#186b77] shrink-0" />
                       <span>
-                        Ação aguardando confirmação ·{' '}
+                        Ação para {selectedTicket.contactName || selectedTicket.phoneDigits} ·{' '}
                         {ACTION_TYPE_LABELS[pendingAction.type] || pendingAction.type}
                       </span>
                     </div>
@@ -1352,7 +1462,9 @@ export const WhaticketInboxView: React.FC = () => {
                   <div className="px-3.5 py-2 bg-amber-50/60 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-medium text-slate-900">
                       <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                      <span>Rascunho aguardando aprovação</span>
+                      <span>
+                        Rascunho para {selectedTicket.contactName || selectedTicket.phoneDigits}
+                      </span>
                     </div>
                     <div className="flex items-center gap-1">
                       <button
@@ -1461,15 +1573,27 @@ export const WhaticketInboxView: React.FC = () => {
                           Aplicar
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={handleApproveDraft}
-                        disabled={draftBusy}
-                        className="ml-auto h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#186b77] hover:bg-[#135660] text-white text-xs font-medium disabled:opacity-50 transition-colors"
-                      >
-                        <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        <span>Aprovar e enviar</span>
-                      </button>
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleApproveDraft(true)}
+                          disabled={draftBusy}
+                          title="Enviar resposta e já mover atendimento para Resolvidos"
+                          className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium disabled:opacity-50 transition-colors"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5 text-[#186b77]" strokeWidth={1.5} />
+                          <span>Enviar e resolver</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleApproveDraft(false)}
+                          disabled={draftBusy}
+                          className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#186b77] hover:bg-[#135660] text-white text-xs font-medium disabled:opacity-50 transition-colors"
+                        >
+                          <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>Aprovar e enviar</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -18,7 +18,10 @@ import {
   syncPasseiosValeToReserva,
   getDbPool,
   invalidateDbCache,
+  listFaturasCombustivel,
+  getPartnerFuelPrices,
 } from "../server-db";
+import { PASSEIOS_VALE_CLIENT_ID } from "../src/utils/constants";
 import { requirePasseiosValeAuth, sensitiveLimiter, writeAuditLog } from "./middlewares";
 import { notifyReservationChangeForOperador } from "../server-marina-notifications";
 
@@ -486,6 +489,105 @@ router.delete("/agendamentos/:id", sensitiveLimiter, async (req, res) => {
   } catch (err: any) {
     console.error("[PASSEIOS VALE AGENDAMENTO DELETE ERROR]", err);
     res.status(500).json({ error: true, message: err.message || "Erro ao excluir agendamento." });
+  }
+});
+
+// 6. Combustível & Faturas da Passeios do Vale (somente leitura para o parceiro)
+router.get("/combustivel", async (_req, res) => {
+  try {
+    const pool = getDbPool();
+    if (!pool) return res.status(500).json({ error: true, message: "Banco de dados offline." });
+
+    const [embarcacoes, prices, faturas, [txRows]] = await Promise.all([
+      getPasseiosValeEmbarcacoes(true),
+      getPartnerFuelPrices(),
+      listFaturasCombustivel({ parceiro: "passeios_vale", includeTransacoes: true }),
+      pool.query(
+        `SELECT * FROM TransacoesFinanceiras
+         WHERE status != 'cancelado'
+           AND (categoria IN ('combustivel', 'Combustível', 'Abastecimento Marina') OR LOWER(descricao) LIKE '%abastecimento%')
+           AND (
+             clienteId = ?
+             OR metodoPagamento = 'fatura_passeios_vale'
+             OR embarcacaoId LIKE 'pv_boat_%'
+             OR CAST(COALESCE(metadata, '') AS CHAR) LIKE '%passeios_vale%'
+           )
+         ORDER BY COALESCE(NULLIF(dataEmissao, ''), dataVencimento) DESC, createdAt DESC`,
+        [PASSEIOS_VALE_CLIENT_ID]
+      ) as any,
+    ]);
+
+    const boatMap = new Map<string, string>();
+    for (const b of embarcacoes || []) {
+      boatMap.set(String(b.id), b.nome);
+    }
+
+    const abastecimentos = (txRows || []).map((row: any) => {
+      let meta: any = row.metadata;
+      if (typeof meta === "string") {
+        try { meta = JSON.parse(meta); } catch { meta = {}; }
+      }
+      if (!meta || typeof meta !== "object") meta = {};
+      const litros = Number(meta.litros || 0);
+      const valor = Number(row.valor || 0);
+      return {
+        id: row.id,
+        data: row.dataEmissao || meta.dataAbastecimento || row.dataVencimento || row.createdAt?.slice(0, 10),
+        dataVencimento: row.dataVencimento,
+        dataPagamento: row.dataPagamento,
+        embarcacaoId: row.embarcacaoId,
+        embarcacaoNome: boatMap.get(String(row.embarcacaoId || "")) || "Passeios do Vale",
+        litros,
+        precoPorLitro: Number(meta.precoPorLitro || (litros > 0 ? valor / litros : prices.passeios_vale)),
+        valor,
+        status: row.status,
+        observacao: meta.observacao || "",
+        operador: row.operador || "",
+        faturaId: meta.faturaId || null,
+        faturaNumero: meta.faturaNumero || null,
+        faturaStatus: meta.faturaStatus || null,
+        comprovanteUrl: row.comprovante || null,
+        descricao: row.descricao || "",
+      };
+    });
+
+    let totalLitros = 0;
+    let totalAberto = 0;
+    let totalPago = 0;
+    let litrosAberto = 0;
+    let litrosPago = 0;
+
+    for (const a of abastecimentos) {
+      totalLitros += a.litros;
+      const isPaid = ["pago", "realizado"].includes(String(a.status || "").toLowerCase());
+      if (isPaid) {
+        totalPago += a.valor;
+        litrosPago += a.litros;
+      } else {
+        totalAberto += a.valor;
+        litrosAberto += a.litros;
+      }
+    }
+
+    return res.json({
+      success: true,
+      precoPadraoLitro: prices.passeios_vale,
+      embarcacoes: embarcacoes || [],
+      abastecimentos,
+      faturas: faturas || [],
+      resumo: {
+        totalLitros: Math.round(totalLitros * 100) / 100,
+        litrosAberto: Math.round(litrosAberto * 100) / 100,
+        litrosPago: Math.round(litrosPago * 100) / 100,
+        totalAberto: Math.round(totalAberto * 100) / 100,
+        totalPago: Math.round(totalPago * 100) / 100,
+        qtdRegistros: abastecimentos.length,
+        qtdFaturasAbertas: (faturas || []).filter((f: any) => f.status === "aberta").length,
+      },
+    });
+  } catch (err: any) {
+    console.error("[PASSEIOS VALE COMBUSTIVEL ERROR]", err);
+    return res.status(500).json({ error: true, message: err.message || "Erro ao carregar abastecimentos." });
   }
 });
 

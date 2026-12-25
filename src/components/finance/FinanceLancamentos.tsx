@@ -169,11 +169,12 @@ export default function FinanceLancamentos({
 
   const calculateTransactionInterest = (t: TransacaoFinanceira) => {
     const baseVal = Number(t.valor || 0);
-    if (t.tipo !== 'receita' || t.status === 'pago' || t.status === 'cancelado' || t.status === 'negociado') {
+    const st = String(t.status || '').toLowerCase();
+    if (t.tipo !== 'receita' || st === 'pago' || st === 'realizado' || st === 'cancelado' || st === 'negociado') {
       return { days: 0, interest: 0, total: baseVal };
     }
     
-    const isOverdue = t.status === 'vencido' || (t.status === 'lancado' && new Date(t.dataVencimento + 'T23:59:59') < new Date());
+    const isOverdue = st === 'vencido' || ((st === 'lancado' || st === 'pendente') && new Date(t.dataVencimento + 'T23:59:59') < new Date());
     
     if (!isOverdue) return { days: 0, interest: 0, total: baseVal };
 
@@ -465,9 +466,18 @@ export default function FinanceLancamentos({
       );
       if (!matchesSearch) return false;
 
+      const stLower = String(t.status || '').toLowerCase();
       const matchesStatus = statusFilter === 'todos'
         ? true
-        : statusFilter === 'baixas' ? (t.status !== 'pago' && !!t.comprovante) : (t.status === statusFilter);
+        : statusFilter === 'baixas'
+          ? (!['pago', 'realizado'].includes(stLower) && !!t.comprovante)
+          : statusFilter === 'pago'
+            ? (stLower === 'pago' || stLower === 'realizado')
+            : statusFilter === 'lancado'
+              ? (stLower === 'lancado' || stLower === 'pendente')
+              : statusFilter === 'vencido'
+                ? (stLower === 'vencido' || ((stLower === 'lancado' || stLower === 'pendente') && new Date(t.dataVencimento + 'T23:59:59') < new Date()))
+                : (t.status === statusFilter);
       if (!matchesStatus) return false;
 
       if (tipoFilter !== 'todos' && t.tipo !== tipoFilter) return false;
@@ -550,18 +560,19 @@ export default function FinanceLancamentos({
 
   // KPIs
   const totalRecebidos = filteredTransacoes
-    .filter(t => t.tipo === 'receita' && t.status === 'pago')
+    .filter(t => t.tipo === 'receita' && (t.status === 'pago' || (t.status as string) === 'realizado'))
     .reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
 
   const aReceber = filteredTransacoes
-    .filter(t => t.tipo === 'receita' && t.status === 'lancado')
+    .filter(t => t.tipo === 'receita' && (t.status === 'lancado' || (t.status as string) === 'pendente'))
     .reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
 
   let totalAtrasadoPrincipal = 0;
   let totalAtrasadoJuros = 0;
   filteredTransacoes.forEach(t => {
     if (t.tipo === 'receita') {
-      const isOverdue = t.status === 'vencido' || (t.status === 'lancado' && new Date(t.dataVencimento + 'T23:59:59') < new Date());
+      const st = String(t.status || '').toLowerCase();
+      const isOverdue = st === 'vencido' || ((st === 'lancado' || st === 'pendente') && new Date(t.dataVencimento + 'T23:59:59') < new Date());
       if (isOverdue) {
         const { interest } = calculateTransactionInterest(t);
         totalAtrasadoPrincipal += Number(t.valor) || 0;
@@ -589,7 +600,8 @@ export default function FinanceLancamentos({
       ) : null;
 
     let mainBadge: React.ReactNode;
-    if (t.status !== 'pago' && t.status !== 'cancelado' && t.status !== 'lancado' && t.status !== 'negociado' && t.comprovante) {
+    const stBadge = String(t.status || '').toLowerCase();
+    if (!['pago', 'realizado', 'cancelado', 'lancado', 'pendente', 'negociado'].includes(stBadge) && t.comprovante) {
       mainBadge = (
         <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60 inline-flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
@@ -597,8 +609,9 @@ export default function FinanceLancamentos({
         </span>
       );
     } else {
-      switch (t.status) {
+      switch (stBadge) {
         case 'pago':
+        case 'realizado':
           mainBadge = (
             <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200/60 inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -607,6 +620,7 @@ export default function FinanceLancamentos({
           );
           break;
         case 'lancado':
+        case 'pendente':
           mainBadge = (
             <span className="text-[10px] font-semibold rounded-md px-2 py-0.5 text-amber-700 bg-amber-50 border border-amber-200/60 inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
@@ -842,6 +856,7 @@ export default function FinanceLancamentos({
               <option value="pago">Quitados</option>
               <option value="lancado">Em Aberto</option>
               <option value="vencido">Em Atraso</option>
+              <option value="aguardando_aprovacao">Aguard. Conferência</option>
               <option value="baixas">Apenas Baixas</option>
               <option value="negociado">Negociados</option>
               <option value="cancelado">Cancelados</option>

@@ -1,14 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
-  X, Ship, Anchor, Gauge, Trash2, Upload, User, Phone, 
+  X, Ship, Anchor, Gauge, Trash2, Upload, Phone, 
   Image as ImageIcon, Lock, Calendar, FileText, Check, Shield, 
   UserPlus, Users, Clock, ShieldAlert, AlertCircle, AlertTriangle, MapPin, Flame,
-  Search, Building2, ClipboardList
+  Building2, ClipboardList
 } from 'lucide-react';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+  Button, Input, Label, Textarea, Badge, Combobox, toast, useConfirm,
+  type ComboboxOption
+} from '@/components/ui';
 import { Embarcacao, Cliente } from '../types';
 import { boatDB, getLastRemoteSavePromise, syncWithRemote } from '../db';
 import { isInternalMexicano } from '../utils/constants';
-import { getBoatCode } from '../utils/boatUtils';
 import BoatChecklistConfigEditor from './shared/BoatChecklistConfigEditor';
 import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
 import {
@@ -56,7 +60,7 @@ export default function MarinaBoatModal({
   const [selectedDonoIds, setSelectedDonoIds] = useState<string[]>([]);
   const [clientToAddId, setClientToAddId] = useState<string>('');
   const [clientSourceFilter, setClientSourceFilter] = useState<'marina' | 'vale' | 'todos'>('marina');
-  const [clientSearchTerm, setClientSearchTerm] = useState<string>('');
+  const { confirm, ConfirmDialogElement } = useConfirm();
 
   // Foto & Mídia
   const [imagemUrl, setImagemUrl] = useState('');
@@ -111,7 +115,6 @@ export default function MarinaBoatModal({
     setActiveTab('dados');
     setClientToAddId('');
     setClientSourceFilter('marina');
-    setClientSearchTerm('');
 
     if (editingBoat) {
       setNome(editingBoat.nome || '');
@@ -342,14 +345,22 @@ export default function MarinaBoatModal({
     }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!editingBoat?.id) return;
     if (isValeOnly) {
-      alert('Embarcações da Vale Administradora não podem ser excluídas pelo Gerente da Marina.');
+      toast.error('Embarcações da Vale Administradora não podem ser excluídas pelo Gerente da Marina.');
       return;
     }
 
-    if (window.confirm(`Tem certeza que deseja excluir "${editingBoat.nome}" da frota da Marina Club?`)) {
+    const ok = await confirm({
+      title: 'Excluir Embarcação',
+      description: `Tem certeza que deseja excluir "${editingBoat.nome}" da frota da Marina Club?`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      variant: 'destructive',
+    });
+
+    if (ok) {
       try {
         boatDB.delete(editingBoat.id);
         if (onDelete) onDelete(editingBoat.id, editingBoat.nome);
@@ -397,18 +408,34 @@ export default function MarinaBoatModal({
     } else {
       list = allEligibleClients;
     }
-
-    if (clientSearchTerm.trim()) {
-      const term = clientSearchTerm.toLowerCase().trim();
-      list = list.filter(c => 
-        (c.nome || '').toLowerCase().includes(term) ||
-        (c.telefone || '').includes(term) ||
-        (c.cpf || '').includes(term)
-      );
-    }
-
     return list.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
   })();
+
+  const clientOptionsToAdd: ComboboxOption[] = displayedClientsToAdd.map((c) => {
+    const isMarina = isClientMarina(c);
+    const isVale = isClientVale(c);
+    return {
+      value: c.id,
+      label: c.nome,
+      sublabel: [
+        c.telefone || undefined,
+        isMarina && isVale ? 'Marina & Vale' : isMarina ? 'Marina Club' : 'Vale Administradora',
+      ].filter(Boolean).join(' • '),
+      keywords: [c.nome, c.telefone, c.cpf].filter(Boolean).join(' '),
+      badge: (
+        <Badge
+          variant="outline"
+          className={`text-[9px] px-1.5 py-0 uppercase ${
+            isMarina
+              ? 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300'
+              : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
+          }`}
+        >
+          {isMarina && isVale ? 'Marina & Vale' : isMarina ? 'Marina' : 'Vale'}
+        </Badge>
+      ),
+    };
+  });
 
   // Badge visual de status da validade
   const getValidityBadge = (dateStr?: string) => {
@@ -418,83 +445,94 @@ export default function MarinaBoatModal({
 
     if (diffDays < 0) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
+        <span className="inline-flex items-center gap-1 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 dark:text-rose-300 dark:bg-rose-500/15 dark:border-rose-500/30 px-2 py-0.5 rounded-md">
           <AlertCircle className="w-3 h-3" /> VENCIDO
         </span>
       );
     }
     if (diffDays === 0) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+        <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-700 bg-amber-50 border border-amber-200 dark:text-amber-300 dark:bg-amber-500/15 dark:border-amber-500/30 px-2 py-0.5 rounded-md">
           <Clock className="w-3 h-3" /> VENCE HOJE
         </span>
       );
     }
     if (diffDays <= 30) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+        <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-700 bg-amber-50 border border-amber-200 dark:text-amber-300 dark:bg-amber-500/15 dark:border-amber-500/30 px-2 py-0.5 rounded-md">
           <Clock className="w-3 h-3" /> VENCE EM {diffDays}d
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 dark:text-emerald-300 dark:bg-emerald-500/15 dark:border-emerald-500/30 px-2 py-0.5 rounded-md">
         <Check className="w-3 h-3" /> EM DIA
       </span>
     );
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/65 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[94vh] flex flex-col overflow-hidden">
+    <>
+    {ConfirmDialogElement}
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open && !isSaving) onClose(); }}>
+      <DialogContent
+        showCloseButton={false}
+        className="w-[calc(100%-1.5rem)] max-w-4xl max-h-[94vh] flex flex-col gap-0 p-0 overflow-hidden bg-card border-border text-foreground"
+      >
         
-        {/* ─── HEADER EXECUTIVO EM AZUL NÁUTICO ─── */}
-        <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-slate-50 via-white to-blue-50/40 shrink-0">
-          <div className="flex items-center gap-3.5">
-            <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shadow-xs ${
+        {/* ─── HEADER EXECUTIVO ─── */}
+        <DialogHeader className="px-6 py-4 sm:py-5 border-b border-border flex flex-row items-center justify-between gap-3 bg-muted/40 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shadow-xs shrink-0 ${
               isValeOnly 
-                ? 'bg-amber-50 text-amber-700 border border-amber-200/80' 
-                : 'bg-blue-600 text-white shadow-blue-600/20'
+                ? 'bg-amber-50 text-amber-700 border border-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30' 
+                : 'bg-primary text-primary-foreground'
             }`}>
               {tipo === 'jet' ? <Gauge className="w-5 h-5" /> : <Ship className="w-5 h-5" />}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                <DialogTitle className="text-lg font-bold text-foreground tracking-tight">
                   {editingBoat 
                     ? (isValeOnly ? `Ficha Técnica: ${editingBoat.nome}` : `Editar Embarcação: ${editingBoat.nome}`)
                     : 'Cadastrar Nova Embarcação na Marina'
                   }
-                </h2>
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border shadow-2xs ${
-                  isValeOnly 
-                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                    : 'bg-blue-50 text-blue-800 border-blue-200'
-                }`}>
+                </DialogTitle>
+                <Badge
+                  variant="outline"
+                  className={`text-[10px] font-extrabold uppercase tracking-wide ${
+                    isValeOnly 
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                      : 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'
+                  }`}
+                >
                   {isValeOnly ? 'Vale Administradora (Consulta)' : 'Frota Marina Club'}
-                </span>
+                </Badge>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 font-medium">
+              <DialogDescription className="text-xs text-muted-foreground mt-0.5 font-medium">
                 {isValeOnly 
                   ? 'Embarcação da frota compartilhada Vale Administradora com apoio operacional na Marina.'
                   : 'Cadastro e gestão de dados cadastrais, documentação e clientes vinculados.'}
-              </p>
+              </DialogDescription>
             </div>
           </div>
 
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+            aria-label="Fechar formulário"
             title="Fechar formulário"
           >
             <X className="w-5 h-5" />
-          </button>
-        </div>
+          </Button>
+        </DialogHeader>
 
         {/* Alerta de Modo Consulta para Vale Administradora */}
         {isValeOnly && (
-          <div className="px-6 py-3 bg-amber-50/90 border-b border-amber-200 flex items-center gap-2.5 text-xs text-amber-900">
-            <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+          <div className="px-6 py-3 bg-amber-50/90 dark:bg-amber-500/15 border-b border-amber-200 dark:border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
             <span>
               <strong>Modo de Consulta Operacional:</strong> Os dados técnicos e cotas societárias desta embarcação pertencem à Vale Administradora e estão disponíveis apenas para consulta.
             </span>
@@ -502,14 +540,14 @@ export default function MarinaBoatModal({
         )}
 
         {/* Abas do Formulário */}
-        <div className="px-6 border-b border-slate-200 bg-white shrink-0 flex items-center gap-2 overflow-x-auto">
+        <div className="px-6 border-b border-border bg-card shrink-0 flex items-center gap-2 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('dados')}
             className={`py-3 px-3 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
               activeTab === 'dados'
-                ? 'border-blue-600 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             <Ship className="w-3.5 h-3.5" />
@@ -521,17 +559,17 @@ export default function MarinaBoatModal({
             onClick={() => setActiveTab('checklist')}
             className={`py-3 px-3 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
               activeTab === 'checklist'
-                ? 'border-blue-600 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             <ClipboardList className="w-3.5 h-3.5" />
             <span>2. Checklist & Acessórios</span>
             <span
-              className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
+              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
                 checklistConfig.mode === 'custom'
-                  ? 'bg-violet-100 text-violet-700'
-                  : 'bg-slate-200 text-slate-700'
+                  ? 'bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300'
+                  : 'bg-muted text-muted-foreground'
               }`}
             >
               {checklistConfig.mode === 'custom' ? 'Personalizado' : 'Global'}
@@ -540,10 +578,10 @@ export default function MarinaBoatModal({
         </div>
 
         {/* ─── CORPO DO FORMULÁRIO (HIERARQUIA NATURAL E CORRETA) ─── */}
-        <form onSubmit={handleSave} className="overflow-y-auto p-6 space-y-6 subtle-scrollbar flex-1">
+        <form onSubmit={handleSave} className="overflow-y-auto p-4 sm:p-6 space-y-5 subtle-scrollbar flex-1 bg-background/40">
           {errorMessage && (
-            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2.5 shadow-2xs animate-in slide-in-from-top-1">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+            <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2.5 shadow-2xs animate-in slide-in-from-top-1">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
               <span className="font-semibold">{errorMessage}</span>
             </div>
           )}
@@ -562,73 +600,67 @@ export default function MarinaBoatModal({
           ) : (
           <>
           {/* ─── 1. IDENTIFICAÇÃO PRINCIPAL DA EMBARCAÇÃO ─── */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-xs">
-            <span className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-              <Ship className="w-4 h-4 text-blue-600" />
+          <div className="p-5 rounded-2xl bg-card border border-border space-y-4 shadow-xs">
+            <span className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-2">
+              <Ship className="w-4 h-4 text-primary" />
               Identificação da Embarcação
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
               {/* Tipo (Lancha / Jet) */}
               <div className="sm:col-span-4">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Tipo de Veículo</label>
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Tipo de Veículo</Label>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <button
+                  <Button
                     type="button"
                     disabled={isValeOnly}
+                    variant={tipo === 'lancha' ? 'default' : 'outline'}
                     onClick={() => setTipo('lancha')}
-                    className={`h-10 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      tipo === 'lancha'
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 disabled:opacity-60'
-                    }`}
+                    className="h-10"
                   >
                     <Ship className="w-4 h-4" />
                     <span>Lancha</span>
-                  </button>
+                  </Button>
 
-                  <button
+                  <Button
                     type="button"
                     disabled={isValeOnly}
+                    variant={tipo === 'jet' ? 'default' : 'outline'}
                     onClick={() => setTipo('jet')}
-                    className={`h-10 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      tipo === 'jet'
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 disabled:opacity-60'
-                    }`}
+                    className="h-10"
                   >
                     <Gauge className="w-4 h-4" />
                     <span>Jet Ski</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
 
               {/* Nome da Embarcação */}
               <div className="sm:col-span-6">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Nome da Embarcação <span className="text-blue-600 font-bold">*</span>
-                </label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">
+                  Nome da Embarcação <span className="text-primary font-bold">*</span>
+                </Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   required
                   value={nome}
                   onChange={e => setNome(e.target.value)}
                   placeholder="Ex: Lancha Blue Marlin, El Mexicano 99"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-bold"
                 />
               </div>
 
               {/* Código / Número */}
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Código / N°</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Código / N°</Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   value={numero}
                   onChange={e => setNumero(e.target.value)}
                   placeholder="Ex: M99, 05"
-                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all uppercase"
+                  className="h-10 text-xs font-bold uppercase"
                 />
               </div>
             </div>
@@ -636,57 +668,57 @@ export default function MarinaBoatModal({
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
               {/* Modelo */}
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Modelo</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Modelo</Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   value={modelo}
                   onChange={e => setModelo(e.target.value)}
                   placeholder="Ex: Focker 290 Gran Turismo, Sea Doo Wake 170"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-semibold"
                 />
               </div>
 
               {/* Fabricante / Estaleiro */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Fabricante / Estaleiro</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Fabricante / Estaleiro</Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   value={fabricante}
                   onChange={e => setFabricante(e.target.value)}
                   placeholder="Ex: Fibrafort, BRP, Real"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-semibold"
                 />
               </div>
 
               {/* Ano */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Ano Fabricação</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Ano Fabricação</Label>
+                <Input
                   type="number"
                   disabled={isValeOnly}
                   value={ano}
                   onChange={e => setAno(Number(e.target.value))}
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-bold"
                 />
               </div>
             </div>
           </div>
 
           {/* ─── 2. FOTO DA EMBARCAÇÃO COM UPLOAD REAL ─── */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-blue-600" />
+          <div className="p-5 rounded-2xl bg-card border border-border space-y-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-primary" />
                 Foto da Embarcação
               </span>
-              <span className="text-[11px] font-medium text-slate-400">Upload de imagem JPG, PNG ou WEBP</span>
+              <span className="text-[11px] font-medium text-muted-foreground">Upload de imagem JPG, PNG ou WEBP</span>
             </div>
 
             <div className="flex flex-col sm:flex-row items-center gap-5">
               {/* Prévia da Foto */}
-              <div className="w-36 h-28 rounded-2xl border-2 border-slate-200 overflow-hidden bg-slate-100 shrink-0 relative group shadow-xs">
+              <div className="w-36 h-28 rounded-2xl border-2 border-border overflow-hidden bg-muted shrink-0 relative group shadow-xs">
                 <img
                   src={previewImage}
                   alt="Prévia da Embarcação"
@@ -721,141 +753,139 @@ export default function MarinaBoatModal({
                   />
 
                   {!isValeOnly && (
-                    <button
+                    <Button
                       type="button"
                       disabled={isUploadingImage}
                       onClick={() => fileInputRef.current?.click()}
-                      className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs flex items-center gap-2 shadow-xs transition-all cursor-pointer active:scale-95"
+                      className="h-10"
                     >
                       <Upload className={`w-4 h-4 ${isUploadingImage ? 'animate-bounce' : ''}`} />
                       <span>{isUploadingImage ? 'Enviando imagem...' : 'Escolher Foto do Computador'}</span>
-                    </button>
+                    </Button>
                   )}
 
-                  <span className="text-xs text-slate-400 font-medium">ou informe uma URL externa:</span>
+                  <span className="text-xs text-muted-foreground font-medium">ou informe uma URL externa:</span>
                 </div>
 
-                <div className="relative">
-                  <input
-                    type="text"
-                    disabled={isValeOnly}
-                    value={imagemUrl}
-                    onChange={e => setImagemUrl(e.target.value)}
-                    placeholder="https://exemplo.com/foto-embarcacao.jpg"
-                    className="w-full h-9 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
-                  />
-                </div>
+                <Input
+                  type="text"
+                  disabled={isValeOnly}
+                  value={imagemUrl}
+                  onChange={e => setImagemUrl(e.target.value)}
+                  placeholder="https://exemplo.com/foto-embarcacao.jpg"
+                  className="text-xs font-medium"
+                />
               </div>
             </div>
           </div>
 
           {/* ─── 3. DOCUMENTAÇÃO NÁUTICA & MARINHA DO BRASIL ─── */}
-          <div className="p-5 rounded-2xl bg-gradient-to-r from-blue-50/40 via-slate-50 to-white border border-blue-100 space-y-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <Shield className="w-4 h-4 text-blue-600" />
+          <div className="p-5 rounded-2xl bg-sky-50/40 dark:bg-sky-500/10 border border-sky-200/80 dark:border-sky-500/25 space-y-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-2">
+                <Shield className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                 Regularidade & Documentação Náutica (Marinha do Brasil)
               </span>
-              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+              <Badge variant="outline" className="text-[11px] font-semibold bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
                 Capitania dos Portos
-              </span>
+              </Badge>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* N° de Inscrição na Marinha */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <Label className="block text-xs font-bold text-foreground mb-1.5">
                   N° Inscrição na Marinha (TIE / TIEP)
-                </label>
+                </Label>
                 <div className="relative">
-                  <FileText className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <FileText className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="text"
                     disabled={isValeOnly}
                     value={inscricao}
                     onChange={e => setInscricao(e.target.value)}
                     placeholder="Ex: 401M2023001234, 381-123456"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                    className="h-10 pl-9 text-xs font-bold"
                   />
                 </div>
-                <span className="text-[10px] text-slate-400 mt-1 block font-medium">Registro oficial da Capitania dos Portos.</span>
+                <span className="text-[10px] text-muted-foreground mt-1 block font-medium">Registro oficial da Capitania dos Portos.</span>
               </div>
 
               {/* Validade do Documento */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
+                <div className="flex items-center justify-between gap-1 mb-1.5 flex-wrap">
+                  <Label className="block text-xs font-bold text-foreground">
                     Validade do Documento (TIE)
-                  </label>
+                  </Label>
                   {getValidityBadge(validadeDocumento)}
                 </div>
                 <div className="relative">
-                  <Calendar className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <Calendar className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="date"
                     disabled={isValeOnly}
                     value={validadeDocumento}
                     onChange={e => setValidadeDocumento(e.target.value)}
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                    className="h-10 pl-9 text-xs font-bold"
                   />
                 </div>
-                <span className="text-[10px] text-slate-400 mt-1 block font-medium">Data de expiração do documento TIE.</span>
+                <span className="text-[10px] text-muted-foreground mt-1 block font-medium">Data de expiração do documento TIE.</span>
               </div>
 
               {/* Validade do Seguro Náutico */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
+                <div className="flex items-center justify-between gap-1 mb-1.5 flex-wrap">
+                  <Label className="block text-xs font-bold text-foreground">
                     Validade do Seguro Náutico / DPEM
-                  </label>
+                  </Label>
                   {getValidityBadge(validadeSeguro)}
                 </div>
                 <div className="relative">
-                  <ShieldAlert className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <ShieldAlert className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="date"
                     disabled={isValeOnly}
                     value={validadeSeguro}
                     onChange={e => setValidadeSeguro(e.target.value)}
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                    className="h-10 pl-9 text-xs font-bold"
                   />
                 </div>
-                <span className="text-[10px] text-slate-400 mt-1 block font-medium">Vencimento da apólice de seguro contra terceiros.</span>
+                <span className="text-[10px] text-muted-foreground mt-1 block font-medium">Vencimento da apólice de seguro contra terceiros.</span>
               </div>
 
               {/* Validade do Extintor */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
+                <div className="flex items-center justify-between gap-1 mb-1.5 flex-wrap">
+                  <Label className="block text-xs font-bold text-foreground">
                     Validade do Extintor
-                  </label>
+                  </Label>
                   {getValidityBadge(validadeExtintor)}
                 </div>
                 <div className="relative">
-                  <Flame className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-orange-500" />
-                  <input
+                  <Flame className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-orange-500 dark:text-orange-400 pointer-events-none" />
+                  <Input
                     type="date"
                     disabled={isValeOnly}
                     value={validadeExtintor}
                     onChange={e => setValidadeExtintor(e.target.value)}
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                    className="h-10 pl-9 text-xs font-bold"
                   />
                 </div>
-                <span className="text-[10px] text-slate-400 mt-1 block font-medium">Vencimento da recarga do extintor.</span>
+                <span className="text-[10px] text-muted-foreground mt-1 block font-medium">Vencimento da recarga do extintor.</span>
               </div>
             </div>
           </div>
 
           {/* ─── 4. PROPRIETÁRIOS & CLIENTES VINCULADOS ─── */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <Users className="w-4 h-4 text-blue-600" />
+          <div className="p-5 rounded-2xl bg-card border border-border space-y-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-2">
+                <Users className="w-4 h-4 text-primary" />
                 Proprietários & Clientes Responsáveis
               </span>
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+              <Badge variant="outline" className="text-[11px] font-bold bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
                 {selectedDonoIds.length} {selectedDonoIds.length === 1 ? 'vinculado' : 'vinculados'}
-              </span>
+              </Badge>
             </div>
 
             {/* Lista dos clientes vinculados */}
@@ -871,207 +901,163 @@ export default function MarinaBoatModal({
                   return (
                     <div 
                       key={donoId}
-                      className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2.5 text-xs shadow-2xs"
+                      className="p-3 rounded-xl bg-muted/40 border border-border flex items-center justify-between gap-2.5 text-xs shadow-2xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
-                          isMarina ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
+                          isMarina
+                            ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                         }`}>
                           {isMarina ? <Anchor className="w-4 h-4" /> : <Ship className="w-4 h-4" />}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold text-slate-900 truncate">{nomeCliente}</span>
+                            <span className="font-bold text-foreground truncate">{nomeCliente}</span>
                             <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border ${
                               isMarina 
-                                ? 'bg-blue-50 text-blue-700 border-blue-200' 
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                                ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30' 
+                                : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                             }`}>
                               {isMarina && isVale ? 'Marina & Vale' : isMarina ? 'Marina Club' : 'Vale Náutica'}
                             </span>
                           </div>
                           {telCliente && (
-                            <span className="text-[11px] text-slate-500 flex items-center gap-1 font-medium mt-0.5">
-                              <Phone className="w-3 h-3 text-emerald-600" /> {telCliente}
+                            <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-medium mt-0.5">
+                              <Phone className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> {telCliente}
                             </span>
                           )}
                         </div>
                       </div>
 
                       {!isValeOnly && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-sm"
                           onClick={() => handleRemoveClient(donoId)}
-                          className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                          className="hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
                           title="Remover vínculo"
                         >
                           <X className="w-4 h-4" />
-                        </button>
+                        </Button>
                       )}
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-400 font-medium">
+              <div className="p-4 rounded-xl bg-muted/40 border border-dashed border-border text-center text-xs text-muted-foreground font-medium">
                 Nenhum proprietário ou cliente vinculado a esta embarcação ainda.
               </div>
             )}
 
             {/* Adicionar novo cliente à embarcação com 2 opções de origem */}
             {!isValeOnly && (
-              <div className="pt-3 border-t border-slate-100 space-y-3">
+              <div className="pt-3 border-t border-border space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <UserPlus className="w-3.5 h-3.5 text-blue-600" />
+                  <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <UserPlus className="w-3.5 h-3.5 text-primary" />
                     Opções para vincular cliente:
                   </span>
 
                   {/* ─── 2 OPÇÕES CLARAS DE SELEÇÃO: CLIENTE DA MARINA vs CLIENTE DA VALE ─── */}
-                  <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/80">
-                    <button
+                  <div className="inline-flex flex-wrap rounded-xl bg-muted p-1 border border-border">
+                    <Button
                       type="button"
+                      size="xs"
+                      variant={clientSourceFilter === 'marina' ? 'default' : 'ghost'}
                       onClick={() => { setClientSourceFilter('marina'); setClientToAddId(''); }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                        clientSourceFilter === 'marina'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
                     >
                       <Anchor className="w-3.5 h-3.5" />
                       <span>Clientes da Marina ({marinaEligibleClients.length})</span>
-                    </button>
+                    </Button>
 
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
+                      variant={clientSourceFilter === 'vale' ? 'default' : 'ghost'}
                       onClick={() => { setClientSourceFilter('vale'); setClientToAddId(''); }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                        clientSourceFilter === 'vale'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
                     >
                       <Building2 className="w-3.5 h-3.5" />
                       <span>Clientes da Vale ({valeEligibleClients.length})</span>
-                    </button>
+                    </Button>
 
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
+                      variant={clientSourceFilter === 'todos' ? 'secondary' : 'ghost'}
                       onClick={() => { setClientSourceFilter('todos'); setClientToAddId(''); }}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        clientSourceFilter === 'todos'
-                          ? 'bg-slate-800 text-white shadow-xs'
-                          : 'text-slate-500 hover:text-slate-800'
-                      }`}
+                      className={clientSourceFilter === 'todos' ? 'bg-card text-foreground shadow-xs' : ''}
                     >
                       <span>Todos ({allEligibleClients.length})</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
                 {/* Mensagem explicativa */}
-                <div className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200/70 text-[11px] text-slate-600 flex items-center gap-2">
+                <div className="px-3.5 py-2 rounded-xl bg-muted/40 border border-border text-[11px] text-muted-foreground flex items-center gap-2">
                   {clientSourceFilter === 'marina' && (
                     <>
-                      <Anchor className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span><strong>Clientes da Marina Club:</strong> Clientes cadastrados diretamente na Marina para guarda ou uso de vaga.</span>
+                      <Anchor className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span><strong className="text-foreground">Clientes da Marina Club:</strong> Clientes cadastrados diretamente na Marina para guarda ou uso de vaga.</span>
                     </>
                   )}
                   {clientSourceFilter === 'vale' && (
                     <>
-                      <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span><strong>Clientes da Vale Administradora:</strong> Cotistas da Vale que possuem embarcação própria guardada na Marina.</span>
+                      <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span><strong className="text-foreground">Clientes da Vale Administradora:</strong> Cotistas da Vale que possuem embarcação própria guardada na Marina.</span>
                     </>
                   )}
                   {clientSourceFilter === 'todos' && (
                     <>
-                      <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <Users className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                       <span>Exibindo todos os clientes disponíveis na base (Marina Club e Vale Administradora).</span>
                     </>
                   )}
                 </div>
 
-                {/* Filtro de busca + Dropdown + Botão Vincular */}
+                {/* Combobox de Clientes + Botão Vincular */}
                 <div className="space-y-2.5">
                   <div className="flex flex-col sm:flex-row items-stretch gap-2">
-                    {/* Busca Rápida por nome */}
-                    <div className="relative sm:w-48 shrink-0">
-                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={clientSearchTerm}
-                        onChange={e => setClientSearchTerm(e.target.value)}
-                        placeholder="Filtrar por nome..."
-                        className="w-full h-10 pl-8 pr-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600"
-                      />
-                    </div>
-
-                    {/* Dropdown de Clientes com min-w-0 para nunca estourar a tela */}
                     <div className="flex-1 min-w-0">
-                      <select
+                      <Combobox
+                        options={clientOptionsToAdd}
                         value={clientToAddId}
-                        onChange={e => setClientToAddId(e.target.value)}
-                        className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 truncate"
-                      >
-                        <option value="">
-                          {displayedClientsToAdd.length === 0
+                        onValueChange={setClientToAddId}
+                        placeholder={
+                          displayedClientsToAdd.length === 0
                             ? 'Nenhum cliente disponível nesta categoria'
                             : clientSourceFilter === 'marina'
                             ? 'Selecione um cliente da Marina...'
                             : clientSourceFilter === 'vale'
                             ? 'Selecione um cliente vinculado à Vale Administradora...'
-                            : 'Selecione um cliente para vincular...'}
-                        </option>
-
-                        {clientSourceFilter === 'todos' ? (
-                          <>
-                            {marinaEligibleClients.length > 0 && (
-                              <optgroup label="── Clientes da Marina Club ──">
-                                {displayedClientsToAdd.filter(c => isClientMarina(c)).map(c => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.nome} {c.telefone ? `(${c.telefone})` : ''}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            )}
-                            {valeEligibleClients.length > 0 && (
-                              <optgroup label="── Clientes da Vale Administradora ──">
-                                {displayedClientsToAdd.filter(c => isClientVale(c) && !isClientMarina(c)).map(c => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.nome} {c.telefone ? `(${c.telefone})` : ''}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            )}
-                          </>
-                        ) : (
-                          displayedClientsToAdd.map(c => (
-                            <option key={c.id} value={c.id}>
-                              {c.nome} {c.telefone ? `(${c.telefone})` : ''} {isClientVale(c) && !isClientMarina(c) ? '• Vale Administradora' : '• Marina Club'}
-                            </option>
-                          ))
-                        )}
-                      </select>
+                            : 'Selecione um cliente para vincular...'
+                        }
+                        searchPlaceholder="Buscar por nome, telefone ou CPF..."
+                        emptyText="Nenhum cliente encontrado."
+                        clearable
+                        className="h-10"
+                      />
                     </div>
 
-                    {/* Botão Vincular garantido sempre visível */}
-                    <button
+                    <Button
                       type="button"
                       disabled={!clientToAddId}
                       onClick={() => handleAddClient(clientToAddId)}
-                      className="h-10 px-5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs active:scale-95 shrink-0"
+                      className="h-10 px-5 shrink-0"
                     >
                       <UserPlus className="w-4 h-4" />
                       <span>Vincular</span>
-                    </button>
+                    </Button>
                   </div>
 
                   {clientToAddId && (
-                    <div className="flex items-center justify-between px-3 py-1.5 bg-blue-50/80 rounded-lg border border-blue-200 text-xs text-blue-900 animate-in fade-in">
+                    <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-1.5 bg-sky-50/80 dark:bg-sky-500/15 rounded-lg border border-sky-200 dark:border-sky-500/30 text-xs text-sky-900 dark:text-sky-200 animate-in fade-in">
                       <span className="font-semibold">
                         Cliente selecionado: {clients.find(c => c.id === clientToAddId)?.nome}
                       </span>
-                      <span className="text-[11px] text-blue-700">
+                      <span className="text-[11px] text-sky-700 dark:text-sky-300">
                         Clique em <strong>Vincular</strong> ou salve a embarcação diretamente.
                       </span>
                     </div>
@@ -1082,109 +1068,109 @@ export default function MarinaBoatModal({
           </div>
 
           {/* ─── 5. ESPECIFICAÇÕES TÉCNICAS & OPERAÇÃO ─── */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200/90 space-y-4 shadow-xs">
-            <span className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-              <Gauge className="w-4 h-4 text-blue-600" />
+          <div className="p-5 rounded-2xl bg-card border border-border space-y-4 shadow-xs">
+            <span className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-primary" />
               Especificações Técnicas & Operação
             </span>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
               {/* Horímetro */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Horímetro Atual</label>
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Horímetro Atual</Label>
                 <div className="relative">
-                  <Gauge className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <Gauge className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="number"
                     disabled={isValeOnly}
                     value={horasMotor}
                     onChange={e => setHorasMotor(e.target.value === '' ? '' : Number(e.target.value))}
                     placeholder="0"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                    className="h-10 pl-9 text-xs font-bold"
                   />
                 </div>
               </div>
 
               {/* Potência */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Potência do Motor</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Potência do Motor</Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   value={potencia}
                   onChange={e => setPotencia(e.target.value)}
                   placeholder="Ex: 300 HP, 170 HP"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-semibold"
                 />
               </div>
 
               {/* Comprimento / Pés */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Comprimento / Pés</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Comprimento / Pés</Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   value={tamanho}
                   onChange={e => setTamanho(e.target.value)}
                   placeholder="Ex: 29 pés, 24ft"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-semibold"
                 />
               </div>
 
               {/* Lotação */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Lotação (Passageiros)</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Lotação (Passageiros)</Label>
+                <Input
                   type="number"
                   disabled={isValeOnly}
                   value={capacidadePassageiros}
                   onChange={e => setCapacidadePassageiros(e.target.value === '' ? '' : Number(e.target.value))}
                   placeholder="Ex: 10"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-semibold"
                 />
               </div>
 
-              {/* Vaga no Pátio (Discreta, sem destaque exagerado) */}
+              {/* Vaga no Pátio */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Vaga no Pátio / Cais</label>
+                <Label className="block text-xs font-bold text-foreground mb-1.5">Vaga no Pátio / Cais</Label>
                 <div className="relative">
-                  <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <Input
                     type="text"
                     disabled={isValeOnly}
                     value={vaga}
                     onChange={e => setVaga(e.target.value)}
                     placeholder="Ex: Seca A-12, Box 04"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                    className="h-10 pl-9 text-xs font-semibold"
                   />
                 </div>
               </div>
 
               {/* N° do Chassi / Casco */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">N° Chassi / Casco (HIN)</label>
-                <input
+                <Label className="block text-xs font-bold text-foreground mb-1.5">N° Chassi / Casco (HIN)</Label>
+                <Input
                   type="text"
                   disabled={isValeOnly}
                   value={chassi}
                   onChange={e => setChassi(e.target.value)}
                   placeholder="Ex: BR-FKB12345J323"
-                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  className="h-10 text-xs font-semibold"
                 />
               </div>
             </div>
           </div>
 
           {/* ─── 6. OBSERVAÇÕES INTERNAS ─── */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200/90 space-y-2 shadow-xs">
-            <label className="block text-xs font-bold text-slate-700">Observações Operacionais da Marina</label>
-            <textarea
+          <div className="p-5 rounded-2xl bg-card border border-border space-y-2 shadow-xs">
+            <Label className="block text-xs font-bold text-foreground">Observações Operacionais da Marina</Label>
+            <Textarea
               rows={2}
               disabled={isValeOnly}
               value={observacoes}
               onChange={e => setObservacoes(e.target.value)}
               placeholder="Instruções de manobra, marinheiro particular autorizado, particularidades do motor..."
-              className="w-full p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-500 resize-none font-medium"
+              className="text-xs resize-none font-medium min-h-[72px]"
             />
           </div>
           </>
@@ -1192,44 +1178,45 @@ export default function MarinaBoatModal({
         </form>
 
         {/* ─── FOOTER DO MODAL ─── */}
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between shrink-0">
+        <div className="px-6 py-4 border-t border-border bg-muted/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div>
             {!isValeOnly && editingBoat && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
                 onClick={handleDelete}
-                className="px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:text-rose-400 dark:hover:bg-rose-500/15"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Excluir Embarcação</span>
-              </button>
+              </Button>
             )}
           </div>
 
           <div className="flex items-center gap-2.5">
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
             >
               {isValeOnly ? 'Fechar Consulta' : 'Cancelar'}
-            </button>
+            </Button>
 
             {!isValeOnly && (
-              <button
+              <Button
                 type="button"
                 onClick={handleSave}
-                disabled={isSaving}
-                className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+                isLoading={isSaving}
               >
-                <Check className="w-4 h-4 stroke-[3]" />
+                {!isSaving && <Check className="w-4 h-4 stroke-[3]" />}
                 <span>{isSaving ? 'Salvando...' : 'Salvar Embarcação'}</span>
-              </button>
+              </Button>
             )}
           </div>
         </div>
 
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

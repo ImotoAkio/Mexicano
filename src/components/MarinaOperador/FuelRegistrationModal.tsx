@@ -11,17 +11,20 @@ import {
   Paperclip,
   FileCheck,
   Trash2,
-  Loader2
+  Loader2,
+  Wrench
 } from 'lucide-react';
 import { uploadPhotoToStorage } from '../../utils/checklistStorage';
 import { getBoatCode } from '../../utils/boatUtils';
-import { getFuelPrice } from '../../utils/constants';
+import { getFuelPrice, isPartnerFuelEntity, type PartnerFuelPrices, type PartnerFuelType } from '../../utils/constants';
 
 export interface FuelRegistrationData {
   liters: number;
-  statusCobranca: 'sem_cobranca' | 'pago' | 'pendente';
-  paymentType: 'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | 'sem_cobranca' | null;
+  statusCobranca: 'sem_cobranca' | 'pago' | 'pendente' | 'fatura_passeios_vale' | 'fatura_mexicano' | 'fatura_pecas_servicos';
+  paymentType: 'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | 'fatura_passeios_vale' | 'fatura_mexicano' | 'fatura_pecas_servicos' | 'sem_cobranca' | null;
   comprovanteUrl: string | null;
+  observacao?: string;
+  precoPorLitro?: number;
 }
 
 interface FuelRegistrationModalProps {
@@ -30,9 +33,10 @@ interface FuelRegistrationModalProps {
   reservaTarget: any;
   embarcacaoTarget: any;
   onConfirm: (data: FuelRegistrationData) => Promise<void>;
-  standaloneMode?: 'embarcacao' | 'avulso';
+  standaloneMode?: 'embarcacao' | 'avulso' | 'passeios_vale' | 'pecas_servicos';
   avulsoNome?: string;
   standaloneClient?: any;
+  partnerPrices?: PartnerFuelPrices;
 }
 
 export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
@@ -43,29 +47,62 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
   onConfirm,
   standaloneMode,
   avulsoNome,
-  standaloneClient
+  standaloneClient,
+  partnerPrices
 }) => {
   const [liters, setLiters] = useState<string>('');
-  const [statusCobranca, setStatusCobranca] = useState<'sem_cobranca' | 'pago' | 'pendente'>('sem_cobranca');
-  const [paymentType, setPaymentType] = useState<'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | 'sem_cobranca' | null>(null);
+  const [statusCobranca, setStatusCobranca] = useState<'sem_cobranca' | 'pago' | 'pendente' | 'fatura_passeios_vale' | 'fatura_mexicano' | 'fatura_pecas_servicos'>('sem_cobranca');
+  const [paymentType, setPaymentType] = useState<'pix' | 'cartao_credito' | 'cartao_debito' | 'dinheiro' | 'faturado' | 'fatura_passeios_vale' | 'fatura_mexicano' | 'fatura_pecas_servicos' | 'sem_cobranca' | null>(null);
   const [comprovanteUrl, setComprovanteUrl] = useState<string | null>(null);
+  const [observacao, setObservacao] = useState<string>('');
 
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const detectedPartner: PartnerFuelType | null =
+    standaloneMode === 'passeios_vale'
+      ? 'passeios_vale'
+      : standaloneMode === 'pecas_servicos'
+        ? 'pecas_servicos'
+        : isPartnerFuelEntity({
+            clienteId: standaloneClient?.id || reservaTarget?.clienteId,
+            embarcacaoId: embarcacaoTarget?.id || reservaTarget?.embarcacaoId,
+            origem: reservaTarget?.origem,
+            metodoPagamento: reservaTarget?.abastecimentoFormaPagamento,
+          });
+
   useEffect(() => {
     if (isOpen) {
-      // Prioritize abastecimentoLitros; clear out fallback to avoid legacy overlap in UI state
       if (reservaTarget && reservaTarget.abastecimentoLitros) {
         setLiters((reservaTarget.abastecimentoLitros).toString());
-        if (reservaTarget.abastecimentoStatusCobranca === 'pago') {
+        setObservacao(String(reservaTarget.abastecimentoObservacao || ''));
+        const pm = String(reservaTarget.abastecimentoFormaPagamento || '').toLowerCase();
+        if (pm === 'fatura_passeios_vale') {
+          setStatusCobranca('fatura_passeios_vale');
+          setPaymentType('fatura_passeios_vale');
+        } else if (pm === 'fatura_mexicano') {
+          setStatusCobranca('fatura_mexicano');
+          setPaymentType('fatura_mexicano');
+        } else if (pm === 'fatura_pecas_servicos') {
+          setStatusCobranca('fatura_pecas_servicos');
+          setPaymentType('fatura_pecas_servicos');
+        } else if (reservaTarget.abastecimentoStatusCobranca === 'pago') {
           setStatusCobranca('pago');
-          setPaymentType(reservaTarget.abastecimentoFormaPagamento || 'pix');
-        } else if (reservaTarget.abastecimentoFormaPagamento === 'faturado') {
+          setPaymentType((reservaTarget.abastecimentoFormaPagamento || 'pix') as any);
+        } else if (pm === 'faturado') {
           setStatusCobranca('pendente');
           setPaymentType('faturado');
+        } else if (detectedPartner === 'passeios_vale') {
+          setStatusCobranca('fatura_passeios_vale');
+          setPaymentType('fatura_passeios_vale');
+        } else if (detectedPartner === 'mexicano') {
+          setStatusCobranca('fatura_mexicano');
+          setPaymentType('fatura_mexicano');
+        } else if (detectedPartner === 'pecas_servicos') {
+          setStatusCobranca('fatura_pecas_servicos');
+          setPaymentType('fatura_pecas_servicos');
         } else {
           setStatusCobranca('sem_cobranca');
           setPaymentType(null);
@@ -73,9 +110,19 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
         setComprovanteUrl(reservaTarget.abastecimentoComprovanteUrl || null);
       } else {
         setLiters('');
+        setObservacao('');
         if (standaloneMode === 'avulso') {
           setStatusCobranca('pago');
           setPaymentType('pix');
+        } else if (detectedPartner === 'passeios_vale') {
+          setStatusCobranca('fatura_passeios_vale');
+          setPaymentType('fatura_passeios_vale');
+        } else if (detectedPartner === 'mexicano') {
+          setStatusCobranca('fatura_mexicano');
+          setPaymentType('fatura_mexicano');
+        } else if (detectedPartner === 'pecas_servicos') {
+          setStatusCobranca('fatura_pecas_servicos');
+          setPaymentType('fatura_pecas_servicos');
         } else {
           setStatusCobranca('sem_cobranca');
           setPaymentType(null);
@@ -83,14 +130,15 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
         setComprovanteUrl(null);
       }
     }
-  }, [isOpen, reservaTarget, standaloneMode]);
+  }, [isOpen, reservaTarget, standaloneMode, detectedPartner]);
 
   if (!isOpen) return null;
 
   const embarcacao = embarcacaoTarget || reservaTarget?.embarcacao;
   const cliente = standaloneClient || reservaTarget?.cliente || (embarcacaoTarget as any)?.cliente;
 
-  const totalValue = Number(liters || 0) * getFuelPrice(paymentType || 'pix');
+  const effectiveUnitPrice = getFuelPrice(paymentType === 'sem_cobranca' ? 'pix' : (paymentType || 'pix'), partnerPrices);
+  const totalValue = Number(liters || 0) * effectiveUnitPrice;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -121,7 +169,9 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
         liters: Number(liters || 0),
         statusCobranca,
         paymentType,
-        comprovanteUrl
+        comprovanteUrl,
+        observacao: observacao.trim(),
+        precoPorLitro: effectiveUnitPrice,
       });
       onClose();
     } catch (err: any) {
@@ -146,6 +196,8 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
             <p className="text-[11px] text-slate-500 font-bold mt-0.5">
               {standaloneMode === 'avulso' ? (
                 <>Avulso • {avulsoNome || 'Não Identificado'}</>
+              ) : standaloneMode === 'pecas_servicos' ? (
+                <>{embarcacao ? getBoatCode(embarcacao) : 'Oficina / Geral'} • Peças e Serviços</>
               ) : (
                 <>{embarcacao ? getBoatCode(embarcacao) : (reservaTarget?.barcoNome || 'Embarcação')} • {cliente?.nome || reservaTarget?.clienteNome || 'Cliente'}</>
               )}
@@ -195,7 +247,37 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
             <div className="animate-in slide-in-from-top-4 space-y-6">
 
               {/* Payment Status Segmented Control (Only for boats, avulso is always paid immediately) */}
-              {standaloneMode !== 'avulso' && (
+              {standaloneMode !== 'avulso' && detectedPartner ? (
+                <div className={`rounded-xl p-4 border flex items-start gap-3 animate-in fade-in ${
+                  detectedPartner === 'passeios_vale'
+                    ? 'bg-teal-50 border-teal-200 text-teal-950'
+                    : detectedPartner === 'pecas_servicos'
+                      ? 'bg-amber-50 border-amber-200 text-amber-950'
+                      : 'bg-rose-50 border-rose-200 text-rose-950'
+                }`}>
+                  <div className={`p-2 rounded-lg shrink-0 ${
+                    detectedPartner === 'passeios_vale'
+                      ? 'bg-teal-100 text-teal-700'
+                      : detectedPartner === 'pecas_servicos'
+                        ? 'bg-amber-100 text-amber-700'
+                        : 'bg-rose-100 text-rose-700'
+                  }`}>
+                    {detectedPartner === 'pecas_servicos' ? <Wrench className="w-5 h-5" /> : <Building2 className="w-5 h-5" />}
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm">
+                      {detectedPartner === 'passeios_vale'
+                        ? 'Fatura Passeios do Vale'
+                        : detectedPartner === 'pecas_servicos'
+                          ? 'Fatura Peças e Serviços'
+                          : 'Fatura El Mexicano'}
+                    </h4>
+                    <p className="text-xs mt-1 font-medium leading-relaxed">
+                      Não cobrado no ato. O abastecimento de <strong>{liters}L</strong> (<strong>R$ {effectiveUnitPrice.toFixed(2)}/L = R$ {totalValue.toFixed(2).replace('.', ',')}</strong>) será lançado em aberto para envio de fatura consolidada.
+                    </p>
+                  </div>
+                </div>
+              ) : standaloneMode !== 'avulso' && (
                 <div className="space-y-2.5 border-t border-slate-100 pt-5">
                   <label className="text-xs font-bold text-slate-700 uppercase tracking-widest block">Condição de Cobrança</label>
                   <div className="space-y-2 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
@@ -210,6 +292,18 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
                     >
                       <Clock className={`w-4 h-4 ${statusCobranca === 'sem_cobranca' ? 'text-amber-100' : 'text-amber-600'}`} />
                       <span>APENAS REGISTRAR (SEM COBRANÇA NA HORA)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setStatusCobranca('fatura_pecas_servicos'); setPaymentType('fatura_pecas_servicos'); }}
+                      className={`w-full py-2.5 px-3 rounded-lg text-xs tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 font-black ${
+                        statusCobranca === 'fatura_pecas_servicos'
+                          ? 'bg-amber-600 text-white shadow-md'
+                          : 'bg-white/70 text-amber-800 hover:bg-amber-50 border border-amber-200/80'
+                      }`}
+                    >
+                      <Wrench className={`w-4 h-4 ${statusCobranca === 'fatura_pecas_servicos' ? 'text-amber-100' : 'text-amber-600'}`} />
+                      <span>PEÇAS E SERVIÇOS (FATURA)</span>
                     </button>
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -373,6 +467,18 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
 
                 </div>
               )}
+
+              {/* Campo de Observação */}
+              <div className="space-y-1.5 border-t border-slate-100 pt-4">
+                <label className="text-xs font-bold text-slate-700 uppercase tracking-widest block">Observação (Opcional)</label>
+                <textarea
+                  rows={2}
+                  value={observacao}
+                  onChange={(e) => setObservacao(e.target.value)}
+                  placeholder="Ex: Após passeio Ilha do Rodeadouro, tanque completo..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-cyan-500 focus:bg-white resize-none"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -393,7 +499,17 @@ export const FuelRegistrationModal: React.FC<FuelRegistrationModalProps> = ({
                <Loader2 className="w-5 h-5 animate-spin" />
             ) : (
               Number(liters) > 0 ? (
-                <span>{statusCobranca === 'sem_cobranca' ? 'Registrar sem Cobrança' : 'Confirmar Inclusão'}</span>
+                <span>
+                  {statusCobranca === 'sem_cobranca'
+                    ? 'Registrar sem Cobrança'
+                    : statusCobranca === 'fatura_passeios_vale'
+                      ? 'Lançar Fatura Passeios'
+                      : statusCobranca === 'fatura_mexicano'
+                        ? 'Lançar Fatura Mexicano'
+                        : statusCobranca === 'fatura_pecas_servicos'
+                          ? 'Lançar Fatura Peças'
+                          : 'Confirmar Inclusão'}
+                </span>
               ) : (
                 <span>Concluir sem Abastecer</span>
               )

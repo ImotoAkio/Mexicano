@@ -34,6 +34,7 @@ import {
   rejectPendingTicketAction,
   getAtendimentoConnectionHealth,
   restartEvolutionInstance,
+  resolveStaleAtendimentoTickets,
 } from "../server-whatsapp-atendimento";
 
 const router = Router();
@@ -432,6 +433,17 @@ router.get("/wa-atendimento/tickets", requireAdminAuth, async (req, res) => {
   }
 });
 
+router.post("/wa-atendimento/tickets/resolve-stale", requireAdminAuth, async (req, res) => {
+  try {
+    const inactiveHours = req.body?.inactiveHours ? Number(req.body.inactiveHours) : 12;
+    const io = req.app?.locals?.io;
+    const result = await resolveStaleAtendimentoTickets({ inactiveHours, io });
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err.message || "Erro ao limpar conversas inativas." });
+  }
+});
+
 router.get("/wa-atendimento/tickets/:id/messages", requireAdminAuth, async (req, res) => {
   try {
     const data = await getAtendimentoTicketMessages(req.params.id);
@@ -484,10 +496,12 @@ router.post("/wa-atendimento/tickets/:id/draft/approve", requireAdminAuth, whats
   try {
     const user = (req as any).user;
     const text = req.body?.text !== undefined ? String(req.body.text) : undefined;
+    const resolveAfterSend = Boolean(req.body?.resolveAfterSend);
     const io = req.app?.locals?.io;
     const result = await approveCopilotDraft({
       ticketId: req.params.id,
       text,
+      resolveAfterSend,
       operatorName: user?.nome || user?.username || "Operador",
       io,
     });

@@ -64,15 +64,53 @@ export async function checkMarinaBoatBlock(
   const openTxs = await fetchOpenReceitaTransactions(pool);
   const boat = (dbData.boats || []).find((b: any) => String(b.id) === String(embarcacaoId));
   if (!boat) return null;
+  const hasSpecificClient = Boolean(
+    clienteId && clienteId !== "cliente_avulso" && clienteId !== "cliente_marina"
+  );
   const info = getBoatFinancialBlockInfo({
     boat,
-    clienteId: clienteId && clienteId !== "cliente_avulso" && clienteId !== "cliente_marina" ? clienteId : undefined,
+    clienteId: hasSpecificClient ? clienteId : undefined,
     clients: dbData.clients || [],
     boats: dbData.boats || [],
     transacoes: openTxs,
     todayStr: getTodayBrasiliaStr(),
   });
-  return info.blocked ? info : null;
+  if (!info.blocked || (!hasSpecificClient && !info.isBoatWideBlock)) {
+    return null;
+  }
+  return info;
+}
+
+function sanitizeBlockEntryForStaff(entry: any) {
+  return {
+    blocked: Boolean(entry?.blocked),
+    isBoatWideBlock: Boolean(entry?.isBoatWideBlock),
+    blockedOwnerIds: Array.isArray(entry?.blockedOwnerIds) ? entry.blockedOwnerIds : [],
+    totalVencido: 0,
+    qtdTitulosVencidos: 0,
+    oldestDueDate: null,
+    needsBoatAttribution: false,
+    titulos: [],
+    motivo: "Cliente bloqueado.",
+  };
+}
+
+function sanitizeBloqueiosPayloadForStaff(payload: any) {
+  const byBoatId: Record<string, any> = {};
+  const byBoatClient: Record<string, any> = {};
+
+  for (const [k, v] of Object.entries(payload?.byBoatId || {})) {
+    byBoatId[k] = sanitizeBlockEntryForStaff(v);
+  }
+  for (const [k, v] of Object.entries(payload?.byBoatClient || {})) {
+    byBoatClient[k] = sanitizeBlockEntryForStaff(v);
+  }
+
+  return {
+    ...payload,
+    byBoatId,
+    byBoatClient,
+  };
 }
 
 async function getBoatAndClientById(pool: any, embarcacaoId?: string, clienteId?: string) {
@@ -102,9 +140,11 @@ router.get("/bloqueios-financeiros", requireAdminAuth, async (req, res) => {
     if (!pool) return res.status(500).json({ error: true, message: "Banco de dados indisponível." });
 
     const forceRefresh = req.query.forceRefresh === "true" || req.query.forceRefresh === "1";
+    const userRole = String((req as any).user?.role || "").toLowerCase().trim();
+    const stripFinancialDetails = userRole !== "admin" && userRole !== "financeiro";
 
     if (!forceRefresh && bloqueiosCache && Date.now() - bloqueiosCache.timestamp < BLOQUEIOS_CACHE_TTL_MS) {
-      return res.json(bloqueiosCache.payload);
+      return res.json(stripFinancialDetails ? sanitizeBloqueiosPayloadForStaff(bloqueiosCache.payload) : bloqueiosCache.payload);
     }
 
     const computeBloqueiosPayload = async () => {
@@ -138,7 +178,7 @@ router.get("/bloqueios-financeiros", requireAdminAuth, async (req, res) => {
     }
 
     const payload = await inFlightBloqueiosPromise;
-    res.json(payload);
+    res.json(stripFinancialDetails ? sanitizeBloqueiosPayloadForStaff(payload) : payload);
   } catch (err: any) {
     if (isTransientDbNetworkError(err)) {
       const now = Date.now();
@@ -147,7 +187,10 @@ router.get("/bloqueios-financeiros", requireAdminAuth, async (req, res) => {
         console.warn(`[MARINA BLOQUEIOS FINANCEIROS] Banco inacessível (${err.code || err.message}).`);
       }
       if (bloqueiosCache?.payload) {
-        return res.json({ ...bloqueiosCache.payload, stale: true });
+        const userRole = String((req as any).user?.role || "").toLowerCase().trim();
+        const stripFinancialDetails = userRole !== "admin" && userRole !== "financeiro";
+        const basePayload = stripFinancialDetails ? sanitizeBloqueiosPayloadForStaff(bloqueiosCache.payload) : bloqueiosCache.payload;
+        return res.json({ ...basePayload, stale: true });
       }
       return res.status(503).json({
         error: true,
@@ -265,15 +308,6 @@ router.post("/agendamentos", requireAdminAuth, async (req, res) => {
     } else {
       if (!embarcacaoId) {
         return res.status(400).json({ error: true, message: "Selecione uma embarcação cadastrada da marina." });
-      }
-      const blockInfo = await checkMarinaBoatBlock(pool, embarcacaoId, clienteId);
-      if (blockInfo) {
-        return res.status(403).json({
-          error: true,
-          code: "BOAT_FINANCIAL_BLOCK",
-          message: blockInfo.motivo,
-          blockInfo,
-        });
       }
     }
 
@@ -662,15 +696,6 @@ router.post("/fila/adicionar-imediato", requireAdminAuth, async (req, res) => {
       if (!embarcacaoId) {
         return res.status(400).json({ error: true, message: "Selecione a embarcação cadastrada." });
       }
-      const blockInfo = await checkMarinaBoatBlock(pool, embarcacaoId, clienteId);
-      if (blockInfo) {
-        return res.status(403).json({
-          error: true,
-          code: "BOAT_FINANCIAL_BLOCK",
-          message: blockInfo.motivo,
-          blockInfo,
-        });
-      }
     }
 
     // Calcula próxima posição na fila para a data selecionada
@@ -822,28 +847,6 @@ router.patch("/fila/status", requireAdminAuth, async (req, res) => {
 
     const [prevRows] = await pool.query("SELECT * FROM Reservas WHERE id = ? LIMIT 1", [id]);
     const previousRes = (prevRows as any[])[0] || null;
-
-    if (previousRes) {
-      const nextSt = String(statusMarina || "").toLowerCase().trim();
-      const prevSt = String(previousRes.statusMarina || "").toLowerCase().trim();
-      const isEnteringLaunch = LAUNCH_MARINA_STATES.has(nextSt) && !LAUNCH_MARINA_STATES.has(prevSt);
-      if (
-        isEnteringLaunch &&
-        previousRes.origem !== "avulso" &&
-        previousRes.embarcacaoId &&
-        previousRes.embarcacaoId !== "embarcacao_avulsa"
-      ) {
-        const blockInfo = await checkMarinaBoatBlock(pool, previousRes.embarcacaoId, previousRes.clienteId);
-        if (blockInfo) {
-          return res.status(403).json({
-            error: true,
-            code: "BOAT_FINANCIAL_BLOCK",
-            message: blockInfo.motivo,
-            blockInfo,
-          });
-        }
-      }
-    }
 
     params.push(id);
     await pool.query(`UPDATE Reservas SET ${updates.join(", ")} WHERE id = ?`, params);

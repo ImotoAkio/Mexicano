@@ -79,7 +79,17 @@ export function isTransientDbNetworkError(err: any): boolean {
   );
 }
 
-import { getFuelPrice } from "./src/utils/constants";
+import {
+  getFuelPrice,
+  getFuelPaymentLabel,
+  PASSEIOS_VALE_CLIENT_ID,
+  PASSEIOS_VALE_CLIENT_NAME,
+  PECAS_SERVICOS_CLIENT_ID,
+  PECAS_SERVICOS_CLIENT_NAME,
+  isPartnerFuelEntity,
+  type PartnerFuelType,
+} from "./src/utils/constants";
+import { parseYMD } from "./src/utils/fuelTransactionUtils";
 import { getBoatOperationRules } from "./src/utils/boatRules";
 import { doesOSBlockBoat } from "./src/utils/boatUtils";
 import {
@@ -153,12 +163,14 @@ export async function getDbStatus() {
 }
 
 // Incremente esta versão sempre que adicionar novas tabelas, colunas ou migrações em initializeDatabase().
-export const CURRENT_SCHEMA_VERSION = "2026.12.16.1";
+export const CURRENT_SCHEMA_VERSION = "2026.12.21.1";
 
 let conferenciaColumnReady = false;
 let conferenciaColumnPromise: Promise<void> | null = null;
 let combustivelConferenciasReady = false;
 let combustivelConferenciasPromise: Promise<void> | null = null;
+let fuelEnhancementsReady = false;
+let fuelEnhancementsPromise: Promise<void> | null = null;
 let whatsappAtendimentoTablesReady = false;
 let whatsappAtendimentoTablesPromise: Promise<void> | null = null;
 
@@ -178,6 +190,7 @@ export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promi
         phoneDigits VARCHAR(32) NOT NULL,
         canonicalPhoneKey VARCHAR(32) NOT NULL,
         contactName VARCHAR(255) NULL,
+        whatsappPushName VARCHAR(255) NULL,
         clienteId VARCHAR(80) NULL,
         status VARCHAR(30) NOT NULL DEFAULT 'bot',
         aiEnabled TINYINT(1) NOT NULL DEFAULT 1,
@@ -261,6 +274,10 @@ export async function ensureWhatsappAtendimentoTables(existingConn?: any): Promi
 
     try {
       await conn.query(`ALTER TABLE WhatsappAtendimentoTickets ADD COLUMN pendingActionJson LONGTEXT NULL;`);
+    } catch { }
+
+    try {
+      await conn.query(`ALTER TABLE WhatsappAtendimentoTickets ADD COLUMN whatsappPushName VARCHAR(255) NULL;`);
     } catch { }
 
     whatsappAtendimentoTablesReady = true;
@@ -360,6 +377,58 @@ export async function ensureCombustivelConferenciasTable(): Promise<void> {
   });
 
   return combustivelConferenciasPromise;
+}
+
+export async function ensureFuelEnhancementsSchema(existingConn?: any): Promise<void> {
+  if (fuelEnhancementsReady && !existingConn) return;
+  if (fuelEnhancementsPromise && !existingConn) return fuelEnhancementsPromise;
+
+  const runner = async (): Promise<void> => {
+    const conn = existingConn || getDbPool();
+    if (!conn) return;
+    try {
+      await conn.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoObservacao TEXT NULL;`);
+    } catch { }
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS FaturasCombustivel (
+        id VARCHAR(80) PRIMARY KEY,
+        numero VARCHAR(60) NOT NULL UNIQUE,
+        parceiro VARCHAR(40) NOT NULL,
+        clienteId VARCHAR(60) NULL,
+        empresa VARCHAR(80) NOT NULL DEFAULT 'Marina Velho Chico',
+        dataEmissao VARCHAR(20) NOT NULL,
+        dataVencimento VARCHAR(20) NULL,
+        periodoInicio VARCHAR(20) NULL,
+        periodoFim VARCHAR(20) NULL,
+        totalLitros DECIMAL(12,2) NOT NULL DEFAULT 0,
+        valorTotal DECIMAL(12,2) NOT NULL DEFAULT 0,
+        qtdAbastecimentos INT NOT NULL DEFAULT 0,
+        transacaoIdsJson LONGTEXT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'aberta',
+        dataPagamento VARCHAR(20) NULL,
+        metodoPagamentoBaixa VARCHAR(40) NULL,
+        contaBancariaId VARCHAR(60) NULL,
+        comprovanteBaixaUrl TEXT NULL,
+        observacao TEXT NULL,
+        criadoPor VARCHAR(120) NULL,
+        baixadoPor VARCHAR(120) NULL,
+        createdAt VARCHAR(50) NOT NULL,
+        updatedAt VARCHAR(50) NULL,
+        INDEX idx_fat_comb_parc_status (parceiro, status),
+        INDEX idx_fat_comb_emissao (dataEmissao)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    fuelEnhancementsReady = true;
+  };
+
+  if (existingConn) {
+    return runner();
+  }
+
+  fuelEnhancementsPromise = runner().finally(() => {
+    fuelEnhancementsPromise = null;
+  });
+  return fuelEnhancementsPromise;
 }
 
 export interface DbInitProgressCallbacks {
@@ -883,6 +952,9 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoValorTotal DECIMAL(10, 2);`);
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoComprovanteUrl TEXT;`);
       await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoOperador VARCHAR(100);`);
+    } catch (e) { }
+    try {
+      await connection.query(`ALTER TABLE Reservas ADD COLUMN abastecimentoObservacao TEXT NULL;`);
     } catch (e) { }
     try {
       await connection.query(`ALTER TABLE Reservas ADD COLUMN tipoReserva VARCHAR(20) DEFAULT 'garantida';`);
@@ -2128,6 +2200,8 @@ export async function initializeDatabase(callbacks?: DbInitProgressCallbacks) {
     try {
       emitActivity("db_core", 0.92, "Reconciliando cotas Mexicano...");
       await ensureInternalMexicanoClient(connection);
+      await ensurePasseiosValeClient(connection);
+      await ensureFuelEnhancementsSchema(connection);
       await standardizeClientCotasInDatabase(connection, silent);
       await reconcileBoatCotasWithMexicano(connection);
       logDb("✅ Mexicano internal quotas and inventory reconciled for all boats.");
@@ -2878,6 +2952,7 @@ export function parseReservationRow(r: any) {
     checklistEquipamentos,
     checklistObservacoes: r.checklistObservacoes || r.observacoesDescida || "",
     observacoesSubida: r.observacoesSubida || "",
+    abastecimentoObservacao: r.abastecimentoObservacao || "",
     acessoriosSolicitados: safeJsonParse(r.acessoriosSolicitados),
   };
 }
@@ -3214,10 +3289,14 @@ export async function pullDatabase(forceFresh = false) {
       currentPool.query("SELECT * FROM Mecanicos ORDER BY createdAt DESC"),
       currentPool.query("SELECT * FROM TiposManutencao ORDER BY nome ASC"),
       currentPool.query(`
-        SELECT * FROM TransacoesFinanceiras 
-        WHERE categoria IN ('Abastecimento Marina', 'combustivel', 'Combustível')
-           OR LOWER(descricao) LIKE '%abastecimento%'
-           OR LOWER(descricao) LIKE '%litros%'
+        SELECT * FROM TransacoesFinanceiras
+        WHERE LOWER(COALESCE(tipo, 'receita')) != 'despesa'
+          AND LOWER(COALESCE(status, '')) NOT IN ('cancelado', 'estornado')
+          AND (
+            categoria IN ('Abastecimento Marina', 'combustivel', 'Combustível', 'Abastecimento', 'ABASTECIMENTO', 'RECEBIMENTO COMBUSTIVEL')
+            OR LOWER(descricao) LIKE '%abastecimento%'
+            OR LOWER(descricao) LIKE '%litros%'
+          )
         ORDER BY dataVencimento DESC
       `),
       currentPool.query("SELECT * FROM Funcionarios ORDER BY createdAt DESC"),
@@ -3233,14 +3312,16 @@ export async function pullDatabase(forceFresh = false) {
       [fornecedores],
       [contasBancarias],
       [funcionariosEPIs],
-      [historicoEPIMensal]
+      [historicoEPIMensal],
+      [pvBoatsRows]
     ] = await Promise.all([
       currentPool.query("SELECT * FROM PlanosDeContas"),
       currentPool.query("SELECT * FROM CentrosDeCusto"),
       currentPool.query("SELECT * FROM Fornecedores"),
       currentPool.query("SELECT * FROM ContasBancarias"),
       currentPool.query("SELECT * FROM FuncionariosEPIs ORDER BY geradoEm DESC"),
-      currentPool.query("SELECT * FROM HistoricoEPIMensal ORDER BY mesAno DESC")
+      currentPool.query("SELECT * FROM HistoricoEPIMensal ORDER BY mesAno DESC"),
+      currentPool.query("SELECT * FROM PasseiosValeEmbarcacoes WHERE ativo = 1 ORDER BY ordem ASC, nome ASC").catch(() => [[]])
     ]);
 
     const clienteEmpresasMap = new Map<string, string[]>();
@@ -3392,7 +3473,8 @@ export async function pullDatabase(forceFresh = false) {
       planosContas: planosContas as any[],
       centrosCusto: centrosCusto as any[],
       fornecedores: fornecedores as any[],
-      contasBancarias: contasBancarias as any[]
+      contasBancarias: contasBancarias as any[],
+      passeiosValeEmbarcacoes: (pvBoatsRows as any[]).map(parsePasseiosValeBoatRow)
     };
 
     dbCache = {
@@ -3927,6 +4009,44 @@ export async function ensureInternalMexicanoClient(connectionOrPool: any) {
       [MEXICANO_INTERNAL_CLIENT_ID, MEXICANO_INTERNAL_CLIENT_ID]
     );
   }
+}
+
+export async function ensurePasseiosValeClient(connectionOrPool: any) {
+  const [rows] = await connectionOrPool.query(
+    "SELECT id FROM Clientes WHERE id = ?",
+    [PASSEIOS_VALE_CLIENT_ID]
+  );
+  if ((rows as any[]).length === 0) {
+    const now = new Date().toISOString();
+    await connectionOrPool.query(
+      `INSERT INTO Clientes (id, nome, telefone, dataCadastro, status, embarcacoes)
+       VALUES (?, ?, NULL, ?, 'ativo', '[]')`,
+      [PASSEIOS_VALE_CLIENT_ID, PASSEIOS_VALE_CLIENT_NAME, now]
+    );
+  }
+  await connectionOrPool.query(
+    "INSERT IGNORE INTO ClienteEmpresas (clienteId, empresa) VALUES (?, 'MARINA')",
+    [PASSEIOS_VALE_CLIENT_ID]
+  );
+}
+
+export async function ensurePecasServicosClient(connectionOrPool: any) {
+  const [rows] = await connectionOrPool.query(
+    "SELECT id FROM Clientes WHERE id = ?",
+    [PECAS_SERVICOS_CLIENT_ID]
+  );
+  if ((rows as any[]).length === 0) {
+    const now = new Date().toISOString();
+    await connectionOrPool.query(
+      `INSERT INTO Clientes (id, nome, telefone, dataCadastro, status, embarcacoes)
+       VALUES (?, ?, NULL, ?, 'ativo', '[]')`,
+      [PECAS_SERVICOS_CLIENT_ID, PECAS_SERVICOS_CLIENT_NAME, now]
+    );
+  }
+  await connectionOrPool.query(
+    "INSERT IGNORE INTO ClienteEmpresas (clienteId, empresa) VALUES (?, 'MARINA')",
+    [PECAS_SERVICOS_CLIENT_ID]
+  );
 }
 
 export async function reconcileBoatCotasWithMexicano(connectionOrPool: any, specificBoatId?: string) {
@@ -4651,6 +4771,7 @@ export async function upsertReservation(reserva: any): Promise<{
   invalidateDbCache();
   const currentPool = getDbPool();
   if (!currentPool) throw new Error("MySQL Connection pool is offline.");
+  await ensureFuelEnhancementsSchema(currentPool);
 
   const [existingRows] = await currentPool.query(
     `SELECT id, data, status, posicaoFila, statusMarina, origem, confirmacaoEnviada
@@ -4749,11 +4870,11 @@ export async function upsertReservation(reserva: any): Promise<{
       somRetirado, somTesteSaida, somTesteRetorno, horaSaida, horaChegada, fotosChecklistSaida, fotosChecklistChegada,
       previsaoSaida, previsaoChegada, statusMarina, horaDescida, fotosChecklistDescida, operadorDescida, operadorSaida, operadorChegada, destino, pessoasABordo, confirmacaoEnviada, litrosAbastecidos, horaSubida, operadorSubida, fotosChecklistSubida,
       acessoriosSolicitados,
-      abastecimentoLitros, abastecimentoStatusCobranca, abastecimentoFormaPagamento, abastecimentoValorTotal, abastecimentoComprovanteUrl, abastecimentoOperador,
+      abastecimentoLitros, abastecimentoStatusCobranca, abastecimentoFormaPagamento, abastecimentoValorTotal, abastecimentoComprovanteUrl, abastecimentoOperador, abastecimentoObservacao,
       tipoReserva, contestadaPor, contestadaEm,
       origem, nomeAvulso, telefoneAvulso, modeloAvulso, tipoAvulso, posicaoFila, combustivelInicial, litrosAbastecerPrevio, marinheiroPiloto, observacoesDescida,
       fotosExtrasDescida, fotosExtrasSubida, checklistEquipamentos, checklistObservacoes, observacoesSubida, finalidadeComercial, cotaUtilizada
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       embarcacaoId = VALUES(embarcacaoId),
       clienteId = VALUES(clienteId),
@@ -4791,6 +4912,7 @@ export async function upsertReservation(reserva: any): Promise<{
       abastecimentoValorTotal = VALUES(abastecimentoValorTotal),
       abastecimentoComprovanteUrl = VALUES(abastecimentoComprovanteUrl),
       abastecimentoOperador = VALUES(abastecimentoOperador),
+      abastecimentoObservacao = VALUES(abastecimentoObservacao),
       tipoReserva = VALUES(tipoReserva),
       contestadaPor = VALUES(contestadaPor),
       contestadaEm = VALUES(contestadaEm),
@@ -4852,6 +4974,7 @@ export async function upsertReservation(reserva: any): Promise<{
     reserva.abastecimentoValorTotal || null,
     reserva.abastecimentoComprovanteUrl || null,
     reserva.abastecimentoOperador || reserva.operadorChegada || null,
+    reserva.abastecimentoObservacao || null,
     reserva.tipoReserva || 'garantida',
     reserva.contestadaPor || null,
     reserva.contestadaEm || null,
@@ -5423,7 +5546,7 @@ export async function getAllTransacoes(empresa?: string) {
         }
       }
 
-      const tfCols = "id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta, valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao, dataVencimento, dataPagamento, status, descricao, clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl, asaasBatchId, reservaId, tipoDocumento, metodoPagamento, operador, empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas, notificacaoEnviada, origem_empresa, gempConciliacaoStatus, origemPagamento, conferenciaStatus, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteNome')) as gempClienteNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempFornecedorNome')) as gempFornecedorNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.origemSistema')) as origemSistema, JSON_EXTRACT(metadata, '$.manualOverride') as manualOverride, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.conferencia.origem')) as conferenciaOrigem, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.conferencia.empresaDestinoSugerida')) as conferenciaEmpresaDestino";
+      const tfCols = "id, tipo, categoria, valor, valorOriginal, valorDesconto, valorJuros, valorMulta, valorPago, valorSaldo, taxaGateway, valorLiquido, dataEmissao, dataVencimento, dataPagamento, status, descricao, clienteId, embarcacaoId, comprovante, createdAt, asaasPaymentId, asaasPaymentUrl, asaasBatchId, reservaId, tipoDocumento, metodoPagamento, operador, empresa, contaBancariaId, planoContasId, centroCustoId, fornecedorId, grupoParcelamentoId, numeroParcela, totalParcelas, notificacaoEnviada, origem_empresa, gempConciliacaoStatus, origemPagamento, conferenciaStatus, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempClienteNome')) as gempClienteNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.gempFornecedorNome')) as gempFornecedorNome, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.origemSistema')) as origemSistema, JSON_EXTRACT(metadata, '$.manualOverride') as manualOverride, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.conferencia.origem')) as conferenciaOrigem, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.conferencia.empresaDestinoSugerida')) as conferenciaEmpresaDestino, JSON_EXTRACT(metadata, '$.litros') as metaLitros, JSON_EXTRACT(metadata, '$.precoPorLitro') as metaPrecoPorLitro, JSON_EXTRACT(metadata, '$.estoqueDescontado') as metaEstoqueDescontado, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.dataAbastecimento')) as metaDataAbastecimento, JSON_EXTRACT(metadata, '$.isAvulso') as metaIsAvulso, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.identificacaoAvulso')) as metaIdentificacaoAvulso";
       let selectQuery = `SELECT ${tfCols} FROM TransacoesFinanceiras ORDER BY dataVencimento DESC`;
       let selectParams: any[] = [];
       if (empresa) {
@@ -5433,7 +5556,26 @@ export async function getAllTransacoes(empresa?: string) {
 
       const [rows] = await currentPool.query(selectQuery, selectParams);
       const parsed = (rows as any[]).map((r) => {
-        let parsedMeta = r.metadata ?? ((r.gempClienteNome || r.gempFornecedorNome || r.origemSistema || r.manualOverride) ? { ...(r.gempClienteNome ? { gempClienteNome: r.gempClienteNome } : {}), ...(r.gempFornecedorNome ? { gempFornecedorNome: r.gempFornecedorNome } : {}), ...(r.origemSistema ? { origemSistema: r.origemSistema } : {}), ...(r.manualOverride ? { manualOverride: r.manualOverride === true || r.manualOverride === 'true' || r.manualOverride === 1 } : {}) } : null);
+        const hasProjectedFuelMeta =
+          (r.metaLitros !== null && r.metaLitros !== undefined) ||
+          (r.metaPrecoPorLitro !== null && r.metaPrecoPorLitro !== undefined) ||
+          (r.metaEstoqueDescontado !== null && r.metaEstoqueDescontado !== undefined) ||
+          Boolean(r.metaDataAbastecimento) ||
+          (r.metaIsAvulso !== null && r.metaIsAvulso !== undefined) ||
+          Boolean(r.metaIdentificacaoAvulso);
+        const parseJsonBool = (val: any): boolean => val === true || val === 'true' || val === 1 || val === '1';
+        let parsedMeta = r.metadata ?? ((r.gempClienteNome || r.gempFornecedorNome || r.origemSistema || r.manualOverride || hasProjectedFuelMeta) ? {
+          ...(r.gempClienteNome ? { gempClienteNome: r.gempClienteNome } : {}),
+          ...(r.gempFornecedorNome ? { gempFornecedorNome: r.gempFornecedorNome } : {}),
+          ...(r.origemSistema ? { origemSistema: r.origemSistema } : {}),
+          ...(r.manualOverride ? { manualOverride: parseJsonBool(r.manualOverride) } : {}),
+          ...(r.metaLitros !== null && r.metaLitros !== undefined && !Number.isNaN(Number(r.metaLitros)) ? { litros: Number(r.metaLitros) } : {}),
+          ...(r.metaPrecoPorLitro !== null && r.metaPrecoPorLitro !== undefined && !Number.isNaN(Number(r.metaPrecoPorLitro)) ? { precoPorLitro: Number(r.metaPrecoPorLitro) } : {}),
+          ...(r.metaEstoqueDescontado !== null && r.metaEstoqueDescontado !== undefined ? { estoqueDescontado: parseJsonBool(r.metaEstoqueDescontado) } : {}),
+          ...(r.metaDataAbastecimento && r.metaDataAbastecimento !== 'null' ? { dataAbastecimento: String(r.metaDataAbastecimento) } : {}),
+          ...(r.metaIsAvulso !== null && r.metaIsAvulso !== undefined ? { isAvulso: parseJsonBool(r.metaIsAvulso) } : {}),
+          ...(r.metaIdentificacaoAvulso && r.metaIdentificacaoAvulso !== 'null' ? { identificacaoAvulso: String(r.metaIdentificacaoAvulso) } : {}),
+        } : null);
         if (typeof parsedMeta === "string") {
           try {
             parsedMeta = JSON.parse(parsedMeta);
@@ -5603,7 +5745,7 @@ export async function upsertTransacao(t: any, connection?: any) {
   if (t.clienteId && !connection) {
     await syncClientFinancialStatus(t.clienteId);
   }
-  invalidateTransacoesCache();
+  invalidateDbCache();
 }
 
 
@@ -5654,7 +5796,7 @@ export async function deleteTransacao(id: string) {
   if (clienteId) {
     await syncClientFinancialStatus(clienteId);
   }
-  invalidateTransacoesCache();
+  invalidateDbCache();
 }
 
 export async function deleteAllTransacoes() {
@@ -5667,7 +5809,7 @@ export async function deleteAllTransacoes() {
   for (const c of clients as any[]) {
     await syncClientFinancialStatus(c.id);
   }
-  invalidateTransacoesCache();
+  invalidateDbCache();
 }
 
 export async function deleteTransacoesByClientIds(clientIds: string[]) {
@@ -5680,6 +5822,7 @@ export async function deleteTransacoesByClientIds(clientIds: string[]) {
   for (const cId of clientIds) {
     await syncClientFinancialStatus(cId);
   }
+  invalidateDbCache();
 }
 
 export async function syncMultipleClientsFinancialStatus(clientIds: string[]) {
@@ -7468,7 +7611,18 @@ export async function deleteFornecedor(id: string): Promise<void> {
 }
 
 
-export async function consumeFuelAtomicDb(litros: number, barcoNome: string, operador: string, detalhes?: string): Promise<boolean> {
+function resolveFuelMovementTimestamp(dataRef?: string): Date {
+  const trimmed = typeof dataRef === 'string' ? dataRef.trim() : '';
+  if (trimmed && /^\d{4}-\d{2}-\d{2}$/.test(trimmed) && trimmed !== getTodayBrasiliaStr()) {
+    const parsed = new Date(`${trimmed}T12:00:00-03:00`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return new Date();
+}
+
+export async function consumeFuelAtomicDb(litros: number, barcoNome: string, operador: string, detalhes?: string, dataRef?: string): Promise<boolean> {
   const pool = getDbPool();
   if (!pool) {
     throw new Error("No database pool available for atomic operation.");
@@ -7526,6 +7680,7 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
     const idHist = "hist_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6);
     const computedDetalhes = detalhes || `Abastecimento de ${litros}L na embarcação ${barcoNome}`;
 
+    const movementDate = resolveFuelMovementTimestamp(dataRef);
     await connection.query(`
       INSERT INTO CombustivelMovimentacoes (
         id, tipo, litros, barco_nome, operador, data_hora, detalhes
@@ -7536,7 +7691,7 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
       litros,
       barcoNome || "",
       operador || "",
-      new Date(),
+      movementDate,
       computedDetalhes
     ]);
 
@@ -7552,7 +7707,7 @@ export async function consumeFuelAtomicDb(litros: number, barcoNome: string, ope
   }
 }
 
-export async function restoreFuelAtomicDb(litros: number, motivo: string, operador: string): Promise<boolean> {
+export async function restoreFuelAtomicDb(litros: number, motivo: string, operador: string, dataRef?: string): Promise<boolean> {
   const pool = getDbPool();
   if (!pool) {
     throw new Error("No database pool available for atomic operation.");
@@ -7587,6 +7742,7 @@ export async function restoreFuelAtomicDb(litros: number, motivo: string, operad
 
     const idHist = "hist_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6);
 
+    const movementDate = resolveFuelMovementTimestamp(dataRef);
     await connection.query(`
       INSERT INTO CombustivelMovimentacoes (
         id, tipo, litros, operador, data_hora, detalhes, diferenca_litros
@@ -7596,7 +7752,7 @@ export async function restoreFuelAtomicDb(litros: number, motivo: string, operad
       'estorno_abastecimento',
       litros,
       operador || "",
-      new Date(),
+      movementDate,
       `Estorno de combustível: ${motivo} (+${litros}L devolvidos aos galões do píer)`,
       litros
     ]);
@@ -7751,18 +7907,19 @@ export async function getFuelSalesCrossCheckByDate(dataYmd: string): Promise<{
     return { totalLitrosFaturados: 0, qtdRegistros: 0, registros: [] };
   }
 
-  const [[txRows], [resRows], [boatRows]]: any = await Promise.all([
+  const [[txRows], [resRows], [boatRows], [pvBoatRows]]: any = await Promise.all([
     pool.query(
-      `SELECT id, descricao, embarcacaoId, reservaId, operador, metadata, dataVencimento, dataPagamento, createdAt, status
+      `SELECT id, descricao, embarcacaoId, reservaId, operador, metadata, dataEmissao, dataVencimento, dataPagamento, createdAt, status
        FROM TransacoesFinanceiras
        WHERE (categoria = 'combustivel' OR LOWER(descricao) LIKE '%abastecimento%')
          AND status != 'cancelado'
-         AND (
-           LEFT(COALESCE(dataVencimento, ''), 10) = ?
-           OR LEFT(COALESCE(dataPagamento, ''), 10) = ?
-           OR LEFT(COALESCE(createdAt, ''), 10) = ?
-         )`,
-      [dataYmd, dataYmd, dataYmd]
+         AND COALESCE(
+           NULLIF(LEFT(COALESCE(dataEmissao, ''), 10), ''),
+           NULLIF(LEFT(COALESCE(dataVencimento, ''), 10), ''),
+           NULLIF(LEFT(COALESCE(dataPagamento, ''), 10), ''),
+           LEFT(COALESCE(createdAt, ''), 10)
+         ) = ?`,
+      [dataYmd]
     ),
     pool.query(
       `SELECT r.id, r.embarcacaoId, r.abastecimentoLitros, r.abastecimentoOperador, r.data, e.nome AS embarcacaoNome
@@ -7773,11 +7930,17 @@ export async function getFuelSalesCrossCheckByDate(dataYmd: string): Promise<{
       [dataYmd]
     ),
     pool.query(`SELECT id, nome, numero FROM Embarcacoes`),
+    pool.query(`SELECT id, nome FROM PasseiosValeEmbarcacoes`).catch(() => [[]]),
   ]);
 
   const boatMap = new Map<string, string>();
   for (const b of boatRows || []) {
     boatMap.set(String(b.id), b.numero ? `${b.nome} (${b.numero})` : b.nome);
+  }
+  for (const b of pvBoatRows || []) {
+    if (!boatMap.has(String(b.id))) {
+      boatMap.set(String(b.id), b.nome ? `${b.nome} (Passeios do Vale)` : String(b.id));
+    }
   }
 
   const registros: Array<{ id: string; barcoNome: string; litros: number; origem: 'transacao' | 'reserva'; operador?: string }> = [];
@@ -12351,6 +12514,9 @@ export async function ensurePasseiosValeTables(existingConn?: any): Promise<bool
       );
     }
 
+    await ensurePasseiosValeClient(conn).catch(() => {});
+    await ensureFuelEnhancementsSchema(conn).catch(() => {});
+
     passeiosValeTablesReady = true;
     return true;
   };
@@ -12637,6 +12803,9 @@ export async function getPasseiosValeAgendamentos(filters?: {
             r.horaChegada as marinaHoraChegada,
             r.horaSubida as marinaHoraSubida,
             r.abastecimentoLitros as marinaAbastecimentoLitros,
+            r.abastecimentoObservacao as marinaAbastecimentoObservacao,
+            r.abastecimentoStatusCobranca as marinaAbastecimentoStatusCobranca,
+            r.abastecimentoValorTotal as marinaAbastecimentoValorTotal,
             r.operadorSaida as marinaOperadorSaida,
             r.operadorChegada as marinaOperadorChegada
      FROM PasseiosValeAgendamentos a
@@ -12663,6 +12832,9 @@ export async function getPasseiosValeAgendamentoById(id: string) {
             r.horaChegada as marinaHoraChegada,
             r.horaSubida as marinaHoraSubida,
             r.abastecimentoLitros as marinaAbastecimentoLitros,
+            r.abastecimentoObservacao as marinaAbastecimentoObservacao,
+            r.abastecimentoStatusCobranca as marinaAbastecimentoStatusCobranca,
+            r.abastecimentoValorTotal as marinaAbastecimentoValorTotal,
             r.operadorSaida as marinaOperadorSaida,
             r.operadorChegada as marinaOperadorChegada
      FROM PasseiosValeAgendamentos a
@@ -12961,6 +13133,761 @@ export async function syncReservaToPasseiosVale(reserva: any): Promise<any | nul
 
   return getPasseiosValeAgendamentoById(existingAg.id);
 }
+
+// ============================================================================
+// COMBUSTÍVEL — PREÇOS PARCEIROS, FATURAS CONSOLIDADAS & SINCRONIZAÇÃO FIN.
+// ============================================================================
+
+export async function getPartnerFuelPrices(): Promise<{ passeios_vale: number; mexicano: number; pecas_servicos: number }> {
+  const [pvRaw, mxRaw, psRaw] = await Promise.all([
+    getConfigValue('fuel_passeios_vale_price_per_liter'),
+    getConfigValue('fuel_mexicano_price_per_liter'),
+    getConfigValue('fuel_pecas_servicos_price_per_liter'),
+  ]);
+  const pvNum = Number(String(pvRaw ?? '').replace(',', '.'));
+  const mxNum = Number(String(mxRaw ?? '').replace(',', '.'));
+  const psNum = Number(String(psRaw ?? '').replace(',', '.'));
+  return {
+    passeios_vale: Number.isFinite(pvNum) && pvNum > 0 ? pvNum : 9,
+    mexicano: Number.isFinite(mxNum) && mxNum > 0 ? mxNum : 9,
+    pecas_servicos: Number.isFinite(psNum) && psNum > 0 ? psNum : 9,
+  };
+}
+
+export async function savePartnerFuelPrices(prices: {
+  passeios_vale?: number;
+  mexicano?: number;
+  pecas_servicos?: number;
+}): Promise<{ passeios_vale: number; mexicano: number; pecas_servicos: number }> {
+  if (prices.passeios_vale !== undefined) {
+    const val = Number(prices.passeios_vale);
+    if (Number.isFinite(val) && val > 0) {
+      await setConfigValue('fuel_passeios_vale_price_per_liter', String(Math.round(val * 100) / 100));
+    }
+  }
+  if (prices.mexicano !== undefined) {
+    const val = Number(prices.mexicano);
+    if (Number.isFinite(val) && val > 0) {
+      await setConfigValue('fuel_mexicano_price_per_liter', String(Math.round(val * 100) / 100));
+    }
+  }
+  if (prices.pecas_servicos !== undefined) {
+    const val = Number(prices.pecas_servicos);
+    if (Number.isFinite(val) && val > 0) {
+      await setConfigValue('fuel_pecas_servicos_price_per_liter', String(Math.round(val * 100) / 100));
+    }
+  }
+  return getPartnerFuelPrices();
+}
+
+function parseFaturaCombustivelRow(row: any) {
+  if (!row) return null;
+  let transacaoIds: string[] = [];
+  if (row.transacaoIdsJson) {
+    try {
+      const parsed = JSON.parse(row.transacaoIdsJson);
+      if (Array.isArray(parsed)) transacaoIds = parsed.filter(Boolean).map(String);
+    } catch { }
+  }
+  return {
+    id: row.id,
+    numero: row.numero,
+    parceiro: row.parceiro as PartnerFuelType,
+    clienteId: row.clienteId || null,
+    empresa: row.empresa || 'Marina Velho Chico',
+    dataEmissao: row.dataEmissao,
+    dataVencimento: row.dataVencimento || null,
+    periodoInicio: row.periodoInicio || null,
+    periodoFim: row.periodoFim || null,
+    totalLitros: Number(row.totalLitros || 0),
+    valorTotal: Number(row.valorTotal || 0),
+    qtdAbastecimentos: Number(row.qtdAbastecimentos || transacaoIds.length),
+    transacaoIds,
+    status: (row.status || 'aberta') as 'aberta' | 'paga' | 'cancelada',
+    dataPagamento: row.dataPagamento || null,
+    metodoPagamentoBaixa: row.metodoPagamentoBaixa || null,
+    contaBancariaId: row.contaBancariaId || null,
+    comprovanteBaixaUrl: row.comprovanteBaixaUrl || null,
+    observacao: row.observacao || null,
+    criadoPor: row.criadoPor || null,
+    baixadoPor: row.baixadoPor || null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt || null,
+  };
+}
+
+export async function listFaturasCombustivel(filters?: {
+  parceiro?: string;
+  status?: string;
+  includeTransacoes?: boolean;
+}) {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool) return [];
+
+  const conds: string[] = [];
+  const params: any[] = [];
+  if (filters?.parceiro && filters.parceiro !== 'todos' && filters.parceiro !== 'all') {
+    conds.push('parceiro = ?');
+    params.push(filters.parceiro);
+  }
+  if (filters?.status && filters.status !== 'todos' && filters.status !== 'all') {
+    conds.push('status = ?');
+    params.push(filters.status);
+  }
+  const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+  const [rows]: any = await pool.query(
+    `SELECT * FROM FaturasCombustivel ${whereSql} ORDER BY dataEmissao DESC, createdAt DESC`,
+    params
+  );
+
+  const faturas = (rows || []).map(parseFaturaCombustivelRow).filter(Boolean) as any[];
+  if (filters?.includeTransacoes === false || faturas.length === 0) {
+    return faturas;
+  }
+
+  const allTxIds = Array.from(new Set(faturas.flatMap((f) => f.transacaoIds || [])));
+  const txMap = new Map<string, any>();
+  if (allTxIds.length > 0) {
+    const [txRows]: any = await pool.query(
+      'SELECT * FROM TransacoesFinanceiras WHERE id IN (?)',
+      [allTxIds]
+    );
+    for (const r of txRows || []) {
+      const parsed = parseTransacaoRow(r);
+      txMap.set(String(parsed.id), parsed);
+    }
+  }
+
+  return faturas.map((f) => ({
+    ...f,
+    transacoes: (f.transacaoIds || []).map((id: string) => txMap.get(String(id))).filter(Boolean),
+  }));
+}
+
+export async function getFaturaCombustivelById(id: string) {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool) return null;
+  const [rows]: any = await pool.query('SELECT * FROM FaturasCombustivel WHERE id = ? LIMIT 1', [id]);
+  const fatura = parseFaturaCombustivelRow((rows || [])[0]);
+  if (!fatura) return null;
+  if (fatura.transacaoIds.length > 0) {
+    const [txRows]: any = await pool.query(
+      'SELECT * FROM TransacoesFinanceiras WHERE id IN (?)',
+      [fatura.transacaoIds]
+    );
+    return {
+      ...fatura,
+      transacoes: (txRows || []).map(parseTransacaoRow),
+    };
+  }
+  return { ...fatura, transacoes: [] };
+}
+
+export async function createFaturaCombustivel(payload: {
+  parceiro: PartnerFuelType;
+  transacaoIds: string[];
+  dataEmissao?: string;
+  dataVencimento?: string;
+  observacao?: string | null;
+  criadoPor?: string | null;
+}) {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool) throw new Error('Banco de dados offline.');
+
+  const parceiro: PartnerFuelType =
+    payload.parceiro === 'mexicano'
+      ? 'mexicano'
+      : payload.parceiro === 'pecas_servicos'
+        ? 'pecas_servicos'
+        : 'passeios_vale';
+  const uniqueIds = Array.from(new Set((payload.transacaoIds || []).map((x) => String(x || '').trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw createValidationError('Selecione ao menos um abastecimento para gerar a fatura.');
+  }
+
+  const [txRows]: any = await pool.query(
+    'SELECT * FROM TransacoesFinanceiras WHERE id IN (?)',
+    [uniqueIds]
+  );
+  const txs = (txRows || []).map(parseTransacaoRow);
+  if (txs.length === 0) {
+    throw createValidationError('Nenhuma transação encontrada para os IDs selecionados.');
+  }
+
+  // Verificar se alguma transação já pertence a uma fatura ativa
+  const [openFaturasRows]: any = await pool.query(
+    "SELECT id, numero, transacaoIdsJson FROM FaturasCombustivel WHERE status IN ('aberta', 'paga')"
+  );
+  const txToExistingFatura = new Map<string, string>();
+  for (const fr of openFaturasRows || []) {
+    try {
+      const ids: string[] = JSON.parse(fr.transacaoIdsJson || '[]');
+      for (const tid of ids) txToExistingFatura.set(String(tid), fr.numero);
+    } catch { }
+  }
+
+  for (const tx of txs) {
+    if (String(tx.status || '').toLowerCase() === 'cancelado') {
+      throw createValidationError(`O lançamento ${tx.id} está cancelado e não pode ser faturado.`);
+    }
+    if (String(tx.status || '').toLowerCase() === 'pago') {
+      throw createValidationError(`O lançamento ${tx.id} já está pago.`);
+    }
+    const existingFat = txToExistingFatura.get(String(tx.id));
+    if (existingFat) {
+      throw createValidationError(`O lançamento ${tx.id} já pertence à fatura ${existingFat}.`);
+    }
+  }
+
+  let totalLitros = 0;
+  let valorTotal = 0;
+  const datas: string[] = [];
+  for (const tx of txs) {
+    const metaLitros = Number(tx.metadata?.litros ?? tx.metadata?.conferencia?.litros ?? 0);
+    let lit = metaLitros;
+    if (!lit && tx.descricao) {
+      const m = String(tx.descricao).match(/:\s*([0-9.,]+)\s*L/i) || String(tx.descricao).match(/([0-9.,]+)\s*L/i);
+      if (m) lit = parseFloat(m[1].replace(',', '.')) || 0;
+    }
+    totalLitros += lit;
+    valorTotal += Number(tx.valor || 0);
+    const d = parseYMD(tx.dataEmissao) || parseYMD(tx.metadata?.dataAbastecimento) || parseYMD(tx.dataVencimento) || parseYMD(tx.createdAt);
+    if (d) datas.push(d);
+  }
+  datas.sort();
+
+  const todayYmd = getTodayBrasiliaStr();
+  const dataEmissao = parseYMD(payload.dataEmissao) || todayYmd;
+  const dataVencimento = parseYMD(payload.dataVencimento) || dataEmissao;
+  const ym = dataEmissao.slice(0, 7).replace('-', '');
+  const prefix =
+    parceiro === 'mexicano'
+      ? 'FAT-MX'
+      : parceiro === 'pecas_servicos'
+        ? 'FAT-PS'
+        : 'FAT-PV';
+
+  const [seqRows]: any = await pool.query(
+    'SELECT numero FROM FaturasCombustivel WHERE numero LIKE ? ORDER BY numero DESC LIMIT 20',
+    [`${prefix}-${ym}-%`]
+  );
+  let maxSeq = 0;
+  for (const r of seqRows || []) {
+    const m = String(r.numero || '').match(/-(\d+)$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxSeq) maxSeq = n;
+    }
+  }
+  const numero = `${prefix}-${ym}-${String(maxSeq + 1).padStart(3, '0')}`;
+  const id = `fat_comb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const nowIso = new Date().toISOString();
+  if (parceiro === 'pecas_servicos') {
+    await ensurePecasServicosClient(pool);
+  }
+  const clienteId =
+    parceiro === 'mexicano'
+      ? MEXICANO_INTERNAL_CLIENT_ID
+      : parceiro === 'pecas_servicos'
+        ? PECAS_SERVICOS_CLIENT_ID
+        : PASSEIOS_VALE_CLIENT_ID;
+  const finalIds = txs.map((t: any) => String(t.id));
+
+  await pool.query(
+    `INSERT INTO FaturasCombustivel (
+      id, numero, parceiro, clienteId, empresa, dataEmissao, dataVencimento,
+      periodoInicio, periodoFim, totalLitros, valorTotal, qtdAbastecimentos,
+      transacaoIdsJson, status, observacao, criadoPor, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, 'Marina Velho Chico', ?, ?, ?, ?, ?, ?, ?, ?, 'aberta', ?, ?, ?, ?)`,
+    [
+      id,
+      numero,
+      parceiro,
+      clienteId,
+      dataEmissao,
+      dataVencimento,
+      datas[0] || dataEmissao,
+      datas[datas.length - 1] || dataEmissao,
+      Math.round(totalLitros * 100) / 100,
+      Math.round(valorTotal * 100) / 100,
+      finalIds.length,
+      JSON.stringify(finalIds),
+      payload.observacao ? String(payload.observacao).trim() : null,
+      payload.criadoPor || 'Sistema',
+      nowIso,
+      nowIso,
+    ]
+  );
+
+  for (const tx of txs) {
+    const nextMeta = {
+      ...(tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {}),
+      faturaParceiro: parceiro,
+      faturaId: id,
+      faturaNumero: numero,
+      faturaStatus: 'aberta',
+    };
+    await pool.query(
+      'UPDATE TransacoesFinanceiras SET metadata = ?, dataVencimento = ? WHERE id = ?',
+      [JSON.stringify(nextMeta), dataVencimento, tx.id]
+    );
+  }
+
+  invalidateDbCache();
+  invalidateTransacoesCache();
+  return getFaturaCombustivelById(id);
+}
+
+export async function baixarFaturaCombustivel(
+  id: string,
+  payload: {
+    dataPagamento?: string;
+    metodoPagamentoBaixa?: string;
+    contaBancariaId?: string | null;
+    comprovanteBaixaUrl?: string | null;
+    observacao?: string | null;
+    baixadoPor?: string | null;
+  }
+) {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool) throw new Error('Banco de dados offline.');
+
+  const fatura = await getFaturaCombustivelById(id);
+  if (!fatura) throw new Error('Fatura não encontrada.');
+  if (fatura.status === 'cancelada') throw createValidationError('Não é possível dar baixa em uma fatura cancelada.');
+
+  const dataPagamento = parseYMD(payload.dataPagamento) || getTodayBrasiliaStr();
+  const metodoBaixa = String(payload.metodoPagamentoBaixa || 'pix').trim() || 'pix';
+  const contaBancariaId = payload.contaBancariaId || null;
+  const comprovanteUrl = payload.comprovanteBaixaUrl || null;
+  const baixadoPor = payload.baixadoPor || 'Sistema';
+  const nowIso = new Date().toISOString();
+  const obsMerged = payload.observacao !== undefined ? (String(payload.observacao || '').trim() || fatura.observacao || null) : fatura.observacao;
+
+  await pool.query(
+    `UPDATE FaturasCombustivel
+     SET status = 'paga',
+         dataPagamento = ?,
+         metodoPagamentoBaixa = ?,
+         contaBancariaId = ?,
+         comprovanteBaixaUrl = COALESCE(?, comprovanteBaixaUrl),
+         observacao = ?,
+         baixadoPor = ?,
+         updatedAt = ?
+     WHERE id = ?`,
+    [dataPagamento, metodoBaixa, contaBancariaId, comprovanteUrl, obsMerged, baixadoPor, nowIso, id]
+  );
+
+  for (const tx of fatura.transacoes || []) {
+    const val = Number(tx.valor || 0);
+    const nextMeta = {
+      ...(tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {}),
+      faturaStatus: 'paga',
+      metodoPagamentoBaixa: metodoBaixa,
+      baixadoPor,
+      baixadoEm: nowIso,
+    };
+    await pool.query(
+      `UPDATE TransacoesFinanceiras
+       SET status = 'pago',
+           dataPagamento = ?,
+           valorPago = ?,
+           valorSaldo = 0,
+           valorLiquido = ?,
+           contaBancariaId = COALESCE(?, contaBancariaId),
+           comprovante = COALESCE(?, comprovante),
+           metadata = ?
+       WHERE id = ?`,
+      [dataPagamento, val, val, contaBancariaId, comprovanteUrl, JSON.stringify(nextMeta), tx.id]
+    );
+    if (tx.reservaId) {
+      await pool.query(
+        `UPDATE Reservas
+         SET abastecimentoStatusCobranca = 'pago',
+             abastecimentoComprovanteUrl = COALESCE(?, abastecimentoComprovanteUrl)
+         WHERE id = ?`,
+        [comprovanteUrl, tx.reservaId]
+      );
+    }
+  }
+
+  invalidateDbCache();
+  invalidateTransacoesCache();
+  return getFaturaCombustivelById(id);
+}
+
+export async function cancelarFaturaCombustivel(id: string) {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool) throw new Error('Banco de dados offline.');
+
+  const fatura = await getFaturaCombustivelById(id);
+  if (!fatura) throw new Error('Fatura não encontrada.');
+  if (fatura.status === 'paga') {
+    throw createValidationError('Não é possível cancelar uma fatura já paga.');
+  }
+
+  await pool.query(
+    "UPDATE FaturasCombustivel SET status = 'cancelada', updatedAt = ? WHERE id = ?",
+    [new Date().toISOString(), id]
+  );
+
+  for (const tx of fatura.transacoes || []) {
+    const nextMeta = { ...(tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {}) };
+    delete nextMeta.faturaId;
+    delete nextMeta.faturaNumero;
+    delete nextMeta.faturaStatus;
+    await pool.query(
+      'UPDATE TransacoesFinanceiras SET metadata = ? WHERE id = ?',
+      [JSON.stringify(nextMeta), tx.id]
+    );
+  }
+
+  invalidateDbCache();
+  invalidateTransacoesCache();
+  return getFaturaCombustivelById(id);
+}
+
+export async function baixarTransacaoCombustivel(
+  txId: string,
+  payload: {
+    dataPagamento?: string;
+    metodoPagamentoBaixa?: string;
+    contaBancariaId?: string | null;
+    comprovanteUrl?: string | null;
+    observacao?: string | null;
+    baixadoPor?: string | null;
+  }
+) {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool) throw new Error('Banco de dados offline.');
+
+  const [txRows]: any = await pool.query('SELECT * FROM TransacoesFinanceiras WHERE id = ? LIMIT 1', [txId]);
+  const rawTx = (txRows || [])[0];
+  if (!rawTx) throw new Error('Lançamento de combustível não encontrado.');
+
+  const tx = parseTransacaoRow(rawTx);
+  const dataPagamento = parseYMD(payload.dataPagamento) || getTodayBrasiliaStr();
+  const metodoBaixa = String(payload.metodoPagamentoBaixa || 'pix').trim() || 'pix';
+  const contaBancariaId = payload.contaBancariaId || null;
+  const comprovanteUrl = payload.comprovanteUrl || null;
+  const baixadoPor = payload.baixadoPor || 'Sistema';
+  const nowIso = new Date().toISOString();
+  const val = Number(tx.valor || 0);
+
+  const prevMeta = tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {};
+  const nextMeta = {
+    ...prevMeta,
+    metodoPagamentoBaixa: metodoBaixa,
+    baixadoPor,
+    baixadoEm: nowIso,
+    ...(payload.observacao !== undefined && String(payload.observacao || '').trim()
+      ? { observacao: String(payload.observacao).trim() }
+      : {}),
+    ...(prevMeta.faturaId ? { faturaStatus: 'paga' } : {}),
+  };
+
+  await pool.query(
+    `UPDATE TransacoesFinanceiras
+     SET status = 'pago',
+         dataPagamento = ?,
+         valorPago = ?,
+         valorSaldo = 0,
+         valorLiquido = ?,
+         contaBancariaId = COALESCE(?, contaBancariaId),
+         comprovante = COALESCE(?, comprovante),
+         metadata = ?
+     WHERE id = ?`,
+    [dataPagamento, val, val, contaBancariaId, comprovanteUrl, JSON.stringify(nextMeta), txId]
+  );
+
+  if (tx.reservaId) {
+    await pool.query(
+      `UPDATE Reservas
+       SET abastecimentoStatusCobranca = 'pago',
+           abastecimentoComprovanteUrl = COALESCE(?, abastecimentoComprovanteUrl)
+       WHERE id = ?`,
+      [comprovanteUrl, tx.reservaId]
+    );
+  }
+
+  // Se pertencer a uma fatura aberta e todas as outras transações da fatura estiverem pagas, fecha a fatura
+  if (prevMeta.faturaId) {
+    const fat = await getFaturaCombustivelById(prevMeta.faturaId);
+    if (fat && fat.status === 'aberta') {
+      const allPaid = (fat.transacoes || []).length > 0 && (fat.transacoes || []).every((t: any) => String(t.status || '').toLowerCase() === 'pago');
+      if (allPaid) {
+        await pool.query(
+          `UPDATE FaturasCombustivel
+           SET status = 'paga', dataPagamento = ?, metodoPagamentoBaixa = ?, contaBancariaId = COALESCE(?, contaBancariaId), baixadoPor = ?, updatedAt = ?
+           WHERE id = ?`,
+          [dataPagamento, metodoBaixa, contaBancariaId, baixadoPor, nowIso, fat.id]
+        );
+      }
+    }
+  }
+
+  invalidateDbCache();
+  invalidateTransacoesCache();
+  const [freshRows]: any = await pool.query('SELECT * FROM TransacoesFinanceiras WHERE id = ? LIMIT 1', [txId]);
+  return parseTransacaoRow((freshRows || [])[0]);
+}
+
+export async function getFuelRegistrosFromDb() {
+  const pool = getDbPool();
+  if (!pool) {
+    throw new Error("MySQL Connection pool is offline.");
+  }
+
+  const [[txRows], [resRows], passeiosValeEmbarcacoes, prices]: any = await Promise.all([
+    pool.query(`
+      SELECT * FROM TransacoesFinanceiras
+      WHERE LOWER(COALESCE(tipo, 'receita')) != 'despesa'
+        AND LOWER(COALESCE(status, '')) NOT IN ('cancelado', 'estornado')
+        AND (
+          categoria IN ('Abastecimento Marina', 'combustivel', 'Combustível', 'Abastecimento', 'ABASTECIMENTO', 'RECEBIMENTO COMBUSTIVEL')
+          OR LOWER(descricao) LIKE '%abastecimento%'
+          OR LOWER(descricao) LIKE '%litros%'
+        )
+      ORDER BY dataVencimento DESC
+    `),
+    pool.query(`
+      SELECT * FROM Reservas
+      WHERE LOWER(COALESCE(status, '')) != 'cancelado'
+        AND CAST(REPLACE(COALESCE(abastecimentoLitros, '0'), ',', '.') AS DECIMAL(10,2)) > 0
+      ORDER BY data DESC, id DESC
+    `),
+    getPasseiosValeEmbarcacoes(false),
+    getPartnerFuelPrices(),
+  ]);
+
+  return {
+    transacoes: (txRows as any[]).map(parseTransacaoRow),
+    reservations: (resRows as any[]).map(parseReservationRow),
+    passeiosValeEmbarcacoes: passeiosValeEmbarcacoes || [],
+    prices,
+  };
+}
+
+export async function syncReservationFuelToFinance(
+  reserva: any,
+  actorName?: string
+): Promise<{ transaction: any | null; queuedForConference: boolean }> {
+  await ensureFuelEnhancementsSchema();
+  const pool = getDbPool();
+  if (!pool || !reserva?.id) {
+    return { transaction: null, queuedForConference: false };
+  }
+
+  const litros = Number(String(reserva.abastecimentoLitros ?? 0).replace(',', '.'));
+  if (!Number.isFinite(litros) || litros <= 0) {
+    return { transaction: null, queuedForConference: false };
+  }
+
+  const [existingTxRows]: any = await pool.query(
+    `SELECT * FROM TransacoesFinanceiras
+     WHERE reservaId = ?
+       AND status != 'cancelado'
+       AND (categoria IN ('combustivel', 'Combustível', 'Abastecimento Marina') OR LOWER(descricao) LIKE '%abastecimento%')
+     ORDER BY createdAt DESC
+     LIMIT 1`,
+    [reserva.id]
+  );
+  const existingTx = existingTxRows?.[0] ? parseTransacaoRow(existingTxRows[0]) : null;
+  const existingMeta = existingTx?.metadata && typeof existingTx.metadata === 'object' ? existingTx.metadata : {};
+
+  // Não sobrescrever transação que já foi aprovada/rejeitada pela Conferência Admin ou já está em fatura paga
+  const isLockedConference = existingTx && (existingTx.conferenciaStatus === 'aprovado' || existingTx.conferenciaStatus === 'rejeitado');
+  const isLockedPaidFatura = existingTx && existingMeta?.faturaStatus === 'paga' && String(existingTx.status || '').toLowerCase() === 'pago';
+
+  const partnerPrices = await getPartnerFuelPrices();
+  const detectedPartner = isPartnerFuelEntity({
+    clienteId: reserva.clienteId,
+    embarcacaoId: reserva.embarcacaoId,
+    origem: reserva.origem,
+    metodoPagamento: reserva.abastecimentoFormaPagamento,
+  });
+
+  const rawPm = String(reserva.abastecimentoFormaPagamento || '').toLowerCase().trim();
+  const rawStatusCob = String(reserva.abastecimentoStatusCobranca || '').toLowerCase().trim();
+
+  // Determinar método de pagamento efetivo
+  let metodoPagamento = rawPm;
+  if (!metodoPagamento) {
+    if (detectedPartner === 'passeios_vale') metodoPagamento = 'fatura_passeios_vale';
+    else if (detectedPartner === 'mexicano') metodoPagamento = 'fatura_mexicano';
+    else if (detectedPartner === 'pecas_servicos') metodoPagamento = 'fatura_pecas_servicos';
+    else if (rawStatusCob === 'pago') metodoPagamento = 'pix';
+    else metodoPagamento = 'sem_cobranca';
+  } else if (detectedPartner && rawStatusCob !== 'pago' && (metodoPagamento === 'sem_cobranca' || metodoPagamento === 'pendente')) {
+    metodoPagamento =
+      detectedPartner === 'passeios_vale'
+        ? 'fatura_passeios_vale'
+        : detectedPartner === 'pecas_servicos'
+          ? 'fatura_pecas_servicos'
+          : 'fatura_mexicano';
+  }
+
+  const isPartnerMethod =
+    metodoPagamento === 'fatura_passeios_vale' ||
+    metodoPagamento === 'fatura_mexicano' ||
+    metodoPagamento === 'fatura_pecas_servicos';
+  const partnerType: PartnerFuelType | null = metodoPagamento === 'fatura_passeios_vale'
+    ? 'passeios_vale'
+    : metodoPagamento === 'fatura_mexicano'
+      ? 'mexicano'
+      : metodoPagamento === 'fatura_pecas_servicos'
+        ? 'pecas_servicos'
+        : detectedPartner;
+  const isAdminBilled = metodoPagamento === 'faturado';
+  const isPaidNow = rawStatusCob === 'pago' && !isAdminBilled && !isPartnerMethod;
+  const isSemCobranca = metodoPagamento === 'sem_cobranca' && !isPaidNow;
+
+  // Buscar dados da embarcação para determinar empresa de destino (Vale vs Marina)
+  let boatInfo: any = null;
+  if (reserva.embarcacaoId && reserva.embarcacaoId !== 'embarcacao_avulsa') {
+    if (String(reserva.embarcacaoId).startsWith('pv_boat_')) {
+      const [pvRows]: any = await pool.query('SELECT id, nome, tipo FROM PasseiosValeEmbarcacoes WHERE id = ? LIMIT 1', [reserva.embarcacaoId]).catch(() => [[]]);
+      boatInfo = pvRows?.[0] || null;
+    } else {
+      const [bRows]: any = await pool.query('SELECT id, nome, numero, modelo FROM Embarcacoes WHERE id = ? LIMIT 1', [reserva.embarcacaoId]).catch(() => [[]]);
+      const [empRows]: any = await pool.query('SELECT empresa FROM EmbarcacaoEmpresas WHERE embarcacaoId = ?', [reserva.embarcacaoId]).catch(() => [[]]);
+      if (bRows?.[0]) {
+        boatInfo = { ...bRows[0], empresas: (empRows || []).map((e: any) => e.empresa) };
+      }
+    }
+  }
+
+  const isValeBoat = boatInfo?.empresas
+    ? (boatInfo.empresas.includes('VALE') || !boatInfo.empresas.includes('MARINA'))
+    : true;
+  const boatLabel = boatInfo?.nome
+    ? (boatInfo.numero && !String(boatInfo.nome).includes(String(boatInfo.numero)) ? `${boatInfo.nome} (${boatInfo.numero})` : boatInfo.nome)
+    : (reserva.modeloAvulso || reserva.embarcacaoNome || 'Embarcação');
+
+  const unitPrice = getFuelPrice(isSemCobranca ? 'pix' : metodoPagamento, partnerPrices);
+  const storedTotal = Number(String(reserva.abastecimentoValorTotal ?? 0).replace(',', '.'));
+  const computedTotal = Math.round(litros * unitPrice * 100) / 100;
+  const finalValor = (isAdminBilled || isPartnerMethod)
+    ? (Number.isFinite(storedTotal) && storedTotal > 0 ? Math.round(storedTotal * 100) / 100 : computedTotal)
+    : (Number.isFinite(storedTotal) && storedTotal > 0 ? Math.round(storedTotal * 100) / 100 : computedTotal);
+  const effectiveUnitPrice = litros > 0 ? Math.round((finalValor / litros) * 100) / 100 : unitPrice;
+
+  const dataAbast = parseYMD(reserva.data) || parseYMD(reserva.abastecimentoDataHora) || getTodayBrasiliaStr();
+  const observacao = String(reserva.abastecimentoObservacao || '').trim() || existingMeta?.observacao || null;
+  const operador = String(reserva.abastecimentoOperador || reserva.operadorChegada || actorName || 'Operador').trim();
+  const comprovante = reserva.abastecimentoComprovanteUrl || existingTx?.comprovante || null;
+
+  let empresaDestino = 'Marina Velho Chico';
+  let statusTx = 'lancado';
+  let conferenciaStatus: string | null = existingTx?.conferenciaStatus ?? null;
+  let queuedForConference = false;
+  let dataPagamento: string | null = null;
+  let descricao = '';
+
+  if (isPartnerMethod) {
+    empresaDestino = 'Marina Velho Chico';
+    statusTx = (isLockedPaidFatura || rawStatusCob === 'pago') ? 'pago' : 'lancado';
+    conferenciaStatus = null;
+    dataPagamento = statusTx === 'pago' ? (existingTx?.dataPagamento || dataAbast) : null;
+    const pLabel =
+      metodoPagamento === 'fatura_passeios_vale'
+        ? 'Passeios do Vale'
+        : metodoPagamento === 'fatura_pecas_servicos'
+          ? 'Peças e Serviços'
+          : 'El Mexicano';
+    descricao = `Abastecimento ${pLabel} (${boatLabel}): ${litros}L a R$${effectiveUnitPrice.toFixed(2)}/L`;
+  } else if (isAdminBilled) {
+    empresaDestino = isValeBoat ? 'Vale Administradora' : 'Marina Velho Chico';
+    statusTx = isLockedConference ? existingTx!.status : 'aguardando_aprovacao';
+    conferenciaStatus = isLockedConference ? existingTx!.conferenciaStatus : 'pendente';
+    queuedForConference = !isLockedConference;
+    descricao = `Abastecimento Faturado Administradora: ${litros}L a R$${effectiveUnitPrice.toFixed(2)}/L`;
+  } else if (isPaidNow) {
+    empresaDestino = 'Marina Velho Chico';
+    statusTx = 'pago';
+    conferenciaStatus = null;
+    dataPagamento = existingTx?.dataPagamento || dataAbast;
+    descricao = `Abastecimento Marina (${getFuelPaymentLabel(metodoPagamento)}): ${litros}L a R$${effectiveUnitPrice.toFixed(2)}/L`;
+  } else {
+    empresaDestino = 'Marina Velho Chico';
+    statusTx = isLockedConference ? existingTx!.status : 'lancado';
+    descricao = `Abastecimento Marina (Sem cobrança · Conferir): ${litros}L`;
+  }
+
+  const nextMeta: Record<string, any> = {
+    ...existingMeta,
+    litros,
+    precoPorLitro: effectiveUnitPrice,
+    dataAbastecimento: dataAbast,
+    ...(observacao ? { observacao } : { observacao: null }),
+    ...(partnerType && isPartnerMethod ? { faturaParceiro: partnerType } : {}),
+  };
+
+  if (isAdminBilled && !isLockedConference) {
+    const prevConf = existingMeta?.conferencia || {};
+    nextMeta.sendToGempRequested = true;
+    nextMeta.conferencia = {
+      ...prevConf,
+      status: 'pendente',
+      origem: 'MARINA_COMBUSTIVEL',
+      empresaOrigem: 'Marina Velho Chico',
+      empresaDestinoSugerida: empresaDestino,
+      enviarAoGempAposAprovacao: true,
+      solicitadoPor: prevConf.solicitadoPor || operador,
+      solicitadoEm: prevConf.solicitadoEm || new Date().toISOString(),
+      litros,
+      precoPorLitro: effectiveUnitPrice,
+      ...(observacao ? { observacao } : {}),
+    };
+  }
+
+  const txId = existingTx?.id || `trans_fuel_res_${reserva.id}`;
+  if (metodoPagamento === 'fatura_pecas_servicos') {
+    await ensurePecasServicosClient(pool);
+  }
+  const clienteId =
+    metodoPagamento === 'fatura_passeios_vale'
+      ? PASSEIOS_VALE_CLIENT_ID
+      : metodoPagamento === 'fatura_mexicano'
+        ? MEXICANO_INTERNAL_CLIENT_ID
+        : metodoPagamento === 'fatura_pecas_servicos'
+          ? PECAS_SERVICOS_CLIENT_ID
+          : (reserva.clienteId || existingTx?.clienteId || null);
+
+  const txPayload: any = {
+    id: txId,
+    reservaId: reserva.id,
+    tipo: 'receita',
+    categoria: 'combustivel',
+    empresa: empresaDestino,
+    valor: finalValor,
+    valorOriginal: finalValor,
+    dataEmissao: dataAbast,
+    dataVencimento: isLockedConference ? (existingTx?.dataVencimento || dataAbast) : dataAbast,
+    dataPagamento,
+    status: statusTx,
+    conferenciaStatus,
+    metodoPagamento,
+    descricao,
+    clienteId,
+    embarcacaoId: reserva.embarcacaoId || existingTx?.embarcacaoId || null,
+    operador,
+    comprovante,
+    comprovanteUrl: comprovante,
+    metadata: nextMeta,
+    createdAt: existingTx?.createdAt || new Date().toISOString(),
+  };
+
+  await upsertTransacao(txPayload);
+  return { transaction: txPayload, queuedForConference };
+}
+
 
 
 

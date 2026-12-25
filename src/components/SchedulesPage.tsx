@@ -1,10 +1,17 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { reservationDB, boatDB, clientDB, syncWithRemote } from '../db';
 import { io } from 'socket.io-client';
 import { Reserva, Embarcacao, Cliente } from '../types';
 import { getBoatCode } from '../utils/boatUtils';
 import { isInternalMexicano, MEXICANO_INTERNAL_CLIENT_ID, MEXICANO_INTERNAL_DISPLAY_NAME } from '../utils/constants';
 import { getBoatEstoqueResumo } from '../utils/cotaUtils';
+import { getBoatOperationRules, formatBoatRulesSummaryBadges } from '../utils/boatRules';
+import { getTodayBrasiliaStr } from '../utils/financeOverdue';
+import {
+  fetchMarinaFinancialBlocks,
+  EMPTY_MARINA_FINANCIAL_BLOCKS,
+  MarinaFinancialBlocksMap,
+} from '../utils/marinaFinancialStatus';
 import { generateAvisoSaidaPDF } from '../utils/pdfGenerator';
 import {
   createGoogleCalendarEvent,
@@ -50,6 +57,11 @@ import {
   MarinaClosedDate,
   formatClosedDateBR,
 } from '../hooks/useMarinaClosedDates';
+import ReservationDatePicker, { OccupiedDateInfo } from './reservation/ReservationDatePicker';
+import ReservationOwnerSelector from './reservation/ReservationOwnerSelector';
+import ReservationClientContextPanel from './reservation/ReservationClientContextPanel';
+import ClientFinancialReportView from './reservation/ClientFinancialReportView';
+import { useClientFinancialData } from './reservation/useClientFinancialData';
 import {
   PageHeader,
   KpiCard,
@@ -80,6 +92,8 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  Combobox,
+  type ComboboxOption,
   Skeleton,
   EmptyState,
   useConfirm,
@@ -1907,37 +1921,38 @@ interface NewBookingModalProps {
 }
 
 function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose, onSuccess }: NewBookingModalProps) {
+  const todayStrBrasilia = useMemo(() => getTodayBrasiliaStr(), []);
+  const [allReservations] = useState<Reserva[]>(() => reservationDB.getAll());
+  const [boatTypeFilter, setBoatTypeFilter] = useState<'all' | 'lancha' | 'jet'>('all');
   const [selectedBoatId, setSelectedBoatId] = useState('');
   const [selectedClientId, setSelectedClientId] = useState('');
-  const [bookingMode, setBookingMode] = useState<'single' | 'distinct'>('single');
-  const [date, setDate] = useState(defaultDate);
+  const [bookingMode, setBookingMode] = useState<'single' | 'range' | 'distinct'>('single');
+  const [date, setDate] = useState(defaultDate || todayStrBrasilia);
+  const [rangeStart, setRangeStart] = useState(defaultDate || todayStrBrasilia);
+  const [rangeEnd, setRangeEnd] = useState(defaultDate || todayStrBrasilia);
   const [distinctDates, setDistinctDates] = useState<string[]>([]);
-  const [distinctInput, setDistinctInput] = useState(defaultDate);
   const [observacoes, setObservacoes] = useState('');
   const [finalidadeComercial, setFinalidadeComercial] = useState<'sea_trial' | 'evento' | 'midia' | 'institucional'>('sea_trial');
   const [cotaUtilizada, setCotaUtilizada] = useState<string>('');
-  const [boatBlocks, setBoatBlocks] = useState<{
-    byBoatId: Record<string, any>;
-    byBoatClient: Record<string, any>;
-  }>({ byBoatId: {}, byBoatClient: {} });
+  const [modalView, setModalView] = useState<'booking' | 'financial_report' | 'generate_invoice'>('booking');
+  const [mobileTab, setMobileTab] = useState<'booking' | 'client'>('booking');
+  const [boatBlocks, setBoatBlocks] = useState<MarinaFinancialBlocksMap>(EMPTY_MARINA_FINANCIAL_BLOCKS);
 
-  useEffect(() => {
-    const token = localStorage.getItem('admin_token');
-    if (!token) return;
-    fetch('/api/marina/bloqueios-financeiros', {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => {
-        if (d) {
-          setBoatBlocks({
-            byBoatId: d.byBoatId || {},
-            byBoatClient: d.byBoatClient || {}
-          });
-        }
+  const refreshFinancialBlocks = useCallback((force = false) => {
+    fetchMarinaFinancialBlocks(force)
+      .then((res) => {
+        if (res) setBoatBlocks(res);
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    refreshFinancialBlocks(false);
+  }, [refreshFinancialBlocks]);
+
+  useEffect(() => {
+    setModalView('booking');
+  }, [selectedClientId]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1950,6 +1965,30 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     observacoes: string;
     isGoogleSynced: boolean;
   } | null>(null);
+
+  const getDatesInRange = (startStr: string, endStr: string): string[] => {
+    const dates: string[] = [];
+    const start = new Date(startStr + 'T12:00:00');
+    const end = new Date(endStr + 'T12:00:00');
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) return [];
+    const current = new Date(start);
+    while (current <= end) {
+      const y = current.getFullYear();
+      const m = String(current.getMonth() + 1).padStart(2, '0');
+      const d = String(current.getDate()).padStart(2, '0');
+      dates.push(`${y}-${m}-${d}`);
+      current.setDate(current.getDate() + 1);
+    }
+    return dates;
+  };
+
+  const selectedBoatObj = useMemo(
+    () => boats.find(b => b.id === selectedBoatId) || null,
+    [boats, selectedBoatId]
+  );
+
+  const boatRules = useMemo(() => getBoatOperationRules(selectedBoatObj), [selectedBoatObj]);
+  const boatRuleBadges = useMemo(() => formatBoatRulesSummaryBadges(selectedBoatObj), [selectedBoatObj]);
 
   const boatStockResumo = useMemo(() => {
     if (!selectedBoatId) return null;
@@ -1998,11 +2037,34 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
     });
   }, [selectedBoatId, boats, boatStockResumo]);
 
-  const boatOptions: SelectOption[] = useMemo(() => {
-    return boats.map(b => ({
+  const selectedClientObj = useMemo(
+    () => availableOwners.find(o => o.id === selectedClientId) || null,
+    [availableOwners, selectedClientId]
+  );
+
+  const isSelectedCommercial = Boolean(
+    selectedClientId &&
+      (isInternalMexicano(selectedClientId) || isInternalMexicano(selectedClientObj?.nome))
+  );
+
+  const {
+    summary: financialSummary,
+    loading: financialLoading,
+    error: financialError,
+    refresh: refreshClientFinancial,
+  } = useClientFinancialData(selectedClientId || null, { skip: isSelectedCommercial });
+
+  const filteredBoats = useMemo(() => {
+    if (boatTypeFilter === 'all') return boats;
+    return boats.filter(b => b.tipo === boatTypeFilter);
+  }, [boats, boatTypeFilter]);
+
+  const boatComboboxOptions: ComboboxOption[] = useMemo(() => {
+    return filteredBoats.map(b => ({
       value: b.id,
-      label: `${getBoatCode(b)} - ${b.nome}`,
-      sublabel: `${b.tipo === 'jet' ? 'Jet Ski' : 'Lancha'}${b.emManutencao ? ' • Em Manutenção' : ''}`,
+      label: `${getBoatCode(b)} (${b.tipo === 'jet' ? 'Jet Ski' : 'Lancha'})`,
+      sublabel: b.nome,
+      keywords: `${b.nome} ${getBoatCode(b)} ${b.tipo === 'jet' ? 'jet ski' : 'lancha'}`,
       badge: b.emManutencao ? (
         <Badge variant="destructive" className="text-[9px] uppercase gap-0.5">
           <Wrench className="w-2.5 h-2.5" />
@@ -2010,61 +2072,77 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
         </Badge>
       ) : undefined
     }));
-  }, [boats]);
+  }, [filteredBoats]);
 
-  const clientOptions: SelectOption[] = useMemo(() => {
-    return availableOwners.map(c => {
-      const isMex = isInternalMexicano(c.id) || isInternalMexicano(c.nome);
-      const isInactive = c.status === 'inativo';
-      const isOverdue = c.statusFinanceiro === 'inadimplente';
+  const closedDatesMap = useMemo(() => {
+    const map: Record<string, MarinaClosedDate> = {};
+    marinaDatasFechadas.forEach(item => {
+      if (item?.data) map[item.data] = item;
+    });
+    return map;
+  }, [marinaDatasFechadas]);
 
-      if (isMex) {
-        const disponiveisCount = boatStockResumo?.cotasDisponiveis || 1;
-        return {
-          value: c.id,
-          label: `${MEXICANO_INTERNAL_DISPLAY_NAME} (Uso Comercial / Test Drive)`,
-          sublabel: `Estoque Comercial • ${disponiveisCount} cota(s) disponível(is) para agendamento`,
-          badge: (
-            <Badge variant="warning" className="text-[10px]">
-              COMERCIAL
-            </Badge>
-          )
+  const occupiedDatesMap = useMemo(() => {
+    const map: Record<string, OccupiedDateInfo> = {};
+    if (!selectedBoatId) return map;
+    allReservations.forEach(r => {
+      if (
+        r.embarcacaoId === selectedBoatId &&
+        String(r.status || '').toLowerCase() !== 'cancelado' &&
+        r.data
+      ) {
+        const owner = clientDB.getById(r.clienteId);
+        const ownerName = owner ? owner.nome.trim().split(/\s+/).slice(0, 2).join(' ') : 'Reservado';
+        map[r.data] = {
+          clientName: ownerName,
+          status: r.status || 'agendado'
         };
       }
-
-      return {
-        value: c.id,
-        label: c.nome,
-        sublabel: `${c.cota ? `Cota ${c.cota}` : 'Sem cota definida'}${c.telefone ? ` • ${c.telefone}` : ''}`,
-        disabled: isInactive,
-        badge: (
-          <div className="flex items-center gap-1">
-            {isOverdue && (
-              <Badge variant="destructive" className="text-[9px]">
-                Inadimplente
-              </Badge>
-            )}
-            {isInactive && (
-              <Badge variant="secondary" className="text-[9px]">
-                Inativo
-              </Badge>
-            )}
-          </div>
-        )
-      };
     });
-  }, [availableOwners, boatStockResumo]);
+    return map;
+  }, [selectedBoatId, allReservations]);
 
-  const handleAddDistinctDate = () => {
-    if (!distinctInput) return;
-    if (!distinctDates.includes(distinctInput)) {
-      setDistinctDates(prev => [...prev, distinctInput].sort());
-    }
-  };
+  const activeCountsByClientId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!selectedBoatId) return counts;
+    allReservations.forEach(r => {
+      if (
+        r.embarcacaoId === selectedBoatId &&
+        String(r.status || '').toLowerCase() !== 'cancelado' &&
+        r.data >= todayStrBrasilia &&
+        r.clienteId
+      ) {
+        counts[r.clienteId] = (counts[r.clienteId] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [selectedBoatId, allReservations, todayStrBrasilia]);
 
-  const handleRemoveDistinctDate = (dToRemove: string) => {
-    setDistinctDates(prev => prev.filter(d => d !== dToRemove));
-  };
+  const blockedByClientId = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    if (!selectedBoatId) return map;
+    availableOwners.forEach(o => {
+      const bc = boatBlocks.byBoatClient[`${selectedBoatId}::${o.id}`];
+      if (bc?.blocked) map[o.id] = true;
+    });
+    return map;
+  }, [selectedBoatId, availableOwners, boatBlocks]);
+
+  const selectedClientBlockInfo = useMemo(() => {
+    if (!selectedBoatId || !selectedClientId) return null;
+    return (
+      boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClientId}`] ||
+      (boatBlocks.byBoatId[selectedBoatId]?.isBoatWideBlock ? boatBlocks.byBoatId[selectedBoatId] : null)
+    );
+  }, [selectedBoatId, selectedClientId, boatBlocks]);
+
+  const targetDatesList = useMemo(() => {
+    if (bookingMode === 'single') return date ? [date] : [];
+    if (bookingMode === 'range') return getDatesInRange(rangeStart, rangeEnd);
+    return distinctDates.filter(Boolean);
+  }, [bookingMode, date, rangeStart, rangeEnd, distinctDates]);
+
+  const selectedClientActiveCount = selectedClientId ? activeCountsByClientId[selectedClientId] || 0 : 0;
 
   const handleFinish = () => {
     if (confirmedData) {
@@ -2103,15 +2181,15 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
       return;
     }
 
-    const datesToBook: string[] = (
-      bookingMode === 'single' ? [date] : distinctDates
-    ).filter(Boolean);
+    const datesToBook: string[] = targetDatesList.filter(Boolean);
 
     if (datesToBook.length === 0) {
       setErrorMsg(
         bookingMode === 'distinct'
           ? 'Por favor, adicione pelo menos uma data para a reserva.'
-          : 'Por favor, informe a data da saída.'
+          : bookingMode === 'range'
+            ? 'Selecione uma data inicial e final válida.'
+            : 'Por favor, informe a data da saída.'
       );
       return;
     }
@@ -2212,22 +2290,33 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
 
     return (
       <Dialog open onOpenChange={(open) => { if (!open) handleFinish(); }}>
-        <DialogContent className="max-w-4xl max-h-[90dvh] flex flex-col p-0 gap-0">
-          <DialogHeader className="px-6 py-4 border-b border-border bg-muted/40 shrink-0">
-            <div className="flex items-center gap-3">
+        <DialogContent
+          showCloseButton={false}
+          className="w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] max-w-4xl max-h-[94dvh] flex flex-col p-0 gap-0"
+        >
+          <DialogHeader className="px-5 py-3.5 border-b border-border bg-muted/40 shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
-              <div>
-                <DialogTitle className="text-base">Reserva Confirmada com Sucesso!</DialogTitle>
-                <DialogDescription className="text-xs">
+              <div className="min-w-0">
+                <DialogTitle className="text-base truncate">Reserva Confirmada com Sucesso!</DialogTitle>
+                <DialogDescription className="text-xs truncate">
                   O agendamento foi salvo. Confira o calendário da embarcação abaixo.
                 </DialogDescription>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleFinish}
+              aria-label="Fechar"
+              className="size-11 rounded-xl inline-flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors touch-manipulation cursor-pointer shrink-0"
+            >
+              <X className="size-5" />
+            </button>
           </DialogHeader>
 
-          <div className="p-6 space-y-5 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
+          <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
             <div className="bg-muted/40 border border-border rounded-xl p-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 <div>
@@ -2304,8 +2393,8 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
             </div>
           </div>
 
-          <DialogFooter className="px-6 py-3.5 border-t border-border bg-muted/40 shrink-0">
-            <Button type="button" onClick={handleFinish}>
+          <DialogFooter className="px-5 py-3.5 border-t border-border bg-muted/40 shrink-0">
+            <Button type="button" onClick={handleFinish} className="h-12 px-6 rounded-xl font-bold touch-manipulation">
               <Check className="w-4 h-4" />
               <span>Concluir e Fechar</span>
             </Button>
@@ -2317,316 +2406,414 @@ function NewBookingModal({ defaultDate, boats, marinaDatasFechadas = [], onClose
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-lg max-h-[90dvh] flex flex-col p-0 gap-0">
-        <DialogHeader className="px-6 py-4 border-b border-border shrink-0">
-          <DialogTitle className="text-base">Nova Reserva / Agendamento</DialogTitle>
-          <DialogDescription className="text-xs">
-            Realize o agendamento de saída para embarcação cotizada.
-          </DialogDescription>
+      <DialogContent
+        showCloseButton={false}
+        className="w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] max-w-4xl lg:max-w-5xl max-h-[94dvh] flex flex-col p-0 gap-0 overflow-hidden"
+      >
+        <DialogHeader className="px-4 sm:px-6 py-3.5 border-b border-border shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+          <div className="min-w-0">
+            <DialogTitle className="text-base sm:text-lg truncate">
+              {modalView === 'financial_report'
+                ? 'Relatório Financeiro do Cliente'
+                : modalView === 'generate_invoice'
+                  ? 'Gerar Fatura (Asaas)'
+                  : 'Nova Reserva / Agendamento'}
+            </DialogTitle>
+            <DialogDescription className="text-xs truncate">
+              {modalView === 'booking'
+                ? 'Realize o agendamento de saída para embarcação cotizada.'
+                : selectedClientObj?.nome || 'Consulta financeira integrada.'}
+            </DialogDescription>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar modal"
+            className="size-11 rounded-xl inline-flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors touch-manipulation cursor-pointer shrink-0"
+          >
+            <X className="size-5" />
+          </button>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-          <div className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
-            {errorMsg && (
-              <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-3 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {/* 1. Embarcação */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase">Embarcação *</Label>
-              <SearchableSelect
-                options={boatOptions}
-                value={selectedBoatId}
-                onChange={(val) => {
-                  setSelectedBoatId(val);
-                  setSelectedClientId('');
-                }}
-                placeholder="Selecione uma embarcação..."
-                searchPlaceholder="Pesquisar por nome ou código..."
-                buttonClassName="w-full bg-card border border-input rounded-lg px-3.5 py-2.5 text-sm text-foreground outline-none flex items-center justify-between"
-              />
-              {selectedBoatId && boats.find(b => b.id === selectedBoatId)?.emManutencao && (
-                <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 p-2.5 rounded-lg text-amber-800 dark:text-amber-300 text-xs mt-1.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso de Manutenção</span>
-                    <span className="leading-tight">A embarcação selecionada encontra-se marcada em manutenção.</span>
-                  </div>
-                </div>
-              )}
+        {modalView !== 'booking' && selectedClientObj && !isSelectedCommercial ? (
+          <ClientFinancialReportView
+            client={selectedClientObj}
+            summary={financialSummary}
+            loading={financialLoading}
+            error={financialError}
+            initialMode={modalView === 'generate_invoice' ? 'invoice' : 'report'}
+            onBack={() => setModalView('booking')}
+            onRefresh={() => {
+              refreshClientFinancial();
+              refreshFinancialBlocks(true);
+            }}
+            onInvoiceGenerated={() => {
+              refreshClientFinancial();
+              refreshFinancialBlocks(true);
+            }}
+            blockReason={selectedClientBlockInfo?.blocked ? selectedClientBlockInfo.motivo || 'Cliente com bloqueio financeiro.' : null}
+          />
+        ) : (
+          <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            {/* Mobile Tabs (< md) */}
+            <div className="md:hidden grid grid-cols-2 border-b border-border bg-muted/30 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileTab('booking')}
+                className={cn(
+                  'min-h-[48px] px-3 text-xs font-bold border-b-2 transition-colors touch-manipulation cursor-pointer flex items-center justify-center gap-1.5',
+                  mobileTab === 'booking'
+                    ? 'border-primary text-primary bg-card'
+                    : 'border-transparent text-muted-foreground'
+                )}
+              >
+                <span>Dados da Reserva</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('client')}
+                className={cn(
+                  'min-h-[48px] px-3 text-xs font-bold border-b-2 transition-colors touch-manipulation cursor-pointer flex items-center justify-center gap-1.5',
+                  mobileTab === 'client'
+                    ? 'border-primary text-primary bg-card'
+                    : 'border-transparent text-muted-foreground'
+                )}
+              >
+                <span>Cliente & Finan.</span>
+                {selectedClientId && (
+                  <Badge
+                    variant={
+                      !isSelectedCommercial &&
+                      (financialSummary.overdueReceivables.length > 0 || selectedClientBlockInfo?.blocked)
+                        ? 'destructive'
+                        : 'secondary'
+                    }
+                    className="text-[10px] py-0 px-1.5 tabular-nums"
+                  >
+                    {selectedClientActiveCount}
+                  </Badge>
+                )}
+              </button>
             </div>
 
-            {/* 2. Cotista / Coproprietário */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase">Cotista / Coproprietário *</Label>
-              <SearchableSelect
-                options={clientOptions}
-                value={selectedClientId}
-                onChange={(val) => setSelectedClientId(val)}
-                disabled={!selectedBoatId || availableOwners.length === 0}
-                placeholder={
-                  !selectedBoatId
-                    ? 'Selecione primeiro a embarcação'
-                    : availableOwners.length === 0
-                      ? 'Nenhum cotista vinculado a este barco'
-                      : 'Selecione o cotista / coproprietário...'
-                }
-                searchPlaceholder="Pesquisar por nome ou telefone..."
-                buttonClassName="w-full bg-card border border-input rounded-lg px-3.5 py-2.5 text-sm text-foreground outline-none flex items-center justify-between disabled:bg-muted disabled:text-muted-foreground"
-              />
-              {selectedClientId && (() => {
-                const selectedOwner = availableOwners.find(o => o.id === selectedClientId);
-                const clientBlockInfo = selectedBoatId ? boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClientId}`] : null;
-                const isOverdue = selectedOwner?.statusFinanceiro === 'inadimplente' || Boolean(clientBlockInfo?.blocked);
-                if (!isOverdue) return null;
-                return (
-                  <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-lg text-rose-800 dark:text-rose-300 text-xs mt-1.5">
+            {/* 2-Column Tablet/Desktop Body */}
+            <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-hidden">
+              {/* Left Column */}
+              <div
+                className={cn(
+                  'md:col-span-7 overflow-y-auto p-4 sm:p-6 space-y-5 subtle-scrollbar',
+                  mobileTab !== 'booking' && 'hidden md:block'
+                )}
+              >
+                {errorMsg && (
+                  <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3.5 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso Financeiro</span>
-                      <span className="leading-tight">
-                        {clientBlockInfo?.motivo
-                          ? `${clientBlockInfo.motivo} `
-                          : 'Cliente com pendência financeira (Inadimplente). '}
-                        {selectedOwner?.observacoesFinanceiras ? `${selectedOwner.observacoesFinanceiras} ` : ''}
-                        <span className="opacity-80">(Como administrador, você ainda pode confirmar esta reserva.)</span>
-                      </span>
-                    </div>
+                    <span>{errorMsg}</span>
                   </div>
-                );
-              })()}
-              {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.status === 'inativo' && (
-                <div className="flex items-start gap-2 bg-muted border border-border p-2.5 rounded-lg text-foreground text-xs mt-1.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" />
-                  <div>
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">Cadastro Inativo</span>
-                    <span className="leading-tight text-muted-foreground">
-                      Este cliente está com o cadastro inativo. Reative-o na tela de Clientes antes de prosseguir.
-                    </span>
-                  </div>
-                </div>
-              )}
+                )}
 
-              {/* PAINEL DE DIREITO DE USO COMERCIAL */}
-              {selectedClientId && (isInternalMexicano(selectedClientId) || isInternalMexicano(availableOwners.find(o => o.id === selectedClientId)?.nome)) && (
-                <div className="mt-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-3 animate-in fade-in">
-                  <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-xs">
-                    <Anchor className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                    <span>Direito de Uso Comercial — Agendamento de Fração em Estoque</span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground leading-relaxed">
-                    Como a <strong>El Mexicano</strong> detém a titularidade das cotas não vendidas, este agendamento reserva uma fração do estoque para demonstrações, respeitando a agenda dos cotistas reais e manutenções.
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                    <div className="space-y-1">
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
-                        Finalidade do Uso *
-                      </Label>
-                      <Select value={finalidadeComercial} onValueChange={(v) => setFinalidadeComercial(v as any)}>
-                        <SelectTrigger className="h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="sea_trial">Test Drive de Venda</SelectItem>
-                          <SelectItem value="evento">Evento Comercial / Demonstração</SelectItem>
-                          <SelectItem value="midia">Captação de Mídia / Marketing</SelectItem>
-                          <SelectItem value="institucional">Uso Institucional Mexicano</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
-                        Cota de Estoque Utilizada
-                      </Label>
-                      <Select
-                        value={cotaUtilizada || (boatStockResumo?.listaDisponiveis?.[0] ?? 'C1')}
-                        onValueChange={setCotaUtilizada}
-                      >
-                        <SelectTrigger className="h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {boatStockResumo?.listaDisponiveis && boatStockResumo.listaDisponiveis.length > 0 ? (
-                            boatStockResumo.listaDisponiveis.map(cCode => (
-                              <SelectItem key={cCode} value={cCode}>
-                                {cCode} (Estoque El Mexicano)
-                              </SelectItem>
-                            ))
-                          ) : (
-                            <SelectItem value="C1">C1 (Estoque El Mexicano)</SelectItem>
+                {/* 1. Embarcação */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      1. Embarcação *
+                    </Label>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'Todas' },
+                          { id: 'lancha', label: 'Lanchas' },
+                          { id: 'jet', label: 'Jet Skis' },
+                        ] as const
+                      ).map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBoatTypeFilter(opt.id)}
+                          className={cn(
+                            'min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold border transition-colors touch-manipulation cursor-pointer',
+                            boatTypeFilter === opt.id
+                              ? 'bg-primary text-primary-foreground border-primary'
+                              : 'bg-card text-muted-foreground border-border hover:bg-muted'
                           )}
-                        </SelectContent>
-                      </Select>
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
+
+                  <Combobox
+                    options={boatComboboxOptions}
+                    value={selectedBoatId}
+                    onValueChange={(val) => {
+                      setSelectedBoatId(val);
+                      setSelectedClientId('');
+                    }}
+                    placeholder="Selecione uma embarcação..."
+                    searchPlaceholder="Pesquisar por nome, código ou tipo..."
+                    emptyText="Nenhuma embarcação correspondente"
+                    clearable
+                    className="h-12 text-sm rounded-xl touch-manipulation"
+                    contentClassName="z-[60]"
+                  />
+
+                  {selectedBoatObj && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <Badge variant={boatRuleBadges.isCustom ? 'warning' : 'secondary'} className="text-[10px]">
+                        {boatRuleBadges.activeLimitLabel}
+                      </Badge>
+                      <Badge variant={boatRuleBadges.isCustom ? 'warning' : 'secondary'} className="text-[10px]">
+                        {boatRuleBadges.weekendRuleLabel}
+                      </Badge>
+                    </div>
+                  )}
+
+                  {selectedBoatObj?.emManutencao && (
+                    <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl text-amber-800 dark:text-amber-300 text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso de Manutenção</span>
+                        <span className="leading-tight">A embarcação selecionada encontra-se marcada em manutenção.</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            {/* 3. Modo de Agendamento */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase">Tipo de Agendamento</Label>
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={bookingMode === 'single' ? 'default' : 'outline'}
-                  onClick={() => setBookingMode('single')}
-                >
-                  Um Dia
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={bookingMode === 'distinct' ? 'default' : 'outline'}
-                  onClick={() => setBookingMode('distinct')}
-                >
-                  Dias Distintos
-                </Button>
-              </div>
-            </div>
+                {/* 2. Cotista / Coproprietário */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    2. Cotista / Coproprietário *
+                  </Label>
+                  <ReservationOwnerSelector
+                    boatSelected={Boolean(selectedBoatId)}
+                    owners={availableOwners}
+                    selectedClientId={selectedClientId}
+                    onSelectClient={(val) => setSelectedClientId(val)}
+                    activeCountsByClientId={activeCountsByClientId}
+                    maxActiveBookings={boatRules.maxReservasAtivas}
+                    blockedByClientId={blockedByClientId}
+                    commercialStockCount={boatStockResumo?.cotasDisponiveis || 1}
+                  />
 
-            {bookingMode === 'single' ? (
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold uppercase">Data da Saída *</Label>
-                <Input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  required
-                />
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase">
-                  Datas da Saída (Dias Distintos) *
-                </Label>
-                <div className="flex gap-2">
-                  <Input
-                    type="date"
-                    value={distinctInput}
-                    onChange={(e) => setDistinctInput(e.target.value)}
-                    className="flex-1"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddDistinctDate();
+                  {selectedClientObj?.status === 'inativo' && (
+                    <div className="flex items-start gap-2 bg-muted border border-border p-3 rounded-xl text-foreground text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" />
+                      <div>
+                        <span className="font-bold uppercase tracking-wider block text-[10px]">Cadastro Inativo</span>
+                        <span className="leading-tight text-muted-foreground">
+                          Este cliente está com o cadastro inativo. Reative-o na tela de Clientes antes de prosseguir.
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PAINEL DE DIREITO DE USO COMERCIAL */}
+                  {isSelectedCommercial && (
+                    <div className="mt-2 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-3">
+                      <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-xs">
+                        <Anchor className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                        <span>Direito de Uso Comercial — Agendamento de Fração em Estoque</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Como a <strong>El Mexicano</strong> detém a titularidade das cotas não vendidas, este agendamento reserva uma fração do estoque para demonstrações, respeitando a agenda dos cotistas reais e manutenções.
+                      </p>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                        <div className="space-y-1">
+                          <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                            Finalidade do Uso *
+                          </Label>
+                          <Select value={finalidadeComercial} onValueChange={(v) => setFinalidadeComercial(v as any)}>
+                            <SelectTrigger className="h-10 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="sea_trial">Test Drive de Venda</SelectItem>
+                              <SelectItem value="evento">Evento Comercial / Demonstração</SelectItem>
+                              <SelectItem value="midia">Captação de Mídia / Marketing</SelectItem>
+                              <SelectItem value="institucional">Uso Institucional Mexicano</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label className="text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                            Cota de Estoque Utilizada
+                          </Label>
+                          <Select
+                            value={cotaUtilizada || (boatStockResumo?.listaDisponiveis?.[0] ?? 'C1')}
+                            onValueChange={setCotaUtilizada}
+                          >
+                            <SelectTrigger className="h-10 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {boatStockResumo?.listaDisponiveis && boatStockResumo.listaDisponiveis.length > 0 ? (
+                                boatStockResumo.listaDisponiveis.map(cCode => (
+                                  <SelectItem key={cCode} value={cCode}>
+                                    {cCode} (Estoque El Mexicano)
+                                  </SelectItem>
+                                ))
+                              ) : (
+                                <SelectItem value="C1">C1 (Estoque El Mexicano)</SelectItem>
+                              )}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Modo de Agendamento + Touch Calendar */}
+                <div className="space-y-2.5">
+                  <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    3. Data(s) da Saída *
+                  </Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Button
+                      type="button"
+                      variant={bookingMode === 'single' ? 'default' : 'outline'}
+                      onClick={() => setBookingMode('single')}
+                      className="h-11 rounded-xl text-xs font-bold touch-manipulation"
+                    >
+                      Dia Único
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={bookingMode === 'range' ? 'default' : 'outline'}
+                      onClick={() => setBookingMode('range')}
+                      className="h-11 rounded-xl text-xs font-bold touch-manipulation"
+                    >
+                      Período
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={bookingMode === 'distinct' ? 'default' : 'outline'}
+                      onClick={() => setBookingMode('distinct')}
+                      className="h-11 rounded-xl text-xs font-bold touch-manipulation"
+                    >
+                      Dias Distintos
+                    </Button>
+                  </div>
+
+                  <ReservationDatePicker
+                    mode={bookingMode}
+                    singleDate={date}
+                    onSingleDateChange={(ymd) => {
+                      setDate(ymd);
+                      if (bookingMode === 'single') {
+                        setRangeStart(ymd);
+                        setRangeEnd(ymd);
                       }
                     }}
+                    rangeStart={rangeStart}
+                    rangeEnd={rangeEnd}
+                    onRangeChange={(s, e) => {
+                      setRangeStart(s);
+                      setRangeEnd(e);
+                    }}
+                    distinctDates={distinctDates}
+                    onDistinctDatesChange={setDistinctDates}
+                    occupiedDatesMap={occupiedDatesMap}
+                    closedDatesMap={closedDatesMap}
+                    todayStr={todayStrBrasilia}
                   />
-                  <Button type="button" size="sm" onClick={handleAddDistinctDate} className="shrink-0">
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Adicionar</span>
-                  </Button>
                 </div>
 
-                {distinctDates.length > 0 ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>{distinctDates.length} {distinctDates.length === 1 ? 'dia selecionado' : 'dias selecionados'}:</span>
-                      <button
-                        type="button"
-                        onClick={() => setDistinctDates([])}
-                        className="text-destructive hover:underline cursor-pointer font-medium"
-                      >
-                        Limpar todos
-                      </button>
+                {/* Marina Closed Dates Alert */}
+                {(() => {
+                  const matchedClosed = targetDatesList
+                    .map(d => marinaDatasFechadas.find(cd => cd.data === d))
+                    .filter((x): x is MarinaClosedDate => Boolean(x));
+                  if (matchedClosed.length === 0) return null;
+                  return (
+                    <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3.5 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5">
+                      <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <span className="font-bold uppercase tracking-wider block text-[10px]">
+                          Atenção: Marina Fechada na(s) data(s) selecionada(s)
+                        </span>
+                        <ul className="space-y-0.5 text-[11px]">
+                          {matchedClosed.map(item => (
+                            <li key={item.data}>
+                              <strong>{formatClosedDateBR(item.data)}</strong>
+                              {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 bg-muted/50 border border-border rounded-lg subtle-scrollbar">
-                      {distinctDates.map(dStr => {
-                        const p = new Date(dStr + 'T12:00:00');
-                        const formatted = isNaN(p.getTime())
-                          ? dStr
-                          : p.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
-                        const closedMatch = marinaDatasFechadas.find(cd => cd.data === dStr);
-                        return (
-                          <Badge
-                            key={dStr}
-                            variant={closedMatch ? 'destructive' : 'secondary'}
-                            title={closedMatch ? `Marina fechada: ${closedMatch.motivo || 'Fechamento programado'}` : undefined}
-                            className="gap-1.5 py-1 px-2 text-xs"
-                          >
-                            {closedMatch ? (
-                              <CalendarOff className="w-3 h-3" />
-                            ) : (
-                              <CalendarIcon className="w-3 h-3" />
-                            )}
-                            <span>{formatted}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDistinctDate(dStr)}
-                              className="opacity-70 hover:text-destructive cursor-pointer ml-0.5"
-                              title="Remover data"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </Badge>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground bg-muted/50 border border-border rounded-lg p-2.5 text-center">
-                    Nenhum dia adicionado ainda. Escolha a data acima e clique em "Adicionar".
-                  </p>
-                )}
+                  );
+                })()}
+
+                {/* 4. Observações */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    4. Observações (Opcional)
+                  </Label>
+                  <Textarea
+                    value={observacoes}
+                    onChange={(e) => setObservacoes(e.target.value)}
+                    placeholder="Ex: Saída com marinheiro, solicitação de gelo, etc..."
+                    rows={3}
+                    className="resize-none rounded-xl text-sm"
+                  />
+                </div>
               </div>
-            )}
 
-            {/* Marina Closed Dates Alert */}
-            {(() => {
-              const targetList = bookingMode === 'single' ? (date ? [date] : []) : distinctDates;
-              const matchedClosed = targetList
-                .map(d => marinaDatasFechadas.find(cd => cd.data === d))
-                .filter((x): x is MarinaClosedDate => Boolean(x));
-              if (matchedClosed.length === 0) return null;
-              return (
-                <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg p-3 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5">
-                  <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">
-                      Atenção: Marina Fechada na(s) data(s) selecionada(s)
-                    </span>
-                    <ul className="space-y-0.5 text-[11px]">
-                      {matchedClosed.map(item => (
-                        <li key={item.data}>
-                          <strong>{formatClosedDateBR(item.data)}</strong>
-                          {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* 4. Observações */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase">Observações (Opcional)</Label>
-              <Textarea
-                value={observacoes}
-                onChange={(e) => setObservacoes(e.target.value)}
-                placeholder="Ex: Saída com marinheiro, solicitação de gelo, etc..."
-                rows={2}
-              />
+              {/* Right Column: Client Context Panel */}
+              <div
+                className={cn(
+                  'md:col-span-5 md:border-l border-border bg-muted/20 overflow-y-auto p-4 sm:p-5 subtle-scrollbar',
+                  mobileTab !== 'client' && 'hidden md:block'
+                )}
+              >
+                <ReservationClientContextPanel
+                  client={selectedClientObj}
+                  selectedBoat={selectedBoatObj}
+                  allBoats={boats}
+                  allReservations={allReservations}
+                  targetDateForMonth={date || rangeStart}
+                  todayStr={todayStrBrasilia}
+                  boatRules={boatRules}
+                  boatBlockInfo={selectedClientBlockInfo}
+                  financialSummary={financialSummary}
+                  financialLoading={financialLoading}
+                  financialError={financialError}
+                  onRefreshFinancial={() => {
+                    refreshClientFinancial();
+                    refreshFinancialBlocks(true);
+                  }}
+                  onExpandFinancialReport={() => setModalView('financial_report')}
+                  onOpenInvoiceGenerator={() => setModalView('generate_invoice')}
+                  isCommercialInternal={isSelectedCommercial}
+                />
+              </div>
             </div>
-          </div>
 
-          <DialogFooter className="p-4 sm:px-6 border-t border-border bg-muted/40 flex flex-row justify-end gap-2 shrink-0">
-            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
-              Cancelar
-            </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              <span>{isSubmitting ? 'Salvando...' : 'Confirmar Reserva'}</span>
-            </Button>
-          </DialogFooter>
-        </form>
+            <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2.5 p-4 sm:px-6 border-t border-border bg-muted/40 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="flex-1 h-12 rounded-xl font-semibold touch-manipulation"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={isSubmitting}
+                className="flex-1 h-12 rounded-xl font-bold touch-manipulation"
+              >
+                {isSubmitting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                <span>{isSubmitting ? 'Salvando...' : 'Confirmar Reserva'}</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -38,6 +38,10 @@ export const EMPTY_INVENTORY: FuelInventory = {
   ultimaAtualizacao: new Date().toLocaleDateString('pt-BR')
 };
 
+export function getFuelAuthToken(): string {
+  return localStorage.getItem('admin_token') || localStorage.getItem('marina_token') || '';
+}
+
 export function getFuelInventory(): FuelInventory {
   const saved = localStorage.getItem('marina_fuel_inventory');
   if (saved) {
@@ -66,7 +70,7 @@ export async function saveFuelInventory(inv: FuelInventory): Promise<void> {
   localStorage.setItem('marina_fuel_inventory', JSON.stringify(inv));
 
   // Sync com o servidor / banco de dados
-  const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+  const token = getFuelAuthToken();
   const res = await fetch('/api/fuel/inventory', {
     method: 'POST',
     headers: {
@@ -97,7 +101,7 @@ export async function saveFuelHistory(history: FuelHistoryEntry[]): Promise<void
   localStorage.setItem('marina_fuel_history', JSON.stringify(history));
 
   // Sync com o servidor / banco de dados
-  const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+  const token = getFuelAuthToken();
   const res = await fetch('/api/fuel/history', {
     method: 'POST',
     headers: {
@@ -134,7 +138,7 @@ export async function resetFuelDataToZero(): Promise<void> {
   localStorage.removeItem('marina_tanks_history');
 
   try {
-    const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+    const token = getFuelAuthToken();
     await fetch('/api/fuel/reset', {
       method: 'POST',
       headers: {
@@ -150,18 +154,24 @@ export async function resetFuelDataToZero(): Promise<void> {
 /**
  * Deduct liters when an embarcação is refueled at the pier
  */
-export async function consumeFuelForEmbarcacao(litros: number, barcoNome: string, operador: string): Promise<boolean> {
+export async function consumeFuelForEmbarcacao(litros: number, barcoNome: string, operador: string, dataRef?: string): Promise<boolean> {
   if (litros <= 0) return false;
   
   try {
-    const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+    const token = getFuelAuthToken();
     const res = await fetch('/api/fuel/consume', {
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
       },
-      body: JSON.stringify({ litros, barcoNome, operador, detalhes: `Abastecimento de ${litros}L na embarcação ${barcoNome}` })
+      body: JSON.stringify({
+        litros,
+        barcoNome,
+        operador,
+        detalhes: `Abastecimento de ${litros}L na embarcação ${barcoNome}`,
+        ...(dataRef ? { dataRef } : {}),
+      })
     });
     
     if (res.ok) {
@@ -220,18 +230,18 @@ export async function consumeFuelForEmbarcacao(litros: number, barcoNome: string
 /**
  * Restore liters to pier galões (e.g. cancellation or reduction)
  */
-export async function restoreFuelForEmbarcacao(litros: number, motivo: string, operador?: string): Promise<boolean> {
+export async function restoreFuelForEmbarcacao(litros: number, motivo: string, operador?: string, dataRef?: string): Promise<boolean> {
   if (litros <= 0) return false;
 
   try {
-    const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+    const token = getFuelAuthToken();
     const res = await fetch('/api/fuel/restore', {
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
       },
-      body: JSON.stringify({ litros, motivo, operador })
+      body: JSON.stringify({ litros, motivo, operador, ...(dataRef ? { dataRef } : {}) })
     });
 
     if (res.ok) {
@@ -267,7 +277,7 @@ export async function appendFuelMovementApi(
   entry: Omit<FuelHistoryEntry, 'id' | 'dataHora'>,
   updatedInventory?: FuelInventory
 ): Promise<FuelHistoryEntry> {
-  const token = localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+  const token = getFuelAuthToken();
   try {
     const res = await fetch('/api/fuel/movement', {
       method: 'POST',

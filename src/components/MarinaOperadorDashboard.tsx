@@ -50,7 +50,22 @@ import { io } from 'socket.io-client';
 import { notifyServerBuildId } from '../lib/appUpdater';
 import { logAction, getAdminToken } from '../db';
 import { consumeFuelForEmbarcacao, restoreFuelForEmbarcacao, getFuelInventory } from '../utils/fuelInventory';
-import { getFuelPrice } from '../utils/constants';
+import {
+  getFuelPrice,
+  PASSEIOS_VALE_CLIENT_ID,
+  PASSEIOS_VALE_CLIENT_NAME,
+  MEXICANO_INTERNAL_CLIENT_ID,
+  MEXICANO_INTERNAL_DISPLAY_NAME,
+  PECAS_SERVICOS_CLIENT_ID,
+  PECAS_SERVICOS_CLIENT_NAME,
+  isInternalMexicano,
+  isPecasServicosClient,
+  isPasseiosValeClient,
+  isPasseiosValeBoat,
+  isPartnerFuelEntity,
+  type PartnerFuelPrices,
+} from '../utils/constants';
+import { getTodayLocalYMD, getCanonicalFuelDate, getFuelObservation } from '../utils/fuelTransactionUtils';
 import { OperationsTab } from './MarinaOperador/OperationsTab';
 import { ChecklistsTab } from './MarinaOperador/ChecklistsTab';
 import { useMarinaClosedDates, setCachedMarinaClosedDates } from '../hooks/useMarinaClosedDates';
@@ -100,7 +115,6 @@ import AdicionarFilaModal from './AdicionarFilaModal';
 import {
   EMPTY_MARINA_FINANCIAL_BLOCKS,
   fetchMarinaFinancialBlocks,
-  formatDueDateBR,
   getReservationFinancialStatus,
   type MarinaFinancialBlocksMap,
   type ReservationFinancialStatus,
@@ -211,9 +225,29 @@ export default function MarinaOperadorDashboard({ onLogout, operadorNome }: Mari
   const [fuelEmbarcacaoTarget, setFuelEmbarcacaoTarget] = useState<any>(null);
 
   const [isAvulsoFuelSelectorOpen, setIsAvulsoFuelSelectorOpen] = useState(false);
-  const [fuelTargetMode, setFuelTargetMode] = useState<'reserva' | 'embarcacao' | 'avulso'>('reserva');
+  const [fuelTargetMode, setFuelTargetMode] = useState<'reserva' | 'embarcacao' | 'avulso' | 'passeios_vale' | 'pecas_servicos'>('reserva');
   const [fuelAvulsoName, setFuelAvulsoName] = useState('');
   const [fuelSelectedClient, setFuelSelectedClient] = useState<any>(null);
+  const [partnerFuelPrices, setPartnerFuelPrices] = useState<PartnerFuelPrices>({ passeios_vale: 9, mexicano: 9, pecas_servicos: 9 });
+  const [pvBoatsState, setPvBoatsState] = useState<any[]>([]);
+
+  useEffect(() => {
+    const token = getAdminToken();
+    if (!token) return;
+    fetch('/api/fuel/partners-context', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((ctx) => {
+        if (Array.isArray(ctx?.passeiosValeEmbarcacoes)) setPvBoatsState(ctx.passeiosValeEmbarcacoes);
+        if (ctx?.prices) {
+          setPartnerFuelPrices({
+            passeios_vale: Number(ctx.prices.passeios_vale) || 9,
+            mexicano: Number(ctx.prices.mexicano) || 9,
+            pecas_servicos: Number(ctx.prices.pecas_servicos) || 9,
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [isCaptureModalOpen, setIsCaptureModalOpen] = useState(false);
   const [captureModalTipo, setCaptureModalTipo] = useState<'descida' | 'subida' | 'saida' | 'retorno' | 'avulso'>('descida');
@@ -872,50 +906,48 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
     const code = getStrictBoatCode(boat, reserva);
     const finStatus = getReservationFinancialStatus({ reserva, client, boatBlocks });
 
-    if (finStatus.blocksLaunch) {
-      setConfirmModal({
-        isOpen: true,
-        title: 'Descida Bloqueada — Inadimplência',
-        description: finStatus.detail || 'Cliente possui pendência financeira vencida. Conferir com o financeiro ou gerente antes de descer.',
-        boatCode: code,
-        boatName: boat?.nome || reserva.barcoNome,
-        icon: 'alert',
-        confirmLabel: 'Reverificar',
-        confirmColor: 'rose',
-        financialStatus: finStatus,
-        hideConfirm: true,
-        onRecheckFinance: async () => {
-          const freshMap = await fetchBoatBlocks(true);
-          const nextStatus = getReservationFinancialStatus({
-            reserva,
-            client: getCliente(reserva.clienteId),
-            boatBlocks: freshMap || boatBlocks,
-          });
-          if (!nextStatus.blocksLaunch) {
-            setConfirmModal(null);
-            showToast(`Financeiro de ${code} regularizado! Liberado para descida.`, 'success');
-          } else {
-            setConfirmModal((prev) =>
-              prev ? { ...prev, description: nextStatus.detail, financialStatus: nextStatus } : prev
-            );
-            showToast(`Ainda consta inadimplência para ${code}.`, 'warning');
-          }
-        },
-        onConfirm: () => setConfirmModal(null),
-      });
-      return;
-    }
-
     setConfirmModal({
       isOpen: true,
-      title: 'Marcar Descida para o Píer',
-      description: `Confirmar que a embarcação ${code} foi descida para a água / píer?`,
+      title: finStatus.blocksLaunch ? 'Marcar Descida (Cliente bloqueado)' : 'Marcar Descida para o Píer',
+      description: finStatus.blocksLaunch
+        ? `Confirmar que a embarcação ${code} foi descida para a água / píer? O aviso financeiro é apenas informativo e não impede a descida.`
+        : `Confirmar que a embarcação ${code} foi descida para a água / píer?`,
       boatCode: code,
       boatName: boat?.nome || reserva.barcoNome,
-      icon: 'down',
+      icon: finStatus.blocksLaunch ? 'alert' : 'down',
       confirmLabel: 'Confirmar Descida',
-      confirmColor: 'blue',
+      confirmColor: finStatus.blocksLaunch ? 'rose' : 'blue',
       financialStatus: finStatus,
+      onRecheckFinance: finStatus.blocksLaunch
+        ? async () => {
+            const freshMap = await fetchBoatBlocks(true);
+            const nextStatus = getReservationFinancialStatus({
+              reserva,
+              client: getCliente(reserva.clienteId),
+              boatBlocks: freshMap || boatBlocks,
+            });
+            setConfirmModal((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    title: nextStatus.blocksLaunch ? 'Marcar Descida (Cliente bloqueado)' : 'Marcar Descida para o Píer',
+                    description: nextStatus.blocksLaunch
+                      ? `Confirmar que a embarcação ${code} foi descida para a água / píer? O aviso financeiro é apenas informativo e não impede a descida.`
+                      : `Confirmar que a embarcação ${code} foi descida para a água / píer?`,
+                    icon: nextStatus.blocksLaunch ? 'alert' : 'down',
+                    confirmColor: nextStatus.blocksLaunch ? 'rose' : 'blue',
+                    financialStatus: nextStatus,
+                  }
+                : prev
+            );
+            showToast(
+              nextStatus.blocksLaunch
+                ? `Ainda consta bloqueio financeiro para o cliente de ${code}.`
+                : `Financeiro de ${code} regularizado!`,
+              nextStatus.blocksLaunch ? 'warning' : 'success'
+            );
+          }
+        : undefined,
       onConfirm: async () => {
         setConfirmModal(null);
         const previousReserva = reserva;
@@ -951,7 +983,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               );
               return { ...prev, reservations };
             });
-            showToast(errData.message || 'Descida bloqueada por pendência financeira.', 'warning');
+            showToast(errData.message || 'Não foi possível registrar a descida no servidor.', 'warning');
             void fetchBoatBlocks(true);
             return;
           }
@@ -1023,7 +1055,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
               );
               return { ...prev, reservations };
             });
-            showToast(errData.message || 'Saída bloqueada por pendência financeira.', 'warning');
+            showToast(errData.message || 'Não foi possível registrar a saída no servidor.', 'warning');
             void fetchBoatBlocks(true);
             return;
           }
@@ -1273,16 +1305,30 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
 
   const handleFuelConfirm = async (fuelData: any) => {
     const isAvulso = fuelTargetMode === 'avulso';
-    const isSemCobranca = !isAvulso && fuelData.statusCobranca === 'sem_cobranca';
-    const finalStatusCobranca = fuelData.statusCobranca === 'pago' ? 'pago' : 'pendente';
-    const isPendente = finalStatusCobranca === 'pendente';
-    
-    const finalPaymentType = isSemCobranca
-      ? 'sem_cobranca'
-      : (!isAvulso && isPendente)
-        ? 'faturado'
-        : (fuelData.paymentType || 'pix');
-    const price = getFuelPrice(finalPaymentType);
+    const isPvStandalone = fuelTargetMode === 'passeios_vale';
+    const isPsStandalone = fuelTargetMode === 'pecas_servicos';
+    const isFaturaPv = !isAvulso && (fuelData.statusCobranca === 'fatura_passeios_vale' || isPvStandalone);
+    const isFaturaPs = !isAvulso && !isPvStandalone && (fuelData.statusCobranca === 'fatura_pecas_servicos' || isPsStandalone);
+    const isFaturaMx = !isAvulso && !isPvStandalone && !isFaturaPs && fuelData.statusCobranca === 'fatura_mexicano';
+    const isPartnerFatura = isFaturaPv || isFaturaMx || isFaturaPs;
+    const isSemCobranca = !isAvulso && !isPartnerFatura && fuelData.statusCobranca === 'sem_cobranca';
+    const isPaid = !isPartnerFatura && !isSemCobranca && fuelData.statusCobranca === 'pago';
+    const finalStatusCobranca = isPaid ? 'pago' : 'pendente';
+
+    const finalPaymentType = isFaturaPv
+      ? 'fatura_passeios_vale'
+      : isFaturaPs
+        ? 'fatura_pecas_servicos'
+        : isFaturaMx
+          ? 'fatura_mexicano'
+          : isSemCobranca
+            ? 'sem_cobranca'
+            : (!isAvulso && !isPaid)
+              ? 'faturado'
+              : (fuelData.paymentType || 'pix');
+    const price = Number(fuelData.precoPorLitro) || getFuelPrice(finalPaymentType === 'sem_cobranca' ? 'pix' : finalPaymentType, partnerFuelPrices);
+    const obsClean = String(fuelData.observacao || '').trim();
+    const todayYmd = getTodayLocalYMD();
 
     try {
       if (fuelTargetMode === 'reserva') {
@@ -1294,12 +1340,13 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           abastecimentoLitros: fuelData.liters,
           abastecimentoFormaPagamento: finalPaymentType || null,
           abastecimentoStatusCobranca: finalStatusCobranca,
-          abastecimentoValorTotal: isSemCobranca ? null : (fuelData.liters * price).toString(),
+          abastecimentoValorTotal: isSemCobranca ? null : Math.round(fuelData.liters * price * 100) / 100,
           abastecimentoComprovanteUrl: fuelData.comprovanteUrl || null,
-          abastecimentoOperador: currentUser.nome
+          abastecimentoOperador: currentUser.nome,
+          abastecimentoObservacao: obsClean || null,
         };
 
-        // 1. Atualização OTIMISTA imediata (0ms - zero espera)
+        // 1. Atualização OTIMISTA imediata
         setData((prev: any) => {
           if (!prev) return prev;
           const currentReservations = prev.reservations || [];
@@ -1314,51 +1361,35 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         setIsFuelModalOpen(false);
         void markReservationNotificationsRead(updatedReserva.id);
         showToast(
-          isSemCobranca
-            ? 'Abastecimento registrado para conferência do gerente!'
-            : 'Abastecimento salvo com sucesso!',
+          isPartnerFatura
+            ? `Abastecimento lançado em aberto (${isFaturaPv ? 'Fatura Passeios do Vale' : isFaturaPs ? 'Fatura Peças e Serviços' : 'Fatura El Mexicano'})!`
+            : isSemCobranca
+              ? 'Abastecimento registrado para conferência do gerente!'
+              : !isPaid
+                ? 'Abastecimento enviado para Conferência da Administradora!'
+                : 'Abastecimento salvo com sucesso!',
           'success'
         );
 
-        await fetch('/api/db/save', {
+        const saveRes = await fetch('/api/db/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
           body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
         });
-
-        if (fuelData.liters > 0 && finalStatusCobranca === 'pago') {
-          const transacao = {
-              id: `trans_fuel_${Date.now()}`,
-              tipo: 'receita',
-              categoria: 'combustivel',
-              empresa: 'Marina Velho Chico',
-              valor: fuelData.liters * price,
-              dataVencimento: new Date().toISOString().split('T')[0],
-              dataPagamento: new Date().toISOString().split('T')[0],
-              status: 'pago',
-              metodoPagamento: finalPaymentType || null,
-              descricao: `Abastecimento Marina: ${fuelData.liters}L a R$${price.toFixed(2)}/L - ${boat?.nome || 'Desc'}`,
-              clienteId: fuelReservaTarget.clienteId,
-              embarcacaoId: fuelReservaTarget.embarcacaoId,
-              operador: currentUser.nome,
-              comprovanteUrl: fuelData.comprovanteUrl || null,
-              createdAt: new Date().toISOString(),
-              metadata: { litros: fuelData.liters }
-          };
-
+        const saveJson = await saveRes.json().catch(() => null);
+        if (saveJson?.fuelTransaction) {
+          const ft = saveJson.fuelTransaction;
           setData((prev: any) => {
             if (!prev) return prev;
+            const currentTrans = prev.transacoes || [];
+            const exists = currentTrans.some((t: any) => t.id === ft.id);
             return {
               ...prev,
-              transacoes: [transacao, ...(prev.transacoes || [])]
+              transacoes: exists
+                ? currentTrans.map((t: any) => t.id === ft.id ? ft : t)
+                : [ft, ...currentTrans],
             };
           });
-
-          await fetch('/api/financeiro/transacoes/save', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
-              body: JSON.stringify({ action: 'upsert', data: transacao })
-          }).catch(() => null);
         }
 
         // Dedução automática de combustível dos galões no píer
@@ -1368,44 +1399,68 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         const boatName = boat?.nome || fuelReservaTarget.barcoNome || 'Embarcação';
 
         if (diff > 0) {
-          await consumeFuelForEmbarcacao(diff, boatName, currentUser.nome);
+          await consumeFuelForEmbarcacao(diff, boatName, currentUser.nome, updatedReserva.data || todayYmd);
         } else if (diff < 0) {
-          await restoreFuelForEmbarcacao(Math.abs(diff), `Ajuste de abastecimento: ${boatName}`, currentUser.nome);
+          await restoreFuelForEmbarcacao(Math.abs(diff), `Ajuste de abastecimento: ${boatName}`, currentUser.nome, updatedReserva.data || todayYmd);
         }
       } else {
-        // Modo Avulso ou Embarcação (Standalone)
-        const boat = fuelTargetMode === 'embarcacao' ? fuelEmbarcacaoTarget : null;
+        // Modo Avulso, Passeios do Vale, Peças e Serviços ou Embarcação (Standalone)
+        const boat = (fuelTargetMode === 'embarcacao' || isPvStandalone || isPsStandalone) ? fuelEmbarcacaoTarget : null;
         const client = fuelTargetMode === 'embarcacao' ? fuelSelectedClient : null;
-        const targetName = boat ? (boat.nome || getBoatCode(boat)) : fuelAvulsoName;
-        const isPaid = finalStatusCobranca === 'pago';
+        const targetName = boat ? (boat.nome || getBoatCode(boat)) : (isPsStandalone ? 'Oficina' : fuelAvulsoName);
         const existingId = fuelReservaTarget?.isStandalone ? fuelReservaTarget.id : null;
 
         if (fuelData.liters > 0) {
-          const isFaturado = !isPaid && !isSemCobranca && finalPaymentType === 'faturado';
-          const targetEmp = isFaturado && (String(boat?.empresa || '').toUpperCase().includes('VALE') || Boolean(boat?.modeloCota))
-            ? 'Vale Administradora'
-            : (isFaturado ? 'Vale Administradora' : 'Marina Velho Chico');
+          const isFaturado = !isPaid && !isSemCobranca && !isPartnerFatura && finalPaymentType === 'faturado';
+          const isValeBoat = !boat || !Array.isArray(boat.empresas) || boat.empresas.length === 0
+            ? true
+            : (boat.empresas.includes('VALE') || !boat.empresas.includes('MARINA'));
+          const targetEmp = isFaturado
+            ? (isValeBoat ? 'Vale Administradora' : 'Marina Velho Chico')
+            : 'Marina Velho Chico';
+          const valorTotal = Math.round(fuelData.liters * price * 100) / 100;
           const transacao: any = {
               id: existingId || `trans_standalone_fuel_${Date.now()}`,
               tipo: 'receita',
               categoria: 'combustivel',
               empresa: targetEmp,
-              valor: fuelData.liters * price,
-              dataVencimento: new Date().toISOString().split('T')[0],
-              dataPagamento: isPaid ? new Date().toISOString().split('T')[0] : null,
-              status: isPaid ? 'pago' : (isFaturado ? 'aguardando_aprovacao' : (isSemCobranca ? 'pendente' : (finalStatusCobranca === 'pendente' ? 'pendente' : 'lancado'))),
+              valor: valorTotal,
+              valorOriginal: valorTotal,
+              dataEmissao: todayYmd,
+              dataVencimento: todayYmd,
+              dataPagamento: isPaid ? todayYmd : null,
+              status: isPaid ? 'pago' : (isFaturado ? 'aguardando_aprovacao' : 'lancado'),
               ...(isFaturado ? { conferenciaStatus: 'pendente' } : {}),
               metodoPagamento: finalPaymentType || null,
-              descricao: isSemCobranca
-                ? `Abastecimento Registrado (Conferência Gerente): ${fuelData.liters}L - ${targetName}`
-                : `Abastecimento Standalone: ${fuelData.liters}L a R$${price.toFixed(2)}/L - ${targetName}`,
-              clienteId: client ? client.id : (boat ? boat.clienteId : 'cliente_avulso'),
-              embarcacaoId: boat ? boat.id : 'embarcacao_avulsa',
+              descricao: isFaturaPv
+                ? `Abastecimento Passeios do Vale (${targetName}): ${fuelData.liters}L a R$${price.toFixed(2)}/L`
+                : isFaturaPs
+                  ? `Abastecimento Peças e Serviços (${targetName || 'Oficina'}): ${fuelData.liters}L a R$${price.toFixed(2)}/L`
+                  : isFaturaMx
+                    ? `Abastecimento El Mexicano (${targetName}): ${fuelData.liters}L a R$${price.toFixed(2)}/L`
+                    : isSemCobranca
+                      ? `Abastecimento Registrado (Conferência Gerente): ${fuelData.liters}L - ${targetName}`
+                      : `Abastecimento Standalone: ${fuelData.liters}L a R$${price.toFixed(2)}/L - ${targetName}`,
+              clienteId: isFaturaPv
+                ? PASSEIOS_VALE_CLIENT_ID
+                : isFaturaPs
+                  ? PECAS_SERVICOS_CLIENT_ID
+                  : isFaturaMx
+                    ? MEXICANO_INTERNAL_CLIENT_ID
+                    : (client ? client.id : (boat ? (boat.clienteId || boat.donos?.[0] || null) : 'cliente_avulso')),
+              embarcacaoId: isFaturaPs ? (boat ? boat.id : null) : (boat ? boat.id : 'embarcacao_avulsa'),
               operador: currentUser.nome,
+              comprovante: fuelData.comprovanteUrl || null,
               comprovanteUrl: fuelData.comprovanteUrl || null,
               createdAt: new Date().toISOString(),
               metadata: {
                 litros: fuelData.liters,
+                precoPorLitro: price,
+                dataAbastecimento: todayYmd,
+                observacao: obsClean || null,
+                ...(isFaturaPv ? { faturaParceiro: 'passeios_vale' } : {}),
+                ...(isFaturaPs ? { faturaParceiro: 'pecas_servicos' } : {}),
+                ...(isFaturaMx ? { faturaParceiro: 'mexicano' } : {}),
                 ...(isFaturado
                   ? {
                       sendToGempRequested: true,
@@ -1419,6 +1474,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
                         solicitadoEm: new Date().toISOString(),
                         litros: fuelData.liters,
                         precoPorLitro: price,
+                        ...(obsClean ? { observacao: obsClean } : {}),
                       },
                     }
                   : {}),
@@ -1436,16 +1492,29 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
           });
 
           setIsFuelModalOpen(false);
-          showToast('Abastecimento avulso registrado com sucesso!', 'success');
+          showToast(
+            isFaturaPv
+              ? 'Abastecimento Passeios do Vale lançado em aberto!'
+              : isFaturaPs
+                ? 'Abastecimento Peças e Serviços lançado em aberto!'
+                : isFaturaMx
+                  ? 'Abastecimento El Mexicano lançado em aberto!'
+                  : 'Abastecimento registrado com sucesso!',
+            'success'
+          );
 
-          await fetch('/api/financeiro/transacoes/save', {
+          const saveRes = await fetch('/api/financeiro/transacoes/save', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` },
               body: JSON.stringify({ action: 'upsert', data: transacao })
           });
+          if (!saveRes.ok) {
+            const errJson = await saveRes.json().catch(() => null);
+            throw new Error(errJson?.message || 'Falha ao salvar lançamento financeiro do abastecimento.');
+          }
 
           const effectiveBoatName = boat ? (boat.nome || getBoatCode(boat)) : (targetName || 'Venda Avulsa');
-          await consumeFuelForEmbarcacao(fuelData.liters, effectiveBoatName, currentUser.nome);
+          await consumeFuelForEmbarcacao(fuelData.liters, effectiveBoatName, currentUser.nome, todayYmd);
         } else {
           setIsFuelModalOpen(false);
         }
@@ -1577,24 +1646,33 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
   const descidasCount = totalDayReservations.filter((r: any) => !isReservaCancelada(r) && (r.horaDescida || r.statusMarina === 'pronta')).length;
 
   const standaloneFuelData = (data?.transacoes || []).filter((t: any) => {
-    if (t.categoria !== 'Abastecimento Marina') return false;
-    if (!t.id.startsWith('trans_standalone_fuel_')) return false;
-    const tDate = t.createdAt ? t.createdAt.split('T')[0] : t.dataVencimento;
+    const catLower = String(t.categoria || '').toLowerCase();
+    if (!['abastecimento marina', 'combustivel', 'combustível'].includes(catLower)) return false;
+    if (!String(t.id || '').startsWith('trans_standalone_fuel_')) return false;
+    const tDate = getCanonicalFuelDate(t);
     return tDate === selectedDate;
   }).map((t: any) => {
     let liters = 0;
     if (t.metadata?.litros) {
         liters = parseFloat(t.metadata.litros);
     } else {
-        const litersMatch = t.descricao?.match(/:\s*([\d\.]+)L/);
-        liters = litersMatch ? parseFloat(litersMatch[1]) : 0;
+        const litersMatch = t.descricao?.match(/:\s*([0-9.,]+)L/i);
+        liters = litersMatch ? parseFloat(litersMatch[1].replace(',', '.')) : 0;
     }
 
     let targetName = 'Visitante';
-    if (t.descricao) {
+    if (isPasseiosValeBoat(t.embarcacaoId)) {
+        const pv = pvBoatsState.find((b: any) => b.id === t.embarcacaoId) || (data?.passeiosValeEmbarcacoes || []).find((b: any) => b.id === t.embarcacaoId);
+        targetName = pv?.nome || 'Passeios do Vale';
+    } else if (!t.embarcacaoId && (t.metodoPagamento === 'fatura_pecas_servicos' || isPecasServicosClient(t.clienteId))) {
+        targetName = 'Peças e Serviços (Oficina)';
+    } else if (t.descricao) {
         const parts = t.descricao.split(' - ');
         if (parts.length > 1) {
             targetName = parts.slice(1).join(' - ');
+        } else {
+            const paren = t.descricao.match(/\(([^)]+)\)/);
+            if (paren?.[1]) targetName = paren[1];
         }
     }
 
@@ -1604,12 +1682,19 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       clienteId: t.clienteId,
       abastecimentoLitros: liters,
       abastecimentoFormaPagamento: t.metodoPagamento,
-      abastecimentoStatusCobranca: t.status === 'pago' ? 'cobrado' : 'pendente',
+      abastecimentoStatusCobranca: t.status === 'pago' ? 'pago' : 'pendente',
       abastecimentoValorTotal: t.valor,
-      abastecimentoComprovanteUrl: t.comprovanteUrl,
+      abastecimentoComprovanteUrl: t.comprovanteUrl || t.comprovante,
       abastecimentoOperador: t.operador,
+      abastecimentoObservacao: getFuelObservation(t),
       barcoNome: targetName,
-      clienteNome: t.clienteId && t.clienteId !== 'cliente_avulso' ? getCliente(t.clienteId)?.nome : 'Visitante Avulso',
+      clienteNome: isPasseiosValeClient(t.clienteId)
+        ? PASSEIOS_VALE_CLIENT_NAME
+        : isPecasServicosClient(t.clienteId)
+          ? PECAS_SERVICOS_CLIENT_NAME
+          : isInternalMexicano(t.clienteId)
+            ? MEXICANO_INTERNAL_DISPLAY_NAME
+            : (t.clienteId && t.clienteId !== 'cliente_avulso' ? getCliente(t.clienteId)?.nome : 'Visitante Avulso'),
       isStandalone: true,
       transacaoOriginal: t
     };
@@ -1833,15 +1918,24 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             formatDisplayDate={formatDisplayDate}
             handleOpenFuelModal={(reserva) => {
               if (reserva.isStandalone) {
-                setFuelTargetMode(reserva.embarcacaoId === 'embarcacao_avulsa' ? 'avulso' : 'embarcacao');
+                const isPsStandalone =
+                  String(reserva.abastecimentoFormaPagamento || '').toLowerCase() === 'fatura_pecas_servicos' ||
+                  isPecasServicosClient(reserva.clienteId);
+                setFuelTargetMode(
+                  isPsStandalone
+                    ? 'pecas_servicos'
+                    : reserva.embarcacaoId === 'embarcacao_avulsa' || !reserva.embarcacaoId
+                      ? 'avulso'
+                      : 'embarcacao'
+                );
                 setFuelAvulsoName(reserva.barcoNome);
-                setFuelSelectedClient(getCliente(reserva.clienteId));
+                setFuelSelectedClient(isPsStandalone ? { id: PECAS_SERVICOS_CLIENT_ID, nome: PECAS_SERVICOS_CLIENT_NAME } : getCliente(reserva.clienteId));
                 setFuelReservaTarget(reserva); // We can still pass the mock reserva target
               } else {
                 setFuelTargetMode('reserva');
                 setFuelReservaTarget(reserva);
               }
-              setFuelEmbarcacaoTarget(getEmbarcacao(reserva.embarcacaoId));
+              setFuelEmbarcacaoTarget(reserva.embarcacaoId ? getEmbarcacao(reserva.embarcacaoId) : null);
               setIsFuelModalOpen(true);
             }}
             onOpenAvulsoFuel={() => {
@@ -2032,16 +2126,17 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
         reservaTarget={fuelReservaTarget}
         embarcacaoTarget={fuelEmbarcacaoTarget}
         onConfirm={handleFuelConfirm}
-        standaloneMode={fuelTargetMode !== 'reserva' ? (fuelTargetMode as 'embarcacao'|'avulso') : undefined}
+        standaloneMode={fuelTargetMode !== 'reserva' ? (fuelTargetMode as 'embarcacao'|'avulso'|'passeios_vale'|'pecas_servicos') : undefined}
         avulsoNome={fuelAvulsoName}
         standaloneClient={fuelSelectedClient}
+        partnerPrices={partnerFuelPrices}
       />
 
       {/* Modal Seletor de Abastecimento Avulso */}
       <AvulsoFuelSelectorModal
         isOpen={isAvulsoFuelSelectorOpen}
         onClose={() => setIsAvulsoFuelSelectorOpen(false)}
-        data={data}
+        data={{ ...data, passeiosValeEmbarcacoes: pvBoatsState.length > 0 ? pvBoatsState : (data?.passeiosValeEmbarcacoes || []) }}
         getCliente={getCliente}
         onConfirm={(payload) => {
           setIsAvulsoFuelSelectorOpen(false);
@@ -2049,6 +2144,17 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
             setFuelTargetMode('embarcacao');
             setFuelEmbarcacaoTarget(payload.boat);
             setFuelSelectedClient(payload.client);
+            setFuelReservaTarget(null);
+          } else if (payload.type === 'passeios_vale') {
+            setFuelTargetMode('passeios_vale');
+            setFuelEmbarcacaoTarget(payload.boat);
+            setFuelSelectedClient({ id: PASSEIOS_VALE_CLIENT_ID, nome: PASSEIOS_VALE_CLIENT_NAME });
+            setFuelReservaTarget(null);
+          } else if (payload.type === 'pecas_servicos') {
+            setFuelTargetMode('pecas_servicos');
+            setFuelEmbarcacaoTarget(payload.boat || null);
+            setFuelSelectedClient({ id: PECAS_SERVICOS_CLIENT_ID, nome: PECAS_SERVICOS_CLIENT_NAME });
+            setFuelAvulsoName(payload.boat ? getBoatCode(payload.boat) : 'Oficina');
             setFuelReservaTarget(null);
           } else {
             setFuelTargetMode('avulso');
@@ -2103,6 +2209,7 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
       <AdicionarFilaModal
         isOpen={isAddFilaModalOpen}
         onClose={() => setIsAddFilaModalOpen(false)}
+        allowFinancialOverride={true}
         onSuccess={(newReserva: any) => {
           if (newReserva) {
             setData((prev: any) => {
@@ -2216,48 +2323,38 @@ const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' |
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
                   <div className="font-bold flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Pendência Financeira (outro vínculo)</span>
+                    <span>Cliente bloqueado</span>
                   </div>
-                  <p className="text-[11px] text-amber-800 leading-snug">{confirmModal.financialStatus.detail}</p>
+                  <p className="text-[11px] text-amber-800 leading-snug">
+                    Aviso informativo: este cliente está com bloqueio financeiro. A movimentação da embarcação continua liberada.
+                  </p>
                 </div>
               ) : confirmModal.financialStatus.status === 'inadimplente' ? (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-extrabold text-rose-950 flex items-center gap-1.5">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <div className="font-extrabold text-rose-950 flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span>Títulos Vencidos ({confirmModal.financialStatus.blockInfo?.qtdTitulosVencidos || 1})</span>
-                    </span>
-                    {confirmModal.financialStatus.blockInfo?.totalVencido !== undefined && (
-                      <span className="font-mono font-black text-rose-800">
-                        {Number(confirmModal.financialStatus.blockInfo.totalVencido).toLocaleString('pt-BR', {
-                          style: 'currency',
-                          currency: 'BRL',
-                        })}
-                      </span>
-                    )}
-                  </div>
-                  {confirmModal.financialStatus.blockInfo?.oldestDueDate && (
-                    <p className="text-[11px] text-rose-800 font-semibold">
-                      Vencimento mais antigo: {formatDueDateBR(confirmModal.financialStatus.blockInfo.oldestDueDate)}
+                      <span>Cliente bloqueado</span>
+                    </div>
+                    <p className="text-[11px] text-rose-800 leading-snug">
+                      Aviso informativo: este cliente está com bloqueio financeiro. A movimentação da embarcação continua liberada.
                     </p>
+                  </div>
+                  {confirmModal.onRecheckFinance && (
+                    <button
+                      type="button"
+                      disabled={isRefreshingFinance}
+                      onClick={() => {
+                        if (confirmModal.onRecheckFinance) {
+                          void confirmModal.onRecheckFinance();
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isRefreshingFinance ? 'animate-spin' : ''}`} />
+                      <span>Reverificar</span>
+                    </button>
                   )}
-                  {Array.isArray(confirmModal.financialStatus.blockInfo?.titulos) &&
-                    confirmModal.financialStatus.blockInfo!.titulos.length > 0 && (
-                      <div className="space-y-1 max-h-32 overflow-y-auto pt-1 border-t border-rose-200/80">
-                        {confirmModal.financialStatus.blockInfo!.titulos.slice(0, 3).map((t) => (
-                          <div key={t.id} className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="truncate font-medium text-rose-900">{t.descricao}</span>
-                            <span className="font-mono font-bold text-rose-800 shrink-0">
-                              {formatDueDateBR(t.dataVencimento)} ·{' '}
-                              {Number(t.valor || 0).toLocaleString('pt-BR', {
-                                style: 'currency',
-                                currency: 'BRL',
-                              })}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
                 </div>
               ) : null
             )}

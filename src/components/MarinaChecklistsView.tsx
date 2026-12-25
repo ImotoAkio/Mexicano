@@ -1,9 +1,26 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  Camera, ChevronLeft, ChevronRight, CheckCircle2, Ship, User as UserIcon, 
-  Droplets, MapPin, Clock, Search, Filter, Layers, Navigation, Anchor, 
-  Eye, FileText, Download, Printer, Check, X, ShieldAlert, ArrowUpRight, ArrowDownRight, Share2, Shield, Volume2, LifeBuoy, Flame,
-  Plus, Loader2, Save, MoreVertical, SlidersHorizontal, LayoutGrid, List, ArrowUpCircle, ArrowDownCircle, Sliders
+import React, { useMemo, useState } from 'react';
+import {
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  Ship,
+  User as UserIcon,
+  Clock,
+  Search,
+  Layers,
+  Eye,
+  Download,
+  Check,
+  X,
+  Share2,
+  Shield,
+  Plus,
+  Loader2,
+  Save,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  Sliders
 } from 'lucide-react';
 import { Cliente, Embarcacao, Reserva } from '../types';
 import { getBoatCode, matchesBoatSearch } from '../utils/boatUtils';
@@ -14,9 +31,33 @@ import { uploadPhotoToStorage } from '../utils/checklistStorage';
 import ChecklistEquipmentSummary from './shared/ChecklistEquipmentSummary';
 import ChecklistConfigPanel from './shared/ChecklistConfigPanel';
 import { useChecklistGlobalConfig } from '../hooks/useChecklistGlobalConfig';
+import { parseChecklistPhotosWithLabels } from '../utils/checklistConfig';
 import {
-  parseChecklistPhotosWithLabels,
-} from '../utils/checklistConfig';
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  Combobox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  Input,
+  KpiCard,
+  Label,
+  PageHeader,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Textarea,
+  toast
+} from './ui';
 
 const CHECKLIST_ANGLES = [
   { id: 'painel', label: 'Painel', icon: Ship },
@@ -43,7 +84,13 @@ interface MarinaChecklistsViewProps {
   isAdmin?: boolean;
 }
 
-export default function MarinaChecklistsView({ data, operadorNome, setData, reloadData, isAdmin }: MarinaChecklistsViewProps) {
+export default function MarinaChecklistsView({
+  data,
+  operadorNome,
+  setData,
+  reloadData,
+  isAdmin
+}: MarinaChecklistsViewProps) {
   const [selectedDate, setSelectedDate] = useState<string>(() => {
     const date = new Date();
     const yyyy = date.getFullYear();
@@ -56,7 +103,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
   const [searchTerm, setSearchTerm] = useState('');
   const [photoFilter, setPhotoFilter] = useState<'todos' | 'casco' | 'completos' | 'pendentes'>('todos');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  
+
   // Lightbox State
   const [lightbox, setLightbox] = useState<{
     photos: { url: string; title: string; time: string; operador: string; phase: string }[];
@@ -71,6 +118,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
     const link = `${window.location.origin}/checklist/share/${id}`;
     navigator.clipboard.writeText(link);
     setCopiedLink(true);
+    toast.success('Link da vistoria copiado!');
     setTimeout(() => setCopiedLink(false), 3000);
   };
 
@@ -92,13 +140,24 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
       (localStorage.getItem('admin_role') || '').toLowerCase()
     );
 
+  const boatOptions = useMemo(
+    () =>
+      (data?.boats || []).map((b) => ({
+        value: b.id,
+        label: getBoatCode(b),
+        sublabel: b.vaga ? `Vaga ${b.vaga}` : 'Sem vaga',
+        keywords: `${b.nome || ''} ${b.modelo || ''} ${b.vaga || ''}`
+      })),
+    [data?.boats]
+  );
+
   const parseFotosWithLabels = (fotosStr: any, extras?: any): { url: string; label: string }[] =>
     parseChecklistPhotosWithLabels(fotosStr, extras, globalChecklistConfig);
 
   const parseFotos = (fotosStr: any, fallbackStr?: any): string[] => {
-    const primary = parseFotosWithLabels(fotosStr).map(f => f.url);
+    const primary = parseFotosWithLabels(fotosStr).map((f) => f.url);
     if (primary.length > 0 || !fallbackStr) return primary;
-    return parseFotosWithLabels(fallbackStr).map(f => f.url);
+    return parseFotosWithLabels(fallbackStr).map((f) => f.url);
   };
 
   const getPhaseFotosDetailed = (r: Reserva, phase: string): { url: string; label: string }[] => {
@@ -113,22 +172,32 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
     return parseFotosWithLabels(r.fotosChecklistSubida, (r as any).fotosExtrasSubida);
   };
 
-  const getEmbarcacao = (id: string) => data?.boats?.find(b => b.id === id);
-  const getCliente = (id: string) => data?.clients?.find(c => c.id === id);
+  const getEmbarcacao = (id: string) => data?.boats?.find((b) => b.id === id);
+  const getCliente = (id: string) => data?.clients?.find((c) => c.id === id);
 
   const openLightboxForPhase = (phase: string, startIndex: number) => {
     if (!inspectionReserva) return;
     const allPhotos: any[] = [];
-    ['descida', 'chegada', 'subida'].forEach(p => {
+    ['descida', 'chegada', 'subida'].forEach((p) => {
       const pFotos = getPhaseFotosDetailed(inspectionReserva, p);
-      const time = p === 'descida' ? inspectionReserva.horaDescida : p === 'chegada' ? inspectionReserva.horaChegada : inspectionReserva.horaSubida;
-      const operador = p === 'descida' ? (inspectionReserva.operadorDescida || inspectionReserva.operadorSaida || 'Desconhecido') : p === 'chegada' ? (inspectionReserva.operadorChegada || 'Desconhecido') : (inspectionReserva.operadorSubida || 'Desconhecido');
+      const time =
+        p === 'descida'
+          ? inspectionReserva.horaDescida
+          : p === 'chegada'
+          ? inspectionReserva.horaChegada
+          : inspectionReserva.horaSubida;
+      const operador =
+        p === 'descida'
+          ? inspectionReserva.operadorDescida || inspectionReserva.operadorSaida || 'Desconhecido'
+          : p === 'chegada'
+          ? inspectionReserva.operadorChegada || 'Desconhecido'
+          : inspectionReserva.operadorSubida || 'Desconhecido';
       pFotos.forEach((item) => {
         allPhotos.push({
           url: item.url,
           title: `Checklist de ${p.charAt(0).toUpperCase() + p.slice(1)} • ${item.label}`,
           time: time || '--:--',
-          operador: operador,
+          operador,
           phase: p
         });
       });
@@ -147,7 +216,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
         }
       }
     }
-    
+
     setLightbox({
       photos: allPhotos,
       currentIndex: found ? absIndex : 0
@@ -166,40 +235,44 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
     setSelectedDate(d.toISOString().split('T')[0]);
   };
 
-  const displayDateStr = new Date(selectedDate + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+  const displayDateStr = new Date(selectedDate + 'T12:00:00').toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
 
   // Filtered Checklists
-  const filteredChecklists = (data?.reservations || []).filter(r => {
+  const filteredChecklists = (data?.reservations || []).filter((r) => {
     if (r.status === 'cancelado') return false;
-    
-    // Date match
+
     const matchesDate = r.data === selectedDate;
     if (!matchesDate) return false;
 
     const boat = getEmbarcacao(r.embarcacaoId);
     const client = getCliente(r.clienteId);
 
-    // Search query match
     const term = searchTerm.toLowerCase();
-    const matchesSearch = !term || (
+    const matchesSearch =
+      !term ||
       matchesBoatSearch(searchTerm, boat, client, r) ||
       client?.cpf?.includes(term) ||
       r.operadorDescida?.toLowerCase().includes(term) ||
-      r.operadorSubida?.toLowerCase().includes(term)
-    );
+      r.operadorSubida?.toLowerCase().includes(term);
 
     if (!matchesSearch) return false;
 
-    // Photo filter match
     const descidaFotos = parseFotos(r.fotosChecklistDescida, r.fotosChecklistSaida);
     const subidaFotos = parseFotos(r.fotosChecklistSubida);
     const totalFotos = descidaFotos.concat(subidaFotos);
 
     if (photoFilter === 'casco') {
-      const hasCascoKey = typeof r.fotosChecklistDescida === 'object' && r.fotosChecklistDescida !== null && !Array.isArray(r.fotosChecklistDescida)
-        ? Object.keys(r.fotosChecklistDescida).some(k => k.toLowerCase().includes('casco'))
-        : false;
-      return hasCascoKey || totalFotos.some(url => url.toLowerCase().includes('casco'));
+      const hasCascoKey =
+        typeof r.fotosChecklistDescida === 'object' &&
+        r.fotosChecklistDescida !== null &&
+        !Array.isArray(r.fotosChecklistDescida)
+          ? Object.keys(r.fotosChecklistDescida).some((k) => k.toLowerCase().includes('casco'))
+          : false;
+      return hasCascoKey || totalFotos.some((url) => url.toLowerCase().includes('casco'));
     } else if (photoFilter === 'completos') {
       return descidaFotos.length >= 4 || subidaFotos.length >= 4;
     } else if (photoFilter === 'pendentes') {
@@ -209,25 +282,33 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
     return true;
   });
 
-  // Calculate Metrics for Biosynthesia KPI Cards
+  // Calculate Metrics for KPI Cards
   const totalCount = filteredChecklists.length;
-  const cascoCount = filteredChecklists.filter(r => {
+  const cascoCount = filteredChecklists.filter((r) => {
     const fotos = getPhaseFotosDetailed(r, 'descida').concat(getPhaseFotosDetailed(r, 'subida'));
-    return fotos.some(u => u.url.toLowerCase().includes('casco') || u.label.toLowerCase().includes('casco'));
+    return fotos.some(
+      (u) => u.url.toLowerCase().includes('casco') || u.label.toLowerCase().includes('casco')
+    );
   }).length;
-  const completosCount = filteredChecklists.filter(r => parseFotos(r.fotosChecklistDescida, r.fotosChecklistSaida).length > 0 && parseFotos(r.fotosChecklistSubida).length > 0).length;
-  const naAguaCount = filteredChecklists.filter(r => r.horaDescida && !r.horaSubida).length;
+  const completosCount = filteredChecklists.filter(
+    (r) =>
+      parseFotos(r.fotosChecklistDescida, r.fotosChecklistSaida).length > 0 &&
+      parseFotos(r.fotosChecklistSubida).length > 0
+  ).length;
+  const naAguaCount = filteredChecklists.filter((r) => r.horaDescida && !r.horaSubida).length;
 
   const toggleSelectAll = () => {
     if (selectedIds.length === filteredChecklists.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filteredChecklists.map(r => r.id));
+      setSelectedIds(filteredChecklists.map((r) => r.id));
     }
   };
 
   const toggleSelectOne = (id: string) => {
-    setSelectedIds(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]);
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
   };
 
   const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>, angleId: string) => {
@@ -237,13 +318,13 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
     setUploadingAngle(angleId);
     try {
       const uploadedUrl = await uploadPhotoToStorage(file);
-      
-      setChecklistFotos(prev => ({
+
+      setChecklistFotos((prev) => ({
         ...prev,
         [angleId]: [...(prev[angleId] || []), uploadedUrl]
       }));
-    } catch (err) {
-      alert('Erro ao enviar foto.');
+    } catch {
+      toast.error('Erro ao enviar foto.');
     } finally {
       setUploadingAngle(null);
     }
@@ -252,7 +333,7 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
   const handleSaveAvulsoChecklist = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBoatId) {
-      alert('Selecione uma embarcação.');
+      toast.warning('Selecione uma embarcação.');
       return;
     }
 
@@ -291,15 +372,19 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
     }
 
     try {
-      await fetch('/api/db/save', {
+      const res = await fetch('/api/db/save', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
+          Authorization: `Bearer ${localStorage.getItem('admin_token')}`
         },
         body: JSON.stringify({ type: 'reservations', action: 'upsert', data: newReserva })
       });
-      
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.message || 'Erro ao salvar checklist.');
+      }
+
       if (setData) {
         setData((prev: any) => ({
           ...prev,
@@ -309,381 +394,398 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
 
       await logAction(`Checklist ${checklistMode}`, `Checklist salvo avulso.`, selectedBoatId, operadorNome);
       setIsNewChecklistOpen(false);
-      alert('Checklist salvo com sucesso!');
-    } catch (err) {
-      alert('Erro ao salvar checklist.');
+      toast.success('Checklist salvo com sucesso!');
+    } catch {
+      toast.error('Erro ao salvar checklist.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto space-y-6 text-slate-800 font-sans relative pb-24">
-      
-      {/* Outer Card Canvas (Biosynthesia Aesthetic) */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-6">
-        
+    <div className="w-full max-w-7xl mx-auto space-y-6 font-sans relative pb-24">
+      <Card className="bg-card rounded-2xl p-4 sm:p-6 border-border shadow-xs space-y-6">
         {/* Page Top Header */}
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight">Checklists & Vistorias</h1>
-            <p className="text-xs text-slate-500 font-medium mt-0.5">
-              Gerencie auditorias fotográficas nos 6 ângulos (incluindo o Casco) e relatórios de conservação.
-            </p>
-          </div>
+        <PageHeader
+          title="Checklists & Vistorias"
+          subtitle="Gerencie auditorias fotográficas nos 6 ângulos (incluindo o Casco) e relatórios de conservação."
+          className="pb-4 border-b border-border"
+          actions={
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {canConfigureChecklist && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={showConfigPanel ? 'default' : 'outline'}
+                  onClick={() => setShowConfigPanel((v) => !v)}
+                  className="gap-2"
+                >
+                  <Sliders className="w-4 h-4" />
+                  <span>{showConfigPanel ? 'Voltar aos Checklists' : 'Configurar Checklist'}</span>
+                </Button>
+              )}
 
-          <div className="flex items-center gap-3 flex-wrap">
-            {canConfigureChecklist && (
-              <button
-                type="button"
-                onClick={() => setShowConfigPanel((v) => !v)}
-                className={`px-4 py-2.5 font-bold text-xs rounded-xl shadow-2xs transition-all flex items-center gap-2 cursor-pointer ${
-                  showConfigPanel
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-800'
-                }`}
-              >
-                <Sliders className="w-4 h-4" />
-                <span>{showConfigPanel ? 'Voltar aos Checklists' : 'Configurar Checklist'}</span>
-              </button>
-            )}
+              {!showConfigPanel && (
+                <>
+                  {/* Date Navigator Pill */}
+                  <div className="flex items-center bg-muted border border-border rounded-lg p-0.5 h-9">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={handlePrevDay}
+                      aria-label="Dia anterior"
+                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+                    <span className="px-2.5 text-xs font-semibold text-foreground font-mono capitalize tabular-nums">
+                      {displayDateStr}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={handleNextDay}
+                      aria-label="Próximo dia"
+                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
 
-            {!showConfigPanel && (
-              <>
-            {/* Date Navigator Pill */}
-            <div className="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-1">
-              <button onClick={handlePrevDay} className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-white transition-all cursor-pointer">
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="px-2.5 text-xs font-bold text-slate-800 font-mono capitalize">{displayDateStr}</span>
-              <button onClick={handleNextDay} className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-white transition-all cursor-pointer">
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const columns = ['Embarcação', 'Cliente', 'Operador (Subida/Descida)', 'Status', 'Fotos', 'Observações'];
+                      const rows = filteredChecklists.map((r) => {
+                        const boat = getEmbarcacao(r.embarcacaoId);
+                        const client = getCliente(r.clienteId);
+                        const boatName = boat ? `${boat.nome} (${getBoatCode(boat)})` : 'N/A';
+                        const clientName = client ? client.nome : 'N/A';
+                        const operador = `${r.operadorSubida || 'N/A'} / ${r.operadorDescida || 'N/A'}`;
+                        const fotosDesc = parseFotos(r.fotosChecklistDescida).length;
+                        const fotosSub = parseFotos(r.fotosChecklistSubida).length;
+                        const totalFotos = fotosDesc + fotosSub;
 
-            <button
-              onClick={() => {
-                const columns = ['Embarcação', 'Cliente', 'Operador (Subida/Descida)', 'Status', 'Fotos', 'Observações'];
-                const rows = filteredChecklists.map(r => {
-                  const boat = getEmbarcacao(r.embarcacaoId);
-                  const client = getCliente(r.clienteId);
-                  const boatName = boat ? `${boat.nome} (${getBoatCode(boat)})` : 'N/A';
-                  const clientName = client ? client.nome : 'N/A';
-                  const operador = `${r.operadorSubida || 'N/A'} / ${r.operadorDescida || 'N/A'}`;
-                  const fotosDesc = parseFotos(r.fotosChecklistDescida).length;
-                  const fotosSub = parseFotos(r.fotosChecklistSubida).length;
-                  const totalFotos = fotosDesc + fotosSub;
+                        return [
+                          boatName,
+                          clientName,
+                          operador,
+                          r.statusMarina || r.status,
+                          totalFotos > 0 ? `${totalFotos} fotos (Sub: ${fotosSub}, Desc: ${fotosDesc})` : 'Nenhuma',
+                          [r.observacoesChecklistDescida, r.observacoesChecklistSubida, r.observações].filter(Boolean).join(' | ') || '-'
+                        ];
+                      });
 
-                  return [
-                    boatName,
-                    clientName,
-                    operador,
-                    r.statusMarina || r.status,
-                    totalFotos > 0 ? `${totalFotos} fotos (Sub: ${fotosSub}, Desc: ${fotosDesc})` : 'Nenhuma',
-                    [r.observacoesChecklistDescida, r.observacoesChecklistSubida, r.observações].filter(Boolean).join(' | ') || '-'
-                  ];
-                });
+                      const metrics = [
+                        { label: 'Total Checklists', value: String(totalCount) },
+                        { label: 'Checklists Completos', value: String(completosCount) },
+                        { label: 'Com Foto (Casco)', value: String(cascoCount) },
+                        { label: 'Atualmente na Água', value: String(naAguaCount) }
+                      ];
 
-                const metrics = [
-                  { label: 'Total Checklists', value: String(totalCount) },
-                  { label: 'Checklists Completos', value: String(completosCount) },
-                  { label: 'Com Avaria (Casco)', value: String(cascoCount) },
-                  { label: 'Atualmente na Água', value: String(naAguaCount) }
-                ];
+                      generateAdminReportPDF(
+                        'VILA NÁUTICA - RELATÓRIO DE CHECKLISTS E INSPEÇÕES',
+                        `Data Referência: ${displayDateStr}`,
+                        columns,
+                        rows,
+                        metrics
+                      );
+                    }}
+                    className="h-9 gap-2 print:hidden"
+                  >
+                    <Download className="w-4 h-4 text-muted-foreground" />
+                    <span>Exportar</span>
+                  </Button>
 
-                generateAdminReportPDF(
-                  'VILA NÁUTICA - RELATÓRIO DE CHECKLISTS E INSPEÇÕES',
-                  `Data Referência: ${displayDateStr}`,
-                  columns,
-                  rows,
-                  metrics
-                );
-              }}
-              className="px-4 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl shadow-2xs transition-all flex items-center gap-2 cursor-pointer print:hidden"
-            >
-              <Download className="w-4 h-4 text-slate-500" />
-              <span>Exportar</span>
-            </button>
-
-              <button 
-                onClick={() => {
-                  setSelectedBoatId('');
-                  setSelectedClientId('');
-                  setChecklistMode('descida');
-                  setChecklistFotos({});
-                  setChecklistObservacoes('');
-                  setIsNewChecklistOpen(true);
-                }}
-              className="px-4 py-2.5 bg-[#2563EB] hover:bg-[#1d4ed8] text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Novo Checklist</span>
-            </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {showConfigPanel && canConfigureChecklist ? (
-          <ChecklistConfigPanel
-            boats={data?.boats || []}
-            reloadData={reloadData}
-          />
-        ) : (
-        <>
-        {/* Biosynthesia 4 Executive KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          
-          {/* KPI Card 1: Total Checklists */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2 hover:border-slate-300 transition-all">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Checklists</span>
-              <MoreVertical className="w-4 h-4 text-slate-300" />
-            </div>
-            <div className="text-3xl font-black text-slate-900">{totalCount}</div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-emerald-600 font-bold flex items-center gap-0.5">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>+4.2%</span>
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">Últimos 7 dias</span>
-            </div>
-          </div>
-
-          {/* KPI Card 2: Fotos do Casco */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2 hover:border-slate-300 transition-all">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Fotos de Casco</span>
-              <MoreVertical className="w-4 h-4 text-slate-300" />
-            </div>
-            <div className="text-3xl font-black text-slate-900">{cascoCount}</div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-emerald-600 font-bold flex items-center gap-0.5">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>+12.5%</span>
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">Ângulo Inferior</span>
-            </div>
-          </div>
-
-          {/* KPI Card 3: Completos */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2 hover:border-slate-300 transition-all">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Completos (Entrada/Saída)</span>
-              <MoreVertical className="w-4 h-4 text-slate-300" />
-            </div>
-            <div className="text-3xl font-black text-slate-900">{completosCount}</div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-rose-600 font-bold flex items-center gap-0.5">
-                <ArrowDownRight className="w-3.5 h-3.5" />
-                <span>-1.4%</span>
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">Últimos 7 dias</span>
-            </div>
-          </div>
-
-          {/* KPI Card 4: Na Água Agora */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2 hover:border-slate-300 transition-all">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Embarcações na Água</span>
-              <MoreVertical className="w-4 h-4 text-slate-300" />
-            </div>
-            <div className="text-3xl font-black text-slate-900">{naAguaCount}</div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-emerald-600 font-bold flex items-center gap-0.5">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>+2.1%</span>
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">Em navegação</span>
-            </div>
-          </div>
-
-        </div>
-
-        {/* Search, Filter & Tabs Bar (Biosynthesia Bar) */}
-        <div className="flex flex-col lg:flex-row items-center justify-between gap-4 pt-2">
-          
-          {/* Left: Search Box + Filter Button */}
-          <div className="flex items-center gap-2 w-full lg:w-auto flex-1 max-w-lg">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Pesquisar por barco, cliente ou código..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-8 py-2.5 text-xs bg-slate-50/80 border border-slate-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:bg-white font-medium transition-all"
-              />
-              {searchTerm && (
-                <button onClick={() => setSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedBoatId('');
+                      setSelectedClientId('');
+                      setChecklistMode('descida');
+                      setChecklistFotos({});
+                      setChecklistObservacoes('');
+                      setIsNewChecklistOpen(true);
+                    }}
+                    className="h-9 gap-2"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Novo Checklist</span>
+                  </Button>
+                </>
               )}
             </div>
+          }
+        />
 
-            <button className="px-3.5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl shadow-2xs transition-all flex items-center gap-1.5 shrink-0 cursor-pointer">
-              <SlidersHorizontal className="w-4 h-4 text-slate-500" />
-              <span>Filtros</span>
-            </button>
-          </div>
-
-          {/* Right: Tab Pills */}
-          <div className="flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl w-full lg:w-auto overflow-x-auto subtle-scrollbar">
-            {[
-              { id: 'todos', label: 'Todos' },
-              { id: 'casco', label: 'Com Foto do Casco' },
-              { id: 'completos', label: 'Completos' },
-              { id: 'pendentes', label: 'Pendentes' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setPhotoFilter(tab.id as any)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  photoFilter === tab.id ? 'bg-white text-slate-900 shadow-2xs font-extrabold' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-        </div>
-
-        {/* Clean Data Table */}
-        <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
-          {filteredChecklists.length === 0 ? (
-            <div className="p-16 text-center text-slate-400 flex flex-col items-center gap-3">
-              <Camera className="w-10 h-10 text-slate-300" />
-              <p className="text-xs font-bold text-slate-600">Nenhum registro encontrado com a busca atual.</p>
-              <p className="text-[11px] text-slate-400">Tente ajustar seus filtros de busca ou período.</p>
+        {showConfigPanel && canConfigureChecklist ? (
+          <ChecklistConfigPanel boats={data?.boats || []} reloadData={reloadData} />
+        ) : (
+          <>
+            {/* 4 Executive KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <KpiCard
+                label="Total Checklists"
+                value={totalCount}
+                icon={<Camera />}
+                iconTone="mx"
+                sublabel="Registros no dia selecionado"
+              />
+              <KpiCard
+                label="Fotos de Casco"
+                value={cascoCount}
+                icon={<Layers />}
+                iconTone="info"
+                sublabel="Vistorias com ângulo inferior"
+              />
+              <KpiCard
+                label="Completos (Entrada/Saída)"
+                value={completosCount}
+                icon={<CheckCircle2 />}
+                iconTone="success"
+                sublabel="Descida e subida registradas"
+              />
+              <KpiCard
+                label="Embarcações na Água"
+                value={naAguaCount}
+                icon={<Ship />}
+                iconTone="warning"
+                sublabel="Saídas ainda em navegação"
+              />
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/50 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
-                    <th className="p-3.5 w-10 text-center">
-                      <input 
-                        type="checkbox" 
-                        checked={selectedIds.length === filteredChecklists.length && filteredChecklists.length > 0}
-                        onChange={toggleSelectAll}
-                        className="w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] cursor-pointer"
-                      />
-                    </th>
-                    <th className="p-3.5">Embarcação</th>
-                    <th className="p-3.5">Código & Data</th>
-                    <th className="p-3.5">Cliente</th>
-                    <th className="p-3.5 text-center">Fotos por Ângulo</th>
-                    <th className="p-3.5 text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
-                  {filteredChecklists.map(reserva => {
-                    const boat = getEmbarcacao(reserva.embarcacaoId);
-                    const client = getCliente(reserva.clienteId);
-                    const isSelected = selectedIds.includes(reserva.id);
-                    
-                    const descidaFotos = getPhaseFotosDetailed(reserva, 'descida');
-                    const subidaFotos = getPhaseFotosDetailed(reserva, 'subida');
-                    const totalFotos = descidaFotos.concat(subidaFotos);
 
-                    const hasCasco = totalFotos.some(f => f.url.toLowerCase().includes('casco') || f.label.toLowerCase().includes('casco'));
+            {/* Search & Tabs Bar */}
+            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 pt-1">
+              <div className="relative flex-1 max-w-lg">
+                <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                <Input
+                  type="text"
+                  placeholder="Pesquisar por barco, cliente ou código..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="h-9 pl-9 pr-8 text-xs bg-muted/40"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    aria-label="Limpar busca"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
 
-                    return (
-                      <tr 
-                        key={reserva.id} 
-                        className={`transition-colors hover:bg-slate-50/60 ${isSelected ? 'bg-indigo-50/30' : ''}`}
-                      >
-                        <td className="p-3.5 text-center">
-                          <input 
-                            type="checkbox" 
-                            checked={isSelected}
-                            onChange={() => toggleSelectOne(reserva.id)}
-                            className="w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] cursor-pointer"
+              <div className="flex items-center gap-1 bg-muted border border-border p-1 rounded-xl w-full lg:w-auto overflow-x-auto subtle-scrollbar">
+                {[
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'casco', label: 'Com Foto do Casco' },
+                  { id: 'completos', label: 'Completos' },
+                  { id: 'pendentes', label: 'Pendentes' }
+                ].map((tab) => (
+                  <Button
+                    key={tab.id}
+                    type="button"
+                    size="xs"
+                    variant={photoFilter === tab.id ? 'secondary' : 'ghost'}
+                    onClick={() => setPhotoFilter(tab.id as any)}
+                    className={`rounded-lg px-3 whitespace-nowrap ${
+                      photoFilter === tab.id
+                        ? 'bg-card text-foreground shadow-xs hover:bg-card font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {tab.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            {/* Clean Data Table */}
+            <div className="border border-border rounded-xl overflow-hidden bg-card">
+              {filteredChecklists.length === 0 ? (
+                <EmptyState
+                  icon={<Camera />}
+                  title="Nenhum registro encontrado com a busca atual"
+                  description="Tente ajustar seus filtros de busca ou selecionar outro período."
+                  className="py-14"
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-b border-border bg-muted/60 hover:bg-muted/60 text-[11px] uppercase tracking-wider">
+                        <TableHead className="p-3.5 w-10 text-center">
+                          <Checkbox
+                            checked={
+                              selectedIds.length === filteredChecklists.length &&
+                              filteredChecklists.length > 0
+                            }
+                            onCheckedChange={toggleSelectAll}
+                            aria-label="Selecionar todos"
                           />
-                        </td>
+                        </TableHead>
+                        <TableHead className="p-3.5">Embarcação</TableHead>
+                        <TableHead className="p-3.5">Código & Data</TableHead>
+                        <TableHead className="p-3.5">Cliente</TableHead>
+                        <TableHead className="p-3.5 text-center">Fotos por Ângulo</TableHead>
+                        <TableHead className="p-3.5 text-right">Ações</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody className="text-xs font-medium">
+                      {filteredChecklists.map((reserva) => {
+                        const boat = getEmbarcacao(reserva.embarcacaoId);
+                        const client = getCliente(reserva.clienteId);
+                        const isSelected = selectedIds.includes(reserva.id);
 
-                        <td className="p-3.5">
-                          <div className="flex items-center gap-3">
-                            {boat?.imagemUrl ? (
-                              <img src={boat.imagemUrl} alt={boat.nome} className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0" />
-                            ) : (
-                              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-xs shrink-0 border border-slate-200/80">
-                                {boat?.nome ? boat.nome.substring(0, 2).toUpperCase() : 'BT'}
-                              </div>
-                            )}
-                            <div>
-                              <span className="font-bold text-slate-900 block text-sm">{getBoatCode(boat)}</span>
-                              <span className="text-[11px] text-slate-400 font-medium block">Vaga: {boat?.vaga || 'N/A'} • {boat?.modelo || 'Lancha'}</span>
-                            </div>
-                          </div>
-                        </td>
+                        const descidaFotos = getPhaseFotosDetailed(reserva, 'descida');
+                        const subidaFotos = getPhaseFotosDetailed(reserva, 'subida');
+                        const totalFotos = descidaFotos.concat(subidaFotos);
 
-                        <td className="p-3.5">
-                          <span className="font-mono font-bold text-slate-800 block text-[11px]">#{reserva.id.substring(reserva.id.length - 8)}</span>
-                          <span className="text-[11px] text-slate-400 font-medium block">{reserva.data}</span>
-                        </td>
+                        const hasCasco = totalFotos.some(
+                          (f) =>
+                            f.url.toLowerCase().includes('casco') ||
+                            f.label.toLowerCase().includes('casco')
+                        );
 
-                        <td className="p-3.5">
-                          <span className="font-semibold text-slate-800 block">{client?.nome || 'Cliente'}</span>
-                          <span className="text-[11px] text-slate-400 font-mono block">CPF: {client?.cpf || 'N/I'}</span>
-                        </td>
-
-                        <td className="p-3.5 text-center">
-                          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              descidaFotos.length > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-slate-100 text-slate-400'
-                            }`}>
-                              Descida ({descidaFotos.length})
-                            </span>
-
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              subidaFotos.length > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-slate-100 text-slate-400'
-                            }`}>
-                              Subida ({subidaFotos.length})
-                            </span>
-
-                            {hasCasco && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200/60 flex items-center gap-1">
-                                <Layers className="w-3 h-3" />
-                                <span>Casco</span>
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="p-3.5 text-right">
-                          <button
-                            onClick={() => setInspectionReserva(reserva)}
-                            className="px-3.5 py-1.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-800 font-bold text-xs rounded-xl shadow-2xs transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                        return (
+                          <TableRow
+                            key={reserva.id}
+                            className={`transition-colors hover:bg-muted/40 ${
+                              isSelected ? 'bg-primary/5' : ''
+                            }`}
                           >
-                            <Eye className="w-3.5 h-3.5 text-slate-500" />
-                            <span>Inspecionar</span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-        </>
-        )}
+                            <TableCell className="p-3.5 text-center">
+                              <Checkbox
+                                checked={isSelected}
+                                onCheckedChange={() => toggleSelectOne(reserva.id)}
+                                aria-label={`Selecionar ${getBoatCode(boat)}`}
+                              />
+                            </TableCell>
 
-      </div>
+                            <TableCell className="p-3.5">
+                              <div className="flex items-center gap-3">
+                                {boat?.imagemUrl ? (
+                                  <img
+                                    src={boat.imagemUrl}
+                                    alt={boat.nome}
+                                    className="w-9 h-9 rounded-xl object-cover border border-border shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded-xl bg-muted text-foreground flex items-center justify-center font-bold text-xs shrink-0 border border-border">
+                                    {boat?.nome ? boat.nome.substring(0, 2).toUpperCase() : 'BT'}
+                                  </div>
+                                )}
+                                <div>
+                                  <span className="font-bold text-foreground block text-sm">
+                                    {getBoatCode(boat)}
+                                  </span>
+                                  <span className="text-[11px] text-muted-foreground font-medium block">
+                                    Vaga: {boat?.vaga || 'N/A'} • {boat?.modelo || 'Lancha'}
+                                  </span>
+                                </div>
+                              </div>
+                            </TableCell>
+
+                            <TableCell className="p-3.5">
+                              <span className="font-mono font-bold text-foreground block text-[11px]">
+                                #{reserva.id.substring(reserva.id.length - 8)}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground font-medium block">
+                                {reserva.data}
+                              </span>
+                            </TableCell>
+
+                            <TableCell className="p-3.5">
+                              <span className="font-semibold text-foreground block">
+                                {client?.nome || 'Cliente'}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground font-mono block">
+                                CPF: {client?.cpf || 'N/I'}
+                              </span>
+                            </TableCell>
+
+                            <TableCell className="p-3.5 text-center">
+                              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                <Badge
+                                  variant="outline"
+                                  className={`rounded-full text-[10px] font-bold ${
+                                    descidaFotos.length > 0
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-200 dark:border-emerald-800/60'
+                                      : 'bg-muted text-muted-foreground border-border'
+                                  }`}
+                                >
+                                  Descida ({descidaFotos.length})
+                                </Badge>
+
+                                <Badge
+                                  variant="outline"
+                                  className={`rounded-full text-[10px] font-bold ${
+                                    subidaFotos.length > 0
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-200 dark:border-emerald-800/60'
+                                      : 'bg-muted text-muted-foreground border-border'
+                                  }`}
+                                >
+                                  Subida ({subidaFotos.length})
+                                </Badge>
+
+                                {hasCasco && (
+                                  <Badge
+                                    variant="outline"
+                                    className="rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/35 dark:text-sky-200 dark:border-sky-800/60 gap-1"
+                                  >
+                                    <Layers className="w-3 h-3" />
+                                    <span>Casco</span>
+                                  </Badge>
+                                )}
+                              </div>
+                            </TableCell>
+
+                            <TableCell className="p-3.5 text-right">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() => setInspectionReserva(reserva)}
+                                className="gap-1.5"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-muted-foreground" />
+                                <span>Inspecionar</span>
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </Card>
 
       {/* Floating Action Bar at Bottom (When 1+ Items Selected) */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-4 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-6 z-50 bg-white border border-slate-200/90 shadow-2xl rounded-2xl px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-4 animate-slide-up-fast">
-          <span className="text-xs font-black text-slate-900">{selectedIds.length} Selecionado(s)</span>
-          <div className="h-4 w-[1px] bg-slate-200"></div>
-          <button
+        <div className="fixed bottom-4 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-6 z-50 bg-card border border-border shadow-2xl rounded-2xl px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-4">
+          <span className="text-xs font-bold text-foreground">
+            {selectedIds.length} Selecionado(s)
+          </span>
+          <div className="h-4 w-px bg-border" />
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
             onClick={() => {
-              const selectedReservas = filteredChecklists.filter(r => selectedIds.includes(r.id));
+              const selectedReservas = filteredChecklists.filter((r) => selectedIds.includes(r.id));
               const columns = ['Embarcação', 'Cliente', 'Operador (Sub/Desc)', 'Status', 'Fotos', 'Observações'];
-              const rows = selectedReservas.map(r => {
+              const rows = selectedReservas.map((r) => {
                 const boat = getEmbarcacao(r.embarcacaoId);
                 const client = getCliente(r.clienteId);
                 const boatName = boat ? `${boat.nome} (${getBoatCode(boat)})` : 'N/A';
@@ -711,319 +813,421 @@ export default function MarinaChecklistsView({ data, operadorNome, setData, relo
                 [{ label: 'Total Selecionados', value: String(selectedReservas.length) }]
               );
             }}
-            className="text-xs font-bold text-slate-700 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer print:hidden"
+            className="gap-1.5 print:hidden"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Exportar PDF</span>
-          </button>
-          <button 
-            onClick={() => setSelectedIds([])} 
-            className="text-xs font-bold text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setSelectedIds([])}
+            aria-label="Limpar seleção"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </div>
       )}
 
       {/* Modal de Inspeção HD */}
-      {inspectionReserva && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <div>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#2563EB]/10 text-[#2563EB] text-[10px] font-extrabold uppercase tracking-wider mb-1 inline-block">
-                  Relatório de Vistoria Fotográfica
-                </span>
-                <h3 className="text-lg font-black text-slate-900">
-                  {getBoatCode(getEmbarcacao(inspectionReserva.embarcacaoId))}
-                </h3>
-                <p className="text-xs text-slate-500 font-medium">
-                  Cliente: {getCliente(inspectionReserva.clienteId)?.nome || 'Cliente'} • Data: {inspectionReserva.data}
-                </p>
-              </div>
+      <Dialog
+        open={Boolean(inspectionReserva)}
+        onOpenChange={(open) => {
+          if (!open) setInspectionReserva(null);
+        }}
+      >
+        <DialogContent className="max-w-4xl w-[95vw] max-h-[92dvh] flex flex-col p-0 gap-0 overflow-hidden bg-card border-border">
+          {inspectionReserva && (
+            <>
+              <DialogHeader className="p-4 sm:p-5 border-b border-border bg-muted/40 flex flex-row flex-wrap items-start justify-between gap-3 shrink-0 space-y-0 pr-12">
+                <div className="space-y-1 text-left">
+                  <Badge variant="secondary" className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                    Relatório de Vistoria Fotográfica
+                  </Badge>
+                  <DialogTitle className="text-lg font-bold text-foreground">
+                    {getBoatCode(getEmbarcacao(inspectionReserva.embarcacaoId))}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-muted-foreground">
+                    Cliente: {getCliente(inspectionReserva.clienteId)?.nome || 'Cliente'} • Data: {inspectionReserva.data}
+                  </DialogDescription>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
+                <Button
+                  type="button"
+                  variant={copiedLink ? 'secondary' : 'outline'}
+                  size="sm"
                   onClick={() => handleCopyShareLink(inspectionReserva.id)}
-                  className={`px-3.5 py-1.5 border text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all cursor-pointer ${
-                    copiedLink 
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700' 
-                      : 'border-slate-200 text-slate-700 hover:bg-white hover:border-slate-300 shadow-2xs'
+                  className={`gap-1.5 ${
+                    copiedLink
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700 dark:bg-emerald-950/35 dark:border-emerald-800 dark:text-emerald-200'
+                      : ''
                   }`}
                   title="Copiar Link Compartilhável da Vistoria"
                 >
-                  {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5 text-slate-500" />}
+                  {copiedLink ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
+                  ) : (
+                    <Share2 className="w-3.5 h-3.5 text-muted-foreground" />
+                  )}
                   <span>{copiedLink ? 'Link Copiado!' : 'Gerar Link'}</span>
-                </button>
-                <button 
-                  onClick={() => setInspectionReserva(null)}
-                  className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200 transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
+                </Button>
+              </DialogHeader>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 subtle-scrollbar">
-              {['descida', 'chegada', 'subida'].map(phase => {
-                const photos = getPhaseFotosDetailed(inspectionReserva, phase);
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 subtle-scrollbar">
+                {['descida', 'chegada', 'subida'].map((phase) => {
+                  const photos = getPhaseFotosDetailed(inspectionReserva, phase);
+                  if (photos.length === 0) return null;
 
-                if (photos.length === 0) return null;
+                  return (
+                    <div key={phase} className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-border pb-2">
+                        <h4 className="font-bold text-sm text-foreground capitalize flex items-center gap-2">
+                          <Camera className="w-4 h-4 text-primary" />
+                          <span>
+                            Checklist de {phase} ({photos.length} Fotos)
+                          </span>
+                        </h4>
+                        <span className="text-xs font-mono font-bold text-muted-foreground">
+                          {phase === 'descida'
+                            ? inspectionReserva.horaDescida
+                            : phase === 'chegada'
+                            ? inspectionReserva.horaChegada
+                            : inspectionReserva.horaSubida}
+                        </span>
+                      </div>
 
-                return (
-                  <div key={phase} className="space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                      <h4 className="font-bold text-sm text-slate-900 capitalize flex items-center gap-2">
-                        <Camera className="w-4 h-4 text-[#2563EB]" />
-                        <span>Checklist de {phase} ({photos.length} Fotos)</span>
-                      </h4>
-                      <span className="text-xs font-mono font-bold text-slate-500">
-                        {phase === 'descida' ? inspectionReserva.horaDescida : phase === 'chegada' ? inspectionReserva.horaChegada : inspectionReserva.horaSubida}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                      {photos.map((photo, i) => (
-                        <div key={i} className="group relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 aspect-video shadow-2xs hover:shadow-md transition-all cursor-pointer" onClick={() => openLightboxForPhase(phase, i)}>
-                          <img
-                            src={photo.url}
-                            alt={photo.label || `Foto ${i + 1}`}
-                            onError={(e) => {
-                              const target = e.currentTarget;
-                              if (photo.url.startsWith('/uploads/') && !target.dataset.fallbackApplied) {
-                                target.dataset.fallbackApplied = 'true';
-                                target.src = `https://mexicano.echo.dev.br${photo.url}`;
-                              }
-                            }}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                          {photo.label && (
-                            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/80 via-slate-950/40 to-transparent px-2.5 py-1.5 text-[10px] font-bold text-white truncate pointer-events-none">
-                              {photo.label}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                        {photos.map((photo, i) => (
+                          <div
+                            key={i}
+                            className="group relative rounded-xl overflow-hidden border border-border bg-muted aspect-video shadow-2xs hover:shadow-md transition-all cursor-pointer"
+                            onClick={() => openLightboxForPhase(phase, i)}
+                          >
+                            <img
+                              src={photo.url}
+                              alt={photo.label || `Foto ${i + 1}`}
+                              onError={(e) => {
+                                const target = e.currentTarget;
+                                if (photo.url.startsWith('/uploads/') && !target.dataset.fallbackApplied) {
+                                  target.dataset.fallbackApplied = 'true';
+                                  target.src = `https://mexicano.echo.dev.br${photo.url}`;
+                                }
+                              }}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                            {photo.label && (
+                              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/80 via-slate-950/40 to-transparent px-2.5 py-1.5 text-[10px] font-bold text-white truncate pointer-events-none">
+                                {photo.label}
+                              </div>
+                            )}
+                            <div className="absolute inset-0 bg-slate-900/40 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5">
+                              <Eye className="w-3.5 h-3.5" /> Ampliar
                             </div>
-                          )}
-                          <div className="absolute inset-0 bg-slate-900/40 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5">
-                            <Eye className="w-3.5 h-3.5" /> Ampliar
                           </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Equipamentos & Segurança da Lancha */}
+                {(() => {
+                  const boat = getEmbarcacao(inspectionReserva.embarcacaoId);
+                  const isJet = boat
+                    ? boat.tipo === 'jet' || (boat.nome || '').toLowerCase().includes('jet')
+                    : (inspectionReserva as any)?.embarcacaoTipo === 'jet' ||
+                      ((inspectionReserva as any)?.barcoNome || (inspectionReserva as any)?.embarcacaoNome || '')
+                        .toLowerCase()
+                        .includes('jet');
+
+                  const hasEquipment = Boolean(
+                    inspectionReserva.checklistEquipamentos &&
+                      typeof inspectionReserva.checklistEquipamentos === 'object' &&
+                      Object.keys(inspectionReserva.checklistEquipamentos).length > 0
+                  );
+
+                  if (isJet && !hasEquipment) {
+                    return inspectionReserva.checklistObservacoes ? (
+                      <div className="space-y-3 pt-3 border-t border-border">
+                        <div className="bg-muted/50 p-3 rounded-xl border border-border text-xs text-foreground font-medium">
+                          <span className="font-bold text-foreground block text-xs uppercase mb-1">
+                            Observações do Marinheiro:
+                          </span>
+                          <p className="text-muted-foreground">{inspectionReserva.checklistObservacoes}</p>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Equipamentos & Segurança da Lancha (Apenas para Lanchas) */}
-              {(() => {
-                const boat = getEmbarcacao(inspectionReserva.embarcacaoId);
-                const isJet = boat 
-                  ? (boat.tipo === 'jet' || (boat.nome || '').toLowerCase().includes('jet'))
-                  : ((inspectionReserva as any)?.embarcacaoTipo === 'jet' || ((inspectionReserva as any)?.barcoNome || (inspectionReserva as any)?.embarcacaoNome || '').toLowerCase().includes('jet'));
-
-                const hasEquipment = Boolean(inspectionReserva.checklistEquipamentos && typeof inspectionReserva.checklistEquipamentos === 'object' && Object.keys(inspectionReserva.checklistEquipamentos).length > 0);
-
-                if (isJet && !hasEquipment) {
-                  return inspectionReserva.checklistObservacoes ? (
-                    <div className="space-y-3 pt-3 border-t border-slate-100">
-                      <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 text-xs text-slate-700 font-medium">
-                        <span className="font-bold text-slate-900 block text-xs uppercase mb-1">Observações do Marinheiro:</span>
-                        <p>{inspectionReserva.checklistObservacoes}</p>
                       </div>
+                    ) : null;
+                  }
+
+                  return (
+                    <div className="space-y-3 pt-3 border-t border-border">
+                      <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
+                        <Shield className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                        <span>Segurança & Equipamentos da Embarcação</span>
+                      </h4>
+                      <ChecklistEquipmentSummary
+                        checklistEquipamentos={inspectionReserva.checklistEquipamentos}
+                        onPhotoClick={(url, label) =>
+                          setLightbox({
+                            photos: [{ url, title: label, time: '', operador: '', phase: 'seguranca' }],
+                            currentIndex: 0
+                          })
+                        }
+                      />
+                      {inspectionReserva.checklistObservacoes && (
+                        <div className="bg-muted/50 p-3 rounded-xl border border-border text-xs text-foreground font-medium mt-2">
+                          <span className="font-bold text-foreground block text-xs uppercase mb-1">
+                            Observações do Marinheiro:
+                          </span>
+                          <p className="text-muted-foreground">{inspectionReserva.checklistObservacoes}</p>
+                        </div>
+                      )}
                     </div>
-                  ) : null;
-                }
+                  );
+                })()}
+              </div>
 
-                return (
-                  <div className="space-y-3 pt-3 border-t border-slate-100">
-                    <h4 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                      <Shield className="w-4 h-4 text-amber-600" />
-                      <span>Segurança & Equipamentos da Embarcação</span>
-                    </h4>
-                    <ChecklistEquipmentSummary
-                      checklistEquipamentos={inspectionReserva.checklistEquipamentos}
-                      onPhotoClick={(url, label) =>
-                        setLightbox({
-                          photos: [{ url, title: label, time: '', operador: '', phase: 'seguranca' }],
-                          currentIndex: 0,
-                        })
-                      }
-                    />
-                    {inspectionReserva.checklistObservacoes && (
-                      <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 text-xs text-slate-700 font-medium mt-2">
-                        <span className="font-bold text-slate-900 block text-xs uppercase mb-1">Observações do Marinheiro:</span>
-                        <p>{inspectionReserva.checklistObservacoes}</p>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-            </div>
-
-            <div className="p-4 border-t border-slate-100 bg-slate-50 text-right">
-              <button
-                onClick={() => setInspectionReserva(null)}
-                className="px-6 py-2 bg-slate-900 text-white font-bold text-xs rounded-xl hover:bg-slate-800"
-              >
-                Fechar Vistoria
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <DialogFooter className="p-4 border-t border-border bg-muted/40 shrink-0">
+                <Button type="button" size="sm" onClick={() => setInspectionReserva(null)}>
+                  Fechar Vistoria
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Modal Novo Checklist Avulso */}
-      {isNewChecklistOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md overflow-hidden shadow-2xl space-y-4">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                <Camera className="w-4 h-4 text-[#2563EB]" />
-                <span>Novo Checklist Fotográfico</span>
-              </h3>
-              <button onClick={() => setIsNewChecklistOpen(false)} className="text-slate-400 hover:text-slate-600 p-1">
-                <X className="w-4 h-4" />
-              </button>
+      <Dialog
+        open={isNewChecklistOpen}
+        onOpenChange={(open) => {
+          if (!open && !isSubmitting) setIsNewChecklistOpen(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-md p-0 gap-0 overflow-hidden bg-card border-border">
+          <DialogHeader className="px-5 py-4 border-b border-border bg-muted/40 space-y-1">
+            <DialogTitle className="font-bold text-sm text-foreground flex items-center gap-2">
+              <Camera className="w-4 h-4 text-primary" />
+              <span>Novo Checklist Fotográfico</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Registre uma vistoria fotográfica avulsa para {displayDateStr}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveAvulsoChecklist} className="p-5 space-y-4 text-xs">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-foreground">
+                Selecione a Embarcação *
+              </Label>
+              <Combobox
+                options={boatOptions}
+                value={selectedBoatId}
+                onValueChange={(value) => {
+                  setSelectedBoatId(value);
+                  const b = getEmbarcacao(value);
+                  if (b?.donos?.[0]) setSelectedClientId(b.donos[0]);
+                }}
+                placeholder="Selecione a lancha ou jet..."
+                searchPlaceholder="Buscar embarcação ou vaga..."
+                emptyText="Nenhuma embarcação encontrada."
+                clearable
+              />
             </div>
 
-            <form onSubmit={handleSaveAvulsoChecklist} className="p-4 space-y-3 text-xs">
-              <div className="space-y-1">
-                <label className="font-bold text-slate-700 block">Selecione a Embarcação *</label>
-                <select
-                  value={selectedBoatId}
-                  onChange={(e) => {
-                    setSelectedBoatId(e.target.value);
-                    const b = getEmbarcacao(e.target.value);
-                    if (b?.donos?.[0]) setSelectedClientId(b.donos[0]);
-                  }}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold"
-                >
-                  <option value="">Selecione a lancha ou jet...</option>
-                  {(data?.boats || []).map(b => (
-                    <option key={b.id} value={b.id}>{getBoatCode(b)} ({b.vaga || 'Sem Vaga'})</option>
-                  ))}
-                </select>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-foreground">Tipo de Checklist *</Label>
+              <div className="flex bg-muted p-1 rounded-xl gap-1">
+                {(['descida', 'chegada', 'subida'] as const).map((mode) => (
+                  <Button
+                    key={mode}
+                    type="button"
+                    size="xs"
+                    variant={checklistMode === mode ? 'default' : 'ghost'}
+                    onClick={() => setChecklistMode(mode)}
+                    className={`flex-1 capitalize ${
+                      checklistMode === mode ? '' : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {mode}
+                  </Button>
+                ))}
               </div>
+            </div>
 
-              <div className="space-y-1">
-                <label className="font-bold text-slate-700 block">Tipo de Checklist *</label>
-                <div className="flex bg-slate-100 p-1 rounded-xl gap-1">
-                  {(['descida', 'chegada', 'subida'] as const).map(mode => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setChecklistMode(mode)}
-                      className={`flex-1 py-1.5 rounded-lg font-bold capitalize transition-all ${
-                        checklistMode === mode ? 'bg-[#2563EB] text-white shadow-xs' : 'text-slate-600'
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
-                </div>
+            {/* Upload nos Ângulos */}
+            <div className="space-y-2 pt-1">
+              <Label className="text-xs font-semibold text-foreground">
+                Upload de Fotos nos Ângulos:
+              </Label>
+              <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-0.5 subtle-scrollbar">
+                {CHECKLIST_ANGLES.map((angle) => (
+                  <label
+                    key={angle.id}
+                    className="p-2 border border-border rounded-xl bg-muted/40 hover:bg-muted cursor-pointer flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <span className="font-medium text-foreground text-[11px] truncate">
+                      {angle.label}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => handleUploadPhoto(e, angle.id)}
+                    />
+                    <span className="text-[10px] font-bold text-primary font-mono shrink-0 flex items-center gap-1">
+                      {uploadingAngle === angle.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <>
+                          {checklistFotos[angle.id]?.length || 0} <Camera className="w-3 h-3" />
+                        </>
+                      )}
+                    </span>
+                  </label>
+                ))}
               </div>
+            </div>
 
-              {/* Upload nos 6 Ângulos */}
-              <div className="space-y-2 pt-2">
-                <label className="font-bold text-slate-700 block">Upload de Fotos nos 6 Ângulos:</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {CHECKLIST_ANGLES.map(angle => (
-                    <label key={angle.id} className="p-2 border border-slate-200 rounded-xl bg-slate-50 hover:bg-slate-100 cursor-pointer flex items-center justify-between">
-                      <span className="font-semibold text-slate-700 text-[11px] truncate">{angle.label}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        className="hidden"
-                        onChange={(e) => handleUploadPhoto(e, angle.id)}
-                      />
-                      <span className="text-[10px] font-bold text-[#2563EB] font-mono">
-                        {checklistFotos[angle.id]?.length || 0} 📸
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="checklist-obs" className="text-xs font-semibold text-foreground">
+                Detalhes / Observações
+              </Label>
+              <Textarea
+                id="checklist-obs"
+                value={checklistObservacoes}
+                onChange={(e) => setChecklistObservacoes(e.target.value)}
+                placeholder="Alguma avaria, item faltando, ou observação importante?"
+                className="min-h-[80px] resize-none text-xs"
+              />
+            </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Detalhes / Observações</label>
-                <textarea
-                  value={checklistObservacoes}
-                  onChange={(e) => setChecklistObservacoes(e.target.value)}
-                  placeholder="Alguma avaria, item faltando, ou observação importante?"
-                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all resize-none min-h-[80px]"
+            <DialogFooter className="pt-2 border-t border-border flex flex-row justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsNewChecklistOpen(false)}
+                disabled={isSubmitting}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isSubmitting || !selectedBoatId}
+                className="gap-1.5"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>Salvar Checklist</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Lightbox Modal */}
+      <Dialog
+        open={Boolean(lightbox)}
+        onOpenChange={(open) => {
+          if (!open) setLightbox(null);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-w-5xl w-[95vw] h-[90dvh] bg-slate-950/95 border-white/10 text-white p-0 gap-0 overflow-hidden flex flex-col"
+        >
+          {lightbox && (
+            <div className="relative w-full h-full flex flex-col items-center justify-center p-4">
+              <DialogTitle className="sr-only">
+                {lightbox.photos[lightbox.currentIndex].title}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                Visualização ampliada da foto {lightbox.currentIndex + 1} de {lightbox.photos.length}
+              </DialogDescription>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setLightbox(null)}
+                aria-label="Fechar visualização"
+                className="absolute top-3 right-3 z-20 text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-full h-9 w-9"
+              >
+                <X className="w-5 h-5" />
+              </Button>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() =>
+                  setLightbox((prev) =>
+                    prev ? { ...prev, currentIndex: Math.max(0, prev.currentIndex - 1) } : null
+                  )
+                }
+                disabled={lightbox.currentIndex === 0}
+                aria-label="Foto anterior"
+                className="absolute left-3 top-1/2 -translate-y-1/2 z-20 text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-full h-10 w-10"
+              >
+                <ChevronLeft className="w-7 h-7" />
+              </Button>
+
+              <div className="flex-1 w-full relative min-h-[280px] bg-slate-900/50 rounded-lg overflow-hidden border border-white/10 mt-8">
+                <ZoomableImage
+                  src={lightbox.photos[lightbox.currentIndex].url}
+                  alt="Zoomed"
+                  className="max-w-full max-h-[70vh] object-contain"
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsNewChecklistOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 font-bold rounded-xl"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting || !selectedBoatId}
-                  className="px-4 py-2 bg-[#2563EB] text-white font-bold rounded-xl shadow-sm flex items-center gap-1.5"
-                >
-                  {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                  <span>Salvar Checklist</span>
-                </button>
+              <div className="mt-4 bg-slate-900/80 backdrop-blur-md border border-slate-700/50 rounded-2xl p-4 w-full max-w-2xl shadow-xl flex items-center justify-between text-slate-200 gap-3">
+                <div className="min-w-0">
+                  <h4 className="font-bold text-white uppercase tracking-wider text-sm truncate">
+                    {lightbox.photos[lightbox.currentIndex].title}
+                  </h4>
+                  <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-400">
+                    <span className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" /> {lightbox.photos[lightbox.currentIndex].time}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <UserIcon className="w-3.5 h-3.5" /> {lightbox.photos[lightbox.currentIndex].operador}
+                    </span>
+                  </div>
+                </div>
+                <Badge variant="secondary" className="bg-slate-800 text-slate-200 border-slate-700 shrink-0 font-mono">
+                  {lightbox.currentIndex + 1} / {lightbox.photos.length}
+                </Badge>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      {/* Lightbox Modal */}
-      {lightbox && (
-        <div className="fixed inset-0 z-[100] bg-slate-950/95 flex items-center justify-center animate-fade-in backdrop-blur-sm" onClick={() => setLightbox(null)}>
-          <div className="absolute top-4 right-4 flex items-center gap-4 z-10">
-            <button onClick={() => setLightbox(null)} className="p-2 text-white/70 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition-colors cursor-pointer backdrop-blur-md">
-              <X className="w-6 h-6" />
-            </button>
-          </div>
-          
-          <button 
-            onClick={(e) => { e.stopPropagation(); setLightbox(prev => prev ? { ...prev, currentIndex: Math.max(0, prev.currentIndex - 1) } : null) }}
-            className={`absolute left-4 p-3 text-white/70 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition-colors cursor-pointer z-10 backdrop-blur-md ${lightbox.currentIndex === 0 ? 'opacity-50 cursor-not-allowed' : ''}`}
-            disabled={lightbox.currentIndex === 0}
-          >
-            <ChevronLeft className="w-8 h-8" />
-          </button>
-
-          <div className="w-full max-w-5xl h-full max-h-[85vh] flex flex-col items-center justify-center p-4" onClick={e => e.stopPropagation()}>
-             <div className="flex-1 w-full relative min-h-[300px] bg-slate-900/50 rounded-lg overflow-hidden border border-white/10">
-               <ZoomableImage 
-                 src={lightbox.photos[lightbox.currentIndex].url} 
-                 alt="Zoomed" 
-                 className="max-w-full max-h-[70vh] object-contain" 
-               />
-             </div>
-             <div className="mt-6 bg-slate-900/80 backdrop-blur-md border border-slate-700/50 rounded-2xl p-4 w-full max-w-2xl shadow-xl flex items-center justify-between text-slate-200">
-               <div>
-                 <h4 className="font-bold text-white uppercase tracking-wider text-sm">{lightbox.photos[lightbox.currentIndex].title}</h4>
-                 <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-400">
-                   <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> {lightbox.photos[lightbox.currentIndex].time}</span>
-                   <span className="flex items-center gap-1.5"><UserIcon className="w-3.5 h-3.5" /> {lightbox.photos[lightbox.currentIndex].operador}</span>
-                 </div>
-               </div>
-               <div className="text-xs font-bold text-slate-500 bg-slate-800 px-3 py-1.5 rounded-full">
-                 {lightbox.currentIndex + 1} / {lightbox.photos.length}
-               </div>
-             </div>
-          </div>
-
-          <button 
-            onClick={(e) => { e.stopPropagation(); setLightbox(prev => prev ? { ...prev, currentIndex: Math.min(prev.photos.length - 1, prev.currentIndex + 1) } : null) }}
-            className={`absolute right-4 p-3 text-white/70 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition-colors cursor-pointer z-10 backdrop-blur-md ${lightbox.currentIndex === lightbox.photos.length - 1 ? 'opacity-50 cursor-not-allowed' : ''}`}
-            disabled={lightbox.currentIndex === lightbox.photos.length - 1}
-          >
-            <ChevronRight className="w-8 h-8" />
-          </button>
-        </div>
-      )}
-
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() =>
+                  setLightbox((prev) =>
+                    prev
+                      ? { ...prev, currentIndex: Math.min(prev.photos.length - 1, prev.currentIndex + 1) }
+                      : null
+                  )
+                }
+                disabled={lightbox.currentIndex === lightbox.photos.length - 1}
+                aria-label="Próxima foto"
+                className="absolute right-3 top-1/2 -translate-y-1/2 z-20 text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-full h-10 w-10"
+              >
+                <ChevronRight className="w-7 h-7" />
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

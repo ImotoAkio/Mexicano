@@ -35,6 +35,7 @@ import {
 import {
   FuelInventory,
   FuelHistoryEntry,
+  getFuelAuthToken,
   getFuelInventory,
   getFuelHistory,
   saveFuelHistory,
@@ -50,6 +51,32 @@ import {
   getBrasiliaDateYMD,
   roundFuel2,
 } from '../utils/fuelReconciliation';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  toast,
+  useConfirm,
+} from './ui';
 
 interface MarinaTanksViewProps {
   operadorNome?: string;
@@ -59,7 +86,7 @@ interface MarinaTanksViewProps {
 type TanksTab = 'conferencia' | 'auditoria' | 'estoque';
 
 function getAuthToken(): string | null {
-  return localStorage.getItem('marina_token') || localStorage.getItem('admin_token');
+  return getFuelAuthToken() || null;
 }
 
 function shiftDateYMD(ymd: string, deltaDays: number): string {
@@ -101,37 +128,38 @@ function getClassificacaoBadge(classif?: string): { label: string; cls: string }
     case 'ok':
       return {
         label: 'Conferido OK',
-        cls: 'bg-emerald-50/80 text-emerald-700 border-emerald-200/70',
+        cls: 'bg-emerald-50/80 text-emerald-700 border-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/35',
       };
     case 'sobra':
       return {
         label: 'Sobra Física',
-        cls: 'bg-stone-100 text-stone-800 border-stone-200/80',
+        cls: 'bg-muted text-foreground border-border',
       };
     case 'atencao':
       return {
         label: 'Atenção / Divergência',
-        cls: 'bg-amber-50/80 text-amber-800 border-amber-200/70',
+        cls: 'bg-amber-50/80 text-amber-800 border-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/35',
       };
     case 'perda_critica':
       return {
         label: 'Perda Crítica',
-        cls: 'bg-rose-50/80 text-rose-700 border-rose-200/70',
+        cls: 'bg-rose-50/80 text-rose-700 border-rose-200/70 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/35',
       };
     case 'em_aberto':
       return {
         label: 'Dia em Aberto',
-        cls: 'bg-stone-100 text-stone-700 border-stone-200/80',
+        cls: 'bg-muted text-foreground border-border',
       };
     default:
       return {
         label: 'Aguardando Abertura',
-        cls: 'bg-stone-100 text-stone-500 border-stone-200/70',
+        cls: 'bg-muted text-muted-foreground border-border',
       };
   }
 }
 
 export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanksViewProps) {
+  const { confirm, ConfirmDialogElement } = useConfirm();
   const [activeTab, setActiveTab] = useState<TanksTab>('conferencia');
   const [inventory, setInventory] = useState<FuelInventory>(getFuelInventory);
   const [history, setHistory] = useState<FuelHistoryEntry[]>(getFuelHistory);
@@ -523,7 +551,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
     const gC = Number(openGaloesCheios);
     const gP = Number(openGalaoParcial || 0);
     if (isNaN(tL) || tL < 0 || isNaN(gC) || gC < 0 || isNaN(gP) || gP < 0) {
-      alert('Informe quantidades válidas (maiores ou iguais a zero) para a abertura.');
+      toast.warning('Informe quantidades válidas (maiores ou iguais a zero) para a abertura.');
       return;
     }
 
@@ -571,7 +599,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
         }
       }
     } catch (err: any) {
-      alert(err?.message || 'Erro ao registrar abertura do dia.');
+      toast.error(err?.message || 'Erro ao registrar abertura do dia.');
     } finally {
       setIsSubmitting(false);
     }
@@ -584,7 +612,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
     const gP = Number(closeGalaoParcial || 0);
     const tol = Number(closeTolerancia || 2);
     if (isNaN(tL) || tL < 0 || isNaN(gC) || gC < 0 || isNaN(gP) || gP < 0) {
-      alert('Informe medições físicas válidas para o fechamento.');
+      toast.warning('Informe medições físicas válidas para o fechamento.');
       return;
     }
 
@@ -633,7 +661,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
         }
       }
     } catch (err: any) {
-      alert(err?.message || 'Erro ao registrar fechamento do dia.');
+      toast.error(err?.message || 'Erro ao registrar fechamento do dia.');
     } finally {
       setIsSubmitting(false);
     }
@@ -673,15 +701,18 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
       if (purchaseDestino === 'tanque_principal') {
         litrosNum = Number(purchaseLitros);
         if (!litrosNum || litrosNum <= 0) {
-          alert('Informe uma quantidade válida em litros.');
+          toast.warning('Informe uma quantidade válida em litros.');
           setIsSubmitting(false);
           return;
         }
         const novoVolumeTanque = roundFuel2(inv.tanquePrincipalLitros + litrosNum);
         if (novoVolumeTanque > inv.tanqueCapacidadeMaxima) {
-          const confirmarExcesso = window.confirm(
-            `Atenção: ${inv.tanquePrincipalLitros}L atuais + ${litrosNum}L = ${novoVolumeTanque}L, acima da capacidade configurada (${inv.tanqueCapacidadeMaxima}L).\n\nDeseja registrar mesmo assim ajustando a capacidade ou cancelar?`
-          );
+          const confirmarExcesso = await confirm({
+            title: 'Volume acima da capacidade configurada',
+            description: `Atenção: ${inv.tanquePrincipalLitros}L atuais + ${litrosNum}L = ${novoVolumeTanque}L, acima da capacidade configurada (${inv.tanqueCapacidadeMaxima}L). Deseja registrar mesmo assim ajustando a capacidade ou cancelar?`,
+            confirmLabel: 'Registrar e ajustar capacidade',
+            cancelLabel: 'Cancelar',
+          });
           if (!confirmarExcesso) {
             setIsSubmitting(false);
             return;
@@ -692,7 +723,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
       } else {
         galoesNum = Number(purchaseGaloes);
         if (!galoesNum || galoesNum <= 0) {
-          alert('Informe uma quantidade válida de galões.');
+          toast.warning('Informe uma quantidade válida de galões.');
           setIsSubmitting(false);
           return;
         }
@@ -731,7 +762,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
 
       if (showToast) showToast('Compra de combustível registrada!', 'success');
     } catch (err: any) {
-      alert('Erro ao registrar compra no banco de dados. ' + (err.message || ''));
+      toast.error('Erro ao registrar compra no banco de dados. ' + (err.message || ''));
     } finally {
       setIsSubmitting(false);
     }
@@ -746,12 +777,12 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
         : roundFuel2(Number(transferLitros));
 
     if (!litrosNum || litrosNum <= 0) {
-      alert('Informe uma quantidade válida de galões ou litros.');
+      toast.warning('Informe uma quantidade válida de galões ou litros.');
       return;
     }
 
     if (litrosNum > inventory.tanquePrincipalLitros) {
-      alert(`Saldo insuficiente no Tanque Principal! Disponível: ${inventory.tanquePrincipalLitros}L`);
+      toast.warning(`Saldo insuficiente no Tanque Principal! Disponível: ${inventory.tanquePrincipalLitros}L`);
       return;
     }
 
@@ -791,7 +822,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
 
       if (showToast) showToast(`${litrosNum}L transferidos do Tanque para o Píer!`, 'success');
     } catch (err: any) {
-      alert('Erro ao registrar transferência no banco de dados. ' + (err.message || ''));
+      toast.error('Erro ao registrar transferência no banco de dados. ' + (err.message || ''));
     } finally {
       setIsSubmitting(false);
     }
@@ -856,7 +887,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
 
       if (showToast) showToast('Estoque ajustado e sincronizado no banco de dados!', 'success');
     } catch (err: any) {
-      alert('Erro ao salvar ajuste gerencial no banco de dados. ' + (err.message || ''));
+      toast.error('Erro ao salvar ajuste gerencial no banco de dados. ' + (err.message || ''));
     } finally {
       setIsSubmitting(false);
     }
@@ -1053,7 +1084,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
   ) => {
     const token = getAuthToken();
     if (!token) {
-      alert('Sessão expirada. Faça login novamente para exportar.');
+      toast.error('Sessão expirada. Faça login novamente para exportar.');
       return;
     }
     setIsExportingExcel(true);
@@ -1100,7 +1131,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
       setExportModalOpen(false);
       if (showToast) showToast('Planilha Excel gerada com sucesso!', 'success');
     } catch (err: any) {
-      alert(err?.message || 'Erro ao exportar Excel.');
+      toast.error(err?.message || 'Erro ao exportar Excel.');
     } finally {
       setIsExportingExcel(false);
     }
@@ -1578,12 +1609,18 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
         printWindow.focus();
       }, 250);
     } else {
-      alert('Permita pop-ups no seu navegador para visualizar e imprimir o relatório.');
+      toast.warning('Permita pop-ups no seu navegador para visualizar e imprimir o relatório.');
     }
   };
 
   const handleDeleteHistoryEntry = async (id: string) => {
-    if (!window.confirm('Excluir este registro do histórico de combustível?')) return;
+    const ok = await confirm({
+      title: 'Excluir registro do histórico?',
+      description: 'Excluir este registro do histórico de combustível?',
+      confirmLabel: 'Excluir',
+      variant: 'destructive',
+    });
+    if (!ok) return;
     const updated = history.filter(h => h.id !== id);
     setHistory(updated);
     try {
@@ -1596,7 +1633,13 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
   };
 
   const handleClearAllHistory = async () => {
-    if (!window.confirm('Tem certeza que deseja limpar todo o histórico de movimentações?')) return;
+    const ok = await confirm({
+      title: 'Limpar todo o histórico?',
+      description: 'Tem certeza que deseja limpar todo o histórico de movimentações?',
+      confirmLabel: 'Limpar tudo',
+      variant: 'destructive',
+    });
+    if (!ok) return;
     setHistory([]);
     try {
       await saveFuelHistory([]);
@@ -1610,89 +1653,77 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
   const statusBadge = getClassificacaoBadge(reconciliacao.resultado.classificacao);
 
   return (
-    <div className="w-full space-y-5 text-stone-900 font-sans pb-10">
+    <div className="w-full space-y-5 text-foreground font-sans pb-10">
       {/* Header + Action Buttons */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground tracking-tight">
             Controle de Tanques & Combustível
           </h1>
-          <p className="text-xs text-stone-500 mt-0.5 font-normal">
+          <p className="text-xs text-muted-foreground mt-0.5 font-normal">
             Acompanhamento de abertura e fechamento do dia, detecção automática de perdas e saldo de tanque/galões.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            disabled={isExportingExcel}
+          <Button
+            variant="outline"
+            isLoading={isExportingExcel}
             onClick={() => openExportModal('tanques')}
-            className="h-9 px-3.5 bg-white hover:bg-stone-50 disabled:opacity-60 text-stone-700 border border-stone-200/90 font-semibold text-xs rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
           >
-            {isExportingExcel ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-stone-500" />
-            ) : (
-              <Download className="w-3.5 h-3.5 text-stone-500" />
-            )}
+            {!isExportingExcel && <Download className="w-3.5 h-3.5 text-muted-foreground" />}
             <span>Exportar</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="outline"
             onClick={() => openExportModal('pdf')}
-            className="h-9 px-3.5 bg-white hover:bg-stone-50 text-stone-700 border border-stone-200/90 font-semibold text-xs rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-stone-500" />
+            <Printer className="w-3.5 h-3.5 text-muted-foreground" />
             <span>Imprimir</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="outline"
             onClick={() => {
               setTransferGaloes('2');
               setTransferLitros(String(2 * galoesCapacidade));
               setTransferModalOpen(true);
             }}
-            className="h-9 px-3.5 bg-white hover:bg-stone-50 text-stone-700 border border-stone-200/90 font-semibold text-xs rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-stone-500" />
+            <RefreshCw className="w-3.5 h-3.5 text-muted-foreground" />
             <span>Encher Galões</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="outline"
             onClick={handleOpenAdvancedModal}
-            className="h-9 px-3.5 bg-white hover:bg-stone-50 text-stone-700 border border-stone-200/90 font-semibold text-xs rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
             title="Ajuste manual e calibração de volumes"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-stone-500" />
+            <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
             <span>Ajuste / Calibração</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
-            onClick={() => setPurchaseModalOpen(true)}
-            className="h-9 px-4 bg-mx-ink hover:bg-mx-ink-700 text-white font-semibold text-xs rounded-lg shadow-[0_4px_12px_-4px_rgba(43,17,32,0.45)] transition-colors flex items-center gap-1.5 cursor-pointer"
-          >
+          <Button onClick={() => setPurchaseModalOpen(true)}>
             <Truck className="w-3.5 h-3.5" />
             <span>Nova Compra</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Top Tabs + Resumo Estoque */}
-      <div className="bg-white rounded-xl border border-stone-200/80 p-2.5 sm:px-3.5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex p-1 bg-stone-100 rounded-lg gap-0.5 flex-wrap">
+      <div className="bg-card rounded-xl border border-border p-2.5 sm:px-3.5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 bg-muted rounded-lg gap-0.5 flex-wrap">
           <button
             type="button"
             onClick={() => setActiveTab('conferencia')}
             className={`px-3 py-1.5 rounded-md text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'conferencia'
-                ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                : 'text-stone-600 hover:text-stone-900 font-medium'
+                ? 'bg-card text-foreground shadow-2xs font-semibold'
+                : 'text-muted-foreground hover:text-foreground font-medium'
             }`}
           >
-            <ShieldCheck className={`w-3.5 h-3.5 ${activeTab === 'conferencia' ? 'text-stone-700' : 'text-stone-400'}`} />
+            <ShieldCheck className={`w-3.5 h-3.5 ${activeTab === 'conferencia' ? 'text-foreground' : 'text-muted-foreground'}`} />
             <span>Conferência Diária</span>
           </button>
 
@@ -1704,16 +1735,16 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
             }}
             className={`px-3 py-1.5 rounded-md text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'auditoria'
-                ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                : 'text-stone-600 hover:text-stone-900 font-medium'
+                ? 'bg-card text-foreground shadow-2xs font-semibold'
+                : 'text-muted-foreground hover:text-foreground font-medium'
             }`}
           >
-            <BarChart3 className={`w-3.5 h-3.5 ${activeTab === 'auditoria' ? 'text-stone-700' : 'text-stone-400'}`} />
+            <BarChart3 className={`w-3.5 h-3.5 ${activeTab === 'auditoria' ? 'text-foreground' : 'text-muted-foreground'}`} />
             <span>Relatório de Perdas & Auditoria</span>
             {(reportData?.resumo?.diasPerdaCritica || 0) > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/70 text-[10px] font-semibold tabular-nums">
+              <Badge variant="destructive" size="sm" className="px-1.5 py-0 rounded-md tabular-nums">
                 {reportData?.resumo?.diasPerdaCritica}
-              </span>
+              </Badge>
             )}
           </button>
 
@@ -1722,21 +1753,21 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
             onClick={() => setActiveTab('estoque')}
             className={`px-3 py-1.5 rounded-md text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'estoque'
-                ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                : 'text-stone-600 hover:text-stone-900 font-medium'
+                ? 'bg-card text-foreground shadow-2xs font-semibold'
+                : 'text-muted-foreground hover:text-foreground font-medium'
             }`}
           >
-            <Droplets className={`w-3.5 h-3.5 ${activeTab === 'estoque' ? 'text-stone-700' : 'text-stone-400'}`} />
+            <Droplets className={`w-3.5 h-3.5 ${activeTab === 'estoque' ? 'text-foreground' : 'text-muted-foreground'}`} />
             <span>Estoque & Movimentações</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-stone-500 bg-stone-50/80 px-2.5 py-1 rounded-lg border border-stone-200/60">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/60 px-2.5 py-1 rounded-lg border border-border/70">
           <span>Estoque atual:</span>
-          <strong className="font-mono font-semibold text-stone-900 tabular-nums">{totalEstoqueLitros.toLocaleString('pt-BR')} L</strong>
-          <span className="text-stone-300">|</span>
+          <strong className="font-mono font-semibold text-foreground tabular-nums">{totalEstoqueLitros.toLocaleString('pt-BR')} L</strong>
+          <span className="text-border">|</span>
           <span className="tabular-nums">Tanque {tanquePrincipalLitros}L</span>
-          <span className="text-stone-300">•</span>
+          <span className="text-border">•</span>
           <span className="tabular-nums">Píer {litrosGaloesPier}L</span>
         </div>
       </div>
@@ -1747,44 +1778,44 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
       {activeTab === 'conferencia' && (
         <div className="space-y-4">
           {/* Barra de Navegação por Data & Status */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-stone-200/80 rounded-xl p-3.5 shadow-2xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card border border-border rounded-xl p-3.5 shadow-2xs">
             <div className="flex items-center gap-2 flex-wrap">
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="icon-sm"
                   onClick={() => setSelectedDate(prev => shiftDateYMD(prev, -1))}
-                  className="w-8 h-8 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 transition-colors cursor-pointer"
                   title="Dia anterior"
                 >
                   <ChevronLeft className="w-4 h-4" />
-                </button>
+                </Button>
                 <div className="relative flex items-center">
-                  <Calendar className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 pointer-events-none" />
-                  <input
+                  <Calendar className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
+                  <Input
                     type="date"
                     value={selectedDate}
                     onChange={e => e.target.value && setSelectedDate(e.target.value)}
-                    className="h-8 pl-8 pr-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-900 cursor-pointer focus:bg-white focus:outline-none focus:border-stone-400"
+                    className="h-8 pl-8 pr-2.5 w-auto bg-muted/60 text-xs font-semibold cursor-pointer"
                   />
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="icon-sm"
                   onClick={() => setSelectedDate(prev => shiftDateYMD(prev, 1))}
-                  className="w-8 h-8 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 transition-colors cursor-pointer"
                   title="Próximo dia"
                 >
                   <ChevronRight className="w-4 h-4" />
-                </button>
+                </Button>
               </div>
 
               {selectedDate !== todayYmd && (
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setSelectedDate(todayYmd)}
-                  className="h-8 px-2.5 rounded-lg bg-stone-100 hover:bg-stone-200/80 text-stone-700 border border-stone-200 text-xs font-semibold transition-colors cursor-pointer"
                 >
                   Voltar p/ Hoje
-                </button>
+                </Button>
               )}
 
               <span className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border ${statusBadge.cls}`}>
@@ -1793,31 +1824,28 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="outline"
                 onClick={handleOpenOpeningModal}
-                className="h-9 px-3.5 rounded-lg bg-white hover:bg-stone-50 text-stone-800 border border-stone-200/90 text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
               >
-                <Sunrise className="w-3.5 h-3.5 text-stone-500" />
+                <Sunrise className="w-3.5 h-3.5 text-muted-foreground" />
                 <span>{reconciliacao.abertura ? 'Editar Abertura' : 'Registrar Abertura'}</span>
-              </button>
+              </Button>
 
-              <button
-                type="button"
+              <Button
                 onClick={handleOpenClosureModal}
                 disabled={!reconciliacao.abertura}
                 title={!reconciliacao.abertura ? 'Registre primeiro a abertura do dia' : 'Registrar medição física de fechamento'}
-                className="h-9 px-3.5 rounded-lg bg-mx-ink hover:bg-mx-ink-700 disabled:bg-stone-100 disabled:text-stone-400 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <Sunset className="w-3.5 h-3.5" />
                 <span>{reconciliacao.fechamento ? 'Atualizar Fechamento' : 'Registrar Fechamento'}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
           {dailyLoading ? (
-            <div className="p-12 bg-white rounded-xl border border-stone-200/80 flex flex-col items-center justify-center gap-3 text-stone-400">
-              <Loader2 className="w-7 h-7 animate-spin text-mx-ink" />
+            <div className="p-12 bg-card rounded-xl border border-border flex flex-col items-center justify-center gap-3 text-muted-foreground">
+              <Loader2 className="w-7 h-7 animate-spin text-primary" />
               <span className="text-xs font-medium">Analisando movimentações e conferência do dia...</span>
             </div>
           ) : (
@@ -1827,10 +1855,10 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                 <div className="space-y-2">
                   {reconciliacao.diagnosticos.map((diag, idx) => {
                     const clsMap = {
-                      critical: 'border-rose-200/80 bg-rose-50/40',
-                      warning: 'border-amber-200/80 bg-amber-50/40',
-                      ok: 'border-emerald-200/80 bg-emerald-50/35',
-                      info: 'border-stone-200/80 bg-white',
+                      critical: 'border-rose-200/80 bg-rose-50/40 dark:border-rose-500/35 dark:bg-rose-500/10',
+                      warning: 'border-amber-200/80 bg-amber-50/40 dark:border-amber-500/35 dark:bg-amber-500/10',
+                      ok: 'border-emerald-200/80 bg-emerald-50/35 dark:border-emerald-500/35 dark:bg-emerald-500/10',
+                      info: 'border-border bg-card',
                     }[diag.severidade];
                     const IconComp =
                       diag.severidade === 'critical'
@@ -1841,18 +1869,18 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                         ? CheckCircle2
                         : Activity;
                     const iconColor = {
-                      critical: 'text-rose-600',
-                      warning: 'text-amber-600',
-                      ok: 'text-emerald-600',
-                      info: 'text-stone-500',
+                      critical: 'text-rose-600 dark:text-rose-400',
+                      warning: 'text-amber-600 dark:text-amber-400',
+                      ok: 'text-emerald-600 dark:text-emerald-400',
+                      info: 'text-muted-foreground',
                     }[diag.severidade];
 
                     return (
                       <div key={`${diag.codigo}_${idx}`} className={`rounded-xl border px-4 py-3 shadow-2xs flex items-start gap-3 ${clsMap}`}>
                         <IconComp className={`w-4 h-4 shrink-0 mt-0.5 ${iconColor}`} />
                         <div className="text-xs space-y-0.5">
-                          <div className="font-semibold text-stone-900">{diag.titulo}</div>
-                          <div className="text-stone-600 leading-relaxed">{diag.detalhe}</div>
+                          <div className="font-semibold text-foreground">{diag.titulo}</div>
+                          <div className="text-muted-foreground leading-relaxed">{diag.detalhe}</div>
                         </div>
                       </div>
                     );
@@ -1863,34 +1891,34 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
               {/* Fluxo em 3 Blocos: Abertura -> Movimentações & Esperado -> Fechamento & Perdas */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 {/* Bloco 1: Abertura */}
-                <div className="bg-white border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3 flex flex-col justify-between">
+                <div className="bg-card border border-border rounded-xl p-4 sm:p-5 shadow-2xs space-y-3 flex flex-col justify-between">
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-stone-500 flex items-center gap-1.5">
-                        <Sunrise className="w-4 h-4 text-stone-400" />
+                      <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                        <Sunrise className="w-4 h-4 text-muted-foreground" />
                         1. Início do Dia (Abertura)
                       </span>
                       {dailyConference?.aberturaHora && (
-                        <span className="text-[11px] text-stone-400 font-mono tabular-nums">{dailyConference.aberturaHora}</span>
+                        <span className="text-[11px] text-muted-foreground font-mono tabular-nums">{dailyConference.aberturaHora}</span>
                       )}
                     </div>
 
                     {reconciliacao.abertura ? (
                       <>
                         <div>
-                          <div className="text-2xl sm:text-3xl font-bold text-stone-900 font-mono tabular-nums">
-                            {reconciliacao.abertura.totalLitros.toLocaleString('pt-BR')} <span className="text-sm font-semibold text-stone-500">L</span>
+                          <div className="text-2xl sm:text-3xl font-bold text-foreground font-mono tabular-nums">
+                            {reconciliacao.abertura.totalLitros.toLocaleString('pt-BR')} <span className="text-sm font-semibold text-muted-foreground">L</span>
                           </div>
-                          <div className="text-xs text-stone-600 mt-1.5 space-y-0.5">
+                          <div className="text-xs text-muted-foreground mt-1.5 space-y-0.5">
                             <div>
-                              Tanque: <strong className="text-stone-800">{reconciliacao.abertura.tanqueLitros}L</strong>
+                              Tanque: <strong className="text-foreground">{reconciliacao.abertura.tanqueLitros}L</strong>
                             </div>
                             <div>
-                              Píer: <strong className="text-stone-800">{reconciliacao.abertura.pierLitros}L</strong> ({reconciliacao.abertura.galoesCheios} galões +{' '}
+                              Píer: <strong className="text-foreground">{reconciliacao.abertura.pierLitros}L</strong> ({reconciliacao.abertura.galoesCheios} galões +{' '}
                               {reconciliacao.abertura.galaoParcialLitros}L parcial)
                             </div>
                             {dailyConference?.aberturaOperador && (
-                              <div className="text-[11px] text-stone-400">Operador: {dailyConference.aberturaOperador}</div>
+                              <div className="text-[11px] text-muted-foreground">Operador: {dailyConference.aberturaOperador}</div>
                             )}
                           </div>
                         </div>
@@ -1899,8 +1927,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                           <div
                             className={`p-2.5 rounded-lg border text-xs ${
                               reconciliacao.quebraNoturna.temDivergencia
-                                ? 'bg-amber-50/60 border-amber-200/70 text-amber-900'
-                                : 'bg-stone-50/70 border-stone-200/80 text-stone-700'
+                                ? 'bg-amber-50/60 border-amber-200/70 text-amber-900 dark:bg-amber-500/15 dark:border-amber-500/35 dark:text-amber-200'
+                                : 'bg-muted/60 border-border text-foreground'
                             }`}
                           >
                             <div className="font-semibold flex items-center justify-between">
@@ -1918,61 +1946,57 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       </>
                     ) : (
                       <div className="py-5 text-center space-y-2.5">
-                        <p className="text-xs text-stone-500">Abertura física ainda não registrada para {formatDateBR(selectedDate)}.</p>
-                        <button
-                          type="button"
-                          onClick={handleOpenOpeningModal}
-                          className="h-9 px-3.5 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-                        >
+                        <p className="text-xs text-muted-foreground">Abertura física ainda não registrada para {formatDateBR(selectedDate)}.</p>
+                        <Button onClick={handleOpenOpeningModal}>
                           Registrar Início do Dia
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </div>
                 </div>
 
                 {/* Bloco 2: Movimentações e Esperado */}
-                <div className="bg-white border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3 flex flex-col justify-between">
+                <div className="bg-card border border-border rounded-xl p-4 sm:p-5 shadow-2xs space-y-3 flex flex-col justify-between">
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-stone-500 flex items-center gap-1.5">
-                        <Activity className="w-4 h-4 text-stone-400" />
+                      <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                        <Activity className="w-4 h-4 text-muted-foreground" />
                         2. Movimentação & Esperado
                       </span>
-                      <span className="text-[11px] text-stone-500 font-medium tabular-nums">
+                      <span className="text-[11px] text-muted-foreground font-medium tabular-nums">
                         {reconciliacao.movimentos.qtdAbastecimentos} abast.
                       </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="bg-stone-50/70 rounded-lg border border-stone-200/60 p-2.5">
-                        <span className="text-[11px] text-stone-500 font-medium block">Compras (+)</span>
-                        <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                      <div className="bg-muted/60 rounded-lg border border-border/70 p-2.5">
+                        <span className="text-[11px] text-muted-foreground font-medium block">Compras (+)</span>
+                        <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                           +{reconciliacao.movimentos.totalEntradasLitros} L
                         </span>
                       </div>
-                      <div className="bg-stone-50/70 rounded-lg border border-stone-200/60 p-2.5">
-                        <span className="text-[11px] text-stone-500 font-medium block">Transf. Tanque→Píer</span>
-                        <span className="font-mono font-semibold text-stone-800 tabular-nums">
+                      <div className="bg-muted/60 rounded-lg border border-border/70 p-2.5">
+                        <span className="text-[11px] text-muted-foreground font-medium block">Transf. Tanque→Píer</span>
+                        <span className="font-mono font-semibold text-foreground tabular-nums">
                           {reconciliacao.movimentos.transferenciasTanquePierLitros} L
                         </span>
                       </div>
-                      <div className="bg-stone-50/70 rounded-lg border border-stone-200/60 p-2.5">
-                        <span className="text-[11px] text-stone-500 font-medium block">Abastecimentos (-)</span>
-                        <span className="font-mono font-semibold text-rose-700 tabular-nums">
+                      <div className="bg-muted/60 rounded-lg border border-border/70 p-2.5">
+                        <span className="text-[11px] text-muted-foreground font-medium block">Abastecimentos (-)</span>
+                        <span className="font-mono font-semibold text-rose-700 dark:text-rose-400 tabular-nums">
                           -{reconciliacao.movimentos.saidasLiquidasLitros} L
                         </span>
                         {reconciliacao.movimentos.estornosLitros > 0 && (
-                          <span className="text-[10px] text-stone-400 block">
+                          <span className="text-[10px] text-muted-foreground block">
                             (Estornos: +{reconciliacao.movimentos.estornosLitros}L)
                           </span>
                         )}
                       </div>
-                      <div className="bg-stone-50/70 rounded-lg border border-stone-200/60 p-2.5">
-                        <span className="text-[11px] text-stone-500 font-medium block">Vendas / Reservas</span>
+                      <div className="bg-muted/60 rounded-lg border border-border/70 p-2.5">
+                        <span className="text-[11px] text-muted-foreground font-medium block">Vendas / Reservas</span>
                         <span
                           className={`font-mono font-semibold tabular-nums ${
-                            reconciliacao.cruzamentoVendas.temDivergenciaVendas ? 'text-amber-700' : 'text-stone-800'
+                            reconciliacao.cruzamentoVendas.temDivergenciaVendas ? 'text-amber-700 dark:text-amber-400' : 'text-foreground'
                           }`}
                         >
                           {reconciliacao.cruzamentoVendas.totalLitrosFaturados} L
@@ -1981,14 +2005,14 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                     </div>
 
                     {reconciliacao.esperado && (
-                      <div className="bg-mx-ink-50 border border-mx-ink-100 rounded-lg p-3 text-xs space-y-1">
+                      <div className="bg-accent border border-primary/20 rounded-lg p-3 text-xs space-y-1">
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-mx-ink">Saldo Esperado ao Fechar:</span>
-                          <span className="font-mono text-base font-bold text-mx-ink tabular-nums">
+                          <span className="font-semibold text-primary">Saldo Esperado ao Fechar:</span>
+                          <span className="font-mono text-base font-bold text-primary tabular-nums">
                             {reconciliacao.esperado.totalLitros} L
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-mx-ink-700">
+                        <div className="flex items-center justify-between text-[11px] text-foreground/80">
                           <span>Tanque Esperado: <strong>{reconciliacao.esperado.tanqueLitros}L</strong></span>
                           <span>Píer Esperado: <strong>{reconciliacao.esperado.pierLitros}L</strong></span>
                         </div>
@@ -1998,15 +2022,15 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                 </div>
 
                 {/* Bloco 3: Fechamento & Apuração de Perdas */}
-                <div className="bg-white border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3 flex flex-col justify-between">
+                <div className="bg-card border border-border rounded-xl p-4 sm:p-5 shadow-2xs space-y-3 flex flex-col justify-between">
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-stone-500 flex items-center gap-1.5">
-                        <Sunset className="w-4 h-4 text-stone-400" />
+                      <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                        <Sunset className="w-4 h-4 text-muted-foreground" />
                         3. Fechamento & Perdas
                       </span>
                       {dailyConference?.fechamentoHora && (
-                        <span className="text-[11px] text-stone-400 font-mono tabular-nums">{dailyConference.fechamentoHora}</span>
+                        <span className="text-[11px] text-muted-foreground font-mono tabular-nums">{dailyConference.fechamentoHora}</span>
                       )}
                     </div>
 
@@ -2014,11 +2038,11 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       <>
                         <div className="flex items-baseline justify-between">
                           <div>
-                            <div className="text-2xl sm:text-3xl font-bold text-stone-900 font-mono tabular-nums">
+                            <div className="text-2xl sm:text-3xl font-bold text-foreground font-mono tabular-nums">
                               {reconciliacao.fechamento.totalLitros.toLocaleString('pt-BR')}{' '}
-                              <span className="text-sm font-semibold text-stone-500">L</span>
+                              <span className="text-sm font-semibold text-muted-foreground">L</span>
                             </div>
-                            <div className="text-[11px] text-stone-500 mt-1">
+                            <div className="text-[11px] text-muted-foreground mt-1">
                               Tanque {reconciliacao.fechamento.tanqueLitros}L • Píer {reconciliacao.fechamento.pierLitros}L
                             </div>
                           </div>
@@ -2026,17 +2050,17 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                             <div
                               className={`text-lg font-bold font-mono tabular-nums ${
                                 reconciliacao.resultado.diferencaTotalLitros < -reconciliacao.toleranciaLitros
-                                  ? 'text-rose-700'
+                                  ? 'text-rose-700 dark:text-rose-400'
                                   : reconciliacao.resultado.diferencaTotalLitros > reconciliacao.toleranciaLitros
-                                  ? 'text-stone-700'
-                                  : 'text-emerald-700'
+                                  ? 'text-foreground'
+                                  : 'text-emerald-700 dark:text-emerald-400'
                               }`}
                             >
                               {reconciliacao.resultado.diferencaTotalLitros >= 0 ? '+' : ''}
                               {reconciliacao.resultado.diferencaTotalLitros} L
                             </div>
                             {reconciliacao.resultado.perdaLitros > 0 && (
-                              <div className="text-[11px] font-semibold text-rose-700 tabular-nums">
+                              <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-400 tabular-nums">
                                 ~{formatMoneyBR(reconciliacao.resultado.custoEstimadoPerda)}
                               </div>
                             )}
@@ -2044,14 +2068,14 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                         </div>
 
                         {/* Breakdown Tanque vs Pier */}
-                        <div className="bg-stone-50/70 border border-stone-200/60 rounded-lg p-2.5 text-[11px] space-y-1">
+                        <div className="bg-muted/60 border border-border/70 rounded-lg p-2.5 text-[11px] space-y-1">
                           <div className="flex justify-between">
-                            <span className="text-stone-500">Diferença Tanque Principal:</span>
+                            <span className="text-muted-foreground">Diferença Tanque Principal:</span>
                             <strong
                               className={`font-mono tabular-nums ${
                                 reconciliacao.resultado.diferencaTanqueLitros < -reconciliacao.toleranciaLitros
-                                  ? 'text-rose-700'
-                                  : 'text-stone-800'
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-foreground'
                               }`}
                             >
                               {reconciliacao.resultado.diferencaTanqueLitros >= 0 ? '+' : ''}
@@ -2059,21 +2083,21 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                             </strong>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-stone-500">Diferença Galões no Píer:</span>
+                            <span className="text-muted-foreground">Diferença Galões no Píer:</span>
                             <strong
                               className={`font-mono tabular-nums ${
                                 reconciliacao.resultado.diferencaPierLitros < -reconciliacao.toleranciaLitros
-                                  ? 'text-rose-700'
-                                  : 'text-stone-800'
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-foreground'
                               }`}
                             >
                               {reconciliacao.resultado.diferencaPierLitros >= 0 ? '+' : ''}
                               {reconciliacao.resultado.diferencaPierLitros} L
                             </strong>
                           </div>
-                          <div className="pt-1 border-t border-stone-200/70 flex justify-between items-center">
-                            <span className="text-stone-500">Local Provável:</span>
-                            <strong className="text-stone-900">
+                          <div className="pt-1 border-t border-border flex justify-between items-center">
+                            <span className="text-muted-foreground">Local Provável:</span>
+                            <strong className="text-foreground">
                               {getLocalProvavelLabel(reconciliacao.resultado.localProvavel)}
                             </strong>
                           </div>
@@ -2081,19 +2105,15 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       </>
                     ) : (
                       <div className="py-5 text-center space-y-2.5">
-                        <p className="text-xs text-stone-500">
+                        <p className="text-xs text-muted-foreground">
                           {reconciliacao.abertura
                             ? 'Ao encerrar o expediente, informe a contagem física de Tanque e Galões para apurar perdas.'
                             : 'Registre primeiro a abertura para liberar o fechamento.'}
                         </p>
                         {reconciliacao.abertura && (
-                          <button
-                            type="button"
-                            onClick={handleOpenClosureModal}
-                            className="h-9 px-3.5 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-                          >
+                          <Button onClick={handleOpenClosureModal}>
                             Fazer Fechamento do Dia
-                          </button>
+                          </Button>
                         )}
                       </div>
                     )}
@@ -2104,23 +2124,23 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
               {/* Detalhamento do Dia: Movimentações de Estoque vs Abastecimentos/Vendas */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* Coluna A: Movimentos do Tanque/Píer no Dia */}
-                <div className="border border-stone-200/80 rounded-xl overflow-hidden bg-white shadow-2xs">
-                  <div className="px-4 py-3 bg-stone-50/70 border-b border-stone-100 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-800">
+                <div className="border border-border rounded-xl overflow-hidden bg-card shadow-2xs">
+                  <div className="px-4 py-3 bg-muted/60 border-b border-border flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">
                       Movimentações de Estoque em {formatDateBR(selectedDate)}
                     </span>
-                    <span className="text-[11px] font-medium text-stone-500 tabular-nums">{dailyMovements.length} registro(s)</span>
+                    <span className="text-[11px] font-medium text-muted-foreground tabular-nums">{dailyMovements.length} registro(s)</span>
                   </div>
-                  <div className="divide-y divide-stone-100 max-h-72 overflow-y-auto">
+                  <div className="divide-y divide-border/70 max-h-72 overflow-y-auto">
                     {dailyMovements.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-stone-400">
+                      <div className="p-6 text-center text-xs text-muted-foreground">
                         Nenhuma movimentação registrada neste dia.
                       </div>
                     ) : (
                       dailyMovements.map(m => (
                         <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
                           <div className="min-w-0">
-                            <div className="font-semibold text-stone-900 truncate">
+                            <div className="font-semibold text-foreground truncate">
                               {m.tipo === 'abastecimento_embarcacao'
                                 ? `Abastecimento: ${m.barcoNome || 'Embarcação'}`
                                 : m.tipo === 'compra_tanque'
@@ -2137,17 +2157,17 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                                 ? 'Fechamento do Dia'
                                 : 'Ajuste Manual'}
                             </div>
-                            <div className="text-[11px] text-stone-500 truncate">
+                            <div className="text-[11px] text-muted-foreground truncate">
                               {m.dataHora} • {m.operador || 'Sistema'} {m.detalhes ? `• ${m.detalhes}` : ''}
                             </div>
                           </div>
                           <span
                             className={`font-mono font-semibold tabular-nums shrink-0 ${
                               m.tipo === 'abastecimento_embarcacao'
-                                ? 'text-rose-700'
+                                ? 'text-rose-700 dark:text-rose-400'
                                 : m.tipo.startsWith('compra') || m.tipo === 'estorno_abastecimento'
-                                ? 'text-emerald-700'
-                                : 'text-stone-700'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-foreground'
                             }`}
                           >
                             {m.tipo === 'abastecimento_embarcacao'
@@ -2163,31 +2183,31 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                 </div>
 
                 {/* Coluna B: Cruzamento Financeiro/Reservas do Dia */}
-                <div className="border border-stone-200/80 rounded-xl overflow-hidden bg-white shadow-2xs">
-                  <div className="px-4 py-3 bg-stone-50/70 border-b border-stone-100 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-800">
+                <div className="border border-border rounded-xl overflow-hidden bg-card shadow-2xs">
+                  <div className="px-4 py-3 bg-muted/60 border-b border-border flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">
                       Cruzamento: Vendas & Reservas Abastecidas ({formatDateBR(selectedDate)})
                     </span>
-                    <span className="text-[11px] font-semibold text-stone-700 font-mono tabular-nums">
+                    <span className="text-[11px] font-semibold text-foreground font-mono tabular-nums">
                       Total: {salesCrossCheck.totalLitrosFaturados} L
                     </span>
                   </div>
-                  <div className="divide-y divide-stone-100 max-h-72 overflow-y-auto">
+                  <div className="divide-y divide-border/70 max-h-72 overflow-y-auto">
                     {salesCrossCheck.registros.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-stone-400">
+                      <div className="p-6 text-center text-xs text-muted-foreground">
                         Nenhum abastecimento financeiro ou em reserva encontrado nesta data.
                       </div>
                     ) : (
                       salesCrossCheck.registros.map(reg => (
                         <div key={reg.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
                           <div className="min-w-0">
-                            <div className="font-semibold text-stone-900 truncate">{reg.barcoNome}</div>
-                            <div className="text-[11px] text-stone-500">
+                            <div className="font-semibold text-foreground truncate">{reg.barcoNome}</div>
+                            <div className="text-[11px] text-muted-foreground">
                               Origem: {reg.origem === 'transacao' ? 'Lançamento Financeiro' : 'Reserva / Chegada'}
                               {reg.operador ? ` • ${reg.operador}` : ''}
                             </div>
                           </div>
-                          <span className="font-mono font-semibold text-stone-900 tabular-nums shrink-0">{reg.litros} L</span>
+                          <span className="font-mono font-semibold text-foreground tabular-nums shrink-0">{reg.litros} L</span>
                         </div>
                       ))
                     )}
@@ -2205,8 +2225,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
         {activeTab === 'auditoria' && (
           <div className="space-y-4">
             {/* Filtro de Período */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-stone-200/80 rounded-xl p-3.5 shadow-2xs">
-              <div className="inline-flex p-1 bg-stone-100 rounded-lg gap-0.5 flex-wrap self-start">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-card border border-border rounded-xl p-3.5 shadow-2xs">
+              <div className="inline-flex p-1 bg-muted rounded-lg gap-0.5 flex-wrap self-start">
                 <button
                   type="button"
                   onClick={() => {
@@ -2215,8 +2235,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                   }}
                   className={`px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                     reportStartDate === shiftDateYMD(todayYmd, -6) && reportEndDate === todayYmd
-                      ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                      : 'text-stone-600 hover:text-stone-900 font-medium'
+                      ? 'bg-card text-foreground shadow-2xs font-semibold'
+                      : 'text-muted-foreground hover:text-foreground font-medium'
                   }`}
                 >
                   Últimos 7 dias
@@ -2229,8 +2249,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                   }}
                   className={`px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                     reportStartDate === shiftDateYMD(todayYmd, -29) && reportEndDate === todayYmd
-                      ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                      : 'text-stone-600 hover:text-stone-900 font-medium'
+                      ? 'bg-card text-foreground shadow-2xs font-semibold'
+                      : 'text-muted-foreground hover:text-foreground font-medium'
                   }`}
                 >
                   Últimos 30 dias
@@ -2243,8 +2263,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                   }}
                   className={`px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                     reportStartDate === `${todayYmd.slice(0, 7)}-01` && reportEndDate === todayYmd
-                      ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                      : 'text-stone-600 hover:text-stone-900 font-medium'
+                      ? 'bg-card text-foreground shadow-2xs font-semibold'
+                      : 'text-muted-foreground hover:text-foreground font-medium'
                   }`}
                 >
                   Este Mês
@@ -2261,7 +2281,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                     setReportStartDate(`${ym}-01`);
                     setReportEndDate(`${ym}-${String(lastDay).padStart(2, '0')}`);
                   }}
-                  className="px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer text-stone-600 hover:text-stone-900 font-medium"
+                  className="px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer text-muted-foreground hover:text-foreground font-medium"
                 >
                   Mês Passado
                 </button>
@@ -2273,8 +2293,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                   }}
                   className={`px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                     reportStartDate === '2026-01-01' && reportEndDate === todayYmd
-                      ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                      : 'text-stone-600 hover:text-stone-900 font-medium'
+                      ? 'bg-card text-foreground shadow-2xs font-semibold'
+                      : 'text-muted-foreground hover:text-foreground font-medium'
                   }`}
                 >
                   Todo o Período
@@ -2282,114 +2302,114 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-stone-500 font-medium">De:</span>
-                <input
+                <span className="text-muted-foreground font-medium">De:</span>
+                <Input
                   type="date"
                   value={reportStartDate}
                   onChange={e => e.target.value && setReportStartDate(e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-800 focus:bg-white focus:outline-none focus:border-stone-400"
+                  className="h-8 w-auto bg-muted/60 text-xs font-semibold"
                 />
-                <span className="text-stone-500 font-medium">Até:</span>
-                <input
+                <span className="text-muted-foreground font-medium">Até:</span>
+                <Input
                   type="date"
                   value={reportEndDate}
                   onChange={e => e.target.value && setReportEndDate(e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-800 focus:bg-white focus:outline-none focus:border-stone-400"
+                  className="h-8 w-auto bg-muted/60 text-xs font-semibold"
                 />
-                <button
-                  type="button"
-                  disabled={isExportingExcel}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  isLoading={isExportingExcel}
                   onClick={() => handleExportExcel('tanques', { dataInicio: reportStartDate, dataFim: reportEndDate })}
-                  className="h-8 px-3 rounded-lg bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5 text-stone-500" />
+                  {!isExportingExcel && <Download className="w-3.5 h-3.5 text-muted-foreground" />}
                   <span>Excel</span>
-                </button>
+                </Button>
               </div>
             </div>
 
             {reportLoading && !reportData ? (
-              <div className="p-12 bg-white rounded-xl border border-stone-200/80 flex flex-col items-center justify-center gap-3 text-stone-400">
-                <Loader2 className="w-7 h-7 animate-spin text-mx-ink" />
+              <div className="p-12 bg-card rounded-xl border border-border flex flex-col items-center justify-center gap-3 text-muted-foreground">
+                <Loader2 className="w-7 h-7 animate-spin text-primary" />
                 <span className="text-xs font-medium">Consolidando auditoria do período...</span>
               </div>
             ) : (
               <>
                 {/* 4 KPIs de Perdas e Consumo */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 shadow-2xs">
-                    <span className="text-xs font-medium text-stone-500 block">
+                  <div className="bg-card border border-border rounded-xl p-4 shadow-2xs">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Total Abastecido
                     </span>
-                    <div className="mt-1.5 text-2xl font-bold text-stone-900 font-mono tabular-nums">
+                    <div className="mt-1.5 text-2xl font-bold text-foreground font-mono tabular-nums">
                       {Number(reportData?.resumo?.totalAbastecidoLitros || 0).toLocaleString('pt-BR')} L
                     </div>
-                    <span className="text-[11px] text-stone-500">
+                    <span className="text-[11px] text-muted-foreground">
                       {reportData?.resumo?.diasFechados || 0} dia(s) fechado(s)
                     </span>
                   </div>
 
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 shadow-2xs">
+                  <div className="bg-card border border-border rounded-xl p-4 shadow-2xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-stone-500">Perda Acumulada</span>
-                      <TrendingDown className={`w-4 h-4 ${Number(reportData?.resumo?.totalPerdasLitros || 0) > 0 ? 'text-rose-600' : 'text-stone-400'}`} />
+                      <span className="text-xs font-medium text-muted-foreground">Perda Acumulada</span>
+                      <TrendingDown className={`w-4 h-4 ${Number(reportData?.resumo?.totalPerdasLitros || 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground'}`} />
                     </div>
-                    <div className={`mt-1.5 text-2xl font-bold font-mono tabular-nums ${Number(reportData?.resumo?.totalPerdasLitros || 0) > 0 ? 'text-rose-700' : 'text-stone-900'}`}>
+                    <div className={`mt-1.5 text-2xl font-bold font-mono tabular-nums ${Number(reportData?.resumo?.totalPerdasLitros || 0) > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-foreground'}`}>
                       {Number(reportData?.resumo?.totalPerdasLitros || 0).toLocaleString('pt-BR')} L
                     </div>
-                    <span className="text-[11px] text-stone-500 font-medium tabular-nums">
+                    <span className="text-[11px] text-muted-foreground font-medium tabular-nums">
                       Est.: {formatMoneyBR(Number(reportData?.resumo?.custoTotalPerdasEstimado || 0))}
                     </span>
                   </div>
 
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 shadow-2xs">
-                    <span className="text-xs font-medium text-stone-500 block">
+                  <div className="bg-card border border-border rounded-xl p-4 shadow-2xs">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Maior Perda Registrada
                     </span>
                     {reportData?.resumo?.maiorPerdaDia ? (
                       <>
-                        <div className="mt-1.5 text-2xl font-bold text-amber-700 font-mono tabular-nums">
+                        <div className="mt-1.5 text-2xl font-bold text-amber-700 dark:text-amber-400 font-mono tabular-nums">
                           -{reportData.resumo.maiorPerdaDia.perdaLitros} L
                         </div>
-                        <span className="text-[11px] text-stone-500 font-medium block truncate">
+                        <span className="text-[11px] text-muted-foreground font-medium block truncate">
                           {formatDateBR(reportData.resumo.maiorPerdaDia.data)} •{' '}
                           {getLocalProvavelLabel(reportData.resumo.maiorPerdaDia.localProvavel)}
                         </span>
                       </>
                     ) : (
                       <>
-                        <div className="mt-1.5 text-2xl font-bold text-emerald-700 font-mono tabular-nums">0 L</div>
-                        <span className="text-[11px] text-emerald-700">Sem perdas registradas</span>
+                        <div className="mt-1.5 text-2xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">0 L</div>
+                        <span className="text-[11px] text-emerald-700 dark:text-emerald-400">Sem perdas registradas</span>
                       </>
                     )}
                   </div>
 
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 shadow-2xs space-y-1.5">
-                    <span className="text-xs font-medium text-stone-500 block">
+                  <div className="bg-card border border-border rounded-xl p-4 shadow-2xs space-y-1.5">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Onde Ocorreram Divergências
                     </span>
-                    <div className="text-[11px] space-y-0.5 text-stone-600 font-medium">
+                    <div className="text-[11px] space-y-0.5 text-muted-foreground font-medium">
                       <div className="flex justify-between">
                         <span>Galões no Píer:</span>
-                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.galoes_pier || 0) > 0 ? 'text-rose-700' : 'text-stone-500'}`}>
+                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.galoes_pier || 0) > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-muted-foreground'}`}>
                           {reportData?.resumo?.perdasPorLocal?.galoes_pier || 0} L
                         </strong>
                       </div>
                       <div className="flex justify-between">
                         <span>Tanque Principal:</span>
-                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.tanque_principal || 0) > 0 ? 'text-rose-700' : 'text-stone-500'}`}>
+                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.tanque_principal || 0) > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-muted-foreground'}`}>
                           {reportData?.resumo?.perdasPorLocal?.tanque_principal || 0} L
                         </strong>
                       </div>
                       <div className="flex justify-between">
                         <span>Quebra Noturna:</span>
-                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.noturna || 0) > 0 ? 'text-amber-700' : 'text-stone-500'}`}>
+                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.noturna || 0) > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
                           {reportData?.resumo?.perdasPorLocal?.noturna || 0} L
                         </strong>
                       </div>
                       <div className="flex justify-between">
                         <span>Transf. ñ registrada:</span>
-                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.transferencia_nao_registrada || 0) > 0 ? 'text-stone-800' : 'text-stone-500'}`}>
+                        <strong className={`font-mono tabular-nums ${(reportData?.resumo?.perdasPorLocal?.transferencia_nao_registrada || 0) > 0 ? 'text-foreground' : 'text-muted-foreground'}`}>
                           {reportData?.resumo?.perdasPorLocal?.transferencia_nao_registrada || 0} L
                         </strong>
                       </div>
@@ -2399,13 +2419,13 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
 
                 {/* Mini Gráfico Visual: Consumo vs Divergência Diária */}
                 {reportData?.itens && reportData.itens.filter((i: any) => i.status === 'fechada').length > 0 && (
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 shadow-2xs space-y-3">
+                  <div className="bg-card border border-border rounded-xl p-4 shadow-2xs space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-stone-800">
+                      <span className="text-xs font-semibold text-foreground">
                         Comparativo Diário: Abastecimentos vs Perda/Sobra (Últimos dias fechados)
                       </span>
-                      <div className="flex items-center gap-3 text-[11px] font-medium text-stone-500">
-                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-mx-ink inline-block" /> Abastecido</span>
+                      <div className="flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-primary inline-block" /> Abastecido</span>
                         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-rose-500 inline-block" /> Perda</span>
                         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" /> OK / Sobra</span>
                       </div>
@@ -2430,19 +2450,19 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                                 setSelectedDate(d.data);
                                 setActiveTab('conferencia');
                               }}
-                              className="bg-stone-50/50 hover:bg-stone-50 border border-stone-200/80 hover:border-stone-300 rounded-lg p-2.5 text-left space-y-1.5 cursor-pointer transition-colors"
+                              className="bg-muted/40 hover:bg-muted/80 border border-border rounded-lg p-2.5 text-left space-y-1.5 cursor-pointer transition-colors"
                             >
                               <div className="flex justify-between items-center text-[11px]">
-                                <span className="font-semibold text-stone-800">{formatDateBR(d.data)}</span>
-                                <span className={`font-mono font-semibold tabular-nums ${isLoss ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                <span className="font-semibold text-foreground">{formatDateBR(d.data)}</span>
+                                <span className={`font-mono font-semibold tabular-nums ${isLoss ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
                                   {dif >= 0 ? `+${dif}` : dif}L
                                 </span>
                               </div>
                               <div className="space-y-1">
-                                <div className="w-full h-1.5 bg-stone-200/70 rounded-full overflow-hidden">
-                                  <div className="h-full bg-mx-ink rounded-full" style={{ width: `${Math.min(100, Math.round((abast / maxVol) * 100))}%` }} />
+                                <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
+                                  <div className="h-full bg-primary rounded-full" style={{ width: `${Math.min(100, Math.round((abast / maxVol) * 100))}%` }} />
                                 </div>
-                                <div className="w-full h-1.5 bg-stone-200/70 rounded-full overflow-hidden">
+                                <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
                                   <div
                                     className={`h-full rounded-full ${isLoss ? 'bg-rose-500' : 'bg-emerald-600'}`}
                                     style={{ width: `${Math.min(100, Math.max(4, Math.round((Math.abs(dif) / maxVol) * 100)))}%` }}
@@ -2458,109 +2478,107 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                 )}
 
                 {/* Tabela de Conferências Diárias */}
-                <div className="border border-stone-200/80 rounded-xl overflow-hidden bg-white shadow-2xs">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-stone-200/80 bg-stone-50/80 text-stone-500 font-semibold text-[11px]">
-                          <th className="p-3 pl-4">Data</th>
-                          <th className="p-3">Status</th>
-                          <th className="p-3">Abertura</th>
-                          <th className="p-3">Entradas</th>
-                          <th className="p-3">Abastec.</th>
-                          <th className="p-3">Esperado</th>
-                          <th className="p-3">Fechamento</th>
-                          <th className="p-3">Dif. Tanque</th>
-                          <th className="p-3">Dif. Píer</th>
-                          <th className="p-3">Dif. Global</th>
-                          <th className="p-3">Diagnóstico / Local</th>
-                          <th className="p-3 pr-4 text-right">Ação</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-100">
-                        {(!reportData?.itens || reportData.itens.length === 0) ? (
-                          <tr>
-                            <td colSpan={12} className="p-8 text-center text-stone-400">
-                              Nenhuma conferência diária registrada neste período.
-                            </td>
-                          </tr>
-                        ) : (
-                          reportData.itens.map((c: any) => {
-                            const badge = getClassificacaoBadge(c.classificacao);
-                            const difG = Number(c.diferencaTotalLitros || 0);
-                            const tol = Number(c.toleranciaLitros || 2);
-                            const difColor =
-                              c.status !== 'fechada'
-                                ? 'text-stone-400'
-                                : difG < -tol
-                                ? 'text-rose-700 font-bold'
-                                : difG > tol
-                                ? 'text-stone-700 font-semibold'
-                                : 'text-emerald-700 font-semibold';
+                <div className="border border-border rounded-xl overflow-hidden bg-card shadow-2xs">
+                  <Table className="text-xs">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="px-3 pl-4">Data</TableHead>
+                        <TableHead className="px-3">Status</TableHead>
+                        <TableHead className="px-3">Abertura</TableHead>
+                        <TableHead className="px-3">Entradas</TableHead>
+                        <TableHead className="px-3">Abastec.</TableHead>
+                        <TableHead className="px-3">Esperado</TableHead>
+                        <TableHead className="px-3">Fechamento</TableHead>
+                        <TableHead className="px-3">Dif. Tanque</TableHead>
+                        <TableHead className="px-3">Dif. Píer</TableHead>
+                        <TableHead className="px-3">Dif. Global</TableHead>
+                        <TableHead className="px-3">Diagnóstico / Local</TableHead>
+                        <TableHead className="px-3 pr-4 text-right">Ação</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(!reportData?.itens || reportData.itens.length === 0) ? (
+                        <TableRow>
+                          <TableCell colSpan={12} className="p-8 text-center text-muted-foreground text-xs">
+                            Nenhuma conferência diária registrada neste período.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        reportData.itens.map((c: any) => {
+                          const badge = getClassificacaoBadge(c.classificacao);
+                          const difG = Number(c.diferencaTotalLitros || 0);
+                          const tol = Number(c.toleranciaLitros || 2);
+                          const difColor =
+                            c.status !== 'fechada'
+                              ? 'text-muted-foreground'
+                              : difG < -tol
+                              ? 'text-rose-700 dark:text-rose-400 font-bold'
+                              : difG > tol
+                              ? 'text-foreground font-semibold'
+                              : 'text-emerald-700 dark:text-emerald-400 font-semibold';
 
-                            return (
-                              <tr key={c.id} className="hover:bg-stone-50/60 transition-colors">
-                                <td className="p-3 pl-4 font-semibold text-stone-900 whitespace-nowrap tabular-nums">
-                                  {formatDateBR(c.data)}
-                                </td>
-                                <td className="p-3">
-                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap ${badge.cls}`}>
-                                    {badge.label}
-                                  </span>
-                                </td>
-                                <td className="p-3 font-mono tabular-nums">{c.aberturaTotalLitros ?? '-'} L</td>
-                                <td className="p-3 font-mono text-emerald-700 tabular-nums">
-                                  +{roundFuel2(Number(c.entradasTanqueLitros || 0) + Number(c.entradasGaloesLitros || 0))} L
-                                </td>
-                                <td className="p-3 font-mono text-rose-700 tabular-nums">-{c.saidasLiquidasLitros ?? 0} L</td>
-                                <td className="p-3 font-mono tabular-nums">{c.esperadoTotalLitros ?? '-'} L</td>
-                                <td className="p-3 font-mono font-semibold tabular-nums">
-                                  {c.fechamentoTotalLitros !== null ? `${c.fechamentoTotalLitros} L` : '-'}
-                                </td>
-                                <td className="p-3 font-mono tabular-nums">
-                                  {c.status === 'fechada'
-                                    ? `${Number(c.diferencaTanqueLitros) >= 0 ? '+' : ''}${c.diferencaTanqueLitros}L`
-                                    : '-'}
-                                </td>
-                                <td className="p-3 font-mono tabular-nums">
-                                  {c.status === 'fechada'
-                                    ? `${Number(c.diferencaPierLitros) >= 0 ? '+' : ''}${c.diferencaPierLitros}L`
-                                    : '-'}
-                                </td>
-                                <td className={`p-3 font-mono tabular-nums ${difColor}`}>
-                                  {c.status === 'fechada' ? `${difG >= 0 ? '+' : ''}${difG} L` : '-'}
-                                </td>
-                                <td className="p-3 text-[11px] text-stone-600 max-w-[200px]">
-                                  <div className="truncate font-semibold text-stone-800">
-                                    {getLocalProvavelLabel(c.localProvavelPerda)}
+                          return (
+                            <TableRow key={c.id}>
+                              <TableCell className="p-3 pl-4 font-semibold text-foreground whitespace-nowrap tabular-nums text-xs">
+                                {formatDateBR(c.data)}
+                              </TableCell>
+                              <TableCell className="p-3 text-xs">
+                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap ${badge.cls}`}>
+                                  {badge.label}
+                                </span>
+                              </TableCell>
+                              <TableCell className="p-3 font-mono tabular-nums text-xs">{c.aberturaTotalLitros ?? '-'} L</TableCell>
+                              <TableCell className="p-3 font-mono text-emerald-700 dark:text-emerald-400 tabular-nums text-xs">
+                                +{roundFuel2(Number(c.entradasTanqueLitros || 0) + Number(c.entradasGaloesLitros || 0))} L
+                              </TableCell>
+                              <TableCell className="p-3 font-mono text-rose-700 dark:text-rose-400 tabular-nums text-xs">-{c.saidasLiquidasLitros ?? 0} L</TableCell>
+                              <TableCell className="p-3 font-mono tabular-nums text-xs">{c.esperadoTotalLitros ?? '-'} L</TableCell>
+                              <TableCell className="p-3 font-mono font-semibold tabular-nums text-xs">
+                                {c.fechamentoTotalLitros !== null ? `${c.fechamentoTotalLitros} L` : '-'}
+                              </TableCell>
+                              <TableCell className="p-3 font-mono tabular-nums text-xs">
+                                {c.status === 'fechada'
+                                  ? `${Number(c.diferencaTanqueLitros) >= 0 ? '+' : ''}${c.diferencaTanqueLitros}L`
+                                  : '-'}
+                              </TableCell>
+                              <TableCell className="p-3 font-mono tabular-nums text-xs">
+                                {c.status === 'fechada'
+                                  ? `${Number(c.diferencaPierLitros) >= 0 ? '+' : ''}${c.diferencaPierLitros}L`
+                                  : '-'}
+                              </TableCell>
+                              <TableCell className={`p-3 font-mono tabular-nums text-xs ${difColor}`}>
+                                {c.status === 'fechada' ? `${difG >= 0 ? '+' : ''}${difG} L` : '-'}
+                              </TableCell>
+                              <TableCell className="p-3 text-[11px] text-muted-foreground max-w-[200px]">
+                                <div className="truncate font-semibold text-foreground">
+                                  {getLocalProvavelLabel(c.localProvavelPerda)}
+                                </div>
+                                {Math.abs(Number(c.quebraNoturnaTotalLitros || 0)) > tol && (
+                                  <div className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                                    Quebra noturna: {c.quebraNoturnaTotalLitros > 0 ? '+' : ''}
+                                    {c.quebraNoturnaTotalLitros}L
                                   </div>
-                                  {Math.abs(Number(c.quebraNoturnaTotalLitros || 0)) > tol && (
-                                    <div className="text-[10px] text-amber-700 font-semibold">
-                                      Quebra noturna: {c.quebraNoturnaTotalLitros > 0 ? '+' : ''}
-                                      {c.quebraNoturnaTotalLitros}L
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="p-3 pr-4 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedDate(c.data);
-                                      setActiveTab('conferencia');
-                                    }}
-                                    className="px-2.5 py-1 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                                  >
-                                    <Eye className="w-3 h-3 text-stone-500" />
-                                    <span>Inspecionar</span>
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                                )}
+                              </TableCell>
+                              <TableCell className="p-3 pr-4 text-right">
+                                <Button
+                                  variant="outline"
+                                  size="xs"
+                                  onClick={() => {
+                                    setSelectedDate(c.data);
+                                    setActiveTab('conferencia');
+                                  }}
+                                >
+                                  <Eye className="w-3 h-3 text-muted-foreground" />
+                                  <span>Inspecionar</span>
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
                 </div>
               </>
             )}
@@ -2572,59 +2590,59 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
         {/* ═══════════════════════════════════════════════════════════════ */}
         {activeTab === 'estoque' && (
           <div className="space-y-4">
-            {/* Unified Light KPI Cards */}
+            {/* Unified KPI Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Card 1: Estoque Total */}
-              <div className="bg-white border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
+              <div className="bg-card border border-border rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-medium text-stone-500">Estoque Global</span>
-                  <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[11px] font-medium border border-stone-200/70">
+                  <span className="text-xs font-medium text-muted-foreground">Estoque Global</span>
+                  <Badge variant="secondary" size="sm" className="rounded-md">
                     Marina Total
-                  </span>
+                  </Badge>
                 </div>
 
                 <div>
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-2xl sm:text-3xl font-bold text-stone-900 font-mono tabular-nums">
+                    <span className="text-2xl sm:text-3xl font-bold text-foreground font-mono tabular-nums">
                       {totalEstoqueLitros.toLocaleString('pt-BR')}
                     </span>
-                    <span className="text-stone-500 font-semibold text-sm">L</span>
+                    <span className="text-muted-foreground font-semibold text-sm">L</span>
                   </div>
-                  <p className="text-xs text-stone-500 mt-1 tabular-nums">
+                  <p className="text-xs text-muted-foreground mt-1 tabular-nums">
                     Tanque ({tanquePrincipalLitros.toLocaleString('pt-BR')}L) + Píer ({litrosGaloesPier.toLocaleString('pt-BR')}L)
                   </p>
                 </div>
               </div>
 
               {/* Card 2: Tanque Principal */}
-              <div className="bg-white border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
+              <div className="bg-card border border-border rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-medium text-stone-500">Tanque Principal (Bulk)</span>
+                  <span className="text-xs font-medium text-muted-foreground">Tanque Principal (Bulk)</span>
                   {isTanqueLow ? (
-                    <span className="px-2 py-0.5 rounded-md bg-rose-50/80 text-rose-700 text-[11px] font-semibold border border-rose-200/70 flex items-center gap-1">
+                    <Badge variant="destructive" size="sm" className="rounded-md">
                       <AlertTriangle className="w-3 h-3" /> Crítico
-                    </span>
+                    </Badge>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-50/80 text-emerald-700 text-[11px] font-semibold border border-emerald-200/70 flex items-center gap-1">
+                    <Badge variant="success" size="sm" className="rounded-md">
                       <CheckCircle2 className="w-3 h-3" /> Nível OK
-                    </span>
+                    </Badge>
                   )}
                 </div>
 
                 <div>
                   <div className="flex items-baseline justify-between mb-1.5">
                     <div className="flex items-baseline gap-1">
-                      <span className="text-2xl sm:text-3xl font-bold text-stone-900 font-mono tabular-nums">
+                      <span className="text-2xl sm:text-3xl font-bold text-foreground font-mono tabular-nums">
                         {tanquePrincipalLitros.toLocaleString('pt-BR')}
                       </span>
-                      <span className="text-stone-500 font-semibold text-sm">L</span>
+                      <span className="text-muted-foreground font-semibold text-sm">L</span>
                     </div>
-                    <span className="text-xs font-semibold text-stone-500 tabular-nums">{pctTanque}%</span>
+                    <span className="text-xs font-semibold text-muted-foreground tabular-nums">{pctTanque}%</span>
                   </div>
 
-                  <div className="w-full bg-stone-100 rounded-full h-2 overflow-hidden">
+                  <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-[width] duration-500 ${isTanqueLow ? 'bg-rose-600' : 'bg-mx-ink'}`}
+                      className={`h-full rounded-full transition-[width] duration-500 ${isTanqueLow ? 'bg-rose-600' : 'bg-primary'}`}
                       style={{ width: `${pctTanque}%` }}
                     />
                   </div>
@@ -2634,7 +2652,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                   <button
                     type="button"
                     onClick={() => setTransferModalOpen(true)}
-                    className="text-xs font-semibold text-mx-ink hover:text-mx-ink-700 inline-flex items-center gap-0.5 cursor-pointer"
+                    className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                   >
                     <span>Transferir p/ Píer</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -2643,24 +2661,24 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
               </div>
 
               {/* Card 3: Galões no Píer */}
-              <div className="bg-white border border-stone-200/80 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
+              <div className="bg-card border border-border rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-medium text-stone-500">
+                  <span className="text-xs font-medium text-muted-foreground">
                     Galões no Píer ({galoesCapacidade}L)
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[11px] font-medium border border-stone-200/70 tabular-nums">
+                  <Badge variant="secondary" size="sm" className="rounded-md tabular-nums">
                     {litrosGaloesPier}L Disponível
-                  </span>
+                  </Badge>
                 </div>
 
                 <div>
                   <div className="flex items-baseline gap-2">
-                    <span className="text-2xl sm:text-3xl font-bold text-stone-900 font-mono tabular-nums">
+                    <span className="text-2xl sm:text-3xl font-bold text-foreground font-mono tabular-nums">
                       {galoesPierQuantidade}
                     </span>
-                    <span className="text-stone-600 font-medium text-xs">galões cheios</span>
+                    <span className="text-muted-foreground font-medium text-xs">galões cheios</span>
                   </div>
-                  <p className="text-xs text-stone-500 mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     {galaoParcialLitros > 0
                       ? `+ 1 galão em uso (${galaoParcialLitros}L restantes)`
                       : 'Prontos para consumo dos marinheiros'}
@@ -2674,7 +2692,7 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       setActiveTab('conferencia');
                       handleOpenClosureModal();
                     }}
-                    className="text-xs font-semibold text-mx-ink hover:text-mx-ink-700 inline-flex items-center gap-0.5 cursor-pointer"
+                    className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                   >
                     <span>Fechamento do Dia</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -2684,10 +2702,10 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
             </div>
 
             {/* History Table + Search/Filters */}
-            <div className="bg-white border border-stone-200/80 rounded-xl shadow-2xs overflow-hidden">
+            <div className="bg-card border border-border rounded-xl shadow-2xs overflow-hidden">
               {/* Filtro de Período por Data + Totais do Recorte */}
-              <div className="p-3.5 bg-stone-50/60 border-b border-stone-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="inline-flex p-1 bg-stone-100 rounded-lg gap-0.5 flex-wrap self-start">
+              <div className="p-3.5 bg-muted/50 border-b border-border flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="inline-flex p-1 bg-muted rounded-lg gap-0.5 flex-wrap self-start">
                   {[
                     ...(lastTankPurchase ? [{ id: 'last_purchase', label: 'Desde Última Compra' }] : []),
                     { id: 'all', label: 'Todo Período' },
@@ -2703,8 +2721,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       onClick={() => handleSelectHistoryPeriodPreset(p.id as any)}
                       className={`px-2.5 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${
                         historyPeriodPreset === p.id
-                          ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                          : 'text-stone-600 hover:text-stone-900 font-medium'
+                          ? 'bg-card text-foreground shadow-2xs font-semibold'
+                          : 'text-muted-foreground hover:text-foreground font-medium'
                       }`}
                     >
                       {p.label}
@@ -2713,8 +2731,8 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-stone-500 font-medium">De:</span>
-                  <input
+                  <span className="text-muted-foreground font-medium">De:</span>
+                  <Input
                     type="date"
                     value={historyStartDate}
                     onChange={e => {
@@ -2722,10 +2740,10 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       setHistoryDesdeIso('');
                       setHistoryStartDate(e.target.value);
                     }}
-                    className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-800 focus:outline-none focus:border-stone-400"
+                    className="h-8 w-auto bg-card text-xs font-semibold"
                   />
-                  <span className="text-stone-500 font-medium">Até:</span>
-                  <input
+                  <span className="text-muted-foreground font-medium">Até:</span>
+                  <Input
                     type="date"
                     value={historyEndDate}
                     onChange={e => {
@@ -2733,221 +2751,224 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
                       setHistoryDesdeIso('');
                       setHistoryEndDate(e.target.value);
                     }}
-                    className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-800 focus:outline-none focus:border-stone-400"
+                    className="h-8 w-auto bg-card text-xs font-semibold"
                   />
                   {(historyStartDate || historyEndDate) && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       onClick={() => handleSelectHistoryPeriodPreset('all')}
-                      className="h-8 px-2.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-semibold cursor-pointer"
                     >
                       Limpar Data
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
 
               {/* Faixa de Resumo do Filtro Atual */}
-              <div className="px-4 py-2.5 bg-white border-b border-stone-100 flex flex-wrap items-center gap-4 text-[11px] text-stone-600">
+              <div className="px-4 py-2.5 bg-card border-b border-border flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
                 <span>
-                  Entradas: <strong className="font-mono text-emerald-700">+{filteredTotals.entradasLitros.toLocaleString('pt-BR')} L</strong>
-                  {filteredTotals.comprasValor > 0 && <span className="text-stone-400"> ({formatMoneyBR(filteredTotals.comprasValor)})</span>}
+                  Entradas: <strong className="font-mono text-emerald-700 dark:text-emerald-400">+{filteredTotals.entradasLitros.toLocaleString('pt-BR')} L</strong>
+                  {filteredTotals.comprasValor > 0 && <span className="text-muted-foreground"> ({formatMoneyBR(filteredTotals.comprasValor)})</span>}
                 </span>
-                <span className="text-stone-300">|</span>
+                <span className="text-border">|</span>
                 <span>
-                  Transf. Píer: <strong className="font-mono text-blue-700">{filteredTotals.transfLitros.toLocaleString('pt-BR')} L</strong>
+                  Transf. Píer: <strong className="font-mono text-sky-700 dark:text-sky-400">{filteredTotals.transfLitros.toLocaleString('pt-BR')} L</strong>
                 </span>
-                <span className="text-stone-300">|</span>
+                <span className="text-border">|</span>
                 <span>
-                  Abastecimentos: <strong className="font-mono text-rose-700">-{filteredTotals.abastLitros.toLocaleString('pt-BR')} L</strong>
+                  Abastecimentos: <strong className="font-mono text-rose-700 dark:text-rose-400">-{filteredTotals.abastLitros.toLocaleString('pt-BR')} L</strong>
                 </span>
-                <span className="text-stone-300">|</span>
+                <span className="text-border">|</span>
                 <span>
-                  Saldo Líquido: <strong className={`font-mono ${filteredTotals.saldoLiquido >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{filteredTotals.saldoLiquido >= 0 ? '+' : ''}{filteredTotals.saldoLiquido.toLocaleString('pt-BR')} L</strong>
+                  Saldo Líquido: <strong className={`font-mono ${filteredTotals.saldoLiquido >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>{filteredTotals.saldoLiquido >= 0 ? '+' : ''}{filteredTotals.saldoLiquido.toLocaleString('pt-BR')} L</strong>
                 </span>
               </div>
 
-              <div className="p-3.5 border-b border-stone-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-3.5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   <div className="relative flex-1 min-w-[220px] max-w-md">
-                    <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
+                    <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
                       type="text"
                       placeholder="Pesquisar histórico (NF, fornecedor, barco)..."
                       value={searchTerm}
                       onChange={e => setSearchTerm(e.target.value)}
-                      className="w-full h-9 pl-9 pr-8 text-xs bg-stone-50/70 border border-stone-200 rounded-lg focus:outline-none focus:border-stone-400 focus:bg-white transition-colors font-medium text-stone-800 placeholder-stone-400"
+                      className="pl-9 pr-8 bg-muted/60"
                     />
                     {searchTerm && (
                       <button
                         type="button"
                         onClick={() => setSearchTerm('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 cursor-pointer"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
 
-                  <select
+                  <Select
                     value={historyTypeFilter}
-                    onChange={e => setHistoryTypeFilter(e.target.value)}
-                    className="h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-700 focus:outline-none focus:border-stone-400 focus:bg-white"
+                    onValueChange={setHistoryTypeFilter}
                   >
-                    <option value="todos">Todas Operações</option>
-                    <option value="compras">Compras</option>
-                    <option value="transferencias">Transferências Tanque→Píer</option>
-                    <option value="abastecimentos">Abastecimentos</option>
-                    <option value="estornos">Estornos</option>
-                    <option value="conferencias">Aberturas & Fechamentos</option>
-                    <option value="ajustes">Ajustes Manuais</option>
-                  </select>
+                    <SelectTrigger className="w-56 bg-muted/60">
+                      <SelectValue placeholder="Todas Operações" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="todos">Todas Operações</SelectItem>
+                      <SelectItem value="compras">Compras</SelectItem>
+                      <SelectItem value="transferencias">Transferências Tanque→Píer</SelectItem>
+                      <SelectItem value="abastecimentos">Abastecimentos</SelectItem>
+                      <SelectItem value="estornos">Estornos</SelectItem>
+                      <SelectItem value="conferencias">Aberturas & Fechamentos</SelectItem>
+                      <SelectItem value="ajustes">Ajustes Manuais</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <span className="text-xs text-stone-500 font-medium tabular-nums">{filteredHistory.length} registros</span>
+                  <span className="text-xs text-muted-foreground font-medium tabular-nums">{filteredHistory.length} registros</span>
                   {history.length > 0 && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
                       onClick={handleClearAllHistory}
-                      className="h-9 px-3 text-xs font-semibold text-stone-600 hover:text-rose-700 hover:bg-rose-50 bg-white border border-stone-200 hover:border-rose-200 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                      className="hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30"
                       title="Limpar todo o histórico"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Limpar Histórico</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-stone-200/80 bg-stone-50/80 text-stone-500 font-semibold text-[11px]">
-                      <th className="p-3 pl-4">Operação</th>
-                      <th className="p-3">Data & Operador</th>
-                      <th className="p-3">Volume</th>
-                      <th className="p-3">Detalhes</th>
-                      <th className="p-3">Status</th>
-                      <th className="p-3 pr-4 text-right">Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100 font-medium">
-                    {filteredHistory.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="p-8 text-center text-stone-400">
-                          Nenhum registro no histórico.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredHistory.map(rawH => {
-                        const h = { ...rawH };
-                        if (h.tipo === 'abastecimento_embarcacao') {
-                          const litrosStr = String(h.litros || '');
-                          const barcoStr = String(h.barcoNome || '');
-                          if (litrosStr.startsWith('boat_') && !isNaN(Number(barcoStr))) {
-                            h.barcoNome = h.detalhes?.match(/embarcação\s+(.+)/i)?.[1] || 'Embarcação';
-                            h.litros = Number(barcoStr);
-                          }
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="px-3 pl-4">Operação</TableHead>
+                    <TableHead className="px-3">Data & Operador</TableHead>
+                    <TableHead className="px-3">Volume</TableHead>
+                    <TableHead className="px-3">Detalhes</TableHead>
+                    <TableHead className="px-3">Status</TableHead>
+                    <TableHead className="px-3 pr-4 text-right">Ação</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody className="font-medium">
+                  {filteredHistory.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="p-8 text-center text-muted-foreground text-xs">
+                        Nenhum registro no histórico.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredHistory.map(rawH => {
+                      const h = { ...rawH };
+                      if (h.tipo === 'abastecimento_embarcacao') {
+                        const litrosStr = String(h.litros || '');
+                        const barcoStr = String(h.barcoNome || '');
+                        if (litrosStr.startsWith('boat_') && !isNaN(Number(barcoStr))) {
+                          h.barcoNome = h.detalhes?.match(/embarcação\s+(.+)/i)?.[1] || 'Embarcação';
+                          h.litros = Number(barcoStr);
                         }
+                      }
 
-                        return (
-                          <tr key={h.id} className="hover:bg-stone-50/60 transition-colors">
-                            <td className="p-3 pl-4">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-7 h-7 rounded-lg bg-stone-100 text-stone-600 flex items-center justify-center shrink-0">
-                                  {h.tipo.startsWith('compra') && <Truck className="w-3.5 h-3.5" />}
-                                  {h.tipo === 'transferencia_tanque_pier' && <RefreshCw className="w-3.5 h-3.5" />}
-                                  {h.tipo === 'abastecimento_embarcacao' && <Droplets className="w-3.5 h-3.5" />}
-                                  {h.tipo === 'estorno_abastecimento' && <RotateCcw className="w-3.5 h-3.5" />}
-                                  {h.tipo === 'abertura_dia' && <Sunrise className="w-3.5 h-3.5" />}
-                                  {h.tipo === 'fechamento_turno' && <ShieldCheck className="w-3.5 h-3.5" />}
-                                  {h.tipo === 'ajuste_manual' && <SlidersHorizontal className="w-3.5 h-3.5" />}
-                                </div>
-
-                                <span className="font-semibold text-stone-900 block text-xs">
-                                  {h.tipo === 'compra_tanque' && 'Compra Tanque Principal'}
-                                  {h.tipo === 'compra_galoes' && `Compra Galões ${galoesCapacidade}L`}
-                                  {h.tipo === 'transferencia_tanque_pier' && 'Enchimento de Galões'}
-                                  {h.tipo === 'abastecimento_embarcacao' && (h.barcoNome || 'Abastecimento Embarcação')}
-                                  {h.tipo === 'estorno_abastecimento' && 'Estorno de Abastecimento'}
-                                  {h.tipo === 'abertura_dia' && 'Abertura do Dia'}
-                                  {h.tipo === 'fechamento_turno' && 'Fechamento do Dia'}
-                                  {h.tipo === 'ajuste_manual' && 'Ajuste Avançado'}
-                                </span>
+                      return (
+                        <TableRow key={h.id}>
+                          <TableCell className="p-3 pl-4 text-xs">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-7 h-7 rounded-lg bg-muted text-muted-foreground flex items-center justify-center shrink-0">
+                                {h.tipo.startsWith('compra') && <Truck className="w-3.5 h-3.5" />}
+                                {h.tipo === 'transferencia_tanque_pier' && <RefreshCw className="w-3.5 h-3.5" />}
+                                {h.tipo === 'abastecimento_embarcacao' && <Droplets className="w-3.5 h-3.5" />}
+                                {h.tipo === 'estorno_abastecimento' && <RotateCcw className="w-3.5 h-3.5" />}
+                                {h.tipo === 'abertura_dia' && <Sunrise className="w-3.5 h-3.5" />}
+                                {h.tipo === 'fechamento_turno' && <ShieldCheck className="w-3.5 h-3.5" />}
+                                {h.tipo === 'ajuste_manual' && <SlidersHorizontal className="w-3.5 h-3.5" />}
                               </div>
-                            </td>
 
-                            <td className="p-3 text-stone-600">
-                              <span className="block font-medium tabular-nums">{h.dataHora}</span>
-                              <span className="text-[11px] text-stone-400">Por: {h.operador}</span>
-                            </td>
+                              <span className="font-semibold text-foreground block text-xs">
+                                {h.tipo === 'compra_tanque' && 'Compra Tanque Principal'}
+                                {h.tipo === 'compra_galoes' && `Compra Galões ${galoesCapacidade}L`}
+                                {h.tipo === 'transferencia_tanque_pier' && 'Enchimento de Galões'}
+                                {h.tipo === 'abastecimento_embarcacao' && (h.barcoNome || 'Abastecimento Embarcação')}
+                                {h.tipo === 'estorno_abastecimento' && 'Estorno de Abastecimento'}
+                                {h.tipo === 'abertura_dia' && 'Abertura do Dia'}
+                                {h.tipo === 'fechamento_turno' && 'Fechamento do Dia'}
+                                {h.tipo === 'ajuste_manual' && 'Ajuste Avançado'}
+                              </span>
+                            </div>
+                          </TableCell>
 
-                            <td className="p-3">
-                              {h.tipo === 'ajuste_manual' ? (
-                                <span
-                                  className={`font-semibold font-mono tabular-nums flex items-center gap-0.5 ${
-                                    (h.diferencaLitros ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                                  }`}
-                                >
-                                  {(h.diferencaLitros ?? 0) >= 0 ? (
-                                    <ArrowUpRight className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <ArrowDownRight className="w-3.5 h-3.5" />
-                                  )}
-                                  {(h.diferencaLitros ?? 0) >= 0 ? `+${h.diferencaLitros}` : `${h.diferencaLitros}`} L
-                                </span>
-                              ) : h.tipo.startsWith('compra') || h.tipo === 'transferencia_tanque_pier' || h.tipo === 'estorno_abastecimento' ? (
-                                <span className="font-semibold font-mono tabular-nums text-emerald-700 flex items-center gap-0.5">
-                                  <ArrowUpRight className="w-3.5 h-3.5" />+{h.litros} L
-                                </span>
-                              ) : h.tipo === 'abastecimento_embarcacao' ? (
-                                <span className="font-semibold font-mono tabular-nums text-rose-700 flex items-center gap-0.5">
-                                  <ArrowDownRight className="w-3.5 h-3.5" />-{h.litros} L
-                                </span>
-                              ) : (
-                                <span className="font-semibold font-mono tabular-nums text-stone-700">{h.litros} L</span>
-                              )}
-                            </td>
+                          <TableCell className="p-3 text-muted-foreground text-xs">
+                            <span className="block font-medium text-foreground tabular-nums">{h.dataHora}</span>
+                            <span className="text-[11px] text-muted-foreground">Por: {h.operador}</span>
+                          </TableCell>
 
-                            <td className="p-3 text-stone-600">
-                              <span className="block text-xs truncate max-w-xs">{h.detalhes || h.fornecedor || '-'}</span>
-                              {h.notaFiscal && <span className="text-[11px] text-stone-400 font-mono">NF: {h.notaFiscal}</span>}
-                            </td>
-
-                            <td className="p-3">
-                              {h.tipo === 'ajuste_manual' ? (
-                                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-stone-100 text-stone-700 border border-stone-200/80">
-                                  Ajustado
-                                </span>
-                              ) : h.diferencaLitros && h.diferencaLitros !== 0 && h.tipo !== 'estorno_abastecimento' ? (
-                                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50/80 text-amber-800 border border-amber-200/70">
-                                  Divergência ({h.diferencaLitros > 0 ? `+${h.diferencaLitros}` : h.diferencaLitros}L)
-                                </span>
-                              ) : (
-                                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50/80 text-emerald-700 border border-emerald-200/70">
-                                  OK
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="p-3 pr-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteHistoryEntry(h.id)}
-                                title="Excluir este registro"
-                                className="p-1.5 text-stone-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer inline-flex items-center"
+                          <TableCell className="p-3 text-xs">
+                            {h.tipo === 'ajuste_manual' ? (
+                              <span
+                                className={`font-semibold font-mono tabular-nums flex items-center gap-0.5 ${
+                                  (h.diferencaLitros ?? 0) >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
+                                }`}
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                                {(h.diferencaLitros ?? 0) >= 0 ? (
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ArrowDownRight className="w-3.5 h-3.5" />
+                                )}
+                                {(h.diferencaLitros ?? 0) >= 0 ? `+${h.diferencaLitros}` : `${h.diferencaLitros}`} L
+                              </span>
+                            ) : h.tipo.startsWith('compra') || h.tipo === 'transferencia_tanque_pier' || h.tipo === 'estorno_abastecimento' ? (
+                              <span className="font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 flex items-center gap-0.5">
+                                <ArrowUpRight className="w-3.5 h-3.5" />+{h.litros} L
+                              </span>
+                            ) : h.tipo === 'abastecimento_embarcacao' ? (
+                              <span className="font-semibold font-mono tabular-nums text-rose-700 dark:text-rose-400 flex items-center gap-0.5">
+                                <ArrowDownRight className="w-3.5 h-3.5" />-{h.litros} L
+                              </span>
+                            ) : (
+                              <span className="font-semibold font-mono tabular-nums text-foreground">{h.litros} L</span>
+                            )}
+                          </TableCell>
+
+                          <TableCell className="p-3 text-muted-foreground text-xs">
+                            <span className="block text-xs truncate max-w-xs">{h.detalhes || h.fornecedor || '-'}</span>
+                            {h.notaFiscal && <span className="text-[11px] text-muted-foreground font-mono">NF: {h.notaFiscal}</span>}
+                          </TableCell>
+
+                          <TableCell className="p-3 text-xs">
+                            {h.tipo === 'ajuste_manual' ? (
+                              <Badge variant="secondary" size="sm" className="rounded-md">
+                                Ajustado
+                              </Badge>
+                            ) : h.diferencaLitros && h.diferencaLitros !== 0 && h.tipo !== 'estorno_abastecimento' ? (
+                              <Badge variant="warning" size="sm" className="rounded-md">
+                                Divergência ({h.diferencaLitros > 0 ? `+${h.diferencaLitros}` : h.diferencaLitros}L)
+                              </Badge>
+                            ) : (
+                              <Badge variant="success" size="sm" className="rounded-md">
+                                OK
+                              </Badge>
+                            )}
+                          </TableCell>
+
+                          <TableCell className="p-3 pr-4 text-right">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => handleDeleteHistoryEntry(h.id)}
+                              title="Excluir este registro"
+                              className="hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
             </div>
           </div>
         )}
@@ -2955,1034 +2976,953 @@ export default function MarinaTanksView({ operadorNome, showToast }: MarinaTanks
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/* MODAL A: ABERTURA DO DIA                                        */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {openingModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-lg overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
-                  <Sunrise className="w-4 h-4" />
-                </div>
-                <h3 className="font-semibold text-sm text-stone-900">
-                  Abertura do Dia • {formatDateBR(selectedDate)}
-                </h3>
+      <Dialog open={openingModalOpen} onOpenChange={setOpeningModalOpen}>
+        <DialogContent className="sm:max-w-lg max-h-[92dvh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-muted text-foreground flex items-center justify-center shrink-0">
+                <Sunrise className="w-4 h-4" />
               </div>
-              <button
-                type="button"
-                onClick={() => setOpeningModalOpen(false)}
-                className="text-stone-400 hover:text-stone-700 p-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitOpening} className="p-5 space-y-4">
-              {openingPreview.hasPrev && (
-                <div
-                  className={`p-3 rounded-lg border text-xs ${
-                    Math.abs(openingPreview.diffTotal) > 2
-                      ? 'bg-amber-50/60 border-amber-200/80 text-amber-950'
-                      : 'bg-emerald-50/50 border-emerald-200/80 text-emerald-950'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-semibold">
-                    <span>Comparação com último fechamento ({formatDateBR(previousClosure?.data)}):</span>
-                    <span className="font-mono tabular-nums">
-                      {openingPreview.diffTotal >= 0 ? '+' : ''}
-                      {openingPreview.diffTotal} L
-                    </span>
-                  </div>
-                  <div className="text-[11px] opacity-85 mt-0.5 tabular-nums">
-                    Anterior: {openingPreview.prevTotal}L → Abertura informada: {openingPreview.reading.totalLitros}L (Tanque{' '}
-                    {openingPreview.diffTanque >= 0 ? '+' : ''}
-                    {openingPreview.diffTanque}L | Píer {openingPreview.diffPier >= 0 ? '+' : ''}
-                    {openingPreview.diffPier}L)
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Tanque Principal (L) *</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    required
-                    value={openTanqueLitros}
-                    onChange={e => setOpenTanqueLitros(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
-                    Galões Cheios ({galoesCapacidade}L) *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    required
-                    value={openGaloesCheios}
-                    onChange={e => setOpenGaloesCheios(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Galão Parcial (L)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    max={galoesCapacidade}
-                    value={openGalaoParcial}
-                    onChange={e => setOpenGalaoParcial(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-              </div>
-
-              <div className="bg-stone-50 border border-stone-200/80 rounded-lg px-3.5 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-semibold text-stone-600">Total Físico na Abertura:</span>
-                <span className="font-mono text-base font-bold text-stone-900 tabular-nums">
-                  {openingPreview.reading.totalLitros} L
-                </span>
-              </div>
-
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Observação (Opcional)</label>
-                <input
-                  type="text"
-                  value={openObservacao}
-                  onChange={e => setOpenObservacao(e.target.value)}
-                  placeholder="Ex: Régua medida às 07:30, bomba lacrada..."
-                  className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50/70 text-xs text-stone-900 placeholder-stone-400 focus:bg-white focus:outline-none focus:border-stone-400"
+                <DialogTitle className="text-sm">
+                  Abertura do Dia • {formatDateBR(selectedDate)}
+                </DialogTitle>
+                <DialogDescription className="sr-only">
+                  Informe a medição física de abertura do tanque e galões.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmitOpening} className="space-y-4">
+            {openingPreview.hasPrev && (
+              <div
+                className={`p-3 rounded-lg border text-xs ${
+                  Math.abs(openingPreview.diffTotal) > 2
+                    ? 'bg-amber-50/60 border-amber-200/80 text-amber-950 dark:bg-amber-500/15 dark:border-amber-500/35 dark:text-amber-200'
+                    : 'bg-emerald-50/50 border-emerald-200/80 text-emerald-950 dark:bg-emerald-500/15 dark:border-emerald-500/35 dark:text-emerald-200'
+                }`}
+              >
+                <div className="flex items-center justify-between font-semibold">
+                  <span>Comparação com último fechamento ({formatDateBR(previousClosure?.data)}):</span>
+                  <span className="font-mono tabular-nums">
+                    {openingPreview.diffTotal >= 0 ? '+' : ''}
+                    {openingPreview.diffTotal} L
+                  </span>
+                </div>
+                <div className="text-[11px] opacity-85 mt-0.5 tabular-nums">
+                  Anterior: {openingPreview.prevTotal}L → Abertura informada: {openingPreview.reading.totalLitros}L (Tanque{' '}
+                  {openingPreview.diffTanque >= 0 ? '+' : ''}
+                  {openingPreview.diffTanque}L | Píer {openingPreview.diffPier >= 0 ? '+' : ''}
+                  {openingPreview.diffPier}L)
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Tanque Principal (L) *</Label>
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  required
+                  value={openTanqueLitros}
+                  onChange={e => setOpenTanqueLitros(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
                 />
               </div>
-
-              {selectedDate === todayYmd && (
-                <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={openSyncStock}
-                    onChange={e => setOpenSyncStock(e.target.checked)}
-                    className="w-4 h-4 rounded border-stone-300 text-mx-ink focus:ring-mx-ink"
-                  />
-                  <span>Sincronizar saldo oficial do estoque com esta abertura</span>
-                </label>
-              )}
-
-              <div className="pt-2 flex justify-end gap-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setOpeningModalOpen(false)}
-                  className="h-9 px-4 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sunrise className="w-3.5 h-3.5" />}
-                  <span>Confirmar Abertura</span>
-                </button>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">
+                  Galões Cheios ({galoesCapacidade}L) *
+                </Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  required
+                  value={openGaloesCheios}
+                  onChange={e => setOpenGaloesCheios(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
+                />
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Galão Parcial (L)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  max={galoesCapacidade}
+                  value={openGalaoParcial}
+                  onChange={e => setOpenGalaoParcial(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
+                />
+              </div>
+            </div>
+
+            <div className="bg-muted/60 border border-border rounded-lg px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span className="font-semibold text-muted-foreground">Total Físico na Abertura:</span>
+              <span className="font-mono text-base font-bold text-foreground tabular-nums">
+                {openingPreview.reading.totalLitros} L
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Observação (Opcional)</Label>
+              <Input
+                type="text"
+                value={openObservacao}
+                onChange={e => setOpenObservacao(e.target.value)}
+                placeholder="Ex: Régua medida às 07:30, bomba lacrada..."
+                className="bg-muted/60 text-xs"
+              />
+            </div>
+
+            {selectedDate === todayYmd && (
+              <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                <Checkbox
+                  checked={openSyncStock}
+                  onCheckedChange={checked => setOpenSyncStock(checked === true)}
+                />
+                <span>Sincronizar saldo oficial do estoque com esta abertura</span>
+              </label>
+            )}
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setOpeningModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" isLoading={isSubmitting}>
+                {!isSubmitting && <Sunrise className="w-3.5 h-3.5" />}
+                <span>Confirmar Abertura</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/* MODAL B: FECHAMENTO DO DIA COM SIMULAÇÃO INTELIGENTE            */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {closureModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-xl overflow-hidden shadow-xl my-auto">
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
-                  <Sunset className="w-4 h-4" />
-                </div>
-                <h3 className="font-semibold text-sm text-stone-900">
-                  Fechamento do Dia & Apuração • {formatDateBR(selectedDate)}
-                </h3>
+      <Dialog open={closureModalOpen} onOpenChange={setClosureModalOpen}>
+        <DialogContent className="sm:max-w-xl max-h-[92dvh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-muted text-foreground flex items-center justify-center shrink-0">
+                <Sunset className="w-4 h-4" />
               </div>
-              <button
-                type="button"
-                onClick={() => setClosureModalOpen(false)}
-                className="text-stone-400 hover:text-stone-700 p-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitClosure} className="p-5 space-y-4">
-              {closurePreview.esperado && (
-                <div className="bg-mx-ink-50 border border-mx-ink-100 rounded-lg p-3 text-xs space-y-1">
-                  <div className="flex justify-between font-semibold text-mx-ink">
-                    <span>Esperado Teórico pelo Sistema:</span>
-                    <span className="font-mono tabular-nums">{closurePreview.esperado.totalLitros} L</span>
-                  </div>
-                  <div className="text-[11px] text-mx-ink-700 flex justify-between tabular-nums">
-                    <span>Tanque esperado: <strong>{closurePreview.esperado.tanqueLitros}L</strong></span>
-                    <span>Píer esperado: <strong>{closurePreview.esperado.pierLitros}L</strong></span>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">Tanque Físico (L) *</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    required
-                    value={closeTanqueLitros}
-                    onChange={e => setCloseTanqueLitros(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                    Galões Cheios *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    required
-                    value={closeGaloesCheios}
-                    onChange={e => setCloseGaloesCheios(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">Galão Parcial (L)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    max={galoesCapacidade}
-                    value={closeGalaoParcial}
-                    onChange={e => setCloseGalaoParcial(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">Tolerância (±L)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    value={closeTolerancia}
-                    onChange={e => setCloseTolerancia(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-stone-200 bg-stone-50/70 font-mono text-sm font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                  />
-                </div>
-              </div>
-
-              {/* Preview em tempo real do Diagnóstico */}
-              <div
-                className={`rounded-lg border p-3.5 text-xs space-y-2 ${
-                  closurePreview.resultado.classificacao === 'perda_critica'
-                    ? 'bg-rose-50/60 border-rose-200/80 text-rose-950'
-                    : closurePreview.resultado.classificacao === 'atencao'
-                    ? 'bg-amber-50/60 border-amber-200/80 text-amber-950'
-                    : closurePreview.resultado.classificacao === 'sobra'
-                    ? 'bg-stone-50 border-stone-200/80 text-stone-900'
-                    : 'bg-emerald-50/50 border-emerald-200/80 text-emerald-950'
-                }`}
-              >
-                <div className="flex items-center justify-between font-semibold">
-                  <span>Resultado Estimado (Físico: {closurePreview.fechamento?.totalLitros ?? 0}L):</span>
-                  <span className="font-mono text-sm font-bold tabular-nums">
-                    {closurePreview.resultado.diferencaTotalLitros >= 0 ? '+' : ''}
-                    {closurePreview.resultado.diferencaTotalLitros} L
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-                  <div>
-                    Tanque:{' '}
-                    <strong className="font-mono">
-                      {closurePreview.resultado.diferencaTanqueLitros >= 0 ? '+' : ''}
-                      {closurePreview.resultado.diferencaTanqueLitros}L
-                    </strong>
-                  </div>
-                  <div>
-                    Píer:{' '}
-                    <strong className="font-mono">
-                      {closurePreview.resultado.diferencaPierLitros >= 0 ? '+' : ''}
-                      {closurePreview.resultado.diferencaPierLitros}L
-                    </strong>
-                  </div>
-                  <div>
-                    Local: <strong>{getLocalProvavelLabel(closurePreview.resultado.localProvavel)}</strong>
-                  </div>
-                </div>
-                {closurePreview.diagnosticos[0] && (
-                  <div className="text-[11px] opacity-90 pt-1 border-t border-black/10">
-                    {closurePreview.diagnosticos[closurePreview.diagnosticos.length - 1].titulo}
-                  </div>
-                )}
-              </div>
-
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Observação do Fechamento</label>
-                <input
-                  type="text"
-                  value={closeObservacao}
-                  onChange={e => setCloseObservacao(e.target.value)}
-                  placeholder="Ex: Conferido por João no encerramento do píer..."
-                  className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50/70 text-xs text-stone-900 placeholder-stone-400 focus:bg-white focus:outline-none focus:border-stone-400"
+                <DialogTitle className="text-sm">
+                  Fechamento do Dia & Apuração • {formatDateBR(selectedDate)}
+                </DialogTitle>
+                <DialogDescription className="sr-only">
+                  Informe a medição física de fechamento para apuração de perdas.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmitClosure} className="space-y-4">
+            {closurePreview.esperado && (
+              <div className="bg-accent border border-primary/20 rounded-lg p-3 text-xs space-y-1">
+                <div className="flex justify-between font-semibold text-primary">
+                  <span>Esperado Teórico pelo Sistema:</span>
+                  <span className="font-mono tabular-nums">{closurePreview.esperado.totalLitros} L</span>
+                </div>
+                <div className="text-[11px] text-foreground/80 flex justify-between tabular-nums">
+                  <span>Tanque esperado: <strong>{closurePreview.esperado.tanqueLitros}L</strong></span>
+                  <span>Píer esperado: <strong>{closurePreview.esperado.pierLitros}L</strong></span>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold">Tanque Físico (L) *</Label>
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  required
+                  value={closeTanqueLitros}
+                  onChange={e => setCloseTanqueLitros(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
                 />
               </div>
-
-              {selectedDate === todayYmd && (
-                <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={closeSyncStock}
-                    onChange={e => setCloseSyncStock(e.target.checked)}
-                    className="w-4 h-4 rounded border-stone-300 text-mx-ink focus:ring-mx-ink"
-                  />
-                  <span>Calibrar saldo oficial do estoque com esta medição física</span>
-                </label>
-              )}
-
-              <div className="pt-2 flex justify-end gap-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setClosureModalOpen(false)}
-                  className="h-9 px-4 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 text-white shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                  <span>Concluir Fechamento</span>
-                </button>
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold">
+                  Galões Cheios *
+                </Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  required
+                  value={closeGaloesCheios}
+                  onChange={e => setCloseGaloesCheios(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
+                />
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold">Galão Parcial (L)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  max={galoesCapacidade}
+                  value={closeGalaoParcial}
+                  onChange={e => setCloseGalaoParcial(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold">Tolerância (±L)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={closeTolerancia}
+                  onChange={e => setCloseTolerancia(e.target.value)}
+                  className="font-mono text-sm font-bold tabular-nums bg-muted/60"
+                />
+              </div>
+            </div>
+
+            {/* Preview em tempo real do Diagnóstico */}
+            <div
+              className={`rounded-lg border p-3.5 text-xs space-y-2 ${
+                closurePreview.resultado.classificacao === 'perda_critica'
+                  ? 'bg-rose-50/60 border-rose-200/80 text-rose-950 dark:bg-rose-500/15 dark:border-rose-500/35 dark:text-rose-200'
+                  : closurePreview.resultado.classificacao === 'atencao'
+                  ? 'bg-amber-50/60 border-amber-200/80 text-amber-950 dark:bg-amber-500/15 dark:border-amber-500/35 dark:text-amber-200'
+                  : closurePreview.resultado.classificacao === 'sobra'
+                  ? 'bg-muted/60 border-border text-foreground'
+                  : 'bg-emerald-50/50 border-emerald-200/80 text-emerald-950 dark:bg-emerald-500/15 dark:border-emerald-500/35 dark:text-emerald-200'
+              }`}
+            >
+              <div className="flex items-center justify-between font-semibold">
+                <span>Resultado Estimado (Físico: {closurePreview.fechamento?.totalLitros ?? 0}L):</span>
+                <span className="font-mono text-sm font-bold tabular-nums">
+                  {closurePreview.resultado.diferencaTotalLitros >= 0 ? '+' : ''}
+                  {closurePreview.resultado.diferencaTotalLitros} L
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+                <div>
+                  Tanque:{' '}
+                  <strong className="font-mono">
+                    {closurePreview.resultado.diferencaTanqueLitros >= 0 ? '+' : ''}
+                    {closurePreview.resultado.diferencaTanqueLitros}L
+                  </strong>
+                </div>
+                <div>
+                  Píer:{' '}
+                  <strong className="font-mono">
+                    {closurePreview.resultado.diferencaPierLitros >= 0 ? '+' : ''}
+                    {closurePreview.resultado.diferencaPierLitros}L
+                  </strong>
+                </div>
+                <div>
+                  Local: <strong>{getLocalProvavelLabel(closurePreview.resultado.localProvavel)}</strong>
+                </div>
+              </div>
+              {closurePreview.diagnosticos[0] && (
+                <div className="text-[11px] opacity-90 pt-1 border-t border-current/15">
+                  {closurePreview.diagnosticos[closurePreview.diagnosticos.length - 1].titulo}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Observação do Fechamento</Label>
+              <Input
+                type="text"
+                value={closeObservacao}
+                onChange={e => setCloseObservacao(e.target.value)}
+                placeholder="Ex: Conferido por João no encerramento do píer..."
+                className="bg-muted/60 text-xs"
+              />
+            </div>
+
+            {selectedDate === todayYmd && (
+              <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                <Checkbox
+                  checked={closeSyncStock}
+                  onCheckedChange={checked => setCloseSyncStock(checked === true)}
+                />
+                <span>Calibrar saldo oficial do estoque com esta medição física</span>
+              </label>
+            )}
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setClosureModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" isLoading={isSubmitting}>
+                {!isSubmitting && <ShieldCheck className="w-3.5 h-3.5" />}
+                <span>Concluir Fechamento</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* 1. Modal: Compra */}
-      {purchaseModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-md overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
-                  <Truck className="w-4 h-4" />
-                </div>
-                <h3 className="font-semibold text-sm text-stone-900">
+      <Dialog open={purchaseModalOpen} onOpenChange={setPurchaseModalOpen}>
+        <DialogContent className="sm:max-w-md max-h-[92dvh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-muted text-foreground flex items-center justify-center shrink-0">
+                <Truck className="w-4 h-4" />
+              </div>
+              <div>
+                <DialogTitle className="text-sm">
                   Registrar Compra de Combustível
-                </h3>
+                </DialogTitle>
+                <DialogDescription className="sr-only">
+                  Registre a entrada de combustível no tanque principal ou em galões.
+                </DialogDescription>
               </div>
-              <button
-                type="button"
-                onClick={() => setPurchaseModalOpen(false)}
-                className="text-stone-400 hover:text-stone-700 p-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
+          </DialogHeader>
 
-            <form onSubmit={handleRegisterPurchase} className="p-5 space-y-4">
-              <div className="space-y-1">
-                <label className="font-semibold text-stone-700 text-xs">Destino do Combustível</label>
-                <div className="grid grid-cols-2 gap-2 text-xs font-medium">
-                  <button
-                    type="button"
-                    onClick={() => setPurchaseDestino('tanque_principal')}
-                    className={`py-2 px-3 rounded-lg border transition-colors cursor-pointer ${
-                      purchaseDestino === 'tanque_principal'
-                        ? 'bg-mx-ink text-white border-mx-ink'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    Tanque Principal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPurchaseDestino('galoes_pier')}
-                    className={`py-2 px-3 rounded-lg border transition-colors cursor-pointer ${
-                      purchaseDestino === 'galoes_pier'
-                        ? 'bg-mx-ink text-white border-mx-ink'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    Galões de {galoesCapacidade}L
-                  </button>
-                </div>
-              </div>
-
-              {purchaseDestino === 'tanque_principal' ? (
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">Quantidade (Litros) *</label>
-                  <input
-                    type="number"
-                    required
-                    step="0.1"
-                    value={purchaseLitros}
-                    onChange={e => setPurchaseLitros(e.target.value)}
-                    className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-sm font-bold text-stone-900 font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="Ex: 500"
-                  />
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">Quantidade de Galões ({galoesCapacidade}L) *</label>
-                  <input
-                    type="number"
-                    required
-                    value={purchaseGaloes}
-                    onChange={e => setPurchaseGaloes(e.target.value)}
-                    className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-sm font-bold text-stone-900 font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="Ex: 10"
-                  />
-                </div>
-              )}
-
-              <div className="grid grid-cols-3 gap-2">
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">Valor Total (R$)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={purchaseValorTotal}
-                    onChange={e => setPurchaseValorTotal(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs font-bold text-stone-900 tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="0,00"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">Nota Fiscal</label>
-                  <input
-                    type="text"
-                    value={purchaseNotaFiscal}
-                    onChange={e => setPurchaseNotaFiscal(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="NF-123"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">Fornecedor</label>
-                  <input
-                    type="text"
-                    value={purchaseFornecedor}
-                    onChange={e => setPurchaseFornecedor(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="Posto / BR"
-                  />
-                </div>
-              </div>
-
-              {Number(purchaseValorTotal) > 0 &&
-                ((purchaseDestino === 'tanque_principal' && Number(purchaseLitros) > 0) ||
-                  (purchaseDestino === 'galoes_pier' && Number(purchaseGaloes) > 0)) && (
-                  <div className="text-[11px] font-semibold text-mx-ink bg-mx-ink-50 border border-mx-ink-100 rounded-lg px-3 py-1.5 tabular-nums">
-                    Custo médio calculado nesta compra:{' '}
-                    {formatMoneyBR(
-                      Number(purchaseValorTotal) /
-                        (purchaseDestino === 'tanque_principal'
-                          ? Number(purchaseLitros)
-                          : Number(purchaseGaloes) * galoesCapacidade)
-                    )}
-                    /L
-                  </div>
-                )}
-
-              <div className="pt-2 flex justify-end gap-2 text-xs font-semibold">
-                <button
+          <form onSubmit={handleRegisterPurchase} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Destino do Combustível</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
                   type="button"
-                  onClick={() => setPurchaseModalOpen(false)}
-                  className="h-9 px-4 bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 rounded-lg transition-colors cursor-pointer"
+                  variant={purchaseDestino === 'tanque_principal' ? 'default' : 'outline'}
+                  onClick={() => setPurchaseDestino('tanque_principal')}
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="h-9 px-4 bg-mx-ink hover:bg-mx-ink-700 text-white rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  Tanque Principal
+                </Button>
+                <Button
+                  type="button"
+                  variant={purchaseDestino === 'galoes_pier' ? 'default' : 'outline'}
+                  onClick={() => setPurchaseDestino('galoes_pier')}
                 >
-                  {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Salvar Compra'}
-                </button>
+                  Galões de {galoesCapacidade}L
+                </Button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 2. Modal: Encher Galões */}
-      {transferModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-md overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
-                  <RefreshCw className="w-4 h-4" />
-                </div>
-                <h3 className="font-semibold text-sm text-stone-900">
-                  Encher Galões de {galoesCapacidade}L (Tanque ➔ Píer)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTransferModalOpen(false)}
-                className="text-stone-400 hover:text-stone-700 p-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
 
-            <form onSubmit={handleRegisterTransfer} className="p-5 space-y-4">
-              <div className="bg-mx-ink-50 border border-mx-ink-100 rounded-lg p-3 text-xs text-mx-ink flex items-center justify-between">
-                <span className="font-medium">Saldo no Tanque:</span>
-                <strong className="font-mono text-sm font-bold tabular-nums">{tanquePrincipalLitros.toLocaleString('pt-BR')} L</strong>
-              </div>
-
+            {purchaseDestino === 'tanque_principal' ? (
               <div className="space-y-1">
-                <label className="font-semibold text-stone-700 text-xs">Informar Enchimento Por *</label>
-                <div className="grid grid-cols-2 gap-2 text-xs font-medium">
-                  <button
-                    type="button"
-                    onClick={() => setTransferMode('galoes')}
-                    className={`py-2 px-3 rounded-lg border transition-colors cursor-pointer ${
-                      transferMode === 'galoes'
-                        ? 'bg-mx-ink text-white border-mx-ink'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    Quantidade de Galões ({galoesCapacidade}L)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTransferMode('litros')}
-                    className={`py-2 px-3 rounded-lg border transition-colors cursor-pointer ${
-                      transferMode === 'litros'
-                        ? 'bg-mx-ink text-white border-mx-ink'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    Volume em Litros (L)
-                  </button>
-                </div>
-              </div>
-
-              {transferMode === 'galoes' ? (
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">
-                    Quantidade de Galões de {galoesCapacidade}L Enchidos *
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    value={transferGaloes}
-                    onChange={e => handleGaloesChange(e.target.value)}
-                    className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-sm font-bold text-stone-900 font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="Ex: 2"
-                  />
-                  {Number(transferGaloes) > 0 && (
-                    <span className="text-xs text-mx-ink font-semibold block pt-1 tabular-nums">
-                      Retirará <strong>{Number(transferGaloes) * galoesCapacidade} Litros</strong> do Tanque Principal
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <label className="font-semibold text-stone-700 text-xs">Volume a Retirar do Tanque (Litros) *</label>
-                  <input
-                    type="number"
-                    required
-                    step="0.5"
-                    value={transferLitros}
-                    onChange={e => handleLitrosChange(e.target.value)}
-                    className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-sm font-bold text-stone-900 font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                    placeholder="Ex: 40"
-                  />
-                  {Number(transferLitros) > 0 && (
-                    <span className="text-xs text-stone-500 font-medium block pt-1 tabular-nums">
-                      Equivale a <strong>{Math.floor(Number(transferLitros) / galoesCapacidade)} Galões de {galoesCapacidade}L</strong>
-                      {Number(transferLitros) % galoesCapacidade > 0
-                        ? ` + ${roundFuel2(Number(transferLitros) % galoesCapacidade)}L no galão parcial`
-                        : ''}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="font-semibold text-stone-700 text-xs">Observação (Opcional)</label>
-                <input
-                  type="text"
-                  value={transferObservacao}
-                  onChange={e => setTransferObservacao(e.target.value)}
-                  placeholder="Ex: Abastecimento dos galões da manhã..."
-                  className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-xs text-stone-900 placeholder-stone-400 focus:bg-white focus:outline-none focus:border-stone-400"
+                <Label className="text-xs font-semibold">Quantidade (Litros) *</Label>
+                <Input
+                  type="number"
+                  required
+                  step="0.1"
+                  value={purchaseLitros}
+                  onChange={e => setPurchaseLitros(e.target.value)}
+                  className="bg-muted/60 text-sm font-bold font-mono tabular-nums"
+                  placeholder="Ex: 500"
                 />
               </div>
-
-              <div className="pt-2 flex justify-end gap-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setTransferModalOpen(false)}
-                  className="h-9 px-4 bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting || !transferLitros || Number(transferLitros) <= 0}
-                  className="h-9 px-4 bg-mx-ink hover:bg-mx-ink-700 text-white rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Confirmar Enchimento'}
-                </button>
+            ) : (
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Quantidade de Galões ({galoesCapacidade}L) *</Label>
+                <Input
+                  type="number"
+                  required
+                  value={purchaseGaloes}
+                  onChange={e => setPurchaseGaloes(e.target.value)}
+                  className="bg-muted/60 text-sm font-bold font-mono tabular-nums"
+                  placeholder="Ex: 10"
+                />
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Valor Total (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={purchaseValorTotal}
+                  onChange={e => setPurchaseValorTotal(e.target.value)}
+                  className="bg-muted/60 text-xs font-bold tabular-nums"
+                  placeholder="0,00"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Nota Fiscal</Label>
+                <Input
+                  type="text"
+                  value={purchaseNotaFiscal}
+                  onChange={e => setPurchaseNotaFiscal(e.target.value)}
+                  className="bg-muted/60 text-xs"
+                  placeholder="NF-123"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Fornecedor</Label>
+                <Input
+                  type="text"
+                  value={purchaseFornecedor}
+                  onChange={e => setPurchaseFornecedor(e.target.value)}
+                  className="bg-muted/60 text-xs"
+                  placeholder="Posto / BR"
+                />
+              </div>
+            </div>
+
+            {Number(purchaseValorTotal) > 0 &&
+              ((purchaseDestino === 'tanque_principal' && Number(purchaseLitros) > 0) ||
+                (purchaseDestino === 'galoes_pier' && Number(purchaseGaloes) > 0)) && (
+                <div className="text-[11px] font-semibold text-primary bg-accent border border-primary/20 rounded-lg px-3 py-1.5 tabular-nums">
+                  Custo médio calculado nesta compra:{' '}
+                  {formatMoneyBR(
+                    Number(purchaseValorTotal) /
+                      (purchaseDestino === 'tanque_principal'
+                        ? Number(purchaseLitros)
+                        : Number(purchaseGaloes) * galoesCapacidade)
+                  )}
+                  /L
+                </div>
+              )}
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setPurchaseModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" isLoading={isSubmitting}>
+                Salvar Compra
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* 2. Modal: Encher Galões */}
+      <Dialog open={transferModalOpen} onOpenChange={setTransferModalOpen}>
+        <DialogContent className="sm:max-w-md max-h-[92dvh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-muted text-foreground flex items-center justify-center shrink-0">
+                <RefreshCw className="w-4 h-4" />
+              </div>
+              <div>
+                <DialogTitle className="text-sm">
+                  Encher Galões de {galoesCapacidade}L (Tanque ➔ Píer)
+                </DialogTitle>
+                <DialogDescription className="sr-only">
+                  Transfira combustível do tanque principal para os galões do píer.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <form onSubmit={handleRegisterTransfer} className="space-y-4">
+            <div className="bg-accent border border-primary/20 rounded-lg p-3 text-xs text-primary flex items-center justify-between">
+              <span className="font-medium">Saldo no Tanque:</span>
+              <strong className="font-mono text-sm font-bold tabular-nums">{tanquePrincipalLitros.toLocaleString('pt-BR')} L</strong>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Informar Enchimento Por *</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant={transferMode === 'galoes' ? 'default' : 'outline'}
+                  onClick={() => setTransferMode('galoes')}
+                  className="whitespace-normal h-auto min-h-9 py-1.5"
+                >
+                  Quantidade de Galões ({galoesCapacidade}L)
+                </Button>
+                <Button
+                  type="button"
+                  variant={transferMode === 'litros' ? 'default' : 'outline'}
+                  onClick={() => setTransferMode('litros')}
+                >
+                  Volume em Litros (L)
+                </Button>
+              </div>
+            </div>
+
+            {transferMode === 'galoes' ? (
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">
+                  Quantidade de Galões de {galoesCapacidade}L Enchidos *
+                </Label>
+                <Input
+                  type="number"
+                  required
+                  min="1"
+                  value={transferGaloes}
+                  onChange={e => handleGaloesChange(e.target.value)}
+                  className="bg-muted/60 text-sm font-bold font-mono tabular-nums"
+                  placeholder="Ex: 2"
+                />
+                {Number(transferGaloes) > 0 && (
+                  <span className="text-xs text-primary font-semibold block pt-1 tabular-nums">
+                    Retirará <strong>{Number(transferGaloes) * galoesCapacidade} Litros</strong> do Tanque Principal
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Volume a Retirar do Tanque (Litros) *</Label>
+                <Input
+                  type="number"
+                  required
+                  step="0.5"
+                  value={transferLitros}
+                  onChange={e => handleLitrosChange(e.target.value)}
+                  className="bg-muted/60 text-sm font-bold font-mono tabular-nums"
+                  placeholder="Ex: 40"
+                />
+                {Number(transferLitros) > 0 && (
+                  <span className="text-xs text-muted-foreground font-medium block pt-1 tabular-nums">
+                    Equivale a <strong>{Math.floor(Number(transferLitros) / galoesCapacidade)} Galões de {galoesCapacidade}L</strong>
+                    {Number(transferLitros) % galoesCapacidade > 0
+                      ? ` + ${roundFuel2(Number(transferLitros) % galoesCapacidade)}L no galão parcial`
+                      : ''}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Observação (Opcional)</Label>
+              <Input
+                type="text"
+                value={transferObservacao}
+                onChange={e => setTransferObservacao(e.target.value)}
+                placeholder="Ex: Abastecimento dos galões da manhã..."
+                className="bg-muted/60 text-xs"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setTransferModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                isLoading={isSubmitting}
+                disabled={!transferLitros || Number(transferLitros) <= 0}
+              >
+                Confirmar Enchimento
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* 4. Modal: Controle Avançado (Ajuste Manual pelo Gerente) */}
-      {advancedModalOpen && (() => {
-        const curTanque = Number(inventory.tanquePrincipalLitros ?? 0);
-        const curGaloes = Number(inventory.galoesPierQuantidade ?? 0);
-        const curCapGalao = Number(inventory.galoesCapacidadeLitros || 20);
-        const curParcial = Number(inventory.galaoParcialLitros ?? 0);
-        const curPierTotal = roundFuel2(curGaloes * curCapGalao + curParcial);
-        const currentEstoqueTotal = roundFuel2(curTanque + curPierTotal);
+      <Dialog open={advancedModalOpen} onOpenChange={setAdvancedModalOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[92dvh] overflow-y-auto">
+          {(() => {
+            const curTanque = Number(inventory.tanquePrincipalLitros ?? 0);
+            const curGaloes = Number(inventory.galoesPierQuantidade ?? 0);
+            const curCapGalao = Number(inventory.galoesCapacidadeLitros || 20);
+            const curParcial = Number(inventory.galaoParcialLitros ?? 0);
+            const curPierTotal = roundFuel2(curGaloes * curCapGalao + curParcial);
+            const currentEstoqueTotal = roundFuel2(curTanque + curPierTotal);
 
-        const newTanque = Math.max(0, Number(adjTanqueLitros || 0));
-        const newGaloes = Math.max(0, Number(adjGaloesPierQuantidade || 0));
-        const newCapGalao = Math.max(1, Number(adjGaloesCapacidadeLitros || 20));
-        const newParcial = Math.max(0, Math.min(newCapGalao, Number(adjGalaoParcialLitros || 0)));
-        const newPierTotal = roundFuel2(newGaloes * newCapGalao + newParcial);
-        const newTotalEstoque = roundFuel2(newTanque + newPierTotal);
-        const diffTotal = roundFuel2(newTotalEstoque - currentEstoqueTotal);
+            const newTanque = Math.max(0, Number(adjTanqueLitros || 0));
+            const newGaloes = Math.max(0, Number(adjGaloesPierQuantidade || 0));
+            const newCapGalao = Math.max(1, Number(adjGaloesCapacidadeLitros || 20));
+            const newParcial = Math.max(0, Math.min(newCapGalao, Number(adjGalaoParcialLitros || 0)));
+            const newPierTotal = roundFuel2(newGaloes * newCapGalao + newParcial);
+            const newTotalEstoque = roundFuel2(newTanque + newPierTotal);
+            const diffTotal = roundFuel2(newTotalEstoque - currentEstoqueTotal);
 
-        return (
-          <div className="fixed inset-0 z-50 bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-            <div className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-2xl overflow-hidden shadow-xl my-auto">
-              <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 bg-stone-100 rounded-lg text-stone-700 flex items-center justify-center shrink-0">
-                    <SlidersHorizontal className="w-4 h-4" />
+            return (
+              <>
+                <DialogHeader>
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 bg-muted rounded-lg text-foreground flex items-center justify-center shrink-0">
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <DialogTitle className="text-sm">Controle Avançado de Estoque</DialogTitle>
+                        <Badge variant="secondary" size="sm" className="rounded-md">
+                          Gerencial
+                        </Badge>
+                      </div>
+                      <DialogDescription>
+                        Ajuste e calibração precisa das quantidades e capacidades.
+                      </DialogDescription>
+                    </div>
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-semibold text-sm text-stone-900 tracking-tight">Controle Avançado de Estoque</h3>
-                      <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 border border-stone-200/80 text-[10px] font-semibold">
-                        Gerencial
+                </DialogHeader>
+
+                <form onSubmit={handleSaveAdvancedAdjustment} className="space-y-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-muted/60 border border-border rounded-xl">
+                    <div className="space-y-0.5">
+                      <span className="text-[11px] font-medium text-muted-foreground block">Estoque Atual</span>
+                      <p className="text-lg font-bold text-foreground font-mono tabular-nums">
+                        {currentEstoqueTotal.toLocaleString('pt-BR')} <span className="text-xs font-semibold text-muted-foreground">L</span>
+                      </p>
+                      <span className="text-[11px] text-muted-foreground block tabular-nums">
+                        Tanque: {curTanque}L | Píer: {curPierTotal}L
                       </span>
                     </div>
-                    <p className="text-xs text-stone-500 font-normal">
-                      Ajuste e calibração precisa das quantidades e capacidades.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAdvancedModalOpen(false)}
-                  className="text-stone-400 hover:text-stone-700 p-1.5 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
 
-              <form onSubmit={handleSaveAdvancedAdjustment} className="p-5 sm:p-6 space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-stone-50 border border-stone-200/80 rounded-xl">
-                  <div className="space-y-0.5">
-                    <span className="text-[11px] font-medium text-stone-500 block">Estoque Atual</span>
-                    <p className="text-lg font-bold text-stone-800 font-mono tabular-nums">
-                      {currentEstoqueTotal.toLocaleString('pt-BR')} <span className="text-xs font-semibold text-stone-400">L</span>
-                    </p>
-                    <span className="text-[11px] text-stone-500 block tabular-nums">
-                      Tanque: {curTanque}L | Píer: {curPierTotal}L
-                    </span>
-                  </div>
-
-                  <div className="space-y-0.5">
-                    <span className="text-[11px] font-semibold text-mx-ink block">Novo Total Calculado</span>
-                    <p className="text-lg font-bold text-mx-ink font-mono tabular-nums">
-                      {newTotalEstoque.toLocaleString('pt-BR')} <span className="text-xs font-semibold text-mx-ink-500">L</span>
-                    </p>
-                    <span className="text-[11px] text-mx-ink-700 font-medium block tabular-nums">
-                      Tanque: {newTanque}L | Píer: {newPierTotal}L
-                    </span>
-                  </div>
-
-                  <div className="space-y-0.5">
-                    <span className="text-[11px] font-medium text-stone-500 block">Impacto do Ajuste</span>
-                    <p
-                      className={`text-lg font-bold font-mono tabular-nums flex items-center gap-1 ${
-                        diffTotal === 0 ? 'text-stone-600' : diffTotal > 0 ? 'text-emerald-700' : 'text-rose-700'
-                      }`}
-                    >
-                      {diffTotal > 0 ? `+${diffTotal}` : diffTotal} <span className="text-xs font-semibold">L</span>
-                    </p>
-                    <span className="text-[11px] text-stone-400 block font-medium">
-                      {diffTotal === 0 ? 'Sem alteração de saldo' : diffTotal > 0 ? 'Acréscimo de volume' : 'Redução de volume'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 space-y-3.5 shadow-2xs">
-                    <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
-                      <div className="w-7 h-7 bg-stone-100 text-stone-600 rounded-lg flex items-center justify-center shrink-0">
-                        <Droplets className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-semibold text-stone-900">Tanque Principal (Bulk)</h4>
-                        <p className="text-[11px] text-stone-400">Medição e parâmetros do reservatório</p>
-                      </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[11px] font-semibold text-primary block">Novo Total Calculado</span>
+                      <p className="text-lg font-bold text-primary font-mono tabular-nums">
+                        {newTotalEstoque.toLocaleString('pt-BR')} <span className="text-xs font-semibold text-primary/80">L</span>
+                      </p>
+                      <span className="text-[11px] text-foreground/80 font-medium block tabular-nums">
+                        Tanque: {newTanque}L | Píer: {newPierTotal}L
+                      </span>
                     </div>
 
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-stone-700 block">Volume Atual (Litros) *</label>
-                      <input
-                        type="number"
-                        required
-                        min="0"
-                        step="0.5"
-                        value={adjTanqueLitros}
-                        onChange={e => setAdjTanqueLitros(e.target.value)}
-                        className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-sm font-bold text-stone-900 font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                      />
+                    <div className="space-y-0.5">
+                      <span className="text-[11px] font-medium text-muted-foreground block">Impacto do Ajuste</span>
+                      <p
+                        className={`text-lg font-bold font-mono tabular-nums flex items-center gap-1 ${
+                          diffTotal === 0 ? 'text-muted-foreground' : diffTotal > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
+                        }`}
+                      >
+                        {diffTotal > 0 ? `+${diffTotal}` : diffTotal} <span className="text-xs font-semibold">L</span>
+                      </p>
+                      <span className="text-[11px] text-muted-foreground block font-medium">
+                        {diffTotal === 0 ? 'Sem alteração de saldo' : diffTotal > 0 ? 'Acréscimo de volume' : 'Redução de volume'}
+                      </span>
                     </div>
+                  </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-stone-600 block">Capacidade (L)</label>
-                        <input
-                          type="number"
-                          min="100"
-                          step="50"
-                          value={adjTanqueCapacidadeMaxima}
-                          onChange={e => setAdjTanqueCapacidadeMaxima(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs font-semibold font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                        />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="bg-card border border-border rounded-xl p-4 space-y-3.5 shadow-2xs">
+                      <div className="flex items-center gap-2 pb-2 border-b border-border">
+                        <div className="w-7 h-7 bg-muted text-muted-foreground rounded-lg flex items-center justify-center shrink-0">
+                          <Droplets className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-semibold text-foreground">Tanque Principal (Bulk)</h4>
+                          <p className="text-[11px] text-muted-foreground">Medição e parâmetros do reservatório</p>
+                        </div>
                       </div>
+
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-stone-600 block">Alerta Mínimo (L)</label>
-                        <input
+                        <Label className="text-[11px] font-semibold">Volume Atual (Litros) *</Label>
+                        <Input
                           type="number"
+                          required
                           min="0"
-                          step="50"
-                          value={adjAlertaMinimoTanque}
-                          onChange={e => setAdjAlertaMinimoTanque(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs font-semibold font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-white border border-stone-200/80 rounded-xl p-4 space-y-3.5 shadow-2xs">
-                    <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
-                      <div className="w-7 h-7 bg-stone-100 text-stone-600 rounded-lg flex items-center justify-center shrink-0">
-                        <Package className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-semibold text-stone-900">Galões no Píer</h4>
-                        <p className="text-[11px] text-stone-400">Contagem de galões cheios e abertos</p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-stone-700 flex items-center justify-between">
-                        <span>Galões Cheios (Qtd) *</span>
-                        <span className="text-[11px] text-stone-400 font-normal tabular-nums">({newGaloes * newCapGalao} Litros)</span>
-                      </label>
-                      <input
-                        type="number"
-                        required
-                        min="0"
-                        step="1"
-                        value={adjGaloesPierQuantidade}
-                        onChange={e => setAdjGaloesPierQuantidade(e.target.value)}
-                        className="w-full px-3 py-2 bg-stone-50/70 border border-stone-200 rounded-lg text-sm font-bold text-stone-900 font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-stone-600 block">Galão Parcial (L)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max={newCapGalao}
                           step="0.5"
-                          value={adjGalaoParcialLitros}
-                          onChange={e => setAdjGalaoParcialLitros(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs font-semibold font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
+                          value={adjTanqueLitros}
+                          onChange={e => setAdjTanqueLitros(e.target.value)}
+                          className="bg-muted/60 text-sm font-bold font-mono tabular-nums"
                         />
                       </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-medium text-muted-foreground">Capacidade (L)</Label>
+                          <Input
+                            type="number"
+                            min="100"
+                            step="50"
+                            value={adjTanqueCapacidadeMaxima}
+                            onChange={e => setAdjTanqueCapacidadeMaxima(e.target.value)}
+                            className="bg-muted/60 text-xs font-semibold font-mono tabular-nums"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-medium text-muted-foreground">Alerta Mínimo (L)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            step="50"
+                            value={adjAlertaMinimoTanque}
+                            onChange={e => setAdjAlertaMinimoTanque(e.target.value)}
+                            className="bg-muted/60 text-xs font-semibold font-mono tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-card border border-border rounded-xl p-4 space-y-3.5 shadow-2xs">
+                      <div className="flex items-center gap-2 pb-2 border-b border-border">
+                        <div className="w-7 h-7 bg-muted text-muted-foreground rounded-lg flex items-center justify-center shrink-0">
+                          <Package className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-semibold text-foreground">Galões no Píer</h4>
+                          <p className="text-[11px] text-muted-foreground">Contagem de galões cheios e abertos</p>
+                        </div>
+                      </div>
+
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-stone-600 block">Cap. Galão (L)</label>
-                        <input
+                        <Label className="text-[11px] font-semibold flex items-center justify-between">
+                          <span>Galões Cheios (Qtd) *</span>
+                          <span className="text-[11px] text-muted-foreground font-normal tabular-nums">({newGaloes * newCapGalao} Litros)</span>
+                        </Label>
+                        <Input
                           type="number"
-                          min="5"
+                          required
+                          min="0"
                           step="1"
-                          value={adjGaloesCapacidadeLitros}
-                          onChange={e => setAdjGaloesCapacidadeLitros(e.target.value)}
-                          className="w-full px-2.5 py-1.5 bg-stone-50/70 border border-stone-200 rounded-lg text-xs font-semibold font-mono tabular-nums focus:bg-white focus:outline-none focus:border-stone-400"
+                          value={adjGaloesPierQuantidade}
+                          onChange={e => setAdjGaloesPierQuantidade(e.target.value)}
+                          className="bg-muted/60 text-sm font-bold font-mono tabular-nums"
                         />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-medium text-muted-foreground">Galão Parcial (L)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            max={newCapGalao}
+                            step="0.5"
+                            value={adjGalaoParcialLitros}
+                            onChange={e => setAdjGalaoParcialLitros(e.target.value)}
+                            className="bg-muted/60 text-xs font-semibold font-mono tabular-nums"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-medium text-muted-foreground">Cap. Galão (L)</Label>
+                          <Input
+                            type="number"
+                            min="5"
+                            step="1"
+                            value={adjGaloesCapacidadeLitros}
+                            onChange={e => setAdjGaloesCapacidadeLitros(e.target.value)}
+                            className="bg-muted/60 text-xs font-semibold font-mono tabular-nums"
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="space-y-1.5 bg-stone-50 border border-stone-200/80 rounded-xl p-4">
-                  <label className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-stone-500" />
-                    <span>Motivo / Justificativa do Ajuste *</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={adjMotivo}
-                    onChange={e => setAdjMotivo(e.target.value)}
-                    className="w-full px-3.5 py-2 text-xs bg-white border border-stone-200 rounded-lg font-medium text-stone-900 focus:outline-none focus:border-stone-400"
-                  />
-                </div>
+                  <div className="space-y-1.5 bg-muted/60 border border-border rounded-xl p-4">
+                    <Label className="text-xs font-semibold flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-muted-foreground" />
+                      <span>Motivo / Justificativa do Ajuste *</span>
+                    </Label>
+                    <Input
+                      type="text"
+                      required
+                      value={adjMotivo}
+                      onChange={e => setAdjMotivo(e.target.value)}
+                      className="bg-card text-xs font-medium"
+                    />
+                  </div>
 
-                <div className="pt-2 flex justify-end gap-2.5 border-t border-stone-100">
-                  <button
-                    type="button"
-                    onClick={() => setAdvancedModalOpen(false)}
-                    className="h-9 px-4 bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 font-semibold text-xs rounded-lg transition-colors cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || adjTanqueLitros === '' || adjGaloesPierQuantidade === '' || !adjMotivo}
-                    className="h-9 px-5 bg-mx-ink hover:bg-mx-ink-700 text-white font-semibold text-xs rounded-lg shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                    <span>Salvar e Sincronizar Estoque</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        );
-      })()}
+                  <DialogFooter className="pt-2 border-t border-border">
+                    <Button variant="outline" onClick={() => setAdvancedModalOpen(false)}>
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      isLoading={isSubmitting}
+                      disabled={adjTanqueLitros === '' || adjGaloesPierQuantidade === '' || !adjMotivo}
+                    >
+                      {!isSubmitting && <Save className="w-3.5 h-3.5" />}
+                      <span>Salvar e Sincronizar Estoque</span>
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
 
-      {/* MODAL DE EXPORTAÇÃO (PADRÃO MINIMALISTA DO SISTEMA) */}
-      {exportModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-stone-950/45 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setExportModalOpen(false)}
-        >
-          <div
-            className="bg-white rounded-2xl border border-stone-200/90 w-full max-w-md overflow-hidden shadow-xl"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
-                  <Download className="w-4 h-4" />
-                </div>
-                <h3 className="font-semibold text-sm text-stone-900">Exportar Relatório</h3>
+      {/* MODAL DE EXPORTAÇÃO */}
+      <Dialog open={exportModalOpen} onOpenChange={setExportModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-muted text-foreground flex items-center justify-center shrink-0">
+                <Download className="w-4 h-4" />
               </div>
-              <button
-                type="button"
-                onClick={() => setExportModalOpen(false)}
-                className="text-stone-400 hover:text-stone-700 p-1 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs">
-              {/* Formato */}
-              <div className="grid grid-cols-3 p-1 bg-stone-100 rounded-lg gap-0.5">
-                {[
-                  { id: 'tanques', label: 'Tanques (.xlsx)' },
-                  { id: 'consolidado', label: 'Consolidado' },
-                  { id: 'pdf', label: 'PDF / Imprimir' },
-                ].map(opt => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setExportKind(opt.id as any)}
-                    className={`py-1.5 px-2 rounded-md text-xs transition-colors cursor-pointer ${
-                      exportKind === opt.id
-                        ? 'bg-white text-stone-900 shadow-2xs font-semibold'
-                        : 'text-stone-600 hover:text-stone-900 font-medium'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Período */}
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1.5">Período</label>
-                <select
-                  value={exportPeriodMode === 'purchase' ? `purchase:${exportSelectedPurchaseId}` : exportPeriodMode}
-                  onChange={e => {
-                    const val = e.target.value;
-                    if (val.startsWith('purchase:')) {
-                      setExportSelectedPurchaseId(val.replace('purchase:', ''));
-                      setExportPeriodMode('purchase');
-                    } else {
-                      setExportPeriodMode(val as any);
-                    }
-                  }}
-                  className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400 cursor-pointer"
+                <DialogTitle className="text-sm">Exportar Relatório</DialogTitle>
+                <DialogDescription className="sr-only">
+                  Selecione o formato e o período para exportação ou impressão.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 text-xs">
+            {/* Formato */}
+            <div className="grid grid-cols-3 p-1 bg-muted rounded-lg gap-0.5">
+              {[
+                { id: 'tanques', label: 'Tanques (.xlsx)' },
+                { id: 'consolidado', label: 'Consolidado' },
+                { id: 'pdf', label: 'PDF / Imprimir' },
+              ].map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setExportKind(opt.id as any)}
+                  className={`py-1.5 px-2 rounded-md text-xs transition-colors cursor-pointer ${
+                    exportKind === opt.id
+                      ? 'bg-card text-foreground shadow-2xs font-semibold'
+                      : 'text-muted-foreground hover:text-foreground font-medium'
+                  }`}
                 >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Período */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Período</Label>
+              <Select
+                value={exportPeriodMode === 'purchase' ? `purchase:${exportSelectedPurchaseId}` : exportPeriodMode}
+                onValueChange={val => {
+                  if (val.startsWith('purchase:')) {
+                    setExportSelectedPurchaseId(val.replace('purchase:', ''));
+                    setExportPeriodMode('purchase');
+                  } else {
+                    setExportPeriodMode(val as any);
+                  }
+                }}
+              >
+                <SelectTrigger className="bg-muted/60">
+                  <SelectValue placeholder="Selecione o período" />
+                </SelectTrigger>
+                <SelectContent>
                   {lastTankPurchase && (
-                    <option value="last_purchase">
+                    <SelectItem value="last_purchase">
                       Desde última compra ({lastTankPurchase.dataHora} · +{lastTankPurchase.litros}L)
-                    </option>
+                    </SelectItem>
                   )}
                   {purchaseEntries.slice(1).map(p => (
-                    <option key={p.id} value={`purchase:${p.id}`}>
+                    <SelectItem key={p.id} value={`purchase:${p.id}`}>
                       Desde compra de {p.dataHora} (+{p.litros}L)
-                    </option>
+                    </SelectItem>
                   ))}
-                  <option value="single_day">Data específica</option>
-                  <option value="range">Intervalo personalizado</option>
-                  <option value="today">Hoje</option>
-                  <option value="yesterday">Ontem</option>
-                  <option value="7days">Últimos 7 dias</option>
-                  <option value="30days">Últimos 30 dias</option>
-                  <option value="this_month">Este mês</option>
-                  <option value="last_month">Mês passado</option>
-                  <option value="all">Todo o período</option>
-                </select>
-              </div>
+                  <SelectItem value="single_day">Data específica</SelectItem>
+                  <SelectItem value="range">Intervalo personalizado</SelectItem>
+                  <SelectItem value="today">Hoje</SelectItem>
+                  <SelectItem value="yesterday">Ontem</SelectItem>
+                  <SelectItem value="7days">Últimos 7 dias</SelectItem>
+                  <SelectItem value="30days">Últimos 30 dias</SelectItem>
+                  <SelectItem value="this_month">Este mês</SelectItem>
+                  <SelectItem value="last_month">Mês passado</SelectItem>
+                  <SelectItem value="all">Todo o período</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-              {exportPeriodMode === 'single_day' && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">Data</label>
-                  <input
+            {exportPeriodMode === 'single_day' && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Data</Label>
+                <Input
+                  type="date"
+                  value={exportSingleDate}
+                  onChange={e => setExportSingleDate(e.target.value)}
+                  className="bg-muted/60"
+                />
+              </div>
+            )}
+
+            {exportPeriodMode === 'range' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Início</Label>
+                  <Input
                     type="date"
-                    value={exportSingleDate}
-                    onChange={e => setExportSingleDate(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
+                    value={exportStartDate}
+                    onChange={e => setExportStartDate(e.target.value)}
+                    className="bg-muted/60"
                   />
                 </div>
-              )}
-
-              {exportPeriodMode === 'range' && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1.5">Início</label>
-                    <input
-                      type="date"
-                      value={exportStartDate}
-                      onChange={e => setExportStartDate(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1.5">Fim</label>
-                    <input
-                      type="date"
-                      value={exportEndDate}
-                      onChange={e => setExportEndDate(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-xs font-semibold text-stone-700 mb-1.5">Hora inicial (opcional)</label>
-                    <input
-                      type="time"
-                      value={exportStartTime}
-                      onChange={e => setExportStartTime(e.target.value)}
-                      className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400"
-                    />
-                  </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Fim</Label>
+                  <Input
+                    type="date"
+                    value={exportEndDate}
+                    onChange={e => setExportEndDate(e.target.value)}
+                    className="bg-muted/60"
+                  />
                 </div>
-              )}
-
-              {exportKind !== 'consolidado' && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">Operações</label>
-                  <select
-                    value={exportTypeFilter}
-                    onChange={e => setExportTypeFilter(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-stone-50/70 text-xs font-medium text-stone-900 focus:bg-white focus:outline-none focus:border-stone-400 cursor-pointer"
-                  >
-                    <option value="todos">Todas</option>
-                    <option value="compras">Compras / Entradas</option>
-                    <option value="transferencias">Transferências Tanque → Píer</option>
-                    <option value="abastecimentos">Abastecimentos</option>
-                    <option value="estornos">Estornos</option>
-                    <option value="ajustes">Ajustes manuais</option>
-                  </select>
-                </div>
-              )}
-
-              {/* Resumo discreto */}
-              <div className="bg-stone-50 border border-stone-200/80 rounded-lg px-3.5 py-2.5 flex items-center justify-between text-xs">
-                <span className="text-stone-600 font-medium tabular-nums">
-                  {exportPreviewStats.count} {exportPreviewStats.count === 1 ? 'registro' : 'registros'}
-                </span>
-                <div className="flex items-center gap-2.5 font-mono font-semibold tabular-nums">
-                  <span className="text-emerald-700">+{exportPreviewStats.entradas}L</span>
-                  <span className="text-stone-300">·</span>
-                  <span className="text-rose-700">-{exportPreviewStats.saidas}L</span>
+                <div className="col-span-2 space-y-1.5">
+                  <Label className="text-xs font-semibold">Hora inicial (opcional)</Label>
+                  <Input
+                    type="time"
+                    value={exportStartTime}
+                    onChange={e => setExportStartTime(e.target.value)}
+                    className="bg-muted/60"
+                  />
                 </div>
               </div>
+            )}
 
-              <div className="pt-1 flex justify-end gap-2 font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setExportModalOpen(false)}
-                  className="h-9 px-4 rounded-lg bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 transition-colors cursor-pointer"
+            {exportKind !== 'consolidado' && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Operações</Label>
+                <Select
+                  value={exportTypeFilter}
+                  onValueChange={setExportTypeFilter}
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isExportingExcel}
-                  onClick={() => {
-                    if (exportKind === 'pdf') {
-                      setExportModalOpen(false);
-                      handlePrintReport(exportPreviewItems, resolvedExportRange.rotuloPeriodo, exportTypeFilter);
-                    } else {
-                      handleExportExcel(exportKind, {
-                        dataInicio: resolvedExportRange.dataInicio || undefined,
-                        dataFim: resolvedExportRange.dataFim || undefined,
-                        desdeIso: resolvedExportRange.desdeIso || undefined,
-                        ateIso: resolvedExportRange.ateIso || undefined,
-                        rotuloPeriodo: resolvedExportRange.rotuloPeriodo,
-                        tipo: exportTypeFilter,
-                      });
-                    }
-                  }}
-                  className="h-9 px-4 rounded-lg bg-mx-ink hover:bg-mx-ink-700 disabled:opacity-50 text-white shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  {isExportingExcel ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : exportKind === 'pdf' ? (
-                    <Printer className="w-3.5 h-3.5" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  <span>{exportKind === 'pdf' ? 'Imprimir / PDF' : 'Baixar .xlsx'}</span>
-                </button>
+                  <SelectTrigger className="bg-muted/60">
+                    <SelectValue placeholder="Todas" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todos">Todas</SelectItem>
+                    <SelectItem value="compras">Compras / Entradas</SelectItem>
+                    <SelectItem value="transferencias">Transferências Tanque → Píer</SelectItem>
+                    <SelectItem value="abastecimentos">Abastecimentos</SelectItem>
+                    <SelectItem value="estornos">Estornos</SelectItem>
+                    <SelectItem value="ajustes">Ajustes manuais</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {/* Resumo discreto */}
+            <div className="bg-muted/60 border border-border rounded-lg px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground font-medium tabular-nums">
+                {exportPreviewStats.count} {exportPreviewStats.count === 1 ? 'registro' : 'registros'}
+              </span>
+              <div className="flex items-center gap-2.5 font-mono font-semibold tabular-nums">
+                <span className="text-emerald-700 dark:text-emerald-400">+{exportPreviewStats.entradas}L</span>
+                <span className="text-border">·</span>
+                <span className="text-rose-700 dark:text-rose-400">-{exportPreviewStats.saidas}L</span>
               </div>
             </div>
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setExportModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                isLoading={isExportingExcel}
+                onClick={() => {
+                  if (exportKind === 'pdf') {
+                    setExportModalOpen(false);
+                    handlePrintReport(exportPreviewItems, resolvedExportRange.rotuloPeriodo, exportTypeFilter);
+                  } else {
+                    handleExportExcel(exportKind, {
+                      dataInicio: resolvedExportRange.dataInicio || undefined,
+                      dataFim: resolvedExportRange.dataFim || undefined,
+                      desdeIso: resolvedExportRange.desdeIso || undefined,
+                      ateIso: resolvedExportRange.ateIso || undefined,
+                      rotuloPeriodo: resolvedExportRange.rotuloPeriodo,
+                      tipo: exportTypeFilter,
+                    });
+                  }
+                }}
+              >
+                {!isExportingExcel && (exportKind === 'pdf' ? (
+                  <Printer className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                ))}
+                <span>{exportKind === 'pdf' ? 'Imprimir / PDF' : 'Baixar .xlsx'}</span>
+              </Button>
+            </DialogFooter>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
+
+      {ConfirmDialogElement}
     </div>
   );
 }

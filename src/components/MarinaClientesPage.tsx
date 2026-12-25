@@ -14,20 +14,18 @@ import {
   MessageCircle,
   Anchor,
   UserCheck,
-  UserX,
   X,
   MapPin,
   Building2,
-  Briefcase,
-  ExternalLink,
   ShieldCheck,
-  AlertCircle,
-  FileText,
-  Clock,
   Sparkles,
-  Filter,
   Lock
 } from 'lucide-react';
+import {
+  Button, Input, Badge, KpiCard, EmptyState, toast,
+  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
+  Table, TableHeader, TableBody, TableHead, TableRow, TableCell
+} from '@/components/ui';
 import { clientDB, boatDB, syncWithRemote, onDbUpdate, isDbLoaded } from '../db';
 import { Cliente, Embarcacao } from '../types';
 import { getBoatCode, matchClientBoat } from '../utils/boatUtils';
@@ -71,15 +69,15 @@ export default function MarinaClientesPage({
   const [selectedClientForEdit, setSelectedClientForEdit] = useState<Cliente | null>(null);
   const [isNewClientOpen, setIsNewClientOpen] = useState(false);
 
-  // Toast local
-  const [localToast, setLocalToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
-
   const notify = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
     if (propShowToast) {
       propShowToast(message, type);
+    } else if (type === 'error') {
+      toast.error(message);
+    } else if (type === 'info') {
+      toast.info(message);
     } else {
-      setLocalToast({ message, type });
-      setTimeout(() => setLocalToast(null), 3500);
+      toast.success(message);
     }
   };
 
@@ -368,250 +366,211 @@ export default function MarinaClientesPage({
   return (
     <div className="space-y-6 pb-12 font-sans">
 
-      {/* Toast Local */}
-      {localToast && (
-        <div className={`fixed bottom-4 right-4 z-[9999] px-4 py-3 rounded-xl shadow-2xl flex items-center space-x-2 border animate-in slide-in-from-bottom-5 duration-300 ${
-          localToast.type === 'success'
-            ? 'bg-white text-emerald-800 border-emerald-200'
-            : localToast.type === 'error'
-            ? 'bg-white text-rose-800 border-rose-200'
-            : 'bg-white text-blue-800 border-blue-200'
-        }`}>
-          <div className={`w-2 h-2 rounded-full flex-shrink-0 ${
-            localToast.type === 'success' ? 'bg-emerald-500' : localToast.type === 'error' ? 'bg-rose-500' : 'bg-blue-500'
-          }`} />
-          <span className="text-sm font-semibold">{localToast.message}</span>
-        </div>
-      )}
-
-      {/* ─── 1. HEADER DO GERENTE DA MARINA (IDENTIDADE AZUL NÁUTICA) ─── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs">
+      {/* ─── 1. HEADER DO GERENTE DA MARINA ─── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-5 rounded-2xl border border-border shadow-xs">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <Badge variant="outline" className="text-[10px] font-bold bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
               Operações Marina Club
-            </span>
-            <span className="text-xs text-slate-400">•</span>
-            <span className="text-xs font-semibold text-slate-500">Consulta de Clientes & Cotistas</span>
+            </Badge>
+            <span className="text-xs text-muted-foreground">•</span>
+            <span className="text-xs font-semibold text-muted-foreground">Consulta de Clientes & Cotistas</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <Users className="w-6 h-6 text-blue-600" />
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <Users className="w-6 h-6 text-primary" />
             Consulta de Clientes & Cotistas
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5 font-medium">
+          <p className="text-xs text-muted-foreground mt-0.5 font-medium">
             Consulte cadastros, contatos rápidos, cotas e a localização das vagas no pátio dos clientes da Marina e da Vale Administradora.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={handleSync}
             disabled={isSyncing}
-            className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer shadow-xs disabled:opacity-60"
             title="Sincronizar com o servidor"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isSyncing ? 'animate-spin text-blue-600' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-primary' : 'text-muted-foreground'}`} />
             <span>{isSyncing ? 'Atualizando...' : 'Sincronizar'}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            size="sm"
             onClick={() => {
               setSelectedClientForEdit(null);
               setIsNewClientOpen(true);
             }}
-            className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 text-xs font-bold shadow-xs hover:shadow-md transition-all active:scale-95 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Novo Cliente</span>
-          </button>
+          </Button>
         </div>
       </div>
 
-      {/* ─── 2. SEPARAÇÃO PRINCIPAL: MARINA vs SÓ MARINA vs AMBAS vs VALE vs TODOS ─── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-        <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-xl text-xs font-bold w-full sm:w-auto gap-1">
-          {/* Aba 1: Todos da Marina (Inclui Ambas) */}
-          <button
+      {/* ─── 2. SEPARAÇÃO PRINCIPAL ─── */}
+      <div className="bg-card rounded-2xl border border-border p-2 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+        <div className="inline-flex flex-wrap p-1 bg-muted rounded-xl text-xs font-bold w-full sm:w-auto gap-1">
+          <Button
             type="button"
+            size="xs"
+            variant={companyTab === 'MARINA' ? 'default' : 'ghost'}
             onClick={() => setCompanyTab('MARINA')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              companyTab === 'MARINA'
-                ? 'bg-blue-600 text-white shadow-xs font-extrabold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className="flex-1 sm:flex-initial"
           >
             <Ship className="w-3.5 h-3.5" />
             <span>Marina Club</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'MARINA' ? 'bg-blue-800 text-white' : 'bg-slate-200 text-slate-700'
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums ${
+              companyTab === 'MARINA' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-background text-foreground'
             }`}>
               {countMarina}
             </span>
-          </button>
+          </Button>
 
-          {/* Aba 2: Só Marina */}
-          <button
+          <Button
             type="button"
+            size="xs"
+            variant={companyTab === 'SO_MARINA' ? 'default' : 'ghost'}
             onClick={() => setCompanyTab('SO_MARINA')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              companyTab === 'SO_MARINA'
-                ? 'bg-cyan-700 text-white shadow-xs font-extrabold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`flex-1 sm:flex-initial ${companyTab === 'SO_MARINA' ? 'bg-teal-700 hover:bg-teal-800 text-white' : ''}`}
           >
             <Anchor className="w-3.5 h-3.5" />
             <span>Só Marina</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'SO_MARINA' ? 'bg-cyan-900 text-white' : 'bg-slate-200 text-slate-700'
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums ${
+              companyTab === 'SO_MARINA' ? 'bg-white/20 text-white' : 'bg-background text-foreground'
             }`}>
               {countSoMarina}
             </span>
-          </button>
+          </Button>
 
-          {/* Aba 3: Ambas (Marina + Administradora) */}
-          <button
+          <Button
             type="button"
+            size="xs"
+            variant={companyTab === 'AMBAS' ? 'default' : 'ghost'}
             onClick={() => setCompanyTab('AMBAS')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              companyTab === 'AMBAS'
-                ? 'bg-purple-700 text-white shadow-xs font-extrabold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`flex-1 sm:flex-initial ${companyTab === 'AMBAS' ? 'bg-sky-700 hover:bg-sky-800 text-white' : ''}`}
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Ambas</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'AMBAS' ? 'bg-purple-900 text-white' : 'bg-slate-200 text-slate-700'
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums ${
+              companyTab === 'AMBAS' ? 'bg-white/20 text-white' : 'bg-background text-foreground'
             }`}>
               {countAmbas}
             </span>
-          </button>
+          </Button>
 
-          {/* Aba 4: Só Vale Administradora */}
-          <button
+          <Button
             type="button"
+            size="xs"
+            variant={companyTab === 'VALE' ? 'secondary' : 'ghost'}
             onClick={() => setCompanyTab('VALE')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              companyTab === 'VALE'
-                ? 'bg-slate-900 text-white shadow-xs font-extrabold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`flex-1 sm:flex-initial ${companyTab === 'VALE' ? 'bg-card text-foreground shadow-xs border-border' : ''}`}
           >
             <Building2 className="w-3.5 h-3.5" />
             <span>Só Administradora</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'VALE' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
-            }`}>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums bg-muted text-foreground">
               {countVale}
             </span>
-          </button>
+          </Button>
 
-          {/* Aba 5: Todos os Clientes */}
-          <button
+          <Button
             type="button"
+            size="xs"
+            variant={companyTab === 'ALL' ? 'secondary' : 'ghost'}
             onClick={() => setCompanyTab('ALL')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              companyTab === 'ALL'
-                ? 'bg-slate-900 text-white shadow-xs font-extrabold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`flex-1 sm:flex-initial ${companyTab === 'ALL' ? 'bg-card text-foreground shadow-xs border-border' : ''}`}
           >
             <Users className="w-3.5 h-3.5" />
             <span>Todos</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-              companyTab === 'ALL' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
-            }`}>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums bg-muted text-foreground">
               {realClients.length}
             </span>
-          </button>
+          </Button>
         </div>
 
         {/* Alternância de Visualização: Cards vs Tabela */}
-        <div className="flex items-center gap-1 self-end sm:self-center bg-slate-100 p-1 rounded-xl">
-          <button
+        <div className="flex items-center gap-1 self-end sm:self-center bg-muted p-1 rounded-xl border border-border">
+          <Button
+            type="button"
+            size="xs"
+            variant={viewMode === 'grid' ? 'secondary' : 'ghost'}
             onClick={() => setViewMode('grid')}
-            className={`p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              viewMode === 'grid' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
-            }`}
+            className={viewMode === 'grid' ? 'bg-card text-foreground shadow-xs' : ''}
             title="Visualização em grade de cards"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Cards</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            size="xs"
+            variant={viewMode === 'table' ? 'secondary' : 'ghost'}
             onClick={() => setViewMode('table')}
-            className={`p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              viewMode === 'table' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
-            }`}
+            className={viewMode === 'table' ? 'bg-card text-foreground shadow-xs' : ''}
             title="Visualização em tabela/lista"
           >
             <List className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Tabela</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* ─── 3. RESUMO E ESTATÍSTICAS DA ABA SELECIONADA ─── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total de Clientes</span>
-            <Users className="w-4 h-4 text-blue-600" />
-          </div>
-          <div className="text-xl font-black text-slate-900 mt-1">{stats.total}</div>
-          <span className="text-[10px] text-slate-500 font-medium">
-            {companyTab === 'MARINA' ? 'Marina Club' : companyTab === 'VALE' ? 'Vale Administradora' : 'Geral'}
-          </span>
-        </div>
-
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Ativos</span>
-            <UserCheck className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-xl font-black text-emerald-600 mt-1">{stats.ativos}</div>
-          <span className="text-[10px] text-slate-500 font-medium">{stats.inativos} inativo(s)</span>
-        </div>
-
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Embarcações Vinculadas</span>
-            <Ship className="w-4 h-4 text-indigo-600" />
-          </div>
-          <div className="text-xl font-black text-slate-900 mt-1">{stats.lanchasCount + stats.jetsCount}</div>
-          <span className="text-[10px] text-slate-500 font-medium">
-            {stats.lanchasCount} lancha(s) • {stats.jetsCount} jet(s)
-          </span>
-        </div>
-
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Financeiro em Dia</span>
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-xl font-black text-slate-900 mt-1">{stats.emDia}</div>
-          <span className="text-[10px] text-slate-500 font-medium">Sem pendências</span>
-        </div>
+        <KpiCard
+          label="Total de Clientes"
+          value={stats.total}
+          sublabel={companyTab === 'MARINA' ? 'Marina Club' : companyTab === 'VALE' ? 'Vale Administradora' : 'Geral'}
+          icon={<Users />}
+          iconTone="info"
+        />
+        <KpiCard
+          label="Ativos"
+          value={stats.ativos}
+          sublabel={`${stats.inativos} inativo(s)`}
+          icon={<UserCheck />}
+          iconTone="success"
+        />
+        <KpiCard
+          label="Embarcações Vinculadas"
+          value={stats.lanchasCount + stats.jetsCount}
+          sublabel={`${stats.lanchasCount} lancha(s) • ${stats.jetsCount} jet(s)`}
+          icon={<Ship />}
+          iconTone="mx"
+        />
+        <KpiCard
+          label="Financeiro em Dia"
+          value={stats.emDia}
+          sublabel="Sem pendências"
+          icon={<ShieldCheck />}
+          iconTone="success"
+        />
       </div>
 
       {/* ─── 4. BARRA DE BUSCA E FILTROS RÁPIDOS ─── */}
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs space-y-3">
+      <div className="bg-card p-3.5 rounded-2xl border border-border shadow-xs space-y-3">
         <div className="flex flex-col md:flex-row gap-2.5">
           {/* Campo de Busca Universal */}
           <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+            <Input
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="Buscar por cliente, CPF, telefone, código do barco (ex: M16), cota ou vaga..."
-              className="w-full pl-9 pr-8 py-2 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400"
+              className="pl-9 pr-8 text-xs font-medium bg-muted/40 focus-visible:bg-card"
             />
             {search && (
               <button
+                type="button"
                 onClick={() => setSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                aria-label="Limpar busca"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -619,82 +578,87 @@ export default function MarinaClientesPage({
           </div>
 
           {/* Filtro por Tipo de Embarcação */}
-          <select
-            value={filterBoatType}
-            onChange={e => setFilterBoatType(e.target.value as any)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
-          >
-            <option value="all">Todas Embarcações</option>
-            <option value="lancha">Apenas Lanchas</option>
-            <option value="jet">Apenas Jet Ski</option>
-            <option value="sem_barco">Sem Embarcação</option>
-          </select>
+          <Select value={filterBoatType} onValueChange={(v) => setFilterBoatType(v as any)}>
+            <SelectTrigger className="md:w-48 bg-muted/40">
+              <SelectValue placeholder="Todas Embarcações" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todas Embarcações</SelectItem>
+              <SelectItem value="lancha">Apenas Lanchas</SelectItem>
+              <SelectItem value="jet">Apenas Jet Ski</SelectItem>
+              <SelectItem value="sem_barco">Sem Embarcação</SelectItem>
+            </SelectContent>
+          </Select>
 
           {/* Filtro por Status Cadastral */}
-          <select
-            value={filterStatus}
-            onChange={e => setFilterStatus(e.target.value as any)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
-          >
-            <option value="all">Todos Cadastros</option>
-            <option value="ativo">Apenas Ativos</option>
-            <option value="inativo">Inativos</option>
-          </select>
+          <Select value={filterStatus} onValueChange={(v) => setFilterStatus(v as any)}>
+            <SelectTrigger className="md:w-44 bg-muted/40">
+              <SelectValue placeholder="Todos Cadastros" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos Cadastros</SelectItem>
+              <SelectItem value="ativo">Apenas Ativos</SelectItem>
+              <SelectItem value="inativo">Inativos</SelectItem>
+            </SelectContent>
+          </Select>
 
           {/* Filtro Financeiro */}
-          <select
-            value={filterFinanceiro}
-            onChange={e => setFilterFinanceiro(e.target.value as any)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
-          >
-            <option value="all">Todos Financeiros</option>
-            <option value="em_dia">Em Dia</option>
-            <option value="pendente_inadimplente">Pendente / Inadimplente</option>
-          </select>
+          <Select value={filterFinanceiro} onValueChange={(v) => setFilterFinanceiro(v as any)}>
+            <SelectTrigger className="md:w-52 bg-muted/40">
+              <SelectValue placeholder="Todos Financeiros" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos Financeiros</SelectItem>
+              <SelectItem value="em_dia">Em Dia</SelectItem>
+              <SelectItem value="pendente_inadimplente">Pendente / Inadimplente</SelectItem>
+            </SelectContent>
+          </Select>
 
           {hasActiveFilters && (
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={clearFilters}
-              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              className="bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 dark:hover:bg-rose-500/25"
               title="Limpar todos os filtros"
             >
               <X className="w-3.5 h-3.5" />
               <span>Limpar</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {/* ─── 5. LISTAGEM DE CLIENTES: CARDS OU TABELA ─── */}
       {isLoading ? (
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center shadow-xs">
-          <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-          <p className="text-xs font-bold text-slate-600">Carregando lista de clientes da marina...</p>
+        <div className="bg-card rounded-2xl border border-border p-12 text-center shadow-xs">
+          <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+          <p className="text-xs font-bold text-muted-foreground">Carregando lista de clientes da marina...</p>
         </div>
       ) : filteredClients.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center shadow-xs">
-          <Users className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-slate-800">Nenhum cliente encontrado</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto font-medium">
-            {hasActiveFilters
+        <EmptyState
+          icon={<Users />}
+          title="Nenhum cliente encontrado"
+          description={
+            hasActiveFilters
               ? 'Nenhum cliente corresponde aos filtros selecionados. Tente ajustar a busca.'
               : companyTab === 'MARINA'
               ? 'Não há clientes cadastrados vinculados à Marina Club no momento.'
               : companyTab === 'VALE'
               ? 'Não há clientes cadastrados vinculados à Vale Administradora no momento.'
-              : 'Nenhum cliente cadastrado no sistema.'}
-          </p>
-          {hasActiveFilters && (
-            <button
-              onClick={clearFilters}
-              className="mt-4 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
-            >
-              Limpar Filtros
-            </button>
-          )}
-        </div>
+              : 'Nenhum cliente cadastrado no sistema.'
+          }
+          action={
+            hasActiveFilters ? (
+              <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>
+                Limpar Filtros
+              </Button>
+            ) : undefined
+          }
+        />
       ) : viewMode === 'grid' ? (
-        /* ─── VISÃO 1: GRADE DE CARDS (VISUAL MODERNO) ─── */
+        /* ─── VISÃO 1: GRADE DE CARDS ─── */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredClients.map(client => {
             const linked = clientBoatsMap.get(client.id) || [];
@@ -705,21 +669,21 @@ export default function MarinaClientesPage({
             return (
               <div
                 key={client.id}
-                className="bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all p-5 flex flex-col justify-between group space-y-4"
+                className="bg-card rounded-2xl border border-border shadow-xs hover:shadow-md transition-all p-5 flex flex-col justify-between group space-y-4"
               >
                 {/* Topo do Card: Avatar, Nome e Badges */}
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-2xl bg-blue-100/80 text-blue-800 font-black text-sm flex items-center justify-center shrink-0 border border-blue-200/60 shadow-xs">
+                      <div className="w-11 h-11 rounded-2xl bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300 font-black text-sm flex items-center justify-center shrink-0 border border-sky-200/70 dark:border-sky-500/30 shadow-xs">
                         {(client.nome || 'CL').substring(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <h3 className="font-extrabold text-sm text-slate-900 truncate leading-snug group-hover:text-blue-600 transition-colors">
+                        <h3 className="font-extrabold text-sm text-foreground truncate leading-snug group-hover:text-primary transition-colors">
                           {client.nome}
                         </h3>
                         {client.cpf && (
-                          <span className="text-[11px] text-slate-400 font-medium block">
+                          <span className="text-[11px] text-muted-foreground font-medium block">
                             CPF: {client.cpf}
                           </span>
                         )}
@@ -728,10 +692,10 @@ export default function MarinaClientesPage({
 
                     {/* Status Ativo/Inativo */}
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 border ${
                         client.status === 'inativo'
-                          ? 'bg-slate-100 text-slate-500'
-                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          ? 'bg-muted text-muted-foreground border-border'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                       }`}
                     >
                       {client.status === 'inativo' ? 'Inativo' : 'Ativo'}
@@ -741,27 +705,27 @@ export default function MarinaClientesPage({
                   {/* Badges de Empresa (Marina vs Vale) */}
                   <div className="flex items-center gap-1.5 flex-wrap mt-2.5">
                     {isMarina && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1">
-                        <Ship className="w-3 h-3 text-blue-600" />
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 flex items-center gap-1">
+                        <Ship className="w-3 h-3" />
                         Marina Club
                       </span>
                     )}
 
                     {isVale && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
-                        <Building2 className="w-3 h-3 text-indigo-600" />
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 flex items-center gap-1">
+                        <Building2 className="w-3 h-3" />
                         Vale Administradora
                       </span>
                     )}
 
                     {client.statusFinanceiro && (
                       <span
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
                           client.statusFinanceiro === 'em_dia'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                             : client.statusFinanceiro === 'inadimplente'
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                         }`}
                       >
                         {client.statusFinanceiro === 'em_dia'
@@ -775,16 +739,16 @@ export default function MarinaClientesPage({
                 </div>
 
                 {/* Embarcações & Vagas Vinculadas */}
-                <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-100 space-y-2">
-                  <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                <div className="bg-muted/40 rounded-xl p-3 border border-border space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">
                     <span className="flex items-center gap-1">
-                      <Anchor className="w-3 h-3 text-slate-500" />
+                      <Anchor className="w-3 h-3" />
                       Embarcações & Vagas ({linked.length})
                     </span>
                   </div>
 
                   {linked.length === 0 ? (
-                    <p className="text-[11px] text-slate-400 italic">Nenhuma embarcação vinculada.</p>
+                    <p className="text-[11px] text-muted-foreground italic">Nenhuma embarcação vinculada.</p>
                   ) : (
                     <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5 custom-scrollbar">
                       {linked.map((item, idx) => {
@@ -801,40 +765,44 @@ export default function MarinaClientesPage({
                           <div
                             key={idx}
                             className={`p-2 rounded-lg border flex items-center justify-between gap-2 shadow-2xs ${
-                              blockInfo?.blocked ? 'bg-rose-50/60 border-rose-200' : 'bg-white border-slate-200/80'
+                              blockInfo?.blocked
+                                ? 'bg-rose-50/70 border-rose-200 dark:bg-rose-500/15 dark:border-rose-500/30'
+                                : 'bg-card border-border'
                             }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="px-2 py-0.5 bg-slate-900 text-white rounded text-[10px] font-black shrink-0">
+                              <span className="px-2 py-0.5 bg-primary text-primary-foreground rounded text-[10px] font-black shrink-0">
                                 {code}
                               </span>
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-bold text-slate-800 truncate">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-foreground truncate">
                                     {formatBoatName(item.boat.nome)}
                                   </span>
-                                  <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
-                                    isBoatMarinaOnly ? 'bg-cyan-50 text-cyan-700 border border-cyan-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 border ${
+                                    isBoatMarinaOnly
+                                      ? 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                                   }`}>
                                     {isBoatMarinaOnly ? 'Particular • Marina' : 'Cota • Vale'}
                                   </span>
                                 </div>
-                                <span className="text-[10px] text-slate-400 font-medium block">
+                                <span className="text-[10px] text-muted-foreground font-medium block">
                                   {item.cota ? `Cota: ${item.cota}` : (isJet ? 'Jet Ski' : 'Lancha')}
                                   {blockInfo?.blocked && (
-                                    <span className="text-rose-600 font-bold ml-1.5">
-                                      • Bloqueada (R$ {Number(blockInfo.totalVencido || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })})
+                                    <span className="text-rose-600 dark:text-rose-400 font-bold ml-1.5">
+                                      • Cliente bloqueado
                                     </span>
                                   )}
                                 </span>
                               </div>
                             </div>
 
-                            {/* Vaga da Marina em Destaque */}
+                            {/* Vaga da Marina */}
                             <div className="text-right shrink-0">
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Vaga</span>
+                              <span className="text-[9px] font-bold text-muted-foreground uppercase block">Vaga</span>
                               <span className={`text-[11px] font-extrabold flex items-center gap-1 ${
-                                item.boat.vaga ? 'text-blue-700' : 'text-slate-400 italic'
+                                item.boat.vaga ? 'text-sky-700 dark:text-sky-400' : 'text-muted-foreground italic'
                               }`}>
                                 <MapPin className="w-3 h-3 shrink-0" />
                                 {item.boat.vaga || 'S/ vaga'}
@@ -851,8 +819,8 @@ export default function MarinaClientesPage({
                 <div className="space-y-1 text-xs">
                   {client.telefone && (
                     <div className="flex items-center justify-between gap-2 py-0.5">
-                      <span className="text-slate-500 font-medium flex items-center gap-1.5">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="text-muted-foreground font-medium flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5" />
                         {client.telefone}
                       </span>
                       {waUrl && (
@@ -860,7 +828,7 @@ export default function MarinaClientesPage({
                           href={waUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-bold text-[10px] inline-flex items-center gap-1 transition-colors"
+                          className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25 font-bold text-[10px] inline-flex items-center gap-1 transition-colors"
                           title="Conversar no WhatsApp"
                         >
                           <MessageCircle className="w-3 h-3" />
@@ -871,50 +839,55 @@ export default function MarinaClientesPage({
                   )}
 
                   {client.email && (
-                    <div className="text-slate-500 font-medium flex items-center gap-1.5 truncate py-0.5">
-                      <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <a href={`mailto:${client.email}`} className="truncate hover:text-blue-600 transition-colors">
+                    <div className="text-muted-foreground font-medium flex items-center gap-1.5 truncate py-0.5">
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <a href={`mailto:${client.email}`} className="truncate hover:text-primary transition-colors">
                         {client.email}
                       </a>
                     </div>
                   )}
 
                   {client.cidade && (
-                    <div className="text-slate-400 text-[11px] font-medium flex items-center gap-1.5 py-0.5">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <div className="text-muted-foreground text-[11px] font-medium flex items-center gap-1.5 py-0.5">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
                       <span>{client.cidade}{client.estado ? ` - ${client.estado}` : ''}</span>
                     </div>
                   )}
                 </div>
 
                 {/* Botões de Ação na Base */}
-                <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
-                  <button
+                <div className="pt-2 border-t border-border flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => setSelectedClientForProfile(client)}
-                    className="flex-1 h-8 rounded-xl bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1"
                   >
                     <Eye className="w-3.5 h-3.5" />
                     <span>Ver Ficha</span>
-                  </button>
+                  </Button>
 
                   {isClientMarina(client) ? (
-                    <button
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
                       onClick={() => {
                         setSelectedClientForEdit(client);
                         setIsNewClientOpen(true);
                       }}
-                      className="h-8 px-3 rounded-xl bg-slate-50 hover:bg-slate-200 text-slate-600 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
                       title="Editar dados cadastrais"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                       <span>Editar</span>
-                    </button>
+                    </Button>
                   ) : (
                     <div
-                      className="h-8 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 text-[11px] font-medium flex items-center justify-center gap-1 cursor-not-allowed"
+                      className="h-8 px-2.5 rounded-lg bg-muted border border-border text-muted-foreground text-[11px] font-medium flex items-center justify-center gap-1 cursor-not-allowed"
                       title="Clientes exclusivos da Vale Administradora não podem ser alterados na Marina"
                     >
-                      <Lock className="w-3 h-3 text-slate-400" />
+                      <Lock className="w-3 h-3" />
                       <span>Vale</span>
                     </div>
                   )}
@@ -924,22 +897,22 @@ export default function MarinaClientesPage({
           })}
         </div>
       ) : (
-        /* ─── VISÃO 2: TABELA COMPACTA (CONSULTA OPERACIONAL RÁPIDA) ─── */
-        <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
+        /* ─── VISÃO 2: TABELA COMPACTA ─── */
+        <div className="bg-card border border-border rounded-2xl shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs font-sans">
-              <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
-                <tr>
-                  <th className="py-3.5 px-4">Cliente / Cotista</th>
-                  <th className="py-3.5 px-4">Empresa</th>
-                  <th className="py-3.5 px-4">Embarcações & Vagas</th>
-                  <th className="py-3.5 px-4">Contatos</th>
-                  <th className="py-3.5 px-4">Cidade / UF</th>
-                  <th className="py-3.5 px-4">Situação</th>
-                  <th className="py-3.5 px-4 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
+            <Table className="text-xs font-sans">
+              <TableHeader>
+                <TableRow className="bg-muted/50 hover:bg-muted/50 border-border text-muted-foreground font-bold uppercase text-[10px] tracking-wider">
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Cliente / Cotista</TableHead>
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Empresa</TableHead>
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Embarcações & Vagas</TableHead>
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Contatos</TableHead>
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Cidade / UF</TableHead>
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Situação</TableHead>
+                  <TableHead className="py-3.5 px-4 h-auto text-[10px] font-bold text-muted-foreground uppercase tracking-wider text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="font-medium">
                 {filteredClients.map(client => {
                   const linked = clientBoatsMap.get(client.id) || [];
                   const waUrl = formatWhatsAppUrl(client.telefone);
@@ -947,62 +920,62 @@ export default function MarinaClientesPage({
                   const isVale = isClientVale(client);
 
                   return (
-                    <tr key={client.id} className="hover:bg-slate-50/70 transition-colors">
+                    <TableRow key={client.id} className="hover:bg-muted/40 border-border/70">
                       {/* Cliente */}
-                      <td className="py-3 px-4">
+                      <TableCell className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-blue-100/80 text-blue-800 font-black flex items-center justify-center shrink-0 border border-blue-200/50">
+                          <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300 font-black flex items-center justify-center shrink-0 border border-sky-200/60 dark:border-sky-500/30">
                             {(client.nome || 'CL').substring(0, 2).toUpperCase()}
                           </div>
                           <div>
-                            <span className="font-extrabold text-slate-900 block">{client.nome}</span>
+                            <span className="font-extrabold text-foreground block">{client.nome}</span>
                             {client.cpf && (
-                              <span className="text-[10px] text-slate-400 font-medium block">
+                              <span className="text-[10px] text-muted-foreground font-medium block">
                                 CPF: {client.cpf}
                               </span>
                             )}
                           </div>
                         </div>
-                      </td>
+                      </TableCell>
 
                       {/* Empresa */}
-                      <td className="py-3 px-4">
+                      <TableCell className="py-3 px-4">
                         <div className="flex flex-col gap-1">
                           {isMarina && (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1 w-fit">
-                              <Ship className="w-3 h-3 text-blue-600" />
+                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 flex items-center gap-1 w-fit">
+                              <Ship className="w-3 h-3" />
                               Marina Club
                             </span>
                           )}
                           {isVale && (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1 w-fit">
-                              <Building2 className="w-3 h-3 text-indigo-600" />
+                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 flex items-center gap-1 w-fit">
+                              <Building2 className="w-3 h-3" />
                               Vale Adm.
                             </span>
                           )}
                         </div>
-                      </td>
+                      </TableCell>
 
                       {/* Embarcações & Vagas */}
-                      <td className="py-3 px-4">
+                      <TableCell className="py-3 px-4">
                         <div className="flex flex-wrap gap-1.5 max-w-sm">
                           {linked.length === 0 ? (
-                            <span className="text-slate-400 italic text-[11px]">Nenhuma embarcação</span>
+                            <span className="text-muted-foreground italic text-[11px]">Nenhuma embarcação</span>
                           ) : (
                             linked.map((item, idx) => {
                               const code = getBoatCode(item.boat);
                               return (
                                 <span
                                   key={idx}
-                                  className="px-2 py-1 bg-slate-100 border border-slate-200/80 text-slate-800 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+                                  className="px-2 py-1 bg-muted border border-border text-foreground rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
                                   title={`${item.boat.nome} - Vaga: ${item.boat.vaga || 'Não informada'}`}
                                 >
-                                  <span className="px-1 py-0.2 bg-slate-900 text-white rounded text-[9px] font-black">
+                                  <span className="px-1 py-0.5 bg-primary text-primary-foreground rounded text-[9px] font-black">
                                     {code}
                                   </span>
                                   {item.cota && <span>{item.cota}</span>}
                                   {item.boat.vaga && (
-                                    <span className="text-blue-700 font-extrabold flex items-center gap-0.5">
+                                    <span className="text-sky-700 dark:text-sky-400 font-extrabold flex items-center gap-0.5">
                                       <MapPin className="w-2.5 h-2.5" />
                                       {item.boat.vaga}
                                     </span>
@@ -1012,20 +985,20 @@ export default function MarinaClientesPage({
                             })
                           )}
                         </div>
-                      </td>
+                      </TableCell>
 
                       {/* Contatos */}
-                      <td className="py-3 px-4">
+                      <TableCell className="py-3 px-4">
                         <div className="space-y-1">
                           {client.telefone ? (
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-700">{client.telefone}</span>
+                              <span className="font-semibold text-foreground">{client.telefone}</span>
                               {waUrl && (
                                 <a
                                   href={waUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="p-1 rounded bg-emerald-50 text-emerald-600 hover:bg-emerald-100"
+                                  className="p-1 rounded bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
                                   title="WhatsApp"
                                 >
                                   <MessageCircle className="w-3 h-3" />
@@ -1033,29 +1006,29 @@ export default function MarinaClientesPage({
                               )}
                             </div>
                           ) : (
-                            <span className="text-slate-400 italic">Sem telefone</span>
+                            <span className="text-muted-foreground italic">Sem telefone</span>
                           )}
                           {client.email && (
-                            <span className="text-[11px] text-slate-400 block truncate max-w-[180px]">
+                            <span className="text-[11px] text-muted-foreground block truncate max-w-[180px]">
                               {client.email}
                             </span>
                           )}
                         </div>
-                      </td>
+                      </TableCell>
 
                       {/* Cidade / UF */}
-                      <td className="py-3 px-4 text-slate-600">
+                      <TableCell className="py-3 px-4 text-muted-foreground">
                         {client.cidade ? `${client.cidade}${client.estado ? `/${client.estado}` : ''}` : '--'}
-                      </td>
+                      </TableCell>
 
                       {/* Situação */}
-                      <td className="py-3 px-4">
+                      <TableCell className="py-3 px-4">
                         <div className="flex flex-col gap-1">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold w-fit ${
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold w-fit border ${
                               client.status === 'inativo'
-                                ? 'bg-slate-100 text-slate-500'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                ? 'bg-muted text-muted-foreground border-border'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                             }`}
                           >
                             {client.status === 'inativo' ? 'Inativo' : 'Ativo'}
@@ -1063,12 +1036,12 @@ export default function MarinaClientesPage({
 
                           {client.statusFinanceiro && (
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold w-fit ${
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold w-fit border ${
                                 client.statusFinanceiro === 'em_dia'
-                                  ? 'bg-blue-50 text-blue-700'
+                                  ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'
                                   : client.statusFinanceiro === 'inadimplente'
-                                  ? 'bg-rose-50 text-rose-700'
-                                  : 'bg-amber-50 text-amber-700'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                               }`}
                             >
                               {client.statusFinanceiro === 'em_dia'
@@ -1079,46 +1052,50 @@ export default function MarinaClientesPage({
                             </span>
                           )}
                         </div>
-                      </td>
+                      </TableCell>
 
                       {/* Ações */}
-                      <td className="py-3 px-4 text-right">
+                      <TableCell className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="secondary"
                             onClick={() => setSelectedClientForProfile(client)}
-                            className="px-2.5 py-1.5 bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 font-bold rounded-xl text-xs transition-all inline-flex items-center gap-1 cursor-pointer"
                             title="Visualizar ficha completa do cotista"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>Ficha</span>
-                          </button>
+                          </Button>
 
                           {isClientMarina(client) ? (
-                            <button
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
                               onClick={() => {
                                 setSelectedClientForEdit(client);
                                 setIsNewClientOpen(true);
                               }}
-                              className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-xs transition-all inline-flex items-center justify-center cursor-pointer"
                               title="Editar cadastro"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
-                            </button>
+                            </Button>
                           ) : (
                             <span
-                              className="p-1.5 text-slate-300 inline-flex items-center justify-center cursor-not-allowed"
+                              className="p-1.5 text-muted-foreground inline-flex items-center justify-center cursor-not-allowed"
                               title="Clientes exclusivos da Vale Administradora não podem ser alterados na Marina"
                             >
-                              <Lock className="w-3.5 h-3.5 text-slate-400" />
+                              <Lock className="w-3.5 h-3.5" />
                             </span>
                           )}
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         </div>
       )}

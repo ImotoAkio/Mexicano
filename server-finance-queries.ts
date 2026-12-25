@@ -87,11 +87,11 @@ export async function getTransacoesResumo(empresa?: string) {
   const [rows] = await pool.query(
     `SELECT
        COUNT(*) AS totalCount,
-       SUM(CASE WHEN tipo = 'receita' AND (status = 'vencido' OR (status = 'lancado' AND dataVencimento < ?)) THEN 1 ELSE 0 END) AS vencidosCount,
-       SUM(CASE WHEN tipo = 'receita' AND status NOT IN ('pago', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN valor ELSE 0 END) AS aReceber,
-       SUM(CASE WHEN tipo = 'despesa' AND status NOT IN ('pago', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN valor ELSE 0 END) AS aPagar,
-       SUM(CASE WHEN tipo = 'receita' AND status = 'pago' THEN valor ELSE 0 END) AS totalRecebido,
-       SUM(CASE WHEN tipo = 'despesa' AND status = 'pago' THEN valor ELSE 0 END) AS totalPago,
+       SUM(CASE WHEN tipo = 'receita' AND (status = 'vencido' OR (status IN ('lancado', 'pendente') AND dataVencimento < ?)) THEN 1 ELSE 0 END) AS vencidosCount,
+       SUM(CASE WHEN tipo = 'receita' AND status NOT IN ('pago', 'realizado', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN valor ELSE 0 END) AS aReceber,
+       SUM(CASE WHEN tipo = 'despesa' AND status NOT IN ('pago', 'realizado', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN valor ELSE 0 END) AS aPagar,
+       SUM(CASE WHEN tipo = 'receita' AND status IN ('pago', 'realizado') THEN valor ELSE 0 END) AS totalRecebido,
+       SUM(CASE WHEN tipo = 'despesa' AND status IN ('pago', 'realizado') THEN valor ELSE 0 END) AS totalPago,
        SUM(CASE WHEN (conferenciaStatus = 'pendente' OR status = 'aguardando_aprovacao') AND status != 'cancelado' THEN 1 ELSE 0 END) AS pendentesConferenciaCount,
        SUM(CASE WHEN (conferenciaStatus = 'pendente' OR status = 'aguardando_aprovacao') AND status != 'cancelado' THEN valor ELSE 0 END) AS pendentesConferenciaTotal
      FROM TransacoesFinanceiras
@@ -187,11 +187,15 @@ export async function getTransacoesPaginated(input: TransacoesPaginatedParams) {
 
   if (input.status && input.status !== "all") {
     if (input.status === "em_atraso" || input.status === "vencido") {
-      where.push("(tf.status = 'vencido' OR (tf.status = 'lancado' AND tf.dataVencimento < ?))");
+      where.push("(tf.status = 'vencido' OR (tf.status IN ('lancado', 'pendente') AND tf.dataVencimento < ?))");
       params.push(todayStr);
     } else if (input.status === "a_vencer") {
-      where.push("(tf.status = 'lancado' AND tf.dataVencimento >= ?)");
+      where.push("(tf.status IN ('lancado', 'pendente') AND tf.dataVencimento >= ?)");
       params.push(todayStr);
+    } else if (input.status === "pago") {
+      where.push("tf.status IN ('pago', 'realizado')");
+    } else if (input.status === "lancado") {
+      where.push("tf.status IN ('lancado', 'pendente')");
     } else {
       where.push("tf.status = ?");
       params.push(input.status);
@@ -258,12 +262,12 @@ export async function getTransacoesPaginated(input: TransacoesPaginatedParams) {
     pool.query(
       `SELECT
          COUNT(*) AS total,
-         SUM(CASE WHEN tf.tipo = 'receita' AND tf.status = 'pago' THEN tf.valor ELSE 0 END) AS totalRecebido,
-         SUM(CASE WHEN tf.tipo = 'receita' AND tf.status NOT IN ('pago', 'cancelado', 'negociado') THEN tf.valor ELSE 0 END) AS aReceber,
-         SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status = 'pago' THEN tf.valor ELSE 0 END) AS totalPago,
-         SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status NOT IN ('pago', 'cancelado', 'negociado') THEN tf.valor ELSE 0 END) AS aPagar,
-         SUM(CASE WHEN tf.tipo = 'receita' AND (tf.status = 'vencido' OR (tf.status = 'lancado' AND tf.dataVencimento < ?)) THEN tf.valor ELSE 0 END) AS totalVencido,
-         SUM(CASE WHEN tf.tipo = 'receita' AND (tf.status = 'vencido' OR (tf.status = 'lancado' AND tf.dataVencimento < ?)) THEN 1 ELSE 0 END) AS countVencido,
+         SUM(CASE WHEN tf.tipo = 'receita' AND tf.status IN ('pago', 'realizado') THEN tf.valor ELSE 0 END) AS totalRecebido,
+         SUM(CASE WHEN tf.tipo = 'receita' AND tf.status NOT IN ('pago', 'realizado', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN tf.valor ELSE 0 END) AS aReceber,
+         SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status IN ('pago', 'realizado') THEN tf.valor ELSE 0 END) AS totalPago,
+         SUM(CASE WHEN tf.tipo = 'despesa' AND tf.status NOT IN ('pago', 'realizado', 'cancelado', 'negociado', 'aguardando_aprovacao') THEN tf.valor ELSE 0 END) AS aPagar,
+         SUM(CASE WHEN tf.tipo = 'receita' AND (tf.status = 'vencido' OR (tf.status IN ('lancado', 'pendente') AND tf.dataVencimento < ?)) THEN tf.valor ELSE 0 END) AS totalVencido,
+         SUM(CASE WHEN tf.tipo = 'receita' AND (tf.status = 'vencido' OR (tf.status IN ('lancado', 'pendente') AND tf.dataVencimento < ?)) THEN 1 ELSE 0 END) AS countVencido,
          SUM(CASE WHEN tf.tipo = 'receita' THEN 1 ELSE 0 END) AS countReceita,
          SUM(CASE WHEN tf.tipo = 'despesa' THEN 1 ELSE 0 END) AS countDespesa
        FROM TransacoesFinanceiras tf

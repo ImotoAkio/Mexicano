@@ -801,6 +801,11 @@ export default function FinanceConferenciaPage({
                     <div className="text-xs font-semibold text-stone-900 truncate" title={item.descricao}>
                       {item.descricao}
                     </div>
+                    {(item.metadata?.observacao || (item as any).observacao) && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/70 rounded px-2 py-0.5 truncate" title={item.metadata?.observacao || (item as any).observacao}>
+                        Obs: {item.metadata?.observacao || (item as any).observacao}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-500">
                       <span className="inline-flex items-center gap-1 truncate max-w-[220px]">
                         <User className="w-3 h-3 text-stone-400 shrink-0" />
@@ -988,6 +993,13 @@ export default function FinanceConferenciaPage({
                     className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-white text-xs text-stone-900 focus:outline-none focus:border-mx-ink"
                   />
                 </div>
+
+                {reviewItem.metadata?.observacao && (
+                  <div className="sm:col-span-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-950">
+                    <span className="font-bold">Observação do Abastecimento: </span>
+                    {reviewItem.metadata.observacao}
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Valor (R$) *</label>

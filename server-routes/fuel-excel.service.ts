@@ -7,6 +7,7 @@ import {
 } from '../server-db';
 import { getBrasiliaDateYMD, roundFuel2 } from '../src/utils/fuelReconciliation';
 import { getFuelPrice, getFuelPaymentLabel } from '../src/utils/constants';
+import { deduplicateReservationFuelTransactions, parseFuelLitersValue } from '../src/utils/fuelTransactionUtils';
 
 export interface TanksExcelFilters {
   dataInicio?: string;
@@ -81,13 +82,14 @@ interface NormalizedRefueling {
   origemValor: 'Informado' | 'Estimado Tabela';
   formaPagamentoRaw: string;
   formaPagamentoLabel: string;
-  formaPagamentoGrupo: 'pix' | 'dinheiro' | 'cartao_debito' | 'cartao_credito' | 'faturado' | 'sem_cobranca';
+  formaPagamentoGrupo: 'pix' | 'dinheiro' | 'cartao_debito' | 'cartao_credito' | 'faturado' | 'fatura_passeios_vale' | 'fatura_mexicano' | 'fatura_pecas_servicos' | 'sem_cobranca';
   statusRaw: string;
-  statusLabel: 'Pago' | 'Faturado / Admin' | 'Aguard. Aprovação' | 'Pendente' | 'Sem Cobrança' | 'Vencido';
+  statusLabel: 'Pago' | 'Faturado / Admin' | 'Aguard. Aprovação' | 'Pendente' | 'Sem Cobrança' | 'Vencido' | 'A Faturar' | 'Fatura Em Aberto';
   isPagoOuFaturado: boolean;
   empresa: string;
   operador: string;
   temComprovante: 'Sim' | 'Não';
+  observacao: string;
   descricao: string;
 }
 
@@ -574,13 +576,14 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
 
   const incluirGemp = Boolean(filters.incluirGemp);
 
-  const [[txRows], [resRows], [boatRows], [clientRows]]: any = await Promise.all([
+  const [[txRows], [resRows], [boatRows], [pvBoatRows], [clientRows]]: any = await Promise.all([
     pool.query(`
-      SELECT id, tipo, categoria, valor, dataVencimento, dataPagamento, status, descricao,
+      SELECT id, tipo, categoria, valor, dataEmissao, dataVencimento, dataPagamento, status, descricao,
              clienteId, embarcacaoId, createdAt, comprovante, reservaId, metodoPagamento,
              operador, metadata, empresa
       FROM TransacoesFinanceiras
-      WHERE status != 'cancelado'
+      WHERE LOWER(COALESCE(tipo, 'receita')) != 'despesa'
+        AND LOWER(COALESCE(status, '')) NOT IN ('cancelado', 'estornado')
         AND (
           categoria IN ('Abastecimento Marina', 'combustivel', 'Combustível', 'Abastecimento', 'ABASTECIMENTO', 'RECEBIMENTO COMBUSTIVEL')
           OR LOWER(descricao) LIKE '%abastecimento%'
@@ -591,17 +594,24 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
       SELECT id, clienteId, embarcacaoId, data, horaChegada, createdAt,
              abastecimentoLitros, abastecimentoValorTotal, abastecimentoFormaPagamento,
              abastecimentoStatusCobranca, abastecimentoComprovanteUrl, abastecimentoOperador,
-             operadorChegada
+             abastecimentoObservacao, operadorChegada
       FROM Reservas
-      WHERE CAST(COALESCE(abastecimentoLitros, '0') AS DECIMAL(10,2)) > 0
+      WHERE LOWER(COALESCE(status, '')) != 'cancelado'
+        AND CAST(REPLACE(COALESCE(abastecimentoLitros, '0'), ',', '.') AS DECIMAL(10,2)) > 0
     `),
     pool.query(`SELECT id, nome, numero FROM Embarcacoes`),
+    pool.query(`SELECT id, nome FROM PasseiosValeEmbarcacoes`).catch(() => [[]]),
     pool.query(`SELECT id, nome FROM Clientes`),
   ]);
 
   const boatMap = new Map<string, any>();
   for (const b of boatRows || []) {
     boatMap.set(String(b.id), b);
+  }
+  for (const b of pvBoatRows || []) {
+    if (!boatMap.has(String(b.id))) {
+      boatMap.set(String(b.id), { id: b.id, nome: `${b.nome} (Passeios do Vale)`, numero: null });
+    }
   }
   const clientMap = new Map<string, string>();
   for (const c of clientRows || []) {
@@ -622,6 +632,15 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
     label: string;
   } => {
     const pm = String(rawPm || '').toLowerCase().trim();
+    if (pm === 'fatura_passeios_vale') {
+      return { grupo: 'fatura_passeios_vale', label: 'Fatura Passeios do Vale' };
+    }
+    if (pm === 'fatura_mexicano') {
+      return { grupo: 'fatura_mexicano', label: 'Fatura El Mexicano' };
+    }
+    if (pm === 'fatura_pecas_servicos') {
+      return { grupo: 'fatura_pecas_servicos', label: 'Fatura Peças e Serviços' };
+    }
     if (pm === 'dinheiro' || descLower.includes('dinheiro') || descLower.includes('caixa')) {
       return { grupo: 'dinheiro', label: 'Dinheiro (Caixa)' };
     }
@@ -648,7 +667,12 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
     grupoPm: NormalizedRefueling['formaPagamentoGrupo']
   ): { label: NormalizedRefueling['statusLabel']; paidOrBilled: boolean } => {
     const s = String(statusRaw || '').toLowerCase().trim();
-    if (s === 'pago' || s === 'cobrado') {
+    if (grupoPm === 'fatura_passeios_vale' || grupoPm === 'fatura_mexicano' || grupoPm === 'fatura_pecas_servicos') {
+      if (s === 'pago' || s === 'realizado') return { label: 'Pago', paidOrBilled: true };
+      if (s === 'vencido') return { label: 'Vencido', paidOrBilled: false };
+      return { label: 'A Faturar', paidOrBilled: false };
+    }
+    if (s === 'pago' || s === 'cobrado' || s === 'realizado') {
       return { label: 'Pago', paidOrBilled: true };
     }
     if (s === 'lancado') {
@@ -669,11 +693,10 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
   const effectiveStart = filters.dataInicio || (filters.desdeIso ? getBrasiliaDateYMD(filters.desdeIso) : undefined);
   const effectiveEnd = filters.dataFim || (filters.ateIso ? getBrasiliaDateYMD(filters.ateIso) : undefined);
 
-  // 1. Transações financeiras
-  const directItems: Array<NormalizedRefueling & { reservaId?: string }> = [];
+  // 1. Transações financeiras (carregadas antes do filtro de data para deduplicação consistente)
+  const directItemsAll: Array<NormalizedRefueling & { reservaId?: string; data: string; litrosParsed: number }> = [];
   for (const tx of txRows || []) {
-    const tDateYmd = extractYmd(tx.dataVencimento) || extractYmd(tx.dataPagamento) || extractYmd(tx.createdAt);
-    if (!isYmdInRange(tDateYmd, effectiveStart, effectiveEnd)) continue;
+    const tDateYmd = extractYmd(tx.dataEmissao) || extractYmd(tx.dataVencimento) || extractYmd(tx.dataPagamento) || extractYmd(tx.createdAt);
 
     let meta: any = tx.metadata;
     if (typeof meta === 'string') {
@@ -682,9 +705,11 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
     const desc = String(tx.descricao || '');
     const descLower = desc.toLowerCase();
 
-    let litros = Number(meta?.litros || meta?.conferencia?.litros || 0);
+    let litros = parseFuelLitersValue(meta?.litros ?? meta?.conferencia?.litros);
     if (!litros && desc) {
-      const m = desc.match(/:\s*([0-9.,]+)\s*L/i) || desc.match(/([0-9.,]+)\s*L/i);
+      const m =
+        desc.match(/:\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:litros?|lts?|l)\b/i) ||
+        desc.match(/\b([0-9]+(?:[.,][0-9]+)?)\s*(?:litros?|lts?|l)\b/i);
       if (m) litros = parseFloat(m[1].replace(',', '.')) || 0;
     }
 
@@ -696,16 +721,18 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
       ? roundFuel2(valor / litros)
       : Number(meta?.precoPorLitro || getFuelPrice(grupo === 'sem_cobranca' ? 'pix' : grupo));
 
-    const isAvulso = !tx.embarcacaoId || descLower.includes('avulso');
+    const isAvulso = !tx.embarcacaoId || tx.embarcacaoId === 'embarcacao_avulsa' || meta?.isAvulso === true || descLower.includes('avulso');
     const avulsoMatch = desc.match(/Avulso\s*\(([^)]+)\)/i);
     const embarcacaoNome = isAvulso
       ? (avulsoMatch?.[1] ? `Avulso (${avulsoMatch[1]})` : 'Venda Avulsa')
       : formatBoatLabel(tx.embarcacaoId);
 
     const ymd = tDateYmd || getBrasiliaDateYMD();
-    directItems.push({
+    const roundedLitros = roundFuel2(litros);
+    directItemsAll.push({
       id: String(tx.id),
       reservaId: tx.reservaId ? String(tx.reservaId) : undefined,
+      data: ymd,
       dataYmd: ymd,
       mes: ymd.slice(0, 7),
       dataBR: formatDateBR(ymd),
@@ -715,7 +742,8 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
       embarcacaoNome,
       clienteId: String(tx.clienteId || ''),
       clienteNome: tx.clienteId ? (clientMap.get(String(tx.clienteId)) || 'Cliente') : (isAvulso ? 'Visitante / Avulso' : '-'),
-      litros: roundFuel2(litros),
+      litros: roundedLitros,
+      litrosParsed: roundedLitros,
       precoPorLitro: roundFuel2(precoPorLitro),
       valor,
       origemValor: 'Informado',
@@ -728,37 +756,29 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
       empresa: tx.empresa || 'Marina Velho Chico',
       operador: tx.operador || '-',
       temComprovante: tx.comprovante ? 'Sim' : 'Não',
+      observacao: String(meta?.observacao || '').trim(),
       descricao: desc || '-',
     });
   }
 
-  // 2. Reservas com abastecimento que ainda não viraram transação direta (deduplicadas como no MarinaFuelView)
-  const resItems: NormalizedRefueling[] = [];
+  // 2. Reservas com abastecimento que ainda não viraram transação direta (mesma deduplicação segura do MarinaFuelView)
+  const resItemsAll: Array<NormalizedRefueling & { reservaId: string; data: string; litrosParsed: number }> = [];
   for (const r of resRows || []) {
-    const litros = roundFuel2(Number(r.abastecimentoLitros || 0));
+    const litros = roundFuel2(parseFuelLitersValue(r.abastecimentoLitros));
     if (litros <= 0) continue;
 
     const rDateYmd = extractYmd(r.data) || extractYmd(r.horaChegada) || extractYmd(r.createdAt);
-    if (!isYmdInRange(rDateYmd, effectiveStart, effectiveEnd)) continue;
-
     const rid = String(r.id);
     const bid = String(r.embarcacaoId || '');
-
-    const alreadyInTx = directItems.some(dt => {
-      if (dt.reservaId && dt.reservaId === rid) return true;
-      if (bid && dt.embarcacaoId === bid && dt.dataYmd === rDateYmd) return true;
-      return false;
-    });
-    if (alreadyInTx) continue;
 
     const rawStatus = String(r.abastecimentoStatusCobranca || 'pendente').toLowerCase().trim();
     const isCobrado = rawStatus === 'pago' || rawStatus === 'cobrado';
     const rawPm = String(r.abastecimentoFormaPagamento || '').toLowerCase().trim();
-    const isSemCobranca = !isCobrado && (!rawPm || rawPm === 'sem_cobranca');
+    const isSemCobranca = rawPm === 'sem_cobranca' || (!isCobrado && !rawPm);
 
     const effectivePm = isSemCobranca ? 'sem_cobranca' : (rawPm || 'pix');
-    const { grupo, label: pmLabel } = classifyPayment(effectivePm, '', isCobrado ? 'pago' : rawStatus);
-    const { label: statusLabel, paidOrBilled } = mapStatusLabel(isCobrado ? 'pago' : rawStatus, grupo);
+    const { grupo, label: pmLabel } = classifyPayment(effectivePm, '', isCobrado && !isSemCobranca ? 'pago' : rawStatus);
+    const { label: statusLabel, paidOrBilled } = mapStatusLabel(isCobrado && !isSemCobranca ? 'pago' : rawStatus, grupo);
 
     const storedVal = roundFuel2(Number(r.abastecimentoValorTotal || 0));
     const tablePrice = getFuelPrice(grupo === 'sem_cobranca' ? 'pix' : grupo);
@@ -766,8 +786,10 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
     const precoPorLitro = litros > 0 ? roundFuel2(valor / litros) : tablePrice;
 
     const ymd = rDateYmd || getBrasiliaDateYMD();
-    resItems.push({
+    resItemsAll.push({
       id: `res_fuel_${rid}`,
+      reservaId: rid,
+      data: ymd,
       dataYmd: ymd,
       mes: ymd.slice(0, 7),
       dataBR: formatDateBR(ymd),
@@ -778,25 +800,31 @@ async function fetchRefuelingsFromDb(filters: RefuelingsExcelFilters): Promise<{
       clienteId: String(r.clienteId || ''),
       clienteNome: r.clienteId ? (clientMap.get(String(r.clienteId)) || 'Cliente') : '-',
       litros,
+      litrosParsed: litros,
       precoPorLitro,
       valor,
       origemValor: storedVal > 0 ? 'Informado' : 'Estimado Tabela',
       formaPagamentoRaw: effectivePm,
       formaPagamentoLabel: pmLabel,
       formaPagamentoGrupo: grupo,
-      statusRaw: isCobrado ? 'pago' : rawStatus,
+      statusRaw: isCobrado && !isSemCobranca ? 'pago' : rawStatus,
       statusLabel,
-      isPagoOuFaturado: paidOrBilled,
+      isPagoOuFaturado: isSemCobranca ? false : paidOrBilled,
       empresa: 'Marina Velho Chico',
       operador: r.abastecimentoOperador || r.operadorChegada || 'Marinheiro',
       temComprovante: r.abastecimentoComprovanteUrl ? 'Sim' : 'Não',
+      observacao: String(r.abastecimentoObservacao || '').trim(),
       descricao: isSemCobranca
         ? `Abastecimento Marina (Sem cobrança · Conferir): ${litros}L`
         : `Abastecimento Marina (${pmLabel}): ${litros}L`,
     });
   }
 
-  let combined = [...directItems, ...resItems];
+  const dedupedResItems = deduplicateReservationFuelTransactions(directItemsAll, resItemsAll);
+  const directItems = directItemsAll.filter(dt => isYmdInRange(dt.dataYmd, effectiveStart, effectiveEnd));
+  const resItems = dedupedResItems.filter(ri => isYmdInRange(ri.dataYmd, effectiveStart, effectiveEnd));
+
+  let combined: NormalizedRefueling[] = [...directItems, ...resItems];
 
   // Aplicar filtros adicionais
   combined = combined.filter(item => {
@@ -1569,7 +1597,7 @@ function appendRefuelingsSheetsToWorkbook(
 
   // 2. Aba Abastecimentos Detalhado
   const wsDet = wb.addWorksheet(sheetNames?.detalhado || 'Abastecimentos');
-  addBannerTitle(wsDet, 15, 'LISTAGEM DETALHADA DE ABASTECIMENTOS & COBRANÇAS', periodSub);
+  addBannerTitle(wsDet, 16, 'LISTAGEM DETALHADA DE ABASTECIMENTOS & COBRANÇAS', periodSub);
   const detHeaderRow = 4;
   const detHeaders = [
     'Mês',
@@ -1586,11 +1614,12 @@ function appendRefuelingsSheetsToWorkbook(
     'Forma de Pagamento',
     'Status Financeiro',
     'Operador',
+    'Observação',
     'Comprovante / Descrição',
   ];
   const dh = wsDet.getRow(detHeaderRow);
   detHeaders.forEach((h, i) => { dh.getCell(i + 1).value = h; });
-  styleTableHeader(dh, 15);
+  styleTableHeader(dh, 16);
 
   const detStart = 5;
   let dRowIdx = detStart;
@@ -1610,13 +1639,14 @@ function appendRefuelingsSheetsToWorkbook(
     r.getCell(12).value = it.formaPagamentoLabel;
     r.getCell(13).value = it.statusLabel;
     r.getCell(14).value = it.operador;
-    r.getCell(15).value = `[Comp: ${it.temComprovante}] ${it.descricao}`;
+    r.getCell(15).value = it.observacao || '-';
+    r.getCell(16).value = `[Comp: ${it.temComprovante}] ${it.descricao}`;
     styleDataRow(
       r,
-      15,
+      16,
       idx % 2 === 1,
-      ['center', 'center', 'left', 'center', 'center', 'left', 'left', 'right', 'right', 'right', 'center', 'left', 'center', 'left', 'left'],
-      [15]
+      ['center', 'center', 'left', 'center', 'center', 'left', 'left', 'right', 'right', 'right', 'center', 'left', 'center', 'left', 'left', 'left'],
+      [15, 16]
     );
     r.getCell(8).numFmt = NUM_FORMATS.liters;
     r.getCell(9).numFmt = NUM_FORMATS.currency;
@@ -1631,7 +1661,7 @@ function appendRefuelingsSheetsToWorkbook(
     totD.getCell(8).value = { formula: `SUM(H${detStart}:H${last})` };
     totD.getCell(9).value = { formula: `IFERROR(J${dRowIdx}/H${dRowIdx}, 0)` };
     totD.getCell(10).value = { formula: `SUM(J${detStart}:J${last})` };
-    styleTotalRow(totD, 15, ['center', 'center', 'left', 'center', 'center', 'left', 'left', 'right', 'right', 'right', 'center', 'left', 'center', 'left', 'left']);
+    styleTotalRow(totD, 16, ['center', 'center', 'left', 'center', 'center', 'left', 'left', 'right', 'right', 'right', 'center', 'left', 'center', 'left', 'left', 'left']);
     totD.getCell(8).numFmt = NUM_FORMATS.liters;
     totD.getCell(9).numFmt = NUM_FORMATS.currency;
     totD.getCell(10).numFmt = NUM_FORMATS.currency;
@@ -1645,7 +1675,7 @@ function appendRefuelingsSheetsToWorkbook(
     addTextConditionalRule(wsDet, stRef, 'Vencido', COLORS.redBg, COLORS.redFont, 6);
   }
 
-  wsDet.autoFilter = { from: { row: detHeaderRow, column: 1 }, to: { row: Math.max(detHeaderRow, dRowIdx - 1), column: 15 } };
+  wsDet.autoFilter = { from: { row: detHeaderRow, column: 1 }, to: { row: Math.max(detHeaderRow, dRowIdx - 1), column: 16 } };
   configureSheetPrint(wsDet, detHeaderRow);
   autoFitColumns(wsDet, 11, 44, detHeaderRow);
 

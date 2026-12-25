@@ -1,17 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Calendar, List, Search, ChevronLeft, ChevronRight, Filter,
-  CheckCircle2, XCircle, HelpCircle, Ship, User, CalendarDays,
-  Eye, ChevronDown, X, Plus, Anchor, Clock, ArrowDownCircle,
-  Droplets, Edit2, Trash2, Sparkles, AlertCircle, RefreshCw,
+  Calendar, List, Search, ChevronLeft, ChevronRight,
+  Ship, User, CalendarDays,
+  X, Plus, Clock,
+  Droplets, Edit2, Trash2, RefreshCw,
   Compass, MapPin, CalendarOff
 } from 'lucide-react';
-import { JetSkiIcon } from './icons/JetSkiIcon';
+import {
+  Button, Input, Badge, EmptyState,
+  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
+  Table, TableHeader, TableBody, TableHead, TableRow, TableCell
+} from '@/components/ui';
 import { io } from 'socket.io-client';
 import MarinaAgendamentoModal from './MarinaAgendamentoModal';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
 import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
-import { Embarcacao, Cliente, Reserva } from '../types';
 import { boatDB, clientDB, reservationDB } from '../db';
 import { useMarinaClosedDates, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
 import {
@@ -277,97 +280,100 @@ export default function MarinaAgendamentosView() {
   return (
     <div className="space-y-4 pb-20">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card p-4 rounded-2xl border border-border shadow-xs">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-black text-slate-900 tracking-tight">
+            <h1 className="text-lg font-black text-foreground tracking-tight">
               Agendamentos da Marina & Descidas
             </h1>
             {loading ? (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 inline-flex items-center gap-1.5 animate-pulse">
-                <RefreshCw className="w-2.5 h-2.5 animate-spin text-blue-600" />
+              <Badge variant="outline" className="text-[10px] font-bold bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 inline-flex items-center gap-1.5 animate-pulse">
+                <RefreshCw className="w-2.5 h-2.5 animate-spin text-sky-600 dark:text-sky-400" />
                 <span>Carregando...</span>
-              </span>
+              </Badge>
             ) : (
-              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+              <Badge variant="outline" className="text-[10px] font-extrabold bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
                 {filteredReservas.length} {filteredReservas.length === 1 ? 'registro' : 'registros'}
-              </span>
+              </Badge>
             )}
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             Gestão de descidas programadas para embarcações da marina e visitantes
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Refresh Button */}
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => fetchAgendamentos(true)}
             disabled={loading}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 active:scale-95 border border-slate-200/60"
             title="Atualizar agendamentos"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-600' : 'text-slate-500'}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-primary' : 'text-muted-foreground'}`} />
             <span className="hidden sm:inline">Sincronizar</span>
-          </button>
+          </Button>
 
           {/* View Mode Toggle */}
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200/60">
-            <button
+          <div className="flex bg-muted p-1 rounded-xl border border-border">
+            <Button
+              type="button"
+              variant={viewMode === 'calendar' ? 'secondary' : 'ghost'}
+              size="xs"
               onClick={() => setViewMode('calendar')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'calendar'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={viewMode === 'calendar' ? 'bg-card text-foreground shadow-xs border-border/80' : 'text-muted-foreground'}
             >
               <Calendar className="w-3.5 h-3.5" />
               <span>Calendário</span>
-            </button>
-            <button
+            </Button>
+            <Button
+              type="button"
+              variant={viewMode === 'list' ? 'secondary' : 'ghost'}
+              size="xs"
               onClick={() => setViewMode('list')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={viewMode === 'list' ? 'bg-card text-foreground shadow-xs border-border/80' : 'text-muted-foreground'}
             >
               <List className="w-3.5 h-3.5" />
               <span>Lista</span>
-            </button>
+            </Button>
           </div>
 
           {/* New Booking Button */}
-          <button
+          <Button
+            type="button"
+            size="sm"
             onClick={() => {
               setEditingItem(null);
               setInitialDateForModal(undefined);
               setIsModalOpen(true);
             }}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-600/20 active:scale-95 transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Novo Agendamento</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-2 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs">
+      <div className="flex flex-col sm:flex-row gap-2 bg-card p-3 rounded-2xl border border-border shadow-xs">
         {/* Search Input */}
         <div className="flex-1 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
+          <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
             type="text"
             placeholder="Buscar por barco, vaga ou cliente..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+            className="pl-9 pr-8 text-xs font-medium bg-muted/40 focus-visible:bg-card"
           />
           {searchQuery && (
             <button
+              type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              aria-label="Limpar busca"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -375,39 +381,44 @@ export default function MarinaAgendamentosView() {
         </div>
 
         {/* Origem Filter */}
-        <select
-          value={selectedOrigem}
-          onChange={(e) => setSelectedOrigem(e.target.value)}
-          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500"
-        >
-          <option value="todas">Origem: Todas</option>
-          <option value="marina">Embarcações da Marina</option>
-          <option value="avulso">Visitantes Avulsos</option>
-          <option value="cota">Cotistas da Vale</option>
-          <option value="passeios_vale">Passeios do Vale</option>
-        </select>
+        <Select value={selectedOrigem} onValueChange={setSelectedOrigem}>
+          <SelectTrigger className="sm:w-52 bg-muted/40">
+            <SelectValue placeholder="Origem: Todas" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todas">Origem: Todas</SelectItem>
+            <SelectItem value="marina">Embarcações da Marina</SelectItem>
+            <SelectItem value="avulso">Visitantes Avulsos</SelectItem>
+            <SelectItem value="cota">Cotistas da Vale</SelectItem>
+            <SelectItem value="passeios_vale">Passeios do Vale</SelectItem>
+          </SelectContent>
+        </Select>
 
         {/* Status Filter */}
-        <select
-          value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value)}
-          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500"
-        >
-          <option value="todos">Status: Todos</option>
-          <option value="agendado">Agendados</option>
-          <option value="confirmado">Confirmados</option>
-          <option value="cancelado">Cancelados</option>
-        </select>
+        <Select value={selectedStatus} onValueChange={setSelectedStatus}>
+          <SelectTrigger className="sm:w-44 bg-muted/40">
+            <SelectValue placeholder="Status: Todos" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Status: Todos</SelectItem>
+            <SelectItem value="agendado">Agendados</SelectItem>
+            <SelectItem value="confirmado">Confirmados</SelectItem>
+            <SelectItem value="cancelado">Cancelados</SelectItem>
+          </SelectContent>
+        </Select>
 
         {/* Clear Date Filter Button if active */}
         {selectedDateStr && (
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setSelectedDateStr('')}
-            className="flex items-center gap-1 px-3 py-2 bg-blue-50 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold hover:bg-blue-100 transition-colors cursor-pointer"
+            className="bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 dark:hover:bg-sky-500/25"
           >
             <span>Data: {selectedDateStr.split('-').reverse().join('/')}</span>
             <X className="w-3.5 h-3.5 ml-1" />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -415,29 +426,29 @@ export default function MarinaAgendamentosView() {
       {loading ? (
         viewMode === 'calendar' ? (
           /* CALENDAR SKELETON WITH FLOATING NAUTICAL LOADER */
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden relative">
+          <div className="bg-card rounded-2xl border border-border shadow-xs overflow-hidden relative">
             {/* Calendar Month Navigation Skeleton */}
-            <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-white">
+            <div className="flex items-center justify-between p-4 border-b border-border bg-card">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="w-6 h-6 rounded-lg bg-blue-100/80 animate-pulse flex items-center justify-center">
-                  <CalendarDays className="w-3.5 h-3.5 text-blue-500 animate-pulse" />
+                <div className="w-6 h-6 rounded-lg bg-sky-100/80 dark:bg-sky-500/20 animate-pulse flex items-center justify-center">
+                  <CalendarDays className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 animate-pulse" />
                 </div>
-                <div className="h-4 w-36 bg-slate-200 rounded-md animate-pulse" />
+                <div className="h-4 w-36 bg-muted rounded-md animate-pulse" />
               </div>
               <div className="flex items-center gap-1">
-                <div className="h-7 w-7 rounded-lg bg-slate-100 animate-pulse" />
-                <div className="h-7 w-12 rounded-lg bg-slate-100 animate-pulse" />
-                <div className="h-7 w-7 rounded-lg bg-slate-100 animate-pulse" />
+                <div className="h-7 w-7 rounded-lg bg-muted animate-pulse" />
+                <div className="h-7 w-12 rounded-lg bg-muted animate-pulse" />
+                <div className="h-7 w-7 rounded-lg bg-muted animate-pulse" />
               </div>
             </div>
 
             {/* Weekday headers */}
-            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50 text-center py-2.5">
+            <div className="grid grid-cols-7 border-b border-border bg-muted/50 text-center py-2.5">
               {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day, idx) => (
                 <div
                   key={day}
                   className={`text-[11px] font-extrabold uppercase tracking-wider ${
-                    idx === 0 || idx === 6 ? 'text-blue-500/60' : 'text-slate-400'
+                    idx === 0 || idx === 6 ? 'text-primary/70' : 'text-muted-foreground'
                   }`}
                 >
                   {day}
@@ -446,20 +457,20 @@ export default function MarinaAgendamentosView() {
             </div>
 
             {/* Calendar Days Matrix Skeleton */}
-            <div className="grid grid-cols-7 divide-x divide-y divide-slate-100 relative min-h-[500px]">
+            <div className="grid grid-cols-7 divide-x divide-y divide-border/70 relative min-h-[500px]">
               {Array.from({ length: 35 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="min-h-[95px] p-2 bg-white flex flex-col justify-between"
+                  className="min-h-[95px] p-2 bg-card flex flex-col justify-between"
                 >
                   <div className="flex items-center justify-between">
                     <div
-                      className="w-5 h-5 rounded-full bg-slate-100 animate-pulse"
+                      className="w-5 h-5 rounded-full bg-muted animate-pulse"
                       style={{ animationDelay: `${(idx % 7) * 50}ms` }}
                     />
                     {idx % 4 === 1 && (
                       <div
-                        className="w-12 h-3.5 rounded-full bg-blue-50 animate-pulse"
+                        className="w-12 h-3.5 rounded-full bg-muted animate-pulse"
                         style={{ animationDelay: `${(idx % 5) * 70}ms` }}
                       />
                     )}
@@ -469,17 +480,17 @@ export default function MarinaAgendamentosView() {
                     {idx % 3 === 0 ? (
                       <>
                         <div
-                          className="h-3.5 w-full rounded-md bg-blue-50/80 animate-pulse"
+                          className="h-3.5 w-full rounded-md bg-muted animate-pulse"
                           style={{ animationDelay: `${(idx % 7) * 60}ms` }}
                         />
                         <div
-                          className="h-3.5 w-3/4 rounded-md bg-slate-100 animate-pulse"
+                          className="h-3.5 w-3/4 rounded-md bg-muted/70 animate-pulse"
                           style={{ animationDelay: `${(idx % 7) * 80}ms` }}
                         />
                       </>
                     ) : idx % 2 === 0 ? (
                       <div
-                        className="h-3.5 w-4/5 rounded-md bg-slate-100 animate-pulse"
+                        className="h-3.5 w-4/5 rounded-md bg-muted animate-pulse"
                         style={{ animationDelay: `${(idx % 7) * 70}ms` }}
                       />
                     ) : null}
@@ -488,31 +499,29 @@ export default function MarinaAgendamentosView() {
               ))}
 
               {/* Central Floating Animated Glass Card */}
-              <div className="absolute inset-0 bg-white/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-                <div className="bg-white/95 border border-slate-200/90 shadow-2xl shadow-blue-950/10 rounded-3xl p-6 sm:p-8 flex flex-col items-center text-center max-w-sm mx-auto">
-                  {/* Glowing Animated Nautical Badge */}
+              <div className="absolute inset-0 bg-background/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+                <div className="bg-card/95 border border-border shadow-2xl rounded-3xl p-6 sm:p-8 flex flex-col items-center text-center max-w-sm mx-auto">
                   <div className="relative mb-4 flex items-center justify-center">
-                    <div className="w-16 h-16 rounded-2xl bg-blue-500/20 animate-ping absolute" />
-                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-sky-500 p-0.5 shadow-xl shadow-blue-600/30 flex items-center justify-center">
-                      <div className="w-full h-full bg-white/10 rounded-[14px] flex items-center justify-center backdrop-blur-xs">
-                        <Ship className="w-8 h-8 text-white animate-pulse" />
+                    <div className="w-16 h-16 rounded-2xl bg-primary/15 animate-ping absolute" />
+                    <div className="w-16 h-16 rounded-2xl bg-primary p-0.5 shadow-lg flex items-center justify-center">
+                      <div className="w-full h-full bg-card/10 rounded-[14px] flex items-center justify-center">
+                        <Ship className="w-8 h-8 text-primary-foreground animate-pulse" />
                       </div>
                     </div>
-                    <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white shadow-md border border-slate-100 flex items-center justify-center">
-                      <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin" />
+                    <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-card shadow-md border border-border flex items-center justify-center">
+                      <RefreshCw className="w-3.5 h-3.5 text-primary animate-spin" />
                     </div>
                   </div>
 
-                  <h3 className="text-sm font-black text-slate-900 tracking-tight">
+                  <h3 className="text-sm font-black text-foreground tracking-tight">
                     Carregando Agendamentos da Marina
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed">
+                  <p className="text-xs text-muted-foreground mt-1 font-medium leading-relaxed">
                     Sincronizando descidas programadas, planos de navegação e posições no píer...
                   </p>
 
-                  {/* Shimmering Progress Bar */}
-                  <div className="w-48 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-4 relative">
-                    <div className="h-full bg-gradient-to-r from-blue-600 to-sky-400 rounded-full w-2/5 animate-pulse" />
+                  <div className="w-48 h-1.5 bg-muted rounded-full overflow-hidden mt-4 relative">
+                    <div className="h-full bg-primary rounded-full w-2/5 animate-pulse" />
                   </div>
                 </div>
               </div>
@@ -520,72 +529,78 @@ export default function MarinaAgendamentosView() {
           </div>
         ) : (
           /* LIST SKELETON */
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="h-4 w-40 bg-slate-200 rounded animate-pulse" />
-              <div className="h-4 w-20 bg-slate-100 rounded animate-pulse" />
+          <div className="bg-card rounded-2xl border border-border shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-border flex items-center justify-between">
+              <div className="h-4 w-40 bg-muted rounded animate-pulse" />
+              <div className="h-4 w-20 bg-muted/70 rounded animate-pulse" />
             </div>
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-border/70">
               {Array.from({ length: 7 }).map((_, i) => (
                 <div key={i} className="p-4 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-blue-50 animate-pulse shrink-0" />
+                    <div className="w-8 h-8 rounded-lg bg-muted animate-pulse shrink-0" />
                     <div className="space-y-1.5">
-                      <div className="h-3.5 w-36 bg-slate-200 rounded animate-pulse" />
-                      <div className="h-3 w-24 bg-slate-100 rounded animate-pulse" />
+                      <div className="h-3.5 w-36 bg-muted rounded animate-pulse" />
+                      <div className="h-3 w-24 bg-muted/70 rounded animate-pulse" />
                     </div>
                   </div>
-                  <div className="h-3.5 w-28 bg-slate-100 rounded animate-pulse hidden sm:block" />
-                  <div className="h-5 w-16 bg-blue-50 rounded-full animate-pulse" />
+                  <div className="h-3.5 w-28 bg-muted/70 rounded animate-pulse hidden sm:block" />
+                  <div className="h-5 w-16 bg-muted rounded-full animate-pulse" />
                 </div>
               ))}
             </div>
           </div>
         )
       ) : viewMode === 'calendar' ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div className="bg-card rounded-2xl border border-border shadow-xs overflow-hidden">
           {/* Calendar Month Navigation */}
-          <div className="flex items-center justify-between p-4 border-b border-slate-100">
+          <div className="flex items-center justify-between p-4 border-b border-border">
             <div className="flex flex-wrap items-center gap-2">
-              <CalendarDays className="w-5 h-5 text-blue-600" />
-              <h2 className="text-sm font-extrabold text-slate-900">{capitalizedMonthName}</h2>
+              <CalendarDays className="w-5 h-5 text-primary" />
+              <h2 className="text-sm font-extrabold text-foreground">{capitalizedMonthName}</h2>
             </div>
             <div className="flex items-center gap-1">
-              <button
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={prevMonth}
-                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                 title="Mês Anterior"
               >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() => {
                   setCurrentDate(new Date());
                   setSelectedDayDate(null);
                 }}
-                className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 Hoje
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={nextMonth}
-                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                 title="Próximo Mês"
               >
-                <ChevronRight className="w-5 h-5" />
-              </button>
+                <ChevronRight className="w-4 h-4" />
+              </Button>
             </div>
           </div>
 
           {/* Desktop Weekday headers + Days Grid */}
           <div className="hidden md:block overflow-x-auto subtle-scrollbar">
           <div className="min-w-[640px]">
-          <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50 text-center">
+          <div className="grid grid-cols-7 border-b border-border bg-muted/50 text-center">
             {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day, idx) => (
               <div
                 key={day}
                 className={`py-2 text-[11px] font-extrabold uppercase tracking-wider ${
-                  idx === 0 || idx === 6 ? 'text-blue-600' : 'text-slate-500'
+                  idx === 0 || idx === 6 ? 'text-primary' : 'text-muted-foreground'
                 }`}
               >
                 {day}
@@ -594,7 +609,7 @@ export default function MarinaAgendamentosView() {
           </div>
 
           {/* Days Grid */}
-          <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
+          <div className="grid grid-cols-7 divide-x divide-y divide-border/70">
             {calendarDays.map((item, idx) => {
               const isToday = item.dateStr === todayStr;
               const isSelected = selectedDayInfo?.dayStr === item.dateStr;
@@ -611,33 +626,33 @@ export default function MarinaAgendamentosView() {
                   }}
                   className={`min-h-[95px] p-2 transition-all flex flex-col justify-between cursor-pointer relative group ${
                     !item.isCurrentMonth
-                      ? closedInfo ? 'bg-rose-50/40 opacity-50' : 'bg-slate-50/50 opacity-40'
+                      ? closedInfo ? 'bg-rose-50/40 dark:bg-rose-500/5 opacity-50' : 'bg-muted/30 opacity-45'
                       : isSelected
-                      ? closedInfo ? 'bg-rose-100/70 ring-2 ring-rose-500/40' : 'bg-blue-50/70 ring-2 ring-blue-500/30'
+                      ? closedInfo ? 'bg-rose-100/70 dark:bg-rose-500/20 ring-2 ring-inset ring-rose-500/40' : 'bg-sky-50/70 dark:bg-sky-500/15 ring-2 ring-inset ring-sky-500/40'
                       : closedInfo
-                      ? 'bg-rose-50/70 border-rose-200/60 hover:bg-rose-100/50'
-                      : 'hover:bg-slate-50/80'
+                      ? 'bg-rose-50/70 dark:bg-rose-500/10 hover:bg-rose-100/60 dark:hover:bg-rose-500/20'
+                      : 'hover:bg-muted/40'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span
                       className={`text-xs font-extrabold w-6 h-6 rounded-full flex items-center justify-center ${
                         isToday
-                          ? 'bg-blue-600 text-white shadow-xs'
+                          ? 'bg-primary text-primary-foreground shadow-xs'
                           : isSelected
-                          ? closedInfo ? 'text-rose-700 font-black' : 'text-blue-700 font-black'
-                          : closedInfo ? 'text-rose-800' : 'text-slate-700'
+                          ? closedInfo ? 'text-rose-700 dark:text-rose-300 font-black' : 'text-sky-700 dark:text-sky-300 font-black'
+                          : closedInfo ? 'text-rose-800 dark:text-rose-300' : 'text-foreground'
                       }`}
                     >
                       {item.day}
                     </span>
 
                     {item.reservasCount > 0 ? (
-                      <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                      <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                         {item.reservasCount} {item.reservasCount === 1 ? 'barco' : 'barcos'}
                       </span>
                     ) : closedInfo ? (
-                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-600 text-white uppercase tracking-tight">
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-rose-600 text-white uppercase tracking-tight">
                         MARINA FECHADA
                       </span>
                     ) : null}
@@ -646,12 +661,12 @@ export default function MarinaAgendamentosView() {
                   {/* Closed indicator + Preview badges inside day box */}
                   <div className="space-y-1 mt-1 overflow-hidden">
                     {closedInfo && item.reservasCount > 0 && (
-                      <div className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-600 text-white uppercase truncate">
+                      <div className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-rose-600 text-white uppercase truncate">
                         MARINA FECHADA{closedInfo.motivo ? ` • ${closedInfo.motivo}` : ''}
                       </div>
                     )}
                     {closedInfo && item.reservasCount === 0 && closedInfo.motivo && (
-                      <div className="text-[10px] font-bold text-rose-800 truncate px-0.5">
+                      <div className="text-[10px] font-bold text-rose-800 dark:text-rose-300 truncate px-0.5">
                         {closedInfo.motivo}
                       </div>
                     )}
@@ -660,10 +675,10 @@ export default function MarinaAgendamentosView() {
                         key={res.id}
                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded truncate flex items-center gap-1 ${
                           res.origem === 'avulso'
-                            ? 'bg-amber-100 text-amber-900 border border-amber-200/60'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-200/70 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/30'
                             : res.origem === 'marina'
-                            ? 'bg-blue-100 text-blue-900 border border-blue-200/60'
-                            : 'bg-slate-100 text-slate-800'
+                            ? 'bg-sky-100 text-sky-900 border border-sky-200/70 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-500/30'
+                            : 'bg-muted text-foreground'
                         }`}
                       >
                         <span className="truncate">{res.embarcacaoNome || res.modeloAvulso}</span>
@@ -675,7 +690,7 @@ export default function MarinaAgendamentosView() {
                       </div>
                     ))}
                     {item.reservasCount > 2 && (
-                      <span className="text-[9px] text-slate-400 font-bold block pl-1">
+                      <span className="text-[9px] text-muted-foreground font-bold block pl-1">
                         +{item.reservasCount - 2} mais...
                       </span>
                     )}
@@ -683,13 +698,14 @@ export default function MarinaAgendamentosView() {
 
                   {/* Add on hover shortcut */}
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       setEditingItem(null);
                       setInitialDateForModal(item.dateStr);
                       setIsModalOpen(true);
                     }}
-                    className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-white border border-slate-200 text-slate-400 hover:text-blue-600 hover:border-blue-300 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow-xs"
+                    className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-card border border-border text-muted-foreground hover:text-primary hover:border-primary/40 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow-xs cursor-pointer"
                     title="Novo agendamento neste dia"
                   >
                     <Plus className="w-3 h-3" />
@@ -703,19 +719,19 @@ export default function MarinaAgendamentosView() {
 
           {/* Mobile Compact Calendar Grid (Zero horizontal scroll, thumb-ready) */}
           <div className="md:hidden">
-            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50 text-center py-2">
+            <div className="grid grid-cols-7 border-b border-border bg-muted/50 text-center py-2">
               {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((day, idx) => (
                 <div
                   key={idx}
                   className={`text-[11px] font-extrabold uppercase ${
-                    idx === 0 || idx === 6 ? 'text-blue-600' : 'text-slate-500'
+                    idx === 0 || idx === 6 ? 'text-primary' : 'text-muted-foreground'
                   }`}
                 >
                   {day}
                 </div>
               ))}
             </div>
-            <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
+            <div className="grid grid-cols-7 divide-x divide-y divide-border/70">
               {calendarDays.map((item, idx) => {
                 const isToday = item.dateStr === todayStr;
                 const isSelected = selectedDayInfo?.dayStr === item.dateStr;
@@ -732,30 +748,30 @@ export default function MarinaAgendamentosView() {
                     }}
                     className={`min-h-[54px] p-1 flex flex-col items-center justify-between transition-all cursor-pointer ${
                       !item.isCurrentMonth
-                        ? 'bg-slate-50/50 opacity-40'
+                        ? 'bg-muted/30 opacity-40'
                         : isSelected
-                          ? 'bg-blue-50 ring-2 ring-inset ring-blue-600'
+                          ? 'bg-sky-50 dark:bg-sky-500/20 ring-2 ring-inset ring-primary'
                           : closedInfo
-                            ? 'bg-rose-50/70'
-                            : 'bg-white'
+                            ? 'bg-rose-50/70 dark:bg-rose-500/15'
+                            : 'bg-card'
                     }`}
                   >
                     <span className={`text-xs font-extrabold w-6 h-6 rounded-full flex items-center justify-center ${
                       isToday
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-primary text-primary-foreground'
                         : isSelected
-                          ? 'text-blue-700'
-                          : closedInfo ? 'text-rose-800' : 'text-slate-700'
+                          ? 'text-primary'
+                          : closedInfo ? 'text-rose-800 dark:text-rose-300' : 'text-foreground'
                     }`}>
                       {item.day}
                     </span>
 
                     {closedInfo ? (
-                      <span className="px-1 py-0.5 rounded text-[8px] font-black bg-red-600 text-white leading-none">
+                      <span className="px-1 py-0.5 rounded text-[8px] font-black bg-rose-600 text-white leading-none">
                         FECH
                       </span>
                     ) : item.reservasCount > 0 ? (
-                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800 leading-none">
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300 leading-none">
                         {item.reservasCount}
                       </span>
                     ) : (
@@ -766,7 +782,7 @@ export default function MarinaAgendamentosView() {
               })}
             </div>
             {!selectedDayInfo && (
-              <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 text-center text-[11px] font-medium text-slate-500">
+              <div className="px-3 py-2 bg-muted/40 border-t border-border text-center text-[11px] font-medium text-muted-foreground">
                 Toque em qualquer dia para visualizar ou agendar descidas
               </div>
             )}
@@ -774,34 +790,40 @@ export default function MarinaAgendamentosView() {
 
           {/* Selected Day Slide-down / Inspector Drawer */}
           {selectedDayInfo && (
-            <div className="border-t border-slate-200 p-4 bg-slate-50 animate-in fade-in slide-in-from-top-2 duration-150">
+            <div className="border-t border-border p-4 bg-muted/40 animate-in fade-in slide-in-from-top-2 duration-150">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
                     Descidas Agendadas para {selectedDayInfo.dayStr.split('-').reverse().join('/')}
                   </h3>
-                  <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">
+                  <Badge variant="outline" className="text-xs font-bold bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-500/30">
                     {selectedDayInfo.reservas.length} {selectedDayInfo.reservas.length === 1 ? 'embarcação' : 'embarcações'}
-                  </span>
+                  </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
                       setEditingItem(null);
                       setInitialDateForModal(selectedDayInfo.dayStr);
                       setIsModalOpen(true);
                     }}
-                    className="text-xs font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                    className="text-primary"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Agendar para este dia</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
                     onClick={() => setSelectedDayDate(null)}
-                    className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors"
+                    aria-label="Fechar painel do dia"
                   >
                     <X className="w-4 h-4" />
-                  </button>
+                  </Button>
                 </div>
               </div>
 
@@ -809,13 +831,13 @@ export default function MarinaAgendamentosView() {
                 const dayClosed = getClosedDate(selectedDayInfo.dayStr);
                 if (!dayClosed) return null;
                 return (
-                  <div className="mb-3 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-rose-900">
-                    <CalendarOff className="w-4 h-4 text-rose-600 shrink-0" />
+                  <div className="mb-3 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-rose-900 dark:text-rose-200">
+                    <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                     <div>
-                      <span className="font-extrabold uppercase tracking-wider text-[10px] text-rose-800 mr-2">
+                      <span className="font-extrabold uppercase tracking-wider text-[10px] text-rose-800 dark:text-rose-300 mr-2">
                         Marina Fechada ({formatClosedDateBR(dayClosed.data)})
                       </span>
-                      <span className="text-rose-700 font-medium">
+                      <span className="text-rose-700 dark:text-rose-200/90 font-medium">
                         {dayClosed.motivo || 'Fechamento programado pelo administrador.'}
                       </span>
                     </div>
@@ -824,32 +846,35 @@ export default function MarinaAgendamentosView() {
               })()}
 
               {selectedDayInfo.reservas.length === 0 ? (
-                <p className="text-xs text-slate-400 py-3 text-center">
-                  Nenhuma embarcação agendada para esta data.
-                </p>
+                <EmptyState
+                  icon={<CalendarDays />}
+                  title="Nenhuma embarcação agendada"
+                  description="Não há descidas programadas para esta data."
+                  className="py-6"
+                />
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {selectedDayInfo.reservas.map(res => (
                     <div
                       key={res.id}
-                      className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs space-y-2 relative"
+                      className="bg-card p-3.5 rounded-xl border border-border shadow-xs space-y-2 relative"
                     >
-                      <div className="flex items-start justify-between">
+                      <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="flex items-center gap-1.5">
-                            <h4 className="font-extrabold text-xs text-slate-900">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h4 className="font-extrabold text-xs text-foreground">
                               {res.embarcacaoNome || res.modeloAvulso}
                             </h4>
                             {res.origem === 'passeios_vale' ? (
-                              <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-teal-100 text-teal-800 uppercase">
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300 uppercase">
                                 Passeios do Vale
                               </span>
                             ) : res.origem === 'avulso' ? (
-                              <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 uppercase">
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 uppercase">
                                 Avulso
                               </span>
                             ) : res.origem === 'marina' ? (
-                              <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 uppercase">
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300 uppercase">
                                 Marina
                               </span>
                             ) : null}
@@ -859,40 +884,42 @@ export default function MarinaAgendamentosView() {
                             })()}
                           </div>
                           {res.embarcacaoVaga && (
-                            <span className="text-[10px] font-bold text-blue-600">
+                            <span className="text-[10px] font-bold text-sky-600 dark:text-sky-400">
                               Vaga: {res.embarcacaoVaga}
                             </span>
                           )}
                         </div>
 
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          res.status === 'confirmado' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                          res.status === 'cancelado' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                          'bg-amber-50 text-amber-700 border border-amber-200'
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 border ${
+                          res.status === 'confirmado'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                            : res.status === 'cancelado'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                         }`}>
                           {res.status === 'confirmado' ? 'Confirmado' : res.status === 'cancelado' ? 'Cancelado' : 'Agendado'}
                         </span>
                       </div>
 
-                      <div className="text-[11px] text-slate-600 space-y-1">
+                      <div className="text-[11px] text-muted-foreground space-y-1">
                         <div className="flex items-center gap-1.5">
-                          <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span className="truncate">{res.clienteNome || res.nomeAvulso}</span>
+                          <User className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate text-foreground">{res.clienteNome || res.nomeAvulso}</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>Descida: <b>{res.previsaoSaida || '09:00'}</b></span>
-                          {res.previsaoChegada && <span>• Retorno: <b>{res.previsaoChegada}</b></span>}
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Descida: <b className="text-foreground">{res.previsaoSaida || '09:00'}</b></span>
+                          {res.previsaoChegada && <span>• Retorno: <b className="text-foreground">{res.previsaoChegada}</b></span>}
                         </div>
                         {res.destino && (
-                          <div className="flex items-center gap-1 text-slate-700 font-medium truncate text-[11px]">
-                            <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+                          <div className="flex items-center gap-1 text-foreground font-medium truncate text-[11px]">
+                            <MapPin className="w-3 h-3 shrink-0 text-muted-foreground" />
                             <span className="truncate">{res.destino}</span>
-                            {res.pessoasABordo && <span className="text-slate-400 font-normal">({res.pessoasABordo} pess.)</span>}
+                            {res.pessoasABordo && <span className="text-muted-foreground font-normal">({res.pessoasABordo} pess.)</span>}
                           </div>
                         )}
                         {res.combustivelInicial && res.combustivelInicial !== 'descer_como_esta' && (
-                          <div className="flex items-center gap-1.5 text-amber-700 font-semibold">
+                          <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-semibold">
                             <Droplets className="w-3.5 h-3.5 shrink-0" />
                             <span>
                               {res.combustivelInicial === 'tanque_cheio' ? 'Completar Tanque' : `${res.litrosAbastecerPrevio}L prévios`}
@@ -902,34 +929,41 @@ export default function MarinaAgendamentosView() {
                       </div>
 
                       {/* Card actions */}
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
-                        <button
+                      <div className="pt-2 border-t border-border flex items-center justify-between gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
                           onClick={() => setSelectedPlanoReserva(res)}
-                          className="px-2 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
                           title="Ver Plano de Navegação / Confirmação do Cliente"
                         >
                           <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
                           <span>Plano</span>
-                        </button>
+                        </Button>
 
                         <div className="flex items-center gap-1">
-                          <button
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             onClick={() => {
                               setEditingItem(res);
                               setIsModalOpen(true);
                             }}
-                            className="p-1 text-slate-500 hover:text-blue-600 rounded hover:bg-slate-50"
                             title="Editar"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             onClick={() => handleCancelAgendamento(res)}
-                            className="p-1 text-slate-500 hover:text-rose-600 rounded hover:bg-slate-50"
+                            className="hover:text-rose-600 dark:hover:text-rose-400"
                             title="Cancelar ou excluir agendamento"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -941,52 +975,52 @@ export default function MarinaAgendamentosView() {
         </div>
       ) : (
         /* LIST / TABLE VIEW (Desktop Table + Mobile Cards) */
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div className="bg-card rounded-2xl border border-border shadow-xs overflow-hidden">
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200/80 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-                  <th className="py-3 px-4">Data & Horário</th>
-                  <th className="py-3 px-4">Embarcação / Vaga</th>
-                  <th className="py-3 px-4">Cliente / Contato</th>
-                  <th className="py-3 px-4">Origem</th>
-                  <th className="py-3 px-4">Posição Trator</th>
-                  <th className="py-3 px-4">Combustível</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow className="bg-muted/50 hover:bg-muted/50 border-border text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Data & Horário</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Embarcação / Vaga</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Cliente / Contato</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Origem</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Posição Trator</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Combustível</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">Status</TableHead>
+                  <TableHead className="py-3 px-4 h-auto text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="font-medium text-foreground">
                 {filteredReservas.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                  <TableRow>
+                    <TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
                       Nenhum agendamento encontrado com os filtros selecionados.
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ) : (
                   filteredReservas.map(res => {
                     const isToday = res.data === todayStr;
 
                     return (
-                      <tr key={res.id} className="hover:bg-slate-50/80 transition-colors">
+                      <TableRow key={res.id} className="hover:bg-muted/40 border-border/70">
                         {/* Data & Horário */}
-                        <td className="py-3 px-4">
+                        <TableCell className="py-3 px-4">
                           <div className="flex flex-col">
-                            <span className={`font-bold ${isToday ? 'text-blue-700' : 'text-slate-900'}`}>
+                            <span className={`font-bold ${isToday ? 'text-primary' : 'text-foreground'}`}>
                               {res.data.split('-').reverse().join('/')}
                             </span>
-                            <span className="text-[11px] text-slate-500 flex items-center gap-1 font-mono">
-                              <Clock className="w-3 h-3 text-slate-400" />
+                            <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
+                              <Clock className="w-3 h-3" />
                               {res.previsaoSaida || '09:00'}
                             </span>
                           </div>
-                        </td>
+                        </TableCell>
 
                         {/* Embarcação & Vaga */}
-                        <td className="py-3 px-4">
+                        <TableCell className="py-3 px-4">
                           <div className="flex flex-col">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-extrabold text-slate-900">
+                              <span className="font-extrabold text-foreground">
                                 {res.embarcacaoNome || res.modeloAvulso}
                               </span>
                               {(() => {
@@ -995,130 +1029,139 @@ export default function MarinaAgendamentosView() {
                               })()}
                             </div>
                             {res.embarcacaoVaga ? (
-                              <span className="text-[10px] font-bold text-blue-600">
+                              <span className="text-[10px] font-bold text-sky-600 dark:text-sky-400">
                                 Vaga {res.embarcacaoVaga}
                               </span>
                             ) : (
-                              <span className="text-[10px] text-slate-400 capitalize">
+                              <span className="text-[10px] text-muted-foreground capitalize">
                                 {res.embarcacaoTipo || 'Lancha'}
                               </span>
                             )}
                           </div>
-                        </td>
+                        </TableCell>
 
                         {/* Cliente / Contato */}
-                        <td className="py-3 px-4">
+                        <TableCell className="py-3 px-4">
                           <div className="flex flex-col">
-                            <span className="font-semibold text-slate-800 truncate max-w-[150px]">
+                            <span className="font-semibold text-foreground truncate max-w-[150px]">
                               {res.clienteNome || res.nomeAvulso}
                             </span>
                             {res.clienteTelefone && (
-                              <span className="text-[10px] text-slate-400">
+                              <span className="text-[10px] text-muted-foreground">
                                 {res.clienteTelefone}
                               </span>
                             )}
                           </div>
-                        </td>
+                        </TableCell>
 
                         {/* Origem */}
-                        <td className="py-3 px-4">
+                        <TableCell className="py-3 px-4">
                           {res.origem === 'passeios_vale' ? (
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30">
                               Passeios do Vale
                             </span>
                           ) : res.origem === 'avulso' ? (
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30">
                               Avulso
                             </span>
                           ) : res.origem === 'marina' ? (
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
                               Marina
                             </span>
                           ) : (
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
                               Vale Cota
                             </span>
                           )}
-                        </td>
+                        </TableCell>
 
                         {/* Posição Trator */}
-                        <td className="py-3 px-4">
+                        <TableCell className="py-3 px-4">
                           {res.posicaoFila ? (
-                            <span className="text-xs font-black font-mono px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                            <span className="text-xs font-black font-mono px-2 py-0.5 rounded-md bg-muted text-foreground border border-border">
                               #{res.posicaoFila}
                             </span>
                           ) : (
-                            <span className="text-slate-400 text-[11px]">-</span>
+                            <span className="text-muted-foreground text-[11px]">-</span>
                           )}
-                        </td>
+                        </TableCell>
 
                         {/* Combustível */}
-                        <td className="py-3 px-4">
+                        <TableCell className="py-3 px-4">
                           {res.combustivelInicial === 'tanque_cheio' ? (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1 w-max">
+                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded flex items-center gap-1 w-max">
                               <Droplets className="w-3 h-3" /> Tanque Cheio
                             </span>
                           ) : res.litrosAbastecerPrevio ? (
-                            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 flex items-center gap-1 w-max">
+                            <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 px-2 py-0.5 rounded flex items-center gap-1 w-max">
                               <Droplets className="w-3 h-3" /> {res.litrosAbastecerPrevio}L
                             </span>
                           ) : (
-                            <span className="text-slate-400 text-[11px]">Nível Atual</span>
+                            <span className="text-muted-foreground text-[11px]">Nível Atual</span>
                           )}
-                        </td>
+                        </TableCell>
 
                         {/* Status */}
-                        <td className="py-3 px-4">
-                          <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                            res.status === 'confirmado' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                            res.status === 'cancelado' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                            'bg-amber-50 text-amber-700 border border-amber-200'
+                        <TableCell className="py-3 px-4">
+                          <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                            res.status === 'confirmado'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                              : res.status === 'cancelado'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                              : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                           }`}>
                             {res.status === 'confirmado' ? 'Confirmado' : res.status === 'cancelado' ? 'Cancelado' : 'Agendado'}
                           </span>
-                        </td>
+                        </TableCell>
 
                         {/* Actions */}
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
+                        <TableCell className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               onClick={() => setSelectedPlanoReserva(res)}
-                              className="p-1.5 text-slate-500 hover:text-amber-800 rounded-lg hover:bg-amber-50 transition-colors"
                               title="Ver Plano de Navegação / Confirmação do Cliente"
                             >
                               <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
-                            </button>
-                            <button
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               onClick={() => {
                                 setEditingItem(res);
                                 setIsModalOpen(true);
                               }}
-                              className="p-1.5 text-slate-500 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors"
                               title="Editar Agendamento"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               onClick={() => handleCancelAgendamento(res)}
-                              className="p-1.5 text-slate-500 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors"
+                              className="hover:text-rose-600 dark:hover:text-rose-400"
                               title="Cancelar ou excluir agendamento"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            </Button>
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     );
                   })
                 )}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
 
           {/* Mobile Operational Cards */}
-          <div className="md:hidden divide-y divide-slate-100">
+          <div className="md:hidden divide-y divide-border/70">
             {filteredReservas.length === 0 ? (
-              <div className="py-10 px-4 text-center text-xs text-slate-400">
+              <div className="py-10 px-4 text-center text-xs text-muted-foreground">
                 Nenhum agendamento encontrado com os filtros selecionados.
               </div>
             ) : (
@@ -1130,26 +1173,26 @@ export default function MarinaAgendamentosView() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`text-xs font-extrabold ${isToday ? 'text-blue-700' : 'text-slate-900'}`}>
+                          <span className={`text-xs font-extrabold ${isToday ? 'text-primary' : 'text-foreground'}`}>
                             {res.data.split('-').reverse().join('/')}
                           </span>
-                          <span className="text-[11px] font-mono text-slate-500 flex items-center gap-0.5">
+                          <span className="text-[11px] font-mono text-muted-foreground flex items-center gap-0.5">
                             <Clock className="w-3 h-3" />
                             {res.previsaoSaida || '09:00'}
                           </span>
                           {res.posicaoFila && (
-                            <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-muted text-foreground border border-border">
                               Trator #{res.posicaoFila}
                             </span>
                           )}
                         </div>
-                        <h4 className="font-extrabold text-sm text-slate-900 mt-1 truncate">
+                        <h4 className="font-extrabold text-sm text-foreground mt-1 truncate">
                           {res.embarcacaoNome || res.modeloAvulso}
                           {res.embarcacaoVaga && (
-                            <span className="ml-1.5 text-xs font-bold text-blue-600">• Vaga {res.embarcacaoVaga}</span>
+                            <span className="ml-1.5 text-xs font-bold text-sky-600 dark:text-sky-400">• Vaga {res.embarcacaoVaga}</span>
                           )}
                         </h4>
-                        <p className="text-xs font-medium text-slate-700 truncate">
+                        <p className="text-xs font-medium text-muted-foreground truncate">
                           {res.clienteNome || res.nomeAvulso}
                           {res.clienteTelefone ? ` • ${res.clienteTelefone}` : ''}
                         </p>
@@ -1164,61 +1207,75 @@ export default function MarinaAgendamentosView() {
                         })()}
                       </div>
 
-                      <span className={`shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                        res.status === 'confirmado' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                        res.status === 'cancelado' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                        'bg-amber-50 text-amber-700 border border-amber-200'
+                      <span className={`shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                        res.status === 'confirmado'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                          : res.status === 'cancelado'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                          : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                       }`}>
                         {res.status === 'confirmado' ? 'Confirmado' : res.status === 'cancelado' ? 'Cancelado' : 'Agendado'}
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/70">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                          res.origem === 'passeios_vale' ? 'bg-teal-50 text-teal-800 border border-teal-200' :
-                          res.origem === 'avulso' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                          res.origem === 'marina' ? 'bg-blue-50 text-blue-700 border border-blue-200' :
-                          'bg-slate-100 text-slate-600'
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                          res.origem === 'passeios_vale'
+                            ? 'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30'
+                            : res.origem === 'avulso'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                            : res.origem === 'marina'
+                            ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'
+                            : 'bg-muted text-muted-foreground border-border'
                         }`}>
                           {res.origem === 'passeios_vale' ? 'Passeios' : res.origem === 'avulso' ? 'Avulso' : res.origem === 'marina' ? 'Marina' : 'Vale Cota'}
                         </span>
                         {res.combustivelInicial === 'tanque_cheio' ? (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-flex items-center gap-1">
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded inline-flex items-center gap-1">
                             <Droplets className="w-3 h-3" /> Tanque Cheio
                           </span>
                         ) : res.litrosAbastecerPrevio ? (
-                          <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 inline-flex items-center gap-1">
+                          <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 px-2 py-0.5 rounded inline-flex items-center gap-1">
                             <Droplets className="w-3 h-3" /> {res.litrosAbastecerPrevio}L
                           </span>
                         ) : null}
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <button
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
                           onClick={() => setSelectedPlanoReserva(res)}
-                          className="p-2 text-amber-700 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer"
+                          className="text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30"
                           title="Plano de Navegação"
                         >
                           <Compass className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
                           onClick={() => {
                             setEditingItem(res);
                             setIsModalOpen(true);
                           }}
-                          className="p-2 text-blue-700 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer"
+                          className="text-sky-700 bg-sky-50 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30"
                           title="Editar"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
                           onClick={() => handleCancelAgendamento(res)}
-                          className="p-2 text-rose-700 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                          className="text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30"
                           title="Cancelar ou excluir"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   </div>

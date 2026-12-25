@@ -419,6 +419,23 @@ export default function TransactionDetailsModal({
 
           
             {/* Receipt Preview inside the scrollable area */}
+            {(parsedMeta?.observacao || parsedMeta?.faturaNumero) && (
+              <div className="mt-4 space-y-2">
+                {parsedMeta?.faturaNumero && (
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                    <span className="font-semibold">Fatura Combustível Vinculada</span>
+                    <span className="font-mono font-black">{parsedMeta.faturaNumero}</span>
+                  </div>
+                )}
+                {parsedMeta?.observacao && (
+                  <div className="px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
+                    <span className="font-bold block text-[10px] uppercase tracking-wider text-amber-800 mb-0.5">Observação do Abastecimento</span>
+                    <span>{parsedMeta.observacao}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="mt-6 flex flex-col">
               <div className="w-full flex items-center justify-between mb-3 shrink-0">
                 <h4 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Comprovante</h4>

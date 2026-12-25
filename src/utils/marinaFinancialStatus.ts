@@ -116,9 +116,9 @@ export function getReservationFinancialStatus({
       return {
         status: 'inadimplente',
         blocksLaunch: true,
-        label: 'Inadimplente',
-        shortLabel: 'Inadimplente',
-        detail: bc.motivo || 'Cliente com pendência financeira vencida.',
+        label: 'Cliente bloqueado',
+        shortLabel: 'Bloqueado',
+        detail: 'Cliente com bloqueio financeiro.',
         blockInfo: bc,
       };
     }
@@ -129,9 +129,9 @@ export function getReservationFinancialStatus({
     return {
       status: 'inadimplente',
       blocksLaunch: true,
-      label: 'Inadimplente',
-      shortLabel: 'Inadimplente',
-      detail: bb.motivo || 'Embarcação bloqueada por pendência financeira vencida.',
+      label: 'Cliente bloqueado',
+      shortLabel: 'Bloqueado',
+      detail: 'Cliente com bloqueio financeiro.',
       blockInfo: bb,
     };
   }
@@ -146,10 +146,9 @@ export function getReservationFinancialStatus({
     return {
       status: 'alerta_cliente',
       blocksLaunch: false,
-      label: 'Pendência Fin.',
-      shortLabel: 'Pendência Fin.',
-      detail:
-        'Cliente possui inadimplência em outro cadastro/embarcação. Confira com o financeiro/gerente antes de descer.',
+      label: 'Cliente bloqueado',
+      shortLabel: 'Bloqueado',
+      detail: 'Cliente com bloqueio financeiro.',
       blockInfo: null,
     };
   }
@@ -170,7 +169,7 @@ export function getReservationFinancialStatus({
     blocksLaunch: false,
     label: 'Em dia',
     shortLabel: 'Em dia',
-    detail: 'Cliente sem inadimplência — liberado para descida.',
+    detail: 'Cliente sem bloqueio financeiro.',
     blockInfo: null,
   };
 }

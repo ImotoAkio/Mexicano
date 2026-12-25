@@ -12,6 +12,7 @@ import {
   parseExplicitCotaCode
 } from '../utils/cotaUtils';
 import { isInternalMexicano } from '../utils/constants';
+import SearchableSelect, { SelectOption } from './shared/SearchableSelect';
 
 interface ClientModalProps {
   isOpen: boolean;
@@ -61,9 +62,21 @@ export default function ClientModal({
   };
 
   // Se o usuário for da Marina, ele só pode vincular embarcações da frota da Marina
-  const selectableBoats = isMarinaUser
-    ? boats.filter(isBoatMarina)
-    : boats;
+  const selectableBoats = useMemo(
+    () => (isMarinaUser ? boats.filter(isBoatMarina) : boats),
+    [boats, isMarinaUser]
+  );
+
+  const boatOptions = useMemo<SelectOption[]>(
+    () =>
+      [...selectableBoats]
+        .sort((a, b) => a.nome.localeCompare(b.nome))
+        .map((b) => ({
+          value: b.id,
+          label: `${b.nome} (${b.tipo === 'jet' ? 'Jet Ski' : 'Lancha'})`,
+        })),
+    [selectableBoats]
+  );
 
   // Verifica se o cliente a ser editado pertence exclusivamente à Vale (somente leitura para Marina)
   const isValeReadOnly = Boolean(
@@ -1027,26 +1040,21 @@ export default function ClientModal({
                           <label className="block text-xs font-medium text-slate-700 mb-1.5">
                             Embarcação *
                           </label>
-                          <select
+                          <SearchableSelect
+                            options={boatOptions}
                             value={cb.embarcacaoId}
                             disabled={Boolean(isValeReadOnly)}
-                            onChange={(e) => {
-                              const newBoatId = e.target.value;
+                            onChange={(newBoatId) => {
                               const nextFree = newBoatId ? findNextFreeCotaForBoat(newBoatId, clientBoats, idx) : '';
                               const newList = [...clientBoats];
                               newList[idx].embarcacaoId = newBoatId;
                               newList[idx].cota = nextFree;
                               setClientBoats(newList);
                             }}
-                            className="w-full px-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
-                          >
-                            <option value="">Selecione uma embarcação...</option>
-                            {[...selectableBoats].sort((a, b) => a.nome.localeCompare(b.nome)).map(b => (
-                              <option key={b.id} value={b.id}>
-                                {b.nome} ({b.tipo === 'jet' ? 'Jet Ski' : 'Lancha'})
-                              </option>
-                            ))}
-                          </select>
+                            placeholder="Selecione uma embarcação..."
+                            searchPlaceholder="Pesquisar embarcação..."
+                            buttonClassName="w-full px-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 flex items-center justify-between gap-2 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-500 transition-colors"
+                          />
                           {selectableBoats.length === 0 && (
                             <p className="text-[11px] text-amber-700 mt-1">
                               Nenhuma embarcação vinculada à Marina Club encontrada.

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, RotateCcw, Save, X } from 'lucide-react';
+import { Clock, RotateCcw, Save } from 'lucide-react';
 import {
   formatDurationCompact,
   getBrasiliaNow,
@@ -7,6 +7,18 @@ import {
   parseHHMM,
   shiftHHMM
 } from '../utils/pierForecastUtils';
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label
+} from './ui';
 
 interface QuickPrevisaoModalProps {
   reserva: any | null;
@@ -41,17 +53,6 @@ export default function QuickPrevisaoModal({
     setSaida(normalizeHHMM(reserva.previsaoSaida) || '');
     setChegada(normalizeHHMM(reserva.previsaoChegada) || '');
   }, [reserva]);
-
-  useEffect(() => {
-    if (!reserva) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSaving) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [reserva, isSaving, onClose]);
 
   if (!reserva) return null;
 
@@ -123,123 +124,113 @@ export default function QuickPrevisaoModal({
 
   const noticeClass =
     previewNotice.tone === 'rose'
-      ? 'bg-rose-50 border-rose-200 text-rose-800'
+      ? 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/30 dark:border-rose-800/60 dark:text-rose-200'
       : previewNotice.tone === 'amber'
-      ? 'bg-amber-50 border-amber-200 text-amber-900'
+      ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/30 dark:border-amber-800/60 dark:text-amber-200'
       : previewNotice.tone === 'emerald'
-      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-      : 'bg-slate-50 border-slate-200 text-slate-600';
+      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/30 dark:border-emerald-800/60 dark:text-emerald-200'
+      : 'bg-muted/60 border-border text-muted-foreground';
 
   return (
-    <div
-      className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-slate-950/60"
-      onClick={() => !isSaving && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="quick-previsao-title"
+    <Dialog
+      open={Boolean(reserva)}
+      onOpenChange={(open) => {
+        if (!open && !isSaving) onClose();
+      }}
     >
-      <div
-        className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              {posFila > 0 && (
-                <span className="text-xs font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                  #{posFila}
-                </span>
-              )}
-              <h3 id="quick-previsao-title" className="text-base font-semibold text-slate-900 truncate">
-                Ajustar previsão
-              </h3>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5 truncate">
-              {boatTitle} · {clientTitle}
-            </p>
+      <DialogContent className="sm:max-w-md p-0 gap-0 overflow-hidden bg-card border-border">
+        <DialogHeader className="px-5 py-4 border-b border-border space-y-1">
+          <div className="flex items-center gap-2 pr-6">
+            {posFila > 0 && (
+              <Badge variant="secondary" className="font-mono tabular-nums px-1.5 py-0 text-xs">
+                #{posFila}
+              </Badge>
+            )}
+            <DialogTitle className="text-base font-semibold text-foreground truncate">
+              Ajustar previsão
+            </DialogTitle>
           </div>
-          <button
-            type="button"
-            onClick={() => !isSaving && onClose()}
-            disabled={isSaving}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-            aria-label="Fechar"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+          <DialogDescription className="text-xs text-muted-foreground truncate">
+            {boatTitle} · {clientTitle}
+          </DialogDescription>
+        </DialogHeader>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="quick-prev-saida" className="block font-medium text-slate-700 mb-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="quick-prev-saida" className="text-xs font-medium text-foreground">
                 Previsão de saída
-              </label>
+              </Label>
               <div className="relative">
-                <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
+                <Clock className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                <Input
                   id="quick-prev-saida"
                   type="time"
                   value={saida}
                   onChange={(e) => setSaida(e.target.value)}
-                  className="w-full h-9 bg-white border border-slate-200 rounded-lg pl-8 pr-2.5 font-mono tabular-nums font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
+                  className="h-9 pl-8 pr-2.5 font-mono tabular-nums font-medium"
                 />
               </div>
             </div>
 
-            <div>
-              <label htmlFor="quick-prev-chegada" className="block font-medium text-slate-700 mb-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="quick-prev-chegada" className="text-xs font-medium text-foreground">
                 Previsão de retorno
-              </label>
+              </Label>
               <div className="relative">
-                <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
+                <Clock className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                <Input
                   id="quick-prev-chegada"
                   type="time"
                   value={chegada}
                   onChange={(e) => setChegada(e.target.value)}
-                  className="w-full h-9 bg-white border border-slate-200 rounded-lg pl-8 pr-2.5 font-mono tabular-nums font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
+                  className="h-9 pl-8 pr-2.5 font-mono tabular-nums font-medium"
                 />
               </div>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-[11px] font-medium text-slate-500">
+            <span className="block text-[11px] font-medium text-muted-foreground">
               Ajuste rápido da saída
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="xs"
                 onClick={applyNow}
-                className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-medium transition-colors cursor-pointer"
               >
                 Agora
-              </button>
+              </Button>
               {[
                 { label: '-15m', delta: -15 },
                 { label: '+15m', delta: 15 },
                 { label: '+30m', delta: 30 },
                 { label: '+1h', delta: 60 }
               ].map((btn) => (
-                <button
+                <Button
                   key={btn.label}
                   type="button"
+                  variant="secondary"
+                  size="xs"
                   onClick={() => applyShift(btn.delta)}
-                  className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-mono tabular-nums font-medium transition-colors cursor-pointer"
+                  className="font-mono tabular-nums"
                 >
                   {btn.label}
-                </button>
+                </Button>
               ))}
               {saida && (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="xs"
                   onClick={() => setSaida('')}
-                  className="h-7 px-2.5 rounded-md border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-slate-700 inline-flex items-center gap-1 transition-colors cursor-pointer ml-auto"
+                  className="ml-auto gap-1 text-muted-foreground"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Limpar</span>
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -248,26 +239,28 @@ export default function QuickPrevisaoModal({
             {previewNotice.text}
           </div>
 
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
-            <button
+          <DialogFooter className="pt-3 border-t border-border flex flex-row items-center justify-end gap-2">
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={onClose}
               disabled={isSaving}
-              className="h-9 px-3.5 rounded-lg border border-slate-200 text-slate-700 font-medium hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
             >
               Cancelar
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
+              size="sm"
               disabled={isSaving}
-              className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              className="gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
               <span>{isSaving ? 'Salvando...' : 'Salvar previsão'}</span>
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

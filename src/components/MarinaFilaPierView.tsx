@@ -48,7 +48,6 @@ import MarinaFilaSequenciaView from './MarinaFilaSequenciaView';
 import {
   EMPTY_MARINA_FINANCIAL_BLOCKS,
   fetchMarinaFinancialBlocks,
-  formatDueDateBR,
   getReservationFinancialStatus,
   type MarinaFinancialBlocksMap,
   type ReservationFinancialStatus,
@@ -57,6 +56,19 @@ import {
   FinancialLaunchAlertBox,
   FinancialStatusBadge,
 } from './shared/FinancialStatusBadge';
+import {
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+} from './ui';
 
 export type FilaSortBy = 'fila' | 'inteligente' | 'hora_saida' | 'alfabetica';
 export type ConfirmacaoFilter = 'todos' | 'confirmados' | 'aguardando';
@@ -221,17 +233,17 @@ function hasFuelPrepRequest(r: any): boolean {
 function getBadgeToneClasses(tone: ForecastBadgeTone): string {
   switch (tone) {
     case 'rose':
-      return 'bg-rose-50 text-rose-800 border-rose-200';
+      return 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/35 dark:text-rose-200 dark:border-rose-800/60';
     case 'amber':
-      return 'bg-amber-50 text-amber-900 border-amber-200';
+      return 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/35 dark:text-amber-200 dark:border-amber-800/60';
     case 'orange':
-      return 'bg-orange-50 text-orange-900 border-orange-200';
+      return 'bg-orange-50 text-orange-900 border-orange-200 dark:bg-orange-950/35 dark:text-orange-200 dark:border-orange-800/60';
     case 'sky':
-      return 'bg-sky-50 text-sky-800 border-sky-200';
+      return 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/35 dark:text-sky-200 dark:border-sky-800/60';
     case 'emerald':
-      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-200 dark:border-emerald-800/60';
     default:
-      return 'bg-slate-100 text-slate-700 border-slate-200';
+      return 'bg-muted text-muted-foreground border-border';
   }
 }
 
@@ -912,23 +924,23 @@ export default function MarinaFilaPierView({
     if (origem === 'passeios_vale') {
       return (
         <span className="inline-flex items-center gap-1 shrink-0">
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold">
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/35 dark:text-teal-200 dark:border-teal-800/60 font-semibold">
             Passeios do Vale
-          </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 font-medium">
+          </Badge>
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/35 dark:text-sky-200 dark:border-sky-800/60 font-medium">
             Na água
-          </span>
+          </Badge>
         </span>
       );
     }
     if (origem === 'avulso') {
-      return <span className="text-[11px] text-amber-700 font-medium">· Avulso</span>;
+      return <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">· Avulso</span>;
     }
     if (origem === 'marina') {
-      return <span className="text-[11px] text-slate-500 font-medium">· Marina</span>;
+      return <span className="text-[11px] text-muted-foreground font-medium">· Marina</span>;
     }
     if (origem === 'comercial') {
-      return <span className="text-[11px] text-slate-500 font-medium">· Comercial</span>;
+      return <span className="text-[11px] text-muted-foreground font-medium">· Comercial</span>;
     }
     return null;
   };
@@ -953,17 +965,17 @@ export default function MarinaFilaPierView({
     const cardUrgencySurface =
       colId === 'agendados'
         ? timing?.urgency === 'atrasado'
-          ? 'border-rose-300 bg-rose-50/25 hover:border-rose-400'
+          ? 'border-rose-300 bg-rose-50/30 hover:border-rose-400 dark:border-rose-800/70 dark:bg-rose-950/20'
           : timing?.urgency === 'descer_agora'
-          ? 'border-amber-300 bg-amber-50/20 hover:border-amber-400'
+          ? 'border-amber-300 bg-amber-50/25 hover:border-amber-400 dark:border-amber-800/70 dark:bg-amber-950/20'
           : timing?.urgency === 'risco_fila'
-          ? 'border-orange-300 bg-white hover:border-orange-400'
-          : 'border-slate-200/85 bg-white hover:border-slate-300'
+          ? 'border-orange-300 bg-card hover:border-orange-400 dark:border-orange-800/70'
+          : 'border-border bg-card hover:border-foreground/25'
         : colId === 'navegando' && timing?.urgency === 'retorno_atrasado'
-        ? 'border-rose-300 bg-rose-50/20 hover:border-rose-400'
+        ? 'border-rose-300 bg-rose-50/25 hover:border-rose-400 dark:border-rose-800/70 dark:bg-rose-950/20'
         : colId === 'nopier' && timing && timing.departureOverdueAtPierMin > 0
-        ? 'border-rose-300 bg-rose-50/20 hover:border-rose-400'
-        : 'border-slate-200/85 bg-white hover:border-slate-300';
+        ? 'border-rose-300 bg-rose-50/25 hover:border-rose-400 dark:border-rose-800/70 dark:bg-rose-950/20'
+        : 'border-border bg-card hover:border-foreground/25';
 
     const isIntraDropTarget =
       colId === 'agendados' &&
@@ -1024,20 +1036,20 @@ export default function MarinaFilaPierView({
           <div className="min-w-0 flex items-center gap-1.5">
             {posFila > 0 && (
               <span
-                className="text-xs font-mono tabular-nums text-slate-400 shrink-0"
+                className="text-xs font-mono tabular-nums text-muted-foreground shrink-0"
                 title={`Posição #${posFila} na fila`}
               >
                 #{posFila}
               </span>
             )}
             {isJet ? (
-              <JetSkiIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <JetSkiIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
             ) : (
-              <Ship className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <Ship className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
             )}
-            <span className="text-sm font-semibold text-slate-900 truncate">{boatTitle}</span>
+            <span className="text-sm font-semibold text-foreground truncate">{boatTitle}</span>
             {vaga && (
-              <span className="text-[11px] text-slate-400 shrink-0">· Vaga {vaga}</span>
+              <span className="text-[11px] text-muted-foreground shrink-0">· Vaga {vaga}</span>
             )}
             {renderOrigemTag(reserva.origem)}
           </div>
@@ -1045,43 +1057,45 @@ export default function MarinaFilaPierView({
           {/* Pílula clicável de previsão ou horário da etapa */}
           <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
             {colId === 'agendados' ? (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="xs"
                 onClick={() => setQuickEditTarget(reserva)}
                 title="Clique para ajustar previsão de saída/retorno"
-                className={`h-6 px-2 rounded-md border text-xs font-mono tabular-nums inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`h-6 px-2 text-xs font-mono tabular-nums gap-1 ${
                   timing?.previsaoSaida
                     ? timing.urgency === 'atrasado'
-                      ? 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100 font-semibold'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/40 dark:border-rose-800/60 dark:text-rose-200 font-semibold'
                       : timing.urgency === 'descer_agora'
-                      ? 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100 font-semibold'
-                      : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-400 font-medium'
-                    : 'bg-white border-dashed border-slate-300 text-slate-500 hover:text-slate-800 hover:border-slate-400'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/40 dark:border-amber-800/60 dark:text-amber-200 font-semibold'
+                      : 'bg-muted/60 border-border text-foreground hover:border-foreground/30 font-medium'
+                    : 'bg-card border-dashed border-muted-foreground/40 text-muted-foreground hover:text-foreground'
                 }`}
               >
                 <Clock className="w-3 h-3 shrink-0 opacity-70" />
                 <span>
                   {timing?.previsaoSaida ? `Prev. ${timing.previsaoSaida}` : 'Definir prev.'}
                 </span>
-              </button>
+              </Button>
             ) : colId === 'nopier' ? (
               <span
                 title="Horário de descida ao píer"
-                className="text-xs font-mono tabular-nums font-medium text-slate-700"
+                className="text-xs font-mono tabular-nums font-medium text-foreground"
               >
                 Píer {reserva.horaDescida || '--:--'}
               </span>
             ) : colId === 'navegando' ? (
               <span
                 title="Horário de saída efetiva"
-                className="text-xs font-mono tabular-nums font-medium text-slate-700"
+                className="text-xs font-mono tabular-nums font-medium text-foreground"
               >
                 Saída {reserva.horaSaida || '--:--'}
               </span>
             ) : (
               <span
                 title="Horário de retorno ao píer"
-                className="text-xs font-mono tabular-nums font-medium text-slate-700"
+                className="text-xs font-mono tabular-nums font-medium text-foreground"
               >
                 Chegou {reserva.horaChegada || '--:--'}
               </span>
@@ -1094,18 +1108,19 @@ export default function MarinaFilaPierView({
           <div className="flex items-center justify-between gap-1.5 flex-wrap text-[11px]">
             <div className="flex items-center gap-1.5 flex-wrap min-w-0">
               {timing.statusBadge && (
-                <span
-                  className={`inline-flex items-center px-1.5 py-0.5 rounded border font-medium tabular-nums ${getBadgeToneClasses(
+                <Badge
+                  variant="outline"
+                  className={`px-1.5 py-0 text-[11px] font-medium tabular-nums ${getBadgeToneClasses(
                     timing.statusBadge.tone
                   )}`}
                 >
                   {timing.statusBadge.label}
-                </span>
+                </Badge>
               )}
 
               {colId === 'agendados' && timing.estimatedLaunchLabel && !timing.isPasseiosVale && (
                 <span
-                  className="text-slate-500 font-mono tabular-nums"
+                  className="text-muted-foreground font-mono tabular-nums"
                   title="Previsão estimada de descida na rampa conforme ordem da fila"
                 >
                   Est. ~{timing.estimatedLaunchLabel}
@@ -1113,12 +1128,13 @@ export default function MarinaFilaPierView({
               )}
 
               {colId === 'agendados' && timing.isOutOfOrder && (
-                <span
-                  className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium"
+                <Badge
+                  variant="outline"
+                  className="px-1.5 py-0 bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/35 dark:text-amber-200 dark:border-amber-800/60 text-[10px] font-medium"
                   title="Posição na fila está fora da ordem cronológica das previsões"
                 >
                   Fora de ordem
-                </span>
+                </Badge>
               )}
 
               {colId === 'nopier' && (
@@ -1129,7 +1145,7 @@ export default function MarinaFilaPierView({
                     setQuickEditTarget(reserva);
                   }}
                   title="Clique para ajustar previsão"
-                  className="font-mono tabular-nums text-slate-500 hover:text-slate-900 hover:underline underline-offset-2 cursor-pointer"
+                  className="font-mono tabular-nums text-muted-foreground hover:text-foreground hover:underline underline-offset-2 cursor-pointer"
                 >
                   Prev. {timing.previsaoSaida || '--:--'}
                 </button>
@@ -1138,7 +1154,7 @@ export default function MarinaFilaPierView({
               {colId === 'navegando' && (
                 <>
                   {timing.previsaoSaida && (
-                    <span className="font-mono tabular-nums text-slate-400">
+                    <span className="font-mono tabular-nums text-muted-foreground/80">
                       Prev. {timing.previsaoSaida}
                     </span>
                   )}
@@ -1149,7 +1165,7 @@ export default function MarinaFilaPierView({
                       setQuickEditTarget(reserva);
                     }}
                     title="Clique para ajustar previsão de retorno"
-                    className="font-mono tabular-nums text-slate-600 hover:text-slate-900 hover:underline underline-offset-2 cursor-pointer"
+                    className="font-mono tabular-nums text-muted-foreground hover:text-foreground hover:underline underline-offset-2 cursor-pointer"
                   >
                     · Ret. {timing.previsaoChegada || '--:--'}
                   </button>
@@ -1157,14 +1173,14 @@ export default function MarinaFilaPierView({
               )}
 
               {colId === 'retornaram' && timing.previsaoChegada && (
-                <span className="font-mono tabular-nums text-slate-500">
+                <span className="font-mono tabular-nums text-muted-foreground">
                   Prev. ret. {timing.previsaoChegada}
                 </span>
               )}
             </div>
 
             {colId === 'nopier' && timing.pierWaitMin !== null && timing.pierWaitMin >= 10 && (
-              <span className="text-[10px] font-mono tabular-nums text-slate-500 shrink-0">
+              <span className="text-[10px] font-mono tabular-nums text-muted-foreground shrink-0">
                 {formatDurationCompact(timing.pierWaitMin)} no píer
               </span>
             )}
@@ -1174,16 +1190,16 @@ export default function MarinaFilaPierView({
         {/* Linha 2: Cliente + Status Financeiro + Destino/Passageiros */}
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-1.5">
-            <p className="text-[13px] font-medium text-slate-700 truncate">{clientTitle}</p>
+            <p className="text-[13px] font-medium text-foreground/90 truncate">{clientTitle}</p>
             <FinancialStatusBadge finStatus={finStatus} compact />
           </div>
 
           {(colId === 'agendados' || reserva.destino || reserva.pessoasABordo) && (
-            <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+            <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-muted-foreground">
               {colId === 'agendados' && (
                 <span
                   className={`inline-flex items-center gap-1 font-medium ${
-                    confirmed ? 'text-emerald-700' : 'text-amber-700'
+                    confirmed ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
                   }`}
                 >
                   <span
@@ -1198,7 +1214,7 @@ export default function MarinaFilaPierView({
               {reserva.destino && (
                 <span className="inline-flex items-center gap-1 truncate max-w-[185px]">
                   {colId === 'agendados' && <span aria-hidden="true">·</span>}
-                  <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                  <MapPin className="w-3 h-3 text-muted-foreground shrink-0" />
                   <span className="truncate">{reserva.destino}</span>
                 </span>
               )}
@@ -1211,7 +1227,7 @@ export default function MarinaFilaPierView({
               )}
 
               {reserva.origem === 'passeios_vale' && reserva.marinheiroPiloto && (
-                <span className="inline-flex items-center gap-1 text-teal-700 font-medium truncate max-w-[160px]">
+                <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-medium truncate max-w-[160px]">
                   <span aria-hidden="true">·</span>
                   <Users className="w-3 h-3 shrink-0" />
                   <span className="truncate">{reserva.marinheiroPiloto}</span>
@@ -1228,8 +1244,8 @@ export default function MarinaFilaPierView({
           (colId === 'retornaram' && Number(reserva.abastecimentoLitros) > 0)) && (
           <div className="space-y-1.5">
             {needsFuelPrep && (
-              <div className="bg-amber-50/80 text-amber-900 border border-amber-200/60 rounded-lg px-2.5 py-1 text-[11px] font-medium flex items-center gap-1.5">
-                <Droplets className="w-3 h-3 text-amber-600 shrink-0" />
+              <div className="bg-amber-50/80 text-amber-900 border border-amber-200/70 dark:bg-amber-950/35 dark:text-amber-200 dark:border-amber-800/60 rounded-lg px-2.5 py-1 text-[11px] font-medium flex items-center gap-1.5">
+                <Droplets className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
                 <span>
                   Abastecer{' '}
                   {reserva.combustivelInicial === 'tanque_cheio'
@@ -1240,8 +1256,8 @@ export default function MarinaFilaPierView({
             )}
 
             {acInfo.status === 'com_acessorios' && (
-              <div className="bg-amber-50/75 border border-amber-200/70 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-amber-950 font-medium">
-                <Package className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <div className="bg-amber-50/75 border border-amber-200/70 dark:bg-amber-950/35 dark:border-amber-800/60 dark:text-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-amber-950 font-medium">
+                <Package className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
                 <span className="truncate">
                   {acInfo.items.map((item) => item.shortLabel).join(' · ')}
                 </span>
@@ -1249,15 +1265,15 @@ export default function MarinaFilaPierView({
             )}
 
             {acInfo.status === 'sem_acessorios_confirmado' && (
-              <div className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+              <div className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
                 <Package className="w-3 h-3 shrink-0" />
                 <span>Sem acessórios</span>
               </div>
             )}
 
             {colId === 'retornaram' && Number(reserva.abastecimentoLitros) > 0 && (
-              <div className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 font-mono tabular-nums">
-                <Droplets className="w-3 h-3 text-emerald-600 shrink-0" />
+              <div className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 font-mono tabular-nums">
+                <Droplets className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>{reserva.abastecimentoLitros}L abastecido</span>
               </div>
             )}
@@ -1271,66 +1287,76 @@ export default function MarinaFilaPierView({
 
         {/* Rodapé do Cartão */}
         <div
-          className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2"
+          className="pt-2.5 border-t border-border flex items-center justify-between gap-2"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-1">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={() => onOpenPlano(reserva)}
               title="Ver Plano de Navegação"
-              className="inline-flex items-center gap-1 px-1.5 py-1 -ml-1.5 rounded-md text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="gap-1 -ml-1.5 px-1.5 text-muted-foreground hover:text-foreground"
             >
               <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
               <span>Plano</span>
-            </button>
+            </Button>
 
             {onEditPlano && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => onEditPlano(reserva)}
                 title="Editar plano de navegação"
                 aria-label="Editar plano de navegação"
-                className="p-1 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                className="h-6 w-6 text-muted-foreground hover:text-foreground"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-              </button>
+              </Button>
             )}
 
             {onRemoveReserva && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => onRemoveReserva(reserva)}
                 title="Cancelar ou excluir da fila"
                 aria-label="Cancelar ou excluir da fila"
-                className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                className="h-6 w-6 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              </Button>
             )}
 
             {colId === 'agendados' && canReorder && totalInCol > 1 && (
-              <div className="inline-flex items-center gap-0.5 pl-1 border-l border-slate-200/80">
-                <button
+              <div className="inline-flex items-center gap-0.5 pl-1 border-l border-border">
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-sm"
                   onClick={() => handleMoveItem(reserva.id, 'up')}
                   disabled={isReordering || indexInCol === 0}
                   title="Subir 1 posição na fila"
                   aria-label="Subir 1 posição na fila"
-                  className="p-1 rounded text-slate-400 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
                 >
                   <ArrowUp className="w-3 h-3" />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-sm"
                   onClick={() => handleMoveItem(reserva.id, 'down')}
                   disabled={isReordering || indexInCol === totalInCol - 1}
                   title="Descer 1 posição na fila"
                   aria-label="Descer 1 posição na fila"
-                  className="p-1 rounded text-slate-400 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
                 >
                   <ArrowDown className="w-3 h-3" />
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -1339,18 +1365,21 @@ export default function MarinaFilaPierView({
             {colId === 'agendados' && (
               <>
                 {!confirmed && (
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
+                    size="xs"
                     onClick={() => openConfirmModal(reserva)}
-                    className="h-7 px-2.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-700 transition-colors cursor-pointer"
                     title="Confirmar saída e dados de navegação"
                   >
                     Confirmar
-                  </button>
+                  </Button>
                 )}
                 {reserva.origem === 'passeios_vale' ? (
-                  <button
+                  <Button
                     type="button"
+                    size="xs"
+                    variant={finStatus.blocksLaunch ? 'destructive' : 'default'}
                     onClick={() => {
                       if (finStatus.blocksLaunch) {
                         setBlockedLaunchModal({ reserva, finStatus });
@@ -1358,16 +1387,20 @@ export default function MarinaFilaPierView({
                       }
                       onMarcarSaida(reserva);
                     }}
-                    className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
-                      finStatus.blocksLaunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-700 hover:bg-teal-800'
-                    }`}
+                    className={
+                      finStatus.blocksLaunch
+                        ? ''
+                        : 'bg-teal-700 hover:bg-teal-800 text-white'
+                    }
                     title={finStatus.blocksLaunch ? finStatus.detail : 'Embarcação sempre na água — registrar saída'}
                   >
                     {finStatus.blocksLaunch ? 'Saída (Alerta)' : 'Saída'}
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
+                    size="xs"
+                    variant={finStatus.blocksLaunch ? 'destructive' : 'default'}
                     onClick={() => {
                       if (finStatus.blocksLaunch) {
                         setBlockedLaunchModal({ reserva, finStatus });
@@ -1375,54 +1408,53 @@ export default function MarinaFilaPierView({
                       }
                       onBaixarBarco(reserva);
                     }}
-                    className={`h-7 px-3 rounded-lg text-xs font-medium text-white transition-colors cursor-pointer ${
-                      finStatus.blocksLaunch ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-900 hover:bg-slate-800'
-                    }`}
                     title={finStatus.blocksLaunch ? finStatus.detail : 'Baixar embarcação para o píer'}
                   >
                     {finStatus.blocksLaunch ? 'Baixar (Alerta)' : 'Baixar'}
-                  </button>
+                  </Button>
                 )}
               </>
             )}
 
             {colId === 'nopier' && (
               <>
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="xs"
                   onClick={() => onMarcarSaida(reserva)}
-                  className="h-7 px-2.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-700 transition-colors cursor-pointer"
                 >
                   Saída
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="xs"
                   onClick={() => onOpenChegadaFuel(reserva)}
-                  className="h-7 px-3 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
                 >
                   Chegada
-                </button>
+                </Button>
               </>
             )}
 
             {colId === 'navegando' && (
-              <button
+              <Button
                 type="button"
+                size="xs"
                 onClick={() => onOpenChegadaFuel(reserva)}
-                className="h-7 px-3 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
               >
                 Chegada
-              </button>
+              </Button>
             )}
 
             {colId === 'retornaram' && (
-              <button
+              <Button
                 type="button"
+                size="xs"
                 onClick={() => onSubirBarco(reserva)}
-                className="h-7 px-3 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
               >
                 {reserva.origem === 'passeios_vale' ? 'Finalizar' : 'Subir'}
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -1504,38 +1536,41 @@ export default function MarinaFilaPierView({
   return (
     <div className="w-full max-w-[1600px] mx-auto space-y-4 pb-20">
       {/* 1. CABEÇALHO LIMPO + RELÓGIO AO VIVO + MODO DE VISÃO + DATA */}
-      <header className="pb-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <header className="pb-4 border-b border-border flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl font-semibold tracking-[-0.02em] text-slate-900">
+            <h1 className="text-xl font-semibold tracking-[-0.02em] text-foreground">
               Fila do Píer
             </h1>
 
-            <span
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-xs font-mono tabular-nums text-slate-700"
+            <Badge
+              variant="secondary"
+              className="gap-1.5 px-2 py-0.5 font-mono tabular-nums font-normal"
               title="Horário atual de Brasília"
             >
               {isSocketConnected && isTodaySelected && (
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               )}
               <span>{brasiliaNow.timeLabel}</span>
-            </span>
+            </Badge>
 
             {!isSocketConnected && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="xs"
                 onClick={onRefresh}
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium hover:bg-rose-100 transition-colors cursor-pointer"
+                className="rounded-full bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800/60 gap-1.5"
                 title="Conexão em tempo real offline. Clique para sincronizar."
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Reconectar</span>
-              </button>
+              </Button>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs text-slate-500 tabular-nums">
-            <span className="text-slate-600 font-medium">{formatSubtitleDate(selectedDate)}</span>
+          <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs text-muted-foreground tabular-nums">
+            <span className="text-foreground/85 font-medium">{formatSubtitleDate(selectedDate)}</span>
             <span aria-hidden="true">·</span>
             <span>
               {dayCounters.totalAtivas}{' '}
@@ -1544,7 +1579,7 @@ export default function MarinaFilaPierView({
             {dayCounters.confirmados > 0 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-emerald-700 font-medium">
+                <span className="text-emerald-700 dark:text-emerald-300 font-medium">
                   {dayCounters.confirmados}{' '}
                   {dayCounters.confirmados === 1 ? 'confirmada' : 'confirmadas'}
                 </span>
@@ -1553,7 +1588,7 @@ export default function MarinaFilaPierView({
             {dayCounters.aguardando > 0 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-amber-700 font-medium">
+                <span className="text-amber-700 dark:text-amber-300 font-medium">
                   {dayCounters.aguardando} aguardando
                 </span>
               </>
@@ -1564,10 +1599,10 @@ export default function MarinaFilaPierView({
                 <span
                   className={`font-medium ${
                     forecastPlan.pontualidadePct >= 80
-                      ? 'text-emerald-700'
+                      ? 'text-emerald-700 dark:text-emerald-300'
                       : forecastPlan.pontualidadePct >= 50
-                      ? 'text-amber-700'
-                      : 'text-rose-700'
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-rose-700 dark:text-rose-300'
                   }`}
                   title={`${forecastPlan.descidasNoPrazo} de ${forecastPlan.totalDescidasComPrevisao} descidas no prazo`}
                 >
@@ -1581,107 +1616,117 @@ export default function MarinaFilaPierView({
         {/* Controles à direita: Modo Quadro/Sequência + Data compacta + Hoje + Adicionar */}
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           {/* Seletor de visualização */}
-          <div className="h-9 inline-flex items-center bg-slate-200/65 p-0.5 rounded-lg">
-            <button
+          <div className="h-9 inline-flex items-center bg-muted p-0.5 rounded-lg">
+            <Button
               type="button"
+              size="sm"
+              variant={viewMode === 'kanban' ? 'secondary' : 'ghost'}
               onClick={() => setViewMode('kanban')}
-              className={`h-8 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-8 px-2.5 gap-1.5 rounded-md ${
                 viewMode === 'kanban'
-                  ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
               <span>Quadro</span>
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="sm"
+              variant={viewMode === 'sequencia' ? 'secondary' : 'ghost'}
               onClick={() => setViewMode('sequencia')}
-              className={`h-8 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-8 px-2.5 gap-1.5 rounded-md ${
                 viewMode === 'sequencia'
-                  ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               <ListOrdered className="w-3.5 h-3.5" />
               <span>Sequência</span>
               {kanbanAgendados.length > 0 && (
-                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                   {kanbanAgendados.length}
                 </span>
               )}
-            </button>
+            </Button>
           </div>
 
           <div ref={datePopoverRef} className="relative">
-            <div className="inline-flex items-center h-9 bg-white border border-slate-200/90 rounded-lg shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <button
+            <div className="inline-flex items-center h-9 bg-card border border-border rounded-lg shadow-2xs">
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => {
                   setOpenPopover('none');
                   onSelectDate(addDaysToDateStr(selectedDate, -1));
                 }}
                 aria-label="Dia anterior"
                 title="Dia anterior"
-                className="w-8 h-full inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-l-lg transition-colors cursor-pointer"
+                className="w-8 h-full rounded-r-none rounded-l-lg text-muted-foreground hover:text-foreground"
               >
                 <ChevronLeft className="w-4 h-4" />
-              </button>
+              </Button>
 
               <button
                 type="button"
                 onClick={() => setOpenPopover((prev) => (prev === 'date' ? 'none' : 'date'))}
                 aria-expanded={openPopover === 'date'}
-                className="px-3 h-full inline-flex items-center gap-2 text-xs font-medium text-slate-800 hover:bg-slate-50 border-x border-slate-200/70 transition-colors cursor-pointer"
+                className="px-3 h-full inline-flex items-center gap-2 text-xs font-medium text-foreground hover:bg-muted/50 border-x border-border transition-colors cursor-pointer"
               >
-                <CalendarDays className="w-3.5 h-3.5 text-slate-400" />
+                <CalendarDays className="w-3.5 h-3.5 text-muted-foreground" />
                 <span className="tabular-nums">{formatCompactDateLabel(selectedDate)}</span>
                 {selectedDate === todayStr && (
-                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                  <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
                     Hoje
-                  </span>
+                  </Badge>
                 )}
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
               </button>
 
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => {
                   setOpenPopover('none');
                   onSelectDate(addDaysToDateStr(selectedDate, 1));
                 }}
                 aria-label="Próximo dia"
                 title="Próximo dia"
-                className="w-8 h-full inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-r-lg transition-colors cursor-pointer"
+                className="w-8 h-full rounded-l-none rounded-r-lg text-muted-foreground hover:text-foreground"
               >
                 <ChevronRight className="w-4 h-4" />
-              </button>
+              </Button>
             </div>
 
             {openPopover === 'date' && (
-              <div className="absolute right-0 mt-1.5 w-80 bg-white rounded-xl border border-slate-200 shadow-lg p-3 z-40 space-y-3">
+              <div className="absolute right-0 mt-1.5 w-80 bg-popover text-popover-foreground rounded-xl border border-border shadow-lg p-3 z-40 space-y-3">
                 <div className="flex items-center justify-between">
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-sm"
                     onClick={() => onSelectDate(addDaysToDateStr(selectedDate, -7))}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
                     title="Semana anterior"
                     aria-label="Semana anterior"
                   >
                     <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <span className="text-xs font-semibold text-slate-800">
+                  </Button>
+                  <span className="text-xs font-semibold text-foreground">
                     {formatMonthYearLabel(selectedDate)}
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-sm"
                     onClick={() => onSelectDate(addDaysToDateStr(selectedDate, 7))}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
                     title="Próxima semana"
                     aria-label="Próxima semana"
                   >
                     <ChevronRight className="w-4 h-4" />
-                  </button>
+                  </Button>
                 </div>
 
                 <div className="grid grid-cols-7 gap-1">
@@ -1695,19 +1740,17 @@ export default function MarinaFilaPierView({
                       }}
                       className={`flex flex-col items-center py-2 px-1 rounded-lg transition-colors cursor-pointer ${
                         day.isSelected
-                          ? 'bg-slate-900 text-white'
+                          ? 'bg-primary text-primary-foreground'
                           : day.isToday
-                          ? 'bg-slate-100 text-slate-900 hover:bg-slate-200/70'
-                          : 'text-slate-700 hover:bg-slate-50'
+                          ? 'bg-muted text-foreground hover:bg-muted/80'
+                          : 'text-foreground/80 hover:bg-muted/50'
                       }`}
                     >
                       <span
                         className={`text-[10px] font-medium ${
                           day.isSelected
-                            ? 'text-slate-300'
-                            : day.isWeekend
-                            ? 'text-slate-500'
-                            : 'text-slate-400'
+                            ? 'text-primary-foreground/75'
+                            : 'text-muted-foreground'
                         }`}
                       >
                         {day.weekday}
@@ -1717,10 +1760,10 @@ export default function MarinaFilaPierView({
                         <span
                           className={`text-[10px] font-mono tabular-nums ${
                             day.isSelected
-                              ? 'text-slate-300'
+                              ? 'text-primary-foreground/80'
                               : day.activeCount > 0
-                              ? 'text-slate-500'
-                              : 'text-slate-300'
+                              ? 'text-muted-foreground'
+                              : 'text-muted-foreground/40'
                           }`}
                         >
                           {day.activeCount > 0 ? day.activeCount : '—'}
@@ -1733,7 +1776,7 @@ export default function MarinaFilaPierView({
                   ))}
                 </div>
 
-                <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="pt-2.5 border-t border-border flex items-center justify-between gap-2">
                   {selectedDate !== todayStr ? (
                     <button
                       type="button"
@@ -1741,12 +1784,12 @@ export default function MarinaFilaPierView({
                         onSelectDate(todayStr);
                         setOpenPopover('none');
                       }}
-                      className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
+                      className="text-xs font-medium text-foreground hover:underline cursor-pointer"
                     >
                       Ir para hoje
                     </button>
                   ) : (
-                    <span className="text-[11px] text-slate-400">Exibindo hoje</span>
+                    <span className="text-[11px] text-muted-foreground">Exibindo hoje</span>
                   )}
 
                   <button
@@ -1760,7 +1803,7 @@ export default function MarinaFilaPierView({
                         input.click();
                       }
                     }}
-                    className="text-xs font-medium text-slate-700 hover:text-slate-900 hover:underline underline-offset-2 cursor-pointer"
+                    className="text-xs font-medium text-foreground hover:underline underline-offset-2 cursor-pointer"
                   >
                     Escolher outra data
                   </button>
@@ -1784,33 +1827,36 @@ export default function MarinaFilaPierView({
           </div>
 
           {selectedDate !== todayStr && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => onSelectDate(todayStr)}
-              className="h-9 px-3 rounded-lg bg-white border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer"
+              className="h-9"
             >
               Hoje
-            </button>
+            </Button>
           )}
 
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={onOpenAddFila}
-            className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.08)] transition-colors cursor-pointer"
+            className="h-9 gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Adicionar à fila</span>
-          </button>
+          </Button>
         </div>
       </header>
 
       {/* 1.5 PAINEL DE CONTROLE DE PREVISÃO INTELIGENTE */}
       {hasForecastPulse && (
-        <section className="bg-white rounded-xl border border-slate-200/90 p-3 space-y-2.5">
+        <Card className="bg-card border-border p-3 space-y-2.5 shadow-xs">
           {/* Linha de Pulso e Filtros Rápidos */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] font-semibold text-slate-500 mr-1">
+              <span className="text-[11px] font-semibold text-muted-foreground mr-1">
                 Controle de previsão
               </span>
 
@@ -1823,7 +1869,7 @@ export default function MarinaFilaPierView({
                   className={`h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     previsaoFilter === 'atrasadas'
                       ? 'bg-rose-700 border-rose-700 text-white'
-                      : 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100'
+                      : 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/35 dark:border-rose-800/60 dark:text-rose-200'
                   }`}
                 >
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -1835,10 +1881,10 @@ export default function MarinaFilaPierView({
                 </button>
               ) : (
                 isTodaySelected && (
-                  <span className="h-7 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-medium inline-flex items-center gap-1">
+                  <Badge variant="outline" className="h-7 px-2.5 rounded-lg border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/35 dark:border-emerald-800/60 dark:text-emerald-200 gap-1 font-medium">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>Sem atrasos</span>
-                  </span>
+                  </Badge>
                 )
               )}
 
@@ -1851,7 +1897,7 @@ export default function MarinaFilaPierView({
                   className={`h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     previsaoFilter === 'urgentes'
                       ? 'bg-amber-700 border-amber-700 text-white'
-                      : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                      : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/35 dark:border-amber-800/60 dark:text-amber-200'
                   }`}
                 >
                   <Clock className="w-3.5 h-3.5 shrink-0" />
@@ -1868,7 +1914,7 @@ export default function MarinaFilaPierView({
                   className={`h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     previsaoFilter === 'urgentes'
                       ? 'bg-orange-700 border-orange-700 text-white'
-                      : 'bg-orange-50 border-orange-200 text-orange-900 hover:bg-orange-100'
+                      : 'bg-orange-50 border-orange-200 text-orange-900 hover:bg-orange-100 dark:bg-orange-950/35 dark:border-orange-800/60 dark:text-orange-200'
                   }`}
                 >
                   <span className="tabular-nums">Risco de fila {forecastPlan.riscoFila}</span>
@@ -1885,8 +1931,8 @@ export default function MarinaFilaPierView({
                   }
                   className={`h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     previsaoFilter === 'sem_previsao'
-                      ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200/70'
+                      ? 'bg-primary border-primary text-primary-foreground'
+                      : 'bg-muted border-border text-foreground/80 hover:bg-muted/80'
                   }`}
                 >
                   <span className="tabular-nums">Sem previsão {forecastPlan.semPrevisao}</span>
@@ -1903,8 +1949,8 @@ export default function MarinaFilaPierView({
                     previsaoFilter === 'retornos'
                       ? 'bg-rose-700 border-rose-700 text-white'
                       : forecastPlan.retornosAtrasados > 0
-                      ? 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100'
-                      : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/35 dark:border-rose-800/60 dark:text-rose-200'
+                      : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100 dark:bg-sky-950/35 dark:border-sky-800/60 dark:text-sky-200'
                   }`}
                 >
                   <span className="tabular-nums">
@@ -1922,7 +1968,7 @@ export default function MarinaFilaPierView({
                   onClick={() =>
                     setPrevisaoFilter((prev) => (prev === 'atrasadas' ? 'todas' : 'atrasadas'))
                   }
-                  className="h-7 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-medium tabular-nums transition-colors cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/35 dark:border-rose-800/60 dark:text-rose-200 text-xs font-medium tabular-nums transition-colors cursor-pointer"
                   title="Embarcações já no píer além da previsão de saída"
                 >
                   No píer atrasadas {forecastPlan.noPierAtrasadasSaida}
@@ -1933,32 +1979,33 @@ export default function MarinaFilaPierView({
             {/* Direita: Pico de horário + Ritmo do trator */}
             <div className="flex items-center gap-2 shrink-0">
               {congestedPeak && (
-                <span
-                  className="h-7 px-2.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-900 text-xs font-medium inline-flex items-center gap-1 tabular-nums"
+                <Badge
+                  variant="outline"
+                  className="h-7 px-2.5 rounded-lg bg-orange-50 border-orange-200 text-orange-900 dark:bg-orange-950/35 dark:border-orange-800/60 dark:text-orange-200 font-medium tabular-nums"
                   title={`Faixa de ${congestedPeak.label} tem ${congestedPeak.count} descidas previstas (~${congestedPeak.totalMinutes} min de rampa)`}
                 >
-                  <span>
-                    Pico {congestedPeak.label}: {congestedPeak.count} barcos
-                  </span>
-                </span>
+                  Pico {congestedPeak.label}: {congestedPeak.count} barcos
+                </Badge>
               )}
 
               <div ref={cyclePopoverRef} className="relative">
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="xs"
                   onClick={() => setOpenPopover((prev) => (prev === 'cycle' ? 'none' : 'cycle'))}
                   aria-expanded={openPopover === 'cycle'}
                   title="Tempo médio de ciclo do trator por descida"
-                  className="h-7 px-2.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="gap-1.5"
                 >
-                  <Gauge className="w-3.5 h-3.5 text-slate-400" />
+                  <Gauge className="w-3.5 h-3.5 text-muted-foreground" />
                   <span className="font-mono tabular-nums">{cycleMinutes} min/barco</span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
-                </button>
+                  <ChevronDown className="w-3 h-3 text-muted-foreground" />
+                </Button>
 
                 {openPopover === 'cycle' && (
-                  <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-lg p-1.5 z-40 space-y-0.5">
-                    <span className="block px-2 py-1 text-[11px] font-medium text-slate-500">
+                  <div className="absolute right-0 mt-1.5 w-52 bg-popover text-popover-foreground rounded-xl border border-border shadow-lg p-1.5 z-40 space-y-0.5">
+                    <span className="block px-2 py-1 text-[11px] font-medium text-muted-foreground">
                       Ritmo do trator por descida
                     </span>
                     {CYCLE_MINUTE_OPTIONS.map((opt) => {
@@ -1973,12 +2020,12 @@ export default function MarinaFilaPierView({
                           }}
                           className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
                             active
-                              ? 'bg-slate-100 text-slate-900 font-medium'
-                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                              ? 'bg-muted text-foreground font-medium'
+                              : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                           }`}
                         >
                           <span className="font-mono tabular-nums">{opt} min / barco</span>
-                          {active && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                          {active && <Check className="w-3.5 h-3.5 text-foreground" />}
                         </button>
                       );
                     })}
@@ -1990,49 +2037,50 @@ export default function MarinaFilaPierView({
 
           {/* Faixa Contextual de Ação: Próxima descida + Sincronização de fila */}
           {(nextLaunch || forecastPlan.inversionCount > 0) && (
-            <div className="pt-2.5 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="pt-2.5 border-t border-border flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               {nextLaunch && nextLaunchMeta && (
                 <div className="flex items-center justify-between sm:justify-start gap-2.5 flex-wrap min-w-0">
                   <div className="flex items-center gap-2 min-w-0 flex-wrap text-xs">
-                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                    <span className="text-[11px] font-semibold text-muted-foreground shrink-0">
                       Próxima descida
                     </span>
                     {Number(nextLaunch.posicaoFila) > 0 && (
-                      <span className="font-mono tabular-nums text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      <Badge variant="secondary" className="font-mono tabular-nums px-1.5 py-0">
                         #{nextLaunch.posicaoFila}
-                      </span>
+                      </Badge>
                     )}
                     <button
                       type="button"
                       onClick={() => onOpenDetails(nextLaunch)}
-                      className="font-semibold text-slate-900 hover:underline underline-offset-2 truncate cursor-pointer"
+                      className="font-semibold text-foreground hover:underline underline-offset-2 truncate cursor-pointer"
                     >
                       {nextLaunchMeta.boatTitle}
                     </button>
                     {(nextLaunchMeta.barco?.vaga || nextLaunch.embarcacaoVaga) && (
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-muted-foreground">
                         · Vaga {nextLaunchMeta.barco?.vaga || nextLaunch.embarcacaoVaga}
                       </span>
                     )}
-                    <span className="text-[11px] text-slate-500 truncate max-w-[160px]">
+                    <span className="text-[11px] text-muted-foreground truncate max-w-[160px]">
                       · {nextLaunchMeta.clientTitle}
                     </span>
                     {nextLaunchTiming?.previsaoSaida && (
-                      <span className="font-mono tabular-nums text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                      <Badge variant="outline" className="font-mono tabular-nums text-[11px] px-1.5 py-0 bg-muted/50">
                         Prev. {nextLaunchTiming.previsaoSaida}
-                      </span>
+                      </Badge>
                     )}
                     {nextLaunchTiming?.statusBadge && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded border text-[11px] font-medium tabular-nums ${getBadgeToneClasses(
+                      <Badge
+                        variant="outline"
+                        className={`px-1.5 py-0 text-[11px] font-medium tabular-nums ${getBadgeToneClasses(
                           nextLaunchTiming.statusBadge.tone
                         )}`}
                       >
                         {nextLaunchTiming.statusBadge.label}
-                      </span>
+                      </Badge>
                     )}
                     {forecastPlan.nextBoatOutOfPosition && (
-                      <span className="text-[11px] font-medium text-amber-800">
+                      <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
                         · Prioridade fora da posição #1
                       </span>
                     )}
@@ -2040,44 +2088,46 @@ export default function MarinaFilaPierView({
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {!nextLaunchConfirmed && (
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="xs"
                         onClick={() => openConfirmModal(nextLaunch)}
-                        className="h-7 px-2.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
                       >
                         Confirmar
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
                       onClick={() => onBaixarBarco(nextLaunch)}
-                      className="h-7 px-3 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
                     >
                       Baixar
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
 
               {forecastPlan.inversionCount > 0 && (
                 <div className="flex items-center gap-2 flex-wrap shrink-0 lg:ml-auto">
-                  <span className="text-xs font-medium text-amber-800">
+                  <span className="text-xs font-medium text-amber-800 dark:text-amber-300">
                     Sequência desalinhada ({forecastPlan.inversionCount})
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    size="xs"
                     onClick={handleSyncOrderByForecast}
                     disabled={isReordering}
-                    className="h-7 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    className="gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-[#B69D74]" />
                     <span>{isReordering ? 'Sincronizando...' : 'Sincronizar por previsão'}</span>
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {/* 2. BARRA ÚNICA DE BUSCA, FILTROS E ORDENAÇÃO */}
@@ -2086,19 +2136,19 @@ export default function MarinaFilaPierView({
           <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
             {/* Busca */}
             <div className="relative w-full sm:w-64 lg:w-72">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
+              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+              <Input
                 type="text"
                 placeholder="Buscar barco, cliente ou vaga"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full h-9 bg-white border border-slate-200/90 rounded-lg pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/5 transition-colors"
+                className="h-9 bg-card pl-8 pr-7 text-xs"
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded-md hover:bg-muted transition-colors cursor-pointer"
                   title="Limpar busca"
                   aria-label="Limpar busca"
                 >
@@ -2108,7 +2158,7 @@ export default function MarinaFilaPierView({
             </div>
 
             {/* Segmented Control de Confirmação */}
-            <div className="h-9 inline-flex items-center bg-slate-200/65 p-0.5 rounded-lg shrink-0">
+            <div className="h-9 inline-flex items-center bg-muted p-0.5 rounded-lg shrink-0">
               {[
                 { id: 'todos', label: 'Todos', count: dayCounters.totalAtivas },
                 { id: 'confirmados', label: 'Confirmados', count: dayCounters.confirmados },
@@ -2116,51 +2166,51 @@ export default function MarinaFilaPierView({
               ].map((item) => {
                 const active = confirmacaoFilter === item.id;
                 return (
-                  <button
+                  <Button
                     key={item.id}
                     type="button"
+                    size="sm"
+                    variant={active ? 'secondary' : 'ghost'}
                     onClick={() => setConfirmacaoFilter(item.id as ConfirmacaoFilter)}
-                    className={`h-8 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                    className={`h-8 px-2.5 rounded-md gap-1 whitespace-nowrap ${
                       active
-                        ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                        : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
                     <span>{item.label}</span>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                       {item.count}
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
 
             {/* Popover de Filtros Avançados */}
             <div ref={filtersPopoverRef} className="relative">
-              <button
+              <Button
                 type="button"
+                variant={activeSecondaryFiltersCount > 0 ? 'default' : 'outline'}
+                size="sm"
                 onClick={() => setOpenPopover((prev) => (prev === 'filters' ? 'none' : 'filters'))}
                 aria-expanded={openPopover === 'filters'}
-                className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  activeSecondaryFiltersCount > 0
-                    ? 'bg-slate-900 border-slate-900 text-white'
-                    : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                }`}
+                className="h-9 gap-1.5"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Filtros</span>
                 {activeSecondaryFiltersCount > 0 && (
-                  <span className="text-[11px] font-mono tabular-nums text-slate-300">
+                  <span className="text-[11px] font-mono tabular-nums opacity-80">
                     {activeSecondaryFiltersCount}
                   </span>
                 )}
-              </button>
+              </Button>
 
               {openPopover === 'filters' && (
-                <div className="absolute left-0 mt-1.5 w-72 bg-white rounded-xl border border-slate-200 shadow-lg p-3.5 z-40 space-y-4">
+                <div className="absolute left-0 mt-1.5 w-72 bg-popover text-popover-foreground rounded-xl border border-border shadow-lg p-3.5 z-40 space-y-4">
                   {/* Situação da Previsão */}
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-slate-500 block">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Situação da previsão
                     </span>
                     <div className="space-y-0.5">
@@ -2179,12 +2229,12 @@ export default function MarinaFilaPierView({
                             onClick={() => setPrevisaoFilter(opt.id)}
                             className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-slate-100 text-slate-900 font-medium'
-                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                ? 'bg-muted text-foreground font-medium'
+                                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                             }`}
                           >
                             <span>{opt.label}</span>
-                            {selected && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                            {selected && <Check className="w-3.5 h-3.5 text-foreground" />}
                           </button>
                         );
                       })}
@@ -2193,10 +2243,10 @@ export default function MarinaFilaPierView({
 
                   {/* Tipo de Embarcação */}
                   <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-slate-500 block">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Tipo de embarcação
                     </span>
-                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg">
+                    <div className="grid grid-cols-3 gap-1 bg-muted p-1 rounded-lg">
                       {[
                         { id: 'todos', label: 'Todos' },
                         { id: 'lancha', label: `Lanchas (${dayCounters.lanchas})` },
@@ -2208,8 +2258,8 @@ export default function MarinaFilaPierView({
                           onClick={() => setTipoBarcoFilter(t.id as TipoBarcoFilter)}
                           className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer truncate ${
                             tipoBarcoFilter === t.id
-                              ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-card text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
                           }`}
                         >
                           {t.label}
@@ -2220,7 +2270,7 @@ export default function MarinaFilaPierView({
 
                   {/* Origem */}
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-slate-500 block">Origem</span>
+                    <span className="text-xs font-medium text-muted-foreground block">Origem</span>
                     <div className="space-y-0.5">
                       {origemOptions.map((opt) => {
                         const selected = origemFilter === opt.value;
@@ -2231,12 +2281,12 @@ export default function MarinaFilaPierView({
                             onClick={() => setOrigemFilter(opt.value)}
                             className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-slate-100 text-slate-900 font-medium'
-                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                ? 'bg-muted text-foreground font-medium'
+                                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                             }`}
                           >
                             <span>{opt.label}</span>
-                            {selected && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                            {selected && <Check className="w-3.5 h-3.5 text-foreground" />}
                           </button>
                         );
                       })}
@@ -2245,13 +2295,13 @@ export default function MarinaFilaPierView({
 
                   {/* Situação Financeira */}
                   <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-slate-500 block">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Situação financeira
                     </span>
-                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg">
+                    <div className="grid grid-cols-3 gap-1 bg-muted p-1 rounded-lg">
                       {[
                         { id: 'todos', label: 'Todos' },
-                        { id: 'inadimplentes', label: `Inadimp. (${dayCounters.inadimplentes})` },
+                        { id: 'inadimplentes', label: `Bloqueados (${dayCounters.inadimplentes})` },
                         { id: 'em_dia', label: 'Em dia' }
                       ].map((f) => (
                         <button
@@ -2260,8 +2310,8 @@ export default function MarinaFilaPierView({
                           onClick={() => setFinanceiroFilter(f.id as FinanceiroFilter)}
                           className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer truncate ${
                             financeiroFilter === f.id
-                              ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-card text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
                           }`}
                         >
                           {f.label}
@@ -2272,7 +2322,7 @@ export default function MarinaFilaPierView({
 
                   {/* Requisitos do Passeio */}
                   <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-slate-500 block">
+                    <span className="text-xs font-medium text-muted-foreground block">
                       Requisitos do passeio
                     </span>
                     <div className="space-y-1">
@@ -2281,15 +2331,15 @@ export default function MarinaFilaPierView({
                         onClick={() => setOnlyFuelPrep((v) => !v)}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
                           onlyFuelPrep
-                            ? 'bg-amber-50 border-amber-200 text-amber-900 font-medium'
-                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/35 dark:border-amber-800/60 dark:text-amber-200 font-medium'
+                            : 'bg-card border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                         }`}
                       >
                         <span className="inline-flex items-center gap-1.5">
-                          <Droplets className="w-3.5 h-3.5 text-amber-600" />
+                          <Droplets className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                           <span>Abastecimento prévio</span>
                         </span>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                           {dayCounters.fuelPrep}
                         </span>
                       </button>
@@ -2299,15 +2349,15 @@ export default function MarinaFilaPierView({
                         onClick={() => setOnlyWithAccessories((v) => !v)}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
                           onlyWithAccessories
-                            ? 'bg-amber-50 border-amber-200 text-amber-900 font-medium'
-                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/35 dark:border-amber-800/60 dark:text-amber-200 font-medium'
+                            : 'bg-card border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                         }`}
                       >
                         <span className="inline-flex items-center gap-1.5">
-                          <Package className="w-3.5 h-3.5 text-amber-600" />
+                          <Package className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                           <span>Com acessórios</span>
                         </span>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                           {dayCounters.acessorios}
                         </span>
                       </button>
@@ -2315,7 +2365,7 @@ export default function MarinaFilaPierView({
                   </div>
 
                   {/* Rodapé do Popover */}
-                  <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between">
+                  <div className="pt-2.5 border-t border-border flex items-center justify-between">
                     {activeSecondaryFiltersCount > 0 ? (
                       <button
                         type="button"
@@ -2327,7 +2377,7 @@ export default function MarinaFilaPierView({
                           setOnlyFuelPrep(false);
                           setOnlyWithAccessories(false);
                         }}
-                        className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                        className="text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         Limpar filtros
                       </button>
@@ -2337,7 +2387,7 @@ export default function MarinaFilaPierView({
                     <button
                       type="button"
                       onClick={() => setOpenPopover('none')}
-                      className="text-xs font-medium text-slate-900 hover:text-slate-700 cursor-pointer"
+                      className="text-xs font-medium text-foreground hover:text-foreground/75 cursor-pointer"
                     >
                       Fechar
                     </button>
@@ -2348,87 +2398,97 @@ export default function MarinaFilaPierView({
 
             {/* Atalhos contextuais */}
             {(dayCounters.acessorios > 0 || onlyWithAccessories) && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => setOnlyWithAccessories((v) => !v)}
-                className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`h-9 gap-1.5 ${
                   onlyWithAccessories
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                    ? 'bg-amber-50 border-amber-300 text-amber-900 dark:bg-amber-950/35 dark:border-amber-800/60 dark:text-amber-200'
+                    : ''
                 }`}
               >
-                <Package className="w-3.5 h-3.5 text-amber-600" />
+                <Package className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>Acessórios</span>
-                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                   {dayCounters.acessorios}
                 </span>
-              </button>
+              </Button>
             )}
 
             {(dayCounters.fuelPrep > 0 || onlyFuelPrep) && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => setOnlyFuelPrep((v) => !v)}
-                className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`h-9 gap-1.5 ${
                   onlyFuelPrep
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                    ? 'bg-amber-50 border-amber-300 text-amber-900 dark:bg-amber-950/35 dark:border-amber-800/60 dark:text-amber-200'
+                    : ''
                 }`}
               >
-                <Droplets className="w-3.5 h-3.5 text-amber-600" />
+                <Droplets className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>Abastecer</span>
-                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                   {dayCounters.fuelPrep}
                 </span>
-              </button>
+              </Button>
             )}
 
             {(dayCounters.inadimplentes > 0 || financeiroFilter === 'inadimplentes') && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() =>
                   setFinanceiroFilter((v) => (v === 'inadimplentes' ? 'todos' : 'inadimplentes'))
                 }
-                className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`h-9 gap-1.5 ${
                   financeiroFilter === 'inadimplentes'
-                    ? 'bg-rose-50 border-rose-300 text-rose-900'
-                    : 'bg-white border-rose-200/90 text-rose-700 hover:bg-rose-50'
+                    ? 'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-950/35 dark:border-rose-800/60 dark:text-rose-200'
+                    : 'border-rose-200/90 text-rose-700 hover:bg-rose-50 dark:border-rose-800/60 dark:text-rose-300 dark:hover:bg-rose-950/30'
                 }`}
               >
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                <span>Inadimplentes</span>
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                <span>Bloqueados</span>
                 <span className="text-[11px] font-mono tabular-nums text-rose-500">
                   {dayCounters.inadimplentes}
                 </span>
-              </button>
+              </Button>
             )}
 
             {hasActiveFilters && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={clearAllFilters}
-                className="h-9 px-2 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+                className="h-9 text-muted-foreground hover:text-foreground"
               >
                 Limpar filtros
-              </button>
+              </Button>
             )}
           </div>
 
           {/* Ordenação customizada */}
           <div ref={sortPopoverRef} className="relative shrink-0">
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setOpenPopover((prev) => (prev === 'sort' ? 'none' : 'sort'))}
               aria-expanded={openPopover === 'sort'}
-              className="h-9 px-3 rounded-lg bg-white border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-9 gap-1.5"
             >
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+              <ArrowUpDown className="w-3.5 h-3.5 text-muted-foreground" />
               <span>{sortLabel}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-            </button>
+              <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+            </Button>
 
             {openPopover === 'sort' && (
-              <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-lg p-1 z-40">
+              <div className="absolute right-0 mt-1.5 w-52 bg-popover text-popover-foreground rounded-xl border border-border shadow-lg p-1 z-40">
                 {[
                   { id: 'fila', label: 'Ordem da fila' },
                   { id: 'inteligente', label: 'Prioridade inteligente' },
@@ -2446,12 +2506,12 @@ export default function MarinaFilaPierView({
                       }}
                       className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-slate-100 text-slate-900 font-medium'
-                          : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          ? 'bg-muted text-foreground font-medium'
+                          : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                       }`}
                     >
                       <span>{opt.label}</span>
-                      {selected && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                      {selected && <Check className="w-3.5 h-3.5 text-foreground" />}
                     </button>
                   );
                 })}
@@ -2462,14 +2522,14 @@ export default function MarinaFilaPierView({
 
         {/* Faixa de Alerta Financeiro do Dia */}
         {dayCounters.inadimplentes > 0 && (
-          <div className="px-3.5 py-2 rounded-xl bg-rose-50/85 border border-rose-200/90 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 flex-wrap text-rose-950">
-              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+          <div className="px-3.5 py-2 rounded-xl bg-rose-50/85 border border-rose-200/90 dark:bg-rose-950/30 dark:border-rose-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap text-rose-950 dark:text-rose-200">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
               <span className="font-semibold">
-                {dayCounters.inadimplentes} {dayCounters.inadimplentes === 1 ? 'cliente' : 'clientes'} com pendência/inadimplência hoje
+                {dayCounters.inadimplentes} {dayCounters.inadimplentes === 1 ? 'cliente bloqueado' : 'clientes bloqueados'} hoje
               </span>
               {dayCounters.inadimplentesAgendados > 0 && (
-                <span className="text-rose-800 tabular-nums">
+                <span className="text-rose-800 dark:text-rose-300 tabular-nums">
                   · {dayCounters.inadimplentesAgendados} aguardando descida
                 </span>
               )}
@@ -2480,7 +2540,7 @@ export default function MarinaFilaPierView({
                 type="button"
                 onClick={() => void handleRefreshFinance()}
                 disabled={effectiveRefreshingFinance}
-                className="text-xs font-medium text-rose-800 hover:text-rose-950 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                className="text-xs font-medium text-rose-800 hover:text-rose-950 dark:text-rose-300 dark:hover:text-rose-100 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`w-3 h-3 ${effectiveRefreshingFinance ? 'animate-spin' : ''}`} />
                 <span>Reverificar</span>
@@ -2490,7 +2550,7 @@ export default function MarinaFilaPierView({
                 onClick={() =>
                   setFinanceiroFilter((v) => (v === 'inadimplentes' ? 'todos' : 'inadimplentes'))
                 }
-                className="text-xs font-medium text-rose-900 hover:text-rose-950 hover:underline underline-offset-2 cursor-pointer"
+                className="text-xs font-medium text-rose-900 hover:text-rose-950 dark:text-rose-200 hover:underline underline-offset-2 cursor-pointer"
               >
                 {financeiroFilter === 'inadimplentes' ? 'Mostrar todos' : 'Filtrar'}
               </button>
@@ -2500,14 +2560,14 @@ export default function MarinaFilaPierView({
 
         {/* Faixa Consolidada de Acessórios do Dia */}
         {dayAcessorios.totalReservasComAcessorios > 0 && (
-          <div className="px-3.5 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 flex-wrap text-amber-950">
-              <Package className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          <div className="px-3.5 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 dark:bg-amber-950/30 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap text-amber-950 dark:text-amber-200">
+              <Package className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               <span className="font-medium">
                 Acessórios do dia: {dayAcessoriosSummaryParts.join(' · ')}
               </span>
               {dayAcessorios.pendentesDescidaComAcessorios > 0 && (
-                <span className="text-amber-800 tabular-nums">
+                <span className="text-amber-800 dark:text-amber-300 tabular-nums">
                   · {dayAcessorios.pendentesDescidaComAcessorios}{' '}
                   {dayAcessorios.pendentesDescidaComAcessorios === 1 ? 'pendente' : 'pendentes'} de descida
                 </span>
@@ -2517,7 +2577,7 @@ export default function MarinaFilaPierView({
             <button
               type="button"
               onClick={() => setOnlyWithAccessories((v) => !v)}
-              className="text-xs font-medium text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 cursor-pointer"
+              className="text-xs font-medium text-amber-900 hover:text-amber-950 dark:text-amber-200 hover:underline underline-offset-2 cursor-pointer"
             >
               {onlyWithAccessories ? 'Mostrar todos' : 'Filtrar'}
             </button>
@@ -2580,22 +2640,22 @@ export default function MarinaFilaPierView({
                 }}
                 className={`rounded-xl p-2.5 border flex flex-col min-h-[460px] transition-colors ${
                   isOver
-                    ? 'bg-slate-200/80 border-slate-400'
-                    : 'bg-slate-200/45 border-slate-200/70'
+                    ? 'bg-muted border-primary/50'
+                    : 'bg-muted/50 border-border'
                 }`}
               >
                 <div className="flex items-center justify-between px-1.5 pt-0.5 pb-2.5 gap-2">
-                  <span className="text-[13px] font-semibold text-slate-800 flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-foreground flex items-center gap-2">
                     <span className={`w-1.5 h-1.5 rounded-full ${col.dotClass}`} />
                     <span>{col.title}</span>
                   </span>
                   <div className="flex items-center gap-1.5">
                     {col.lateCount > 0 && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 tabular-nums">
+                      <Badge variant="outline" className="text-[10px] font-medium px-1.5 py-0 bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800/60 tabular-nums">
                         {col.lateCount} atras.
-                      </span>
+                      </Badge>
                     )}
-                    <span className="text-xs font-mono tabular-nums text-slate-400">
+                    <span className="text-xs font-mono tabular-nums text-muted-foreground">
                       {col.items.length}
                     </span>
                   </div>
@@ -2603,7 +2663,7 @@ export default function MarinaFilaPierView({
 
                 <div className="space-y-2.5 flex-1">
                   {col.items.length === 0 ? (
-                    <p className="py-14 px-3 text-center text-xs text-slate-400">
+                    <p className="py-14 px-3 text-center text-xs text-muted-foreground">
                       {hasActiveFilters ? 'Nenhum resultado para os filtros ativos' : col.emptyText}
                     </p>
                   ) : (
@@ -2624,47 +2684,43 @@ export default function MarinaFilaPierView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
               {guardadasList.length > 0 && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant={secondaryDrawer === 'guardadas' ? 'default' : 'outline'}
                   onClick={() =>
                     setSecondaryDrawer((prev) => (prev === 'guardadas' ? 'none' : 'guardadas'))
                   }
-                  className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                    secondaryDrawer === 'guardadas'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50'
-                  }`}
+                  className="gap-1.5"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   <span>Guardadas ({guardadasList.length})</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform ${
                       secondaryDrawer === 'guardadas' ? 'rotate-180' : ''
                     }`}
                   />
-                </button>
+                </Button>
               )}
 
               {canceladasList.length > 0 && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant={secondaryDrawer === 'canceladas' ? 'default' : 'outline'}
                   onClick={() =>
                     setSecondaryDrawer((prev) => (prev === 'canceladas' ? 'none' : 'canceladas'))
                   }
-                  className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                    secondaryDrawer === 'canceladas'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50'
-                  }`}
+                  className="gap-1.5"
                 >
-                  <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                  <XCircle className="w-3.5 h-3.5 text-rose-500" />
                   <span>Canceladas ({canceladasList.length})</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform ${
                       secondaryDrawer === 'canceladas' ? 'rotate-180' : ''
                     }`}
                   />
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -2676,87 +2732,94 @@ export default function MarinaFilaPierView({
                 const posFila = Number(res.posicaoFila) || 0;
 
                 return (
-                  <div
+                  <Card
                     key={res.id}
                     onClick={() => onOpenDetails(res)}
-                    className="p-3.5 rounded-xl border border-slate-200/85 bg-white hover:border-slate-300 transition-colors cursor-pointer space-y-2"
+                    className="p-3.5 border-border bg-card hover:border-foreground/25 transition-colors cursor-pointer space-y-2 shadow-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         {posFila > 0 && (
-                          <span className="text-xs font-mono tabular-nums text-slate-400">
+                          <span className="text-xs font-mono tabular-nums text-muted-foreground">
                             #{posFila}
                           </span>
                         )}
-                        <span className="font-semibold text-sm text-slate-900 truncate">
+                        <span className="font-semibold text-sm text-foreground truncate">
                           {boatTitle}
                         </span>
                       </div>
-                      <span
-                        className={`text-[11px] font-medium px-2 py-0.5 rounded-md ${
+                      <Badge
+                        variant="outline"
+                        className={`text-[11px] font-medium px-2 py-0 ${
                           secondaryDrawer === 'guardadas'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-rose-50 text-rose-700'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-200 dark:border-emerald-800/60'
+                            : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/35 dark:text-rose-200 dark:border-rose-800/60'
                         }`}
                       >
                         {secondaryDrawer === 'guardadas' ? 'Guardada' : 'Cancelada'}
-                      </span>
+                      </Badge>
                     </div>
 
-                    <p className="text-xs text-slate-600 truncate">{clientTitle}</p>
+                    <p className="text-xs text-muted-foreground truncate">{clientTitle}</p>
 
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 pt-2 border-t border-slate-100">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground pt-2 border-t border-border">
                       <div className="font-mono tabular-nums flex items-center gap-1.5 flex-wrap">
                         {res.previsaoSaida && <span>Prev. {res.previsaoSaida}</span>}
                         {res.horaDescida && <span>· Píer {res.horaDescida}</span>}
                         {res.horaSubida && <span>· Subiu {res.horaSubida}</span>}
                         {Number(res.abastecimentoLitros) > 0 && (
-                          <span className="text-emerald-700 font-medium">
+                          <span className="text-emerald-700 dark:text-emerald-300 font-medium">
                             · {res.abastecimentoLitros}L
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="xs"
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenPlano(res);
                           }}
-                          className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+                          className="gap-1 text-muted-foreground hover:text-foreground"
                         >
                           <Compass className="w-3.5 h-3.5 text-[#B69D74]" />
                           <span>Plano</span>
-                        </button>
+                        </Button>
                         {onEditPlano && (
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             onClick={(e) => {
                               e.stopPropagation();
                               onEditPlano(res);
                             }}
                             title="Editar plano de navegação"
-                            className="p-1 rounded text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                            className="h-6 w-6 text-muted-foreground hover:text-foreground"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
-                          </button>
+                          </Button>
                         )}
                         {onRemoveReserva && (
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             onClick={(e) => {
                               e.stopPropagation();
                               onRemoveReserva(res);
                             }}
                             title="Cancelar ou excluir da fila"
-                            className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            className="h-6 w-6 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
-                  </div>
+                  </Card>
                 );
               })}
             </div>
@@ -2782,261 +2845,225 @@ export default function MarinaFilaPierView({
       })()}
 
       {/* 6. MODAL DE CONFIRMAÇÃO RÁPIDA DE SAÍDA */}
-      {confirmTarget && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/60"
-          onClick={() => !isConfirmSaving && setConfirmTarget(null)}
-        >
-          <div
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">Confirmar saída</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {(() => {
+      <Dialog
+        open={Boolean(confirmTarget)}
+        onOpenChange={(open) => {
+          if (!open && !isConfirmSaving) setConfirmTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md p-0 gap-0 overflow-hidden bg-card border-border">
+          <DialogHeader className="px-5 py-4 border-b border-border space-y-1">
+            <DialogTitle className="text-base font-semibold text-foreground">
+              Confirmar saída
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              {confirmTarget
+                ? (() => {
                     const { boatTitle, clientTitle } = getBoatAndClientTitles(confirmTarget);
                     return `${boatTitle} · ${clientTitle}`;
-                  })()}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => !isConfirmSaving && setConfirmTarget(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+                  })()
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
 
-            <form onSubmit={handleConfirmSubmit} className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Previsão saída</label>
-                  <input
-                    type="time"
-                    value={confirmSaida}
-                    onChange={(e) => setConfirmSaida(e.target.value)}
-                    required
-                    className="w-full h-9 bg-white border border-slate-200 rounded-lg px-3 font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Previsão retorno</label>
-                  <input
-                    type="time"
-                    value={confirmChegada}
-                    onChange={(e) => setConfirmChegada(e.target.value)}
-                    required
-                    className="w-full h-9 bg-white border border-slate-200 rounded-lg px-3 font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">Destino previsto</label>
-                <input
-                  type="text"
-                  value={confirmDestino}
-                  onChange={(e) => setConfirmDestino(e.target.value)}
-                  placeholder="Ex: Ilha do Rodeadouro"
+          <form onSubmit={handleConfirmSubmit} className="p-5 space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="confirm-saida" className="text-xs font-medium text-foreground">
+                  Previsão saída
+                </Label>
+                <Input
+                  id="confirm-saida"
+                  type="time"
+                  value={confirmSaida}
+                  onChange={(e) => setConfirmSaida(e.target.value)}
                   required
-                  className="w-full h-9 bg-white border border-slate-200 rounded-lg px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
+                  className="h-9 font-mono font-medium"
                 />
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {DESTINO_SUGESTOES.map((sug) => (
-                    <button
-                      key={sug}
-                      type="button"
-                      onClick={() => setConfirmDestino(sug)}
-                      className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-[11px] font-medium transition-colors cursor-pointer"
-                    >
-                      {sug}
-                    </button>
-                  ))}
-                </div>
               </div>
-
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">Pessoas a bordo</label>
-                <div className="relative">
-                  <Users className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={confirmPessoas}
-                    onChange={(e) => setConfirmPessoas(e.target.value)}
-                    required
-                    className="w-full h-9 bg-white border border-slate-200 rounded-lg pl-9 pr-3 font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmTarget(null)}
-                  disabled={isConfirmSaving}
-                  className="h-9 px-3.5 rounded-lg border border-slate-200 text-slate-700 font-medium hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isConfirmSaving}
-                  className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{isConfirmSaving ? 'Confirmando...' : 'Confirmar saída'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 7. MODAL DE BLOQUEIO FINANCEIRO NA DESCIDA */}
-      {blockedLaunchModal && (() => {
-        const { reserva, finStatus } = blockedLaunchModal;
-        const { boatTitle, clientTitle } = getBoatAndClientTitles(reserva);
-        const blockInfo = finStatus.blockInfo;
-        return (
-          <div
-            className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-slate-950/60"
-            onClick={() => setBlockedLaunchModal(null)}
-          >
-            <div
-              className="bg-white rounded-2xl border border-rose-200 shadow-2xl w-full max-w-md overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="px-5 py-4 border-b border-rose-100 bg-rose-50/70 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
-                    <AlertTriangle className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-rose-950 leading-tight">
-                      Alerta Financeiro — Inadimplência na Descida
-                    </h3>
-                    <p className="text-xs text-rose-800 truncate mt-0.5">
-                      {boatTitle} · {clientTitle}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setBlockedLaunchModal(null)}
-                  className="p-1.5 text-rose-500 hover:text-rose-800 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
-                  aria-label="Fechar"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="p-5 space-y-4 text-xs">
-                <p className="text-slate-700 font-medium leading-relaxed">
-                  {finStatus.detail}
-                </p>
-
-                {blockInfo && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 font-bold text-rose-950">
-                      <span>
-                        {blockInfo.qtdTitulosVencidos} título(s) vencido(s)
-                      </span>
-                      <span className="font-mono text-rose-800">
-                        {Number(blockInfo.totalVencido || 0).toLocaleString('pt-BR', {
-                          style: 'currency',
-                          currency: 'BRL',
-                        })}
-                      </span>
-                    </div>
-                    {blockInfo.oldestDueDate && (
-                      <p className="text-[11px] text-rose-800">
-                        Vencimento mais antigo: <b>{formatDueDateBR(blockInfo.oldestDueDate)}</b>
-                      </p>
-                    )}
-                    {Array.isArray(blockInfo.titulos) && blockInfo.titulos.length > 0 && (
-                      <div className="space-y-1 max-h-40 overflow-y-auto pt-1.5 border-t border-rose-200/70">
-                        {blockInfo.titulos.map((t) => (
-                          <div key={t.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-rose-100">
-                            <span className="truncate font-medium text-slate-800">{t.descricao}</span>
-                            <span className="font-mono font-semibold text-rose-700 shrink-0 text-[11px]">
-                              {formatDueDateBR(t.dataVencimento)} ·{' '}
-                              {Number(t.valor || 0).toLocaleString('pt-BR', {
-                                style: 'currency',
-                                currency: 'BRL',
-                              })}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBlockedLaunchModal(null)}
-                    className="h-9 px-3.5 rounded-lg border border-slate-200 text-slate-700 font-medium hover:bg-slate-50 transition-colors cursor-pointer"
-                  >
-                    Fechar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={effectiveRefreshingFinance}
-                    onClick={async () => {
-                      const fresh = await fetchMarinaFinancialBlocks(true);
-                      if (fresh && !propBoatBlocks) {
-                        setLocalBoatBlocks(fresh);
-                      }
-                      if (propOnRefreshFinance) {
-                        propOnRefreshFinance();
-                      }
-                      const nextFin = getReservationFinancialStatus({
-                        reserva,
-                        client: getCliente(reserva.clienteId),
-                        boatBlocks: fresh || effectiveBoatBlocks,
-                      });
-                      if (!nextFin.blocksLaunch) {
-                        setBlockedLaunchModal(null);
-                      } else {
-                        setBlockedLaunchModal({ reserva, finStatus: nextFin });
-                      }
-                    }}
-                    className="h-9 px-3.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${effectiveRefreshingFinance ? 'animate-spin' : ''}`} />
-                    <span>Reverificar Financeiro</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBlockedLaunchModal(null);
-                      if (reserva.origem === 'passeios_vale') {
-                        onMarcarSaida(reserva);
-                      } else {
-                        onBaixarBarco(reserva);
-                      }
-                    }}
-                    className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <span>
-                      {reserva.origem === 'passeios_vale'
-                        ? 'Registrar Saída Mesmo Assim'
-                        : 'Baixar Mesmo Assim'}
-                    </span>
-                  </button>
-                </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="confirm-chegada" className="text-xs font-medium text-foreground">
+                  Previsão retorno
+                </Label>
+                <Input
+                  id="confirm-chegada"
+                  type="time"
+                  value={confirmChegada}
+                  onChange={(e) => setConfirmChegada(e.target.value)}
+                  required
+                  className="h-9 font-mono font-medium"
+                />
               </div>
             </div>
-          </div>
-        );
-      })()}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="confirm-destino" className="text-xs font-medium text-foreground">
+                Destino previsto
+              </Label>
+              <Input
+                id="confirm-destino"
+                type="text"
+                value={confirmDestino}
+                onChange={(e) => setConfirmDestino(e.target.value)}
+                placeholder="Ex: Ilha do Rodeadouro"
+                required
+                className="h-9"
+              />
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {DESTINO_SUGESTOES.map((sug) => (
+                  <Button
+                    key={sug}
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setConfirmDestino(sug)}
+                    className="text-[11px] font-medium"
+                  >
+                    {sug}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="confirm-pessoas" className="text-xs font-medium text-foreground">
+                Pessoas a bordo
+              </Label>
+              <div className="relative">
+                <Users className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                <Input
+                  id="confirm-pessoas"
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={confirmPessoas}
+                  onChange={(e) => setConfirmPessoas(e.target.value)}
+                  required
+                  className="h-9 pl-9 font-mono font-medium"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-3 border-t border-border flex flex-row items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmTarget(null)}
+                disabled={isConfirmSaving}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isConfirmSaving}
+                className="gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isConfirmSaving ? 'Confirmando...' : 'Confirmar saída'}</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* 7. MODAL DE AVISO FINANCEIRO NA DESCIDA */}
+      <Dialog
+        open={Boolean(blockedLaunchModal)}
+        onOpenChange={(open) => {
+          if (!open) setBlockedLaunchModal(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md p-0 gap-0 overflow-hidden bg-card border-rose-200 dark:border-rose-800/70">
+          {blockedLaunchModal && (() => {
+            const { reserva } = blockedLaunchModal;
+            const { boatTitle, clientTitle } = getBoatAndClientTitles(reserva);
+            return (
+              <>
+                <DialogHeader className="px-5 py-4 border-b border-rose-100 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/35">
+                  <div className="flex items-center gap-2.5 min-w-0 pr-6">
+                    <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-900/60 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 text-left">
+                      <DialogTitle className="text-sm font-bold text-rose-950 dark:text-rose-100 leading-tight">
+                        Aviso — Cliente bloqueado
+                      </DialogTitle>
+                      <DialogDescription className="text-xs text-rose-800 dark:text-rose-300 truncate mt-0.5">
+                        {boatTitle} · {clientTitle}
+                      </DialogDescription>
+                    </div>
+                  </div>
+                </DialogHeader>
+
+                <div className="p-5 space-y-4 text-xs">
+                  <div className="rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/60 dark:bg-rose-950/25 p-3.5 text-rose-950 dark:text-rose-200 font-medium leading-relaxed">
+                    Este cliente está com bloqueio financeiro. Este aviso é apenas informativo e não impede a movimentação da embarcação.
+                  </div>
+
+                  <DialogFooter className="pt-2 border-t border-border flex flex-row flex-wrap items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setBlockedLaunchModal(null)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={effectiveRefreshingFinance}
+                      onClick={async () => {
+                        const fresh = await fetchMarinaFinancialBlocks(true);
+                        if (fresh && !propBoatBlocks) {
+                          setLocalBoatBlocks(fresh);
+                        }
+                        if (propOnRefreshFinance) {
+                          propOnRefreshFinance();
+                        }
+                        const nextFin = getReservationFinancialStatus({
+                          reserva,
+                          client: getCliente(reserva.clienteId),
+                          boatBlocks: fresh || effectiveBoatBlocks,
+                        });
+                        if (!nextFin.blocksLaunch) {
+                          setBlockedLaunchModal(null);
+                        } else {
+                          setBlockedLaunchModal({ reserva, finStatus: nextFin });
+                        }
+                      }}
+                      className="border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/35 dark:text-rose-200 gap-1.5"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${effectiveRefreshingFinance ? 'animate-spin' : ''}`} />
+                      <span>Reverificar</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => {
+                        setBlockedLaunchModal(null);
+                        if (reserva.origem === 'passeios_vale') {
+                          onMarcarSaida(reserva);
+                        } else {
+                          onBaixarBarco(reserva);
+                        }
+                      }}
+                    >
+                      {reserva.origem === 'passeios_vale'
+                        ? 'Confirmar Saída'
+                        : 'Confirmar Descida'}
+                    </Button>
+                  </DialogFooter>
+                </div>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

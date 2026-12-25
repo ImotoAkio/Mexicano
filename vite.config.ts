@@ -3,34 +3,10 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 
 import {defineConfig} from 'vite';
-import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ command }) => {
-  const buildId =
-    command === 'build'
-      ? process.env.APP_BUILD_ID ||
-        `${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 8)}`
-      : 'dev';
-
-  return {
-    define: {
-      __APP_BUILD_ID__: JSON.stringify(buildId),
-    },
-    plugins: [
-      react(),
-      tailwindcss(),
-      {
-        name: 'emit-version-json',
-        apply: 'build' as const,
-        generateBundle() {
-          this.emitFile({
-            type: 'asset',
-            fileName: 'version.json',
-            source: JSON.stringify({ buildId, builtAt: new Date().toISOString() }, null, 2),
-          });
-        },
-      },
-      VitePWA({
+export default defineConfig(async ({ command }) => {
+  const pwaPlugins = command === 'build'
+    ? [(await import('vite-plugin-pwa')).VitePWA({
         registerType: 'autoUpdate',
         injectRegister: false,
         includeAssets: [
@@ -112,7 +88,33 @@ export default defineConfig(({ command }) => {
             },
           ],
         },
-      }),
+      })]
+    : [];
+  const buildId =
+    command === 'build'
+      ? process.env.APP_BUILD_ID ||
+        `${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 8)}`
+      : 'dev';
+
+  return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'emit-version-json',
+        apply: 'build' as const,
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: JSON.stringify({ buildId, builtAt: new Date().toISOString() }, null, 2),
+          });
+        },
+      },
+      ...pwaPlugins,
     ],
     resolve: {
       dedupe: ['react', 'react-dom'],

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense, lazy } from 'react';
+import { io } from 'socket.io-client';
 import {
   Search,
   Bell,
@@ -51,28 +52,82 @@ function FinanceWhatsAppView() {
 }
 
 function FuelWrapper({ operadorNome }: { operadorNome?: string }) {
-  const [fuelData, setFuelData] = useState<any>({ clients: [], boats: [], transacoes: [], reservations: [] });
+  const [fuelData, setFuelData] = useState<any>({ clients: [], boats: [], transacoes: [], reservations: [], passeiosValeEmbarcacoes: [], contasBancarias: [] });
+  const syncTimerRef = useRef<number | null>(null);
 
-  const loadData = () => {
-    setFuelData({
+  const loadData = useCallback(() => {
+    setFuelData((prev: any) => ({
+      ...prev,
       clients: clientDB.getAll(),
       boats: boatDB.getAll(),
-      transacoes: [],
-      reservations: []
-    });
+    }));
     const token = localStorage.getItem('admin_token');
     if (!token) return;
-    fetch('/api/financeiro/transacoes', {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then(r => r.json())
-      .then(transacoes => setFuelData((prev: any) => ({ ...prev, transacoes })))
-      .catch(console.error);
-  };
+    const headers = { Authorization: `Bearer ${token}` };
+    Promise.all([
+      fetch('/api/financeiro/transacoes', { headers }).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch('/api/db/pull', { headers }).then(r => r.ok ? r.json() : null).catch(() => null),
+    ]).then(([transacoes, dbData]) => {
+      setFuelData((prev: any) => ({
+        ...prev,
+        clients: dbData?.clients || prev.clients || clientDB.getAll(),
+        boats: dbData?.boats || prev.boats || boatDB.getAll(),
+        transacoes: Array.isArray(transacoes) ? transacoes : (dbData?.transacoes || []),
+        reservations: dbData?.reservations || prev.reservations || [],
+        passeiosValeEmbarcacoes: dbData?.passeiosValeEmbarcacoes || prev.passeiosValeEmbarcacoes || [],
+        contasBancarias: dbData?.contasBancarias || prev.contasBancarias || [],
+      }));
+    }).catch(console.error);
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+
+    const scheduleReload = () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        loadData();
+      }, 250);
+    };
+
+    window.addEventListener('finance_updated', scheduleReload);
+    window.addEventListener('db_updated', scheduleReload);
+    window.addEventListener('db_synced', scheduleReload);
+
+    const token = localStorage.getItem('admin_token');
+    let socket: any = null;
+    if (token) {
+      try {
+        socket = io('/', {
+          path: '/socket.io',
+          auth: { token },
+          transports: ['polling', 'websocket'],
+          reconnection: true,
+        });
+        socket.on('finance_updated', scheduleReload);
+        socket.on('fuel_faturas_updated', scheduleReload);
+        socket.on('fuel_partners_config_updated', scheduleReload);
+        socket.on('marina_update', scheduleReload);
+        socket.on('marina_caixa_update', scheduleReload);
+      } catch (err) {
+        console.warn('Erro ao conectar socket em FuelWrapper:', err);
+      }
+    }
+
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      window.removeEventListener('finance_updated', scheduleReload);
+      window.removeEventListener('db_updated', scheduleReload);
+      window.removeEventListener('db_synced', scheduleReload);
+      if (socket) socket.disconnect();
+    };
+  }, [loadData]);
 
   return (
     <AdminFuelPage

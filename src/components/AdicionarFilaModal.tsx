@@ -50,7 +50,7 @@ export default function AdicionarFilaModal({
   onClose,
   onSuccess,
   targetDate,
-  allowFinancialOverride = false,
+  allowFinancialOverride = true,
 }: AdicionarFilaModalProps) {
   const [tipo, setTipo] = useState<'marina' | 'avulso'>('marina');
 
@@ -154,7 +154,7 @@ export default function AdicionarFilaModal({
         badge: (
           <div className="flex items-center gap-1">
             {bBlock?.isBoatWideBlock && (
-              <Badge variant="destructive" className="text-[9px] uppercase">Bloqueada</Badge>
+              <Badge variant="destructive" className="text-[9px] uppercase">Cliente bloqueado</Badge>
             )}
             <Badge variant="warning" className="text-[9px] uppercase">Marina</Badge>
           </div>
@@ -225,15 +225,9 @@ export default function AdicionarFilaModal({
     return null;
   }, [tipo, selectedBoatId, selectedClienteId, boatBlocks]);
 
-  const isHardBlocked = Boolean(activeBlockInfo?.blocked) && !allowFinancialOverride;
-
   const handleSubmit = async (action: 'save' | 'print') => {
     setErrorMsg('');
-
-    if (isHardBlocked) {
-      setErrorMsg(activeBlockInfo?.motivo || 'Embarcação bloqueada por pendência financeira.');
-      return;
-    }
+    void allowFinancialOverride;
 
     if (tipo === 'marina' && !selectedBoatId) {
       setErrorMsg('Selecione uma embarcação da marina.');
@@ -736,37 +730,18 @@ export default function AdicionarFilaModal({
         </div>
 
         {activeBlockInfo?.blocked && (
-          <div className="mx-6 mb-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-900 dark:text-rose-200 space-y-2 shrink-0">
+          <div className="mx-6 mb-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-900 dark:text-rose-200 space-y-1 shrink-0">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
               <div>
                 <div className="text-xs font-extrabold uppercase tracking-wider">
-                  {allowFinancialOverride
-                    ? 'Alerta Financeiro — Embarcação/Cliente Inadimplente'
-                    : 'Bloqueio Financeiro — Descida Impedida'}
+                  Aviso — Cliente bloqueado
                 </div>
-                <p className="text-xs font-medium mt-0.5 opacity-90">{activeBlockInfo.motivo}</p>
-                {allowFinancialOverride && (
-                  <p className="text-[11px] font-semibold mt-1 text-rose-800 dark:text-rose-300">
-                    Movimentação liberada para a gerência da marina. Confira com o financeiro antes de autorizar a descida.
-                  </p>
-                )}
+                <p className="text-xs font-medium mt-0.5 opacity-90">
+                  Este cliente está com bloqueio financeiro. Apenas informativo — a inclusão na fila e a movimentação da embarcação continuam liberadas.
+                </p>
               </div>
             </div>
-            {Array.isArray(activeBlockInfo.titulos) && activeBlockInfo.titulos.length > 0 && (
-              <div className="pl-6 space-y-1">
-                {activeBlockInfo.titulos.slice(0, 4).map((t: any) => (
-                  <div key={t.id} className="text-[11px] bg-card/80 border border-rose-500/25 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
-                    <span className="truncate font-semibold text-foreground">
-                      {t.descricao} <span className="text-rose-600 dark:text-rose-400 font-normal">({t.empresa || 'Financeiro'})</span>
-                    </span>
-                    <span className="shrink-0 font-mono font-bold text-rose-700 dark:text-rose-400">
-                      Venc. {t.dataVencimento ? t.dataVencimento.split('-').reverse().join('/') : '—'} • R$ {Number(t.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
@@ -781,21 +756,21 @@ export default function AdicionarFilaModal({
               variant="outline"
               size="sm"
               onClick={() => handleSubmit('save')}
-              disabled={loading || isHardBlocked}
+              disabled={loading}
             >
               {loading && loadingAction === 'save' ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <ArrowDownCircle className="w-4 h-4" />
               )}
-              <span>{activeBlockInfo?.blocked && allowFinancialOverride ? 'Adicionar na Fila (c/ Alerta)' : 'Adicionar na Fila'}</span>
+              <span>{activeBlockInfo?.blocked ? 'Adicionar na Fila (c/ Aviso)' : 'Adicionar na Fila'}</span>
             </Button>
 
             <Button
               type="button"
               size="sm"
               onClick={() => handleSubmit('print')}
-              disabled={loading || isHardBlocked}
+              disabled={loading}
             >
               {loading && loadingAction === 'print' ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

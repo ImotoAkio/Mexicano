@@ -34,6 +34,19 @@ import {
   DEFAULT_FLEET_RULES
 } from '../utils/boatRules';
 import BoatOperationRulesEditor from './shared/BoatOperationRulesEditor';
+import {
+  Button,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  toast,
+  useConfirm,
+} from './ui';
 
 interface SettingsPageProps {
   operadorNome?: string;
@@ -41,6 +54,7 @@ interface SettingsPageProps {
 }
 
 export default function SettingsPage({ operadorNome = 'Operador', showToast }: SettingsPageProps) {
+  const { confirm, ConfirmDialogElement } = useConfirm();
   // Password State
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -295,7 +309,7 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
     if (!file) return;
 
     if (file.size > 5 * 1024 * 1024) {
-      alert('A imagem deve ser menor que 5MB.');
+      toast.error('A imagem deve ser menor que 5MB.');
       return;
     }
 
@@ -319,8 +333,15 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
     reader.readAsDataURL(file);
   };
 
-  const handleResetLogo = () => {
-    if (confirm('Deseja restaurar a logo padrão da marca?')) {
+  const handleResetLogo = async () => {
+    const ok = await confirm({
+      title: 'Restaurar logo padrão?',
+      description: 'Deseja restaurar a logo padrão da marca na barra lateral?',
+      confirmLabel: 'Restaurar',
+      cancelLabel: 'Cancelar',
+      variant: 'destructive',
+    });
+    if (ok) {
       localStorage.removeItem('custom_sidebar_logo');
       setCustomLogo(null);
       window.dispatchEvent(new Event('sidebar_logo_updated'));
@@ -332,6 +353,7 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
         body: JSON.stringify({ configs: { custom_sidebar_logo: '' } })
       }).catch(err => console.warn('[Settings] Failed to reset logo in backend:', err));
       if (showToast) showToast('Logo padrão restaurada com sucesso!', 'info');
+      else toast.info('Logo padrão restaurada com sucesso!');
     }
   };
 
@@ -352,26 +374,26 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
     <div className="max-w-5xl mx-auto space-y-6 pb-16 font-sans">
       
       {/* Header Banner - Super Neutral Executive Style */}
-      <div className="bg-white rounded-2xl p-6 sm:p-7 border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-card rounded-2xl p-6 sm:p-7 border border-border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <span className="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-xs font-semibold rounded-full border border-slate-200 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-slate-500" /> Painel de Configurações
+            <span className="px-2.5 py-0.5 bg-muted text-muted-foreground text-xs font-semibold rounded-full border border-border flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" /> Painel de Configurações
             </span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Configurações do Sistema</h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5 max-w-xl">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Configurações do Sistema</h1>
+          <p className="text-muted-foreground text-xs sm:text-sm mt-0.5 max-w-xl">
             Gerencie a segurança da sua conta, personalize o logotipo da barra lateral e defina suas preferências operacionais.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-xl shrink-0">
-          <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm">
+        <div className="flex items-center gap-3 bg-muted/60 border border-border px-4 py-2.5 rounded-xl shrink-0">
+          <div className="w-9 h-9 rounded-full bg-muted text-foreground flex items-center justify-center font-bold text-sm border border-border">
             {operadorNome.charAt(0).toUpperCase()}
           </div>
           <div>
-            <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Usuário Conectado</p>
-            <p className="text-xs font-bold text-slate-800 leading-none mt-0.5">{operadorNome}</p>
+            <p className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Usuário Conectado</p>
+            <p className="text-xs font-bold text-foreground leading-none mt-0.5">{operadorNome}</p>
           </div>
         </div>
       </div>
@@ -380,95 +402,95 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
         {/* Card 1: Alterar Senha */}
-        <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-card rounded-2xl p-6 border border-border shadow-xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-3 mb-5 pb-4 border-b border-slate-100">
-              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200 shrink-0">
+            <div className="flex items-center gap-3 mb-5 pb-4 border-b border-border/70">
+              <div className="w-9 h-9 rounded-xl bg-muted text-foreground flex items-center justify-center border border-border shrink-0">
                 <Lock className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-slate-900">Segurança & Alteração de Senha</h2>
-                <p className="text-xs text-slate-500">Mantenha sua conta segura atualizando sua senha periodicamente.</p>
+                <h2 className="text-base font-bold text-foreground">Segurança & Alteração de Senha</h2>
+                <p className="text-xs text-muted-foreground">Mantenha sua conta segura atualizando sua senha periodicamente.</p>
               </div>
             </div>
 
             <form onSubmit={handleChangePassword} className="space-y-4">
               {passwordError && (
-                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+                <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold rounded-xl flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
                   {passwordError}
                 </div>
               )}
 
               {passwordSuccess && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-xl flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold rounded-xl flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   Senha alterada com sucesso! Suas novas credenciais estão ativas.
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-foreground uppercase tracking-wider">
                   Senha Atual
-                </label>
+                </Label>
                 <div className="relative">
-                  <input 
-                    type={showCurrentPassword ? "text" : "password"} 
-                    value={currentPassword} 
-                    onChange={(e) => setCurrentPassword(e.target.value)} 
-                    placeholder="Digite sua senha atual" 
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-slate-400 focus:bg-white outline-none transition-all pr-10"
+                  <Input
+                    type={showCurrentPassword ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Digite sua senha atual"
+                    className="h-10 bg-muted/40 rounded-xl text-sm font-medium pr-10"
                   />
-                  <button 
-                    type="button" 
-                    onClick={() => setShowCurrentPassword(!showCurrentPassword)} 
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1 cursor-pointer"
                   >
                     {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-foreground uppercase tracking-wider">
                   Nova Senha
-                </label>
+                </Label>
                 <div className="relative">
-                  <input 
-                    type={showNewPassword ? "text" : "password"} 
-                    value={newPassword} 
-                    onChange={(e) => setNewPassword(e.target.value)} 
-                    placeholder="No mínimo 6 caracteres" 
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-slate-400 focus:bg-white outline-none transition-all pr-10"
+                  <Input
+                    type={showNewPassword ? "text" : "password"}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="No mínimo 6 caracteres"
+                    className="h-10 bg-muted/40 rounded-xl text-sm font-medium pr-10"
                   />
-                  <button 
-                    type="button" 
-                    onClick={() => setShowNewPassword(!showNewPassword)} 
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword(!showNewPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1 cursor-pointer"
                   >
                     {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-foreground uppercase tracking-wider">
                   Confirmar Nova Senha
-                </label>
-                <input 
-                  type="password" 
-                  value={confirmPassword} 
-                  onChange={(e) => setConfirmPassword(e.target.value)} 
-                  placeholder="Repita a nova senha" 
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-slate-400 focus:bg-white outline-none transition-all"
+                </Label>
+                <Input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repita a nova senha"
+                  className="h-10 bg-muted/40 rounded-xl text-sm font-medium"
                 />
               </div>
 
               <div className="pt-2">
-                <button 
-                  type="submit" 
-                  disabled={isChangingPassword} 
-                  className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl transition-all shadow-xs disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+                <Button
+                  type="submit"
+                  disabled={isChangingPassword}
+                  className="w-full h-10 font-bold text-xs rounded-xl"
                 >
                   {isChangingPassword ? (
                     <>
@@ -479,36 +501,36 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
                       <Key className="w-3.5 h-3.5" /> Atualizar Senha
                     </>
                   )}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
         </div>
 
         {/* Card 2: Personalização da Logo */}
-        <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-card rounded-2xl p-6 border border-border shadow-xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-3 mb-5 pb-4 border-b border-slate-100">
-              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200 shrink-0">
+            <div className="flex items-center gap-3 mb-5 pb-4 border-b border-border/70">
+              <div className="w-9 h-9 rounded-xl bg-muted text-foreground flex items-center justify-center border border-border shrink-0">
                 <ImageIcon className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-slate-900">Personalização da Logo da Sidebar</h2>
-                <p className="text-xs text-slate-500">Defina o logotipo da marina exibido no topo da barra lateral.</p>
+                <h2 className="text-base font-bold text-foreground">Personalização da Logo da Sidebar</h2>
+                <p className="text-xs text-muted-foreground">Defina o logotipo da marina exibido no topo da barra lateral.</p>
               </div>
             </div>
 
-            {/* Neutral Light Preview Box */}
-            <div className="bg-slate-50 rounded-xl p-5 border border-slate-200 flex flex-col items-center justify-center gap-3 mb-5">
-              <div className="h-14 w-36 flex items-center justify-center border border-slate-200 rounded-xl p-2 bg-white shadow-2xs">
+            {/* Neutral Preview Box */}
+            <div className="bg-muted/50 rounded-xl p-5 border border-border flex flex-col items-center justify-center gap-3 mb-5">
+              <div className="h-14 w-36 flex items-center justify-center border border-border rounded-xl p-2 bg-card shadow-2xs">
                 <Logo className="h-10 w-auto text-[#B69D74]" editable={false} />
               </div>
               <div className="text-center">
-                <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold ${customLogo ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-200 text-slate-700 border border-slate-300'}`}>
+                <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold ${customLogo ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800' : 'bg-muted text-foreground border border-border'}`}>
                   <ShieldCheck className="w-3.5 h-3.5" />
                   {customLogo ? 'Logo Customizada Ativa' : 'Logo Padrão da Marca'}
                 </span>
-                <p className="text-slate-400 text-[11px] mt-1.5">
+                <p className="text-muted-foreground text-[11px] mt-1.5">
                   Formato aceito: PNG, JPG ou SVG (fundo transparente recomendado).
                 </p>
               </div>
@@ -516,26 +538,27 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
 
             {/* Action Buttons */}
             <div className="space-y-2.5">
-              <label className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer">
-                <Upload className="w-3.5 h-3.5 text-slate-300" />
+              <label className="w-full h-10 bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
                 Upload de Nova Logo
-                <input 
-                  type="file" 
-                  onChange={handleLogoUpload} 
-                  accept="image/*" 
-                  className="hidden" 
+                <input
+                  type="file"
+                  onChange={handleLogoUpload}
+                  accept="image/*"
+                  className="hidden"
                 />
               </label>
 
               {customLogo && (
-                <button 
-                  type="button" 
-                  onClick={handleResetLogo} 
-                  className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleResetLogo}
+                  className="w-full h-9 font-bold text-xs rounded-xl"
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
+                  <RefreshCw className="w-3.5 h-3.5" />
                   Restaurar Logo Padrão
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -544,188 +567,185 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
       </div>
 
       {/* Section 3: Preferências do Sistema */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
+      <div className="bg-card rounded-2xl p-6 border border-border shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border/70 mb-5">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-muted text-foreground flex items-center justify-center border border-border shrink-0">
               <Sliders className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Preferências & Futuros Ajustes</h2>
-              <p className="text-xs text-slate-500">Configure os comportamentos visuais e operacionais padrão da sua conta.</p>
+              <h2 className="text-base font-bold text-foreground">Preferências & Futuros Ajustes</h2>
+              <p className="text-xs text-muted-foreground">Configure os comportamentos visuais e operacionais padrão da sua conta.</p>
             </div>
           </div>
-          <button 
-            type="button" 
-            onClick={handleSavePreferences} 
-            className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+          <Button
+            type="button"
+            onClick={handleSavePreferences}
+            size="sm"
+            className="font-bold text-xs rounded-xl"
           >
             <Save className="w-3.5 h-3.5" /> Salvar Preferências
-          </button>
+          </Button>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Visualização Padrão */}
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+          <div className="p-4 bg-muted/40 border border-border rounded-xl">
+            <Label className="block text-xs font-bold text-foreground uppercase tracking-wider mb-2">
               Visualização Padrão das Embarcações
-            </label>
+            </Label>
             <div className="flex gap-2.5">
-              <button 
-                type="button" 
-                onClick={() => setDefaultViewMode('kanban')} 
-                className={`flex-1 p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${defaultViewMode === 'kanban' ? 'bg-slate-800 text-white border-slate-800 shadow-2xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+              <Button
+                type="button"
+                variant={defaultViewMode === 'kanban' ? 'default' : 'outline'}
+                onClick={() => setDefaultViewMode('kanban')}
+                className="flex-1 h-9 rounded-xl text-xs font-bold"
               >
                 <Kanban className="w-3.5 h-3.5" /> Modo Kanban
-              </button>
-              <button 
-                type="button" 
-                onClick={() => setDefaultViewMode('lista')} 
-                className={`flex-1 p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${defaultViewMode === 'lista' ? 'bg-slate-800 text-white border-slate-800 shadow-2xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+              </Button>
+              <Button
+                type="button"
+                variant={defaultViewMode === 'lista' ? 'default' : 'outline'}
+                onClick={() => setDefaultViewMode('lista')}
+                className="flex-1 h-9 rounded-xl text-xs font-bold"
               >
                 <LayoutGrid className="w-3.5 h-3.5" /> Modo Tabela Lista
-              </button>
+              </Button>
             </div>
           </div>
 
           {/* Som de Alerta */}
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+          <div className="p-4 bg-muted/40 border border-border rounded-xl flex items-center justify-between gap-4">
             <div>
-              <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">Alertas Sonoros</p>
-              <p className="text-slate-500 text-xs mt-0.5">Emitir sinal de áudio ao receber novas solicitações de subida/descida.</p>
+              <p className="text-xs font-bold text-foreground uppercase tracking-wider">Alertas Sonoros</p>
+              <p className="text-muted-foreground text-xs mt-0.5">Emitir sinal de áudio ao receber novas solicitações de subida/descida.</p>
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input 
-                type="checkbox" 
-                checked={soundAlerts} 
-                onChange={(e) => setSoundAlerts(e.target.checked)} 
-                className="sr-only peer" 
-              />
-              <div className="w-10 h-5.5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-slate-800"></div>
-            </label>
+            <Switch
+              checked={soundAlerts}
+              onCheckedChange={setSoundAlerts}
+              aria-label="Alertas sonoros"
+            />
           </div>
         </div>
       </div>
 
       {/* Section 4: Horímetros & Intervalos de Revisão */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-6">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+      <div className="bg-card rounded-2xl p-6 border border-border shadow-xs space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border/70">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center border border-blue-200 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 flex items-center justify-center border border-sky-200 dark:border-sky-800 shrink-0">
               <Clock className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Alertas & Intervalos de Revisão Programada</h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="text-base font-bold text-foreground">Alertas & Intervalos de Revisão Programada</h2>
+              <p className="text-xs text-muted-foreground">
                 Defina após quantas horas de uso as embarcações exibem o alerta de tempo de revisão programada.
               </p>
             </div>
           </div>
-          <button 
-            type="button" 
-            onClick={handleSaveHorimetroSettings} 
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleSaveHorimetroSettings}
+            className="font-bold text-xs rounded-xl"
           >
             <Save className="w-3.5 h-3.5" /> Salvar Regras de Revisão
-          </button>
+          </Button>
         </div>
 
         {/* Global Default Hours for Lanchas & Jets */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+          <div className="p-4 bg-muted/40 border border-border rounded-xl space-y-2">
             <div className="flex items-center gap-2">
-              <Ship className="w-4 h-4 text-blue-600" />
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              <Ship className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              <Label className="text-xs font-bold text-foreground uppercase tracking-wider">
                 Intervalo Padrão - Lanchas (Horas)
-              </label>
+              </Label>
             </div>
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 type="number"
                 min="1"
                 value={horimetroSettings.intervaloPadraoLancha}
                 onChange={(e) => setHorimetroSettings({ ...horimetroSettings, intervaloPadraoLancha: Number(e.target.value) || 50 })}
-                className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl font-mono text-sm font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                className="bg-card font-mono text-sm font-bold"
               />
-              <span className="text-xs font-bold text-slate-500">horas</span>
+              <span className="text-xs font-bold text-muted-foreground">horas</span>
             </div>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-muted-foreground">
               Exibe alerta de revisão quando a lancha rodar este limite de horas desde a última revisão.
             </p>
           </div>
 
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+          <div className="p-4 bg-muted/40 border border-border rounded-xl space-y-2">
             <div className="flex items-center gap-2">
-              <Ship className="w-4 h-4 text-cyan-600" />
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              <Ship className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <Label className="text-xs font-bold text-foreground uppercase tracking-wider">
                 Intervalo Padrão - Jets Ski (Horas)
-              </label>
+              </Label>
             </div>
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 type="number"
                 min="1"
                 value={horimetroSettings.intervaloPadraoJet}
                 onChange={(e) => setHorimetroSettings({ ...horimetroSettings, intervaloPadraoJet: Number(e.target.value) || 50 })}
-                className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl font-mono text-sm font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                className="bg-card font-mono text-sm font-bold"
               />
-              <span className="text-xs font-bold text-slate-500">horas</span>
+              <span className="text-xs font-bold text-muted-foreground">horas</span>
             </div>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-muted-foreground">
               Intervalo geral para jets que não possuírem regra de modelo específico abaixo.
             </p>
           </div>
         </div>
 
         {/* Model Specific Jet Rules */}
-        <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
+        <div className="p-5 bg-muted/40 border border-border rounded-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+              <h3 className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 text-amber-500" />
                 Intervalos Específicos por Modelo de Jet Ski
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-muted-foreground mt-0.5">
                 Modelos de jet ski possuem autonomias e exigências de revisão distintas.
               </p>
             </div>
           </div>
 
           {/* Form to add model exception */}
-          <form onSubmit={handleAddModeloJet} className="flex flex-wrap items-end gap-3 bg-white p-3 rounded-xl border border-slate-200">
-            <div className="flex-1 min-w-[180px]">
-              <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+          <form onSubmit={handleAddModeloJet} className="flex flex-wrap items-end gap-3 bg-card p-3 rounded-xl border border-border">
+            <div className="flex-1 min-w-[180px] space-y-1">
+              <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                 Nome do Modelo
-              </label>
-              <input
+              </Label>
+              <Input
                 type="text"
                 value={novoModeloJet}
                 onChange={(e) => setNovoModeloJet(e.target.value)}
                 placeholder="Ex: WAKE 170, RXT 300, VX 1100..."
-                className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none uppercase"
+                className="h-9 text-xs bg-muted/40 uppercase"
               />
             </div>
 
-            <div className="w-32">
-              <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+            <div className="w-32 space-y-1">
+              <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                 Horas Revisão
-              </label>
-              <input
+              </Label>
+              <Input
                 type="number"
                 min="1"
                 value={novoHorasJet}
                 onChange={(e) => setNovoHorasJet(e.target.value === '' ? '' : Number(e.target.value))}
                 placeholder="50"
-                className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg font-mono font-bold focus:ring-2 focus:ring-blue-500 outline-none"
+                className="h-9 text-xs bg-muted/40 font-mono font-bold"
               />
             </div>
 
-            <button
-              type="submit"
-              className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-lg transition-all flex items-center gap-1 cursor-pointer"
-            >
+            <Button type="submit" size="sm" className="h-9 font-bold text-xs rounded-lg">
               <Plus className="w-4 h-4" /> Adicionar Modelo
-            </button>
+            </Button>
           </form>
 
           {/* List of registered jet model rules */}
@@ -733,23 +753,25 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
             {Object.entries(horimetroSettings.intervalosPorModeloJet || {}).map(([modelo, horas]) => (
               <div
                 key={modelo}
-                className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between shadow-2xs"
+                className="p-3 bg-card border border-border rounded-xl flex items-center justify-between shadow-2xs"
               >
                 <div>
-                  <span className="text-xs font-bold text-slate-900 tracking-wide">{modelo}</span>
-                  <div className="text-[11px] font-mono text-cyan-700 font-bold mt-0.5">
+                  <span className="text-xs font-bold text-foreground tracking-wide">{modelo}</span>
+                  <div className="text-[11px] font-mono text-teal-700 dark:text-teal-400 font-bold mt-0.5">
                     Revisão a cada <span className="text-sm font-extrabold">{horas} h</span>
                   </div>
                 </div>
 
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-sm"
                   onClick={() => handleRemoveModeloJet(modelo)}
-                  className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                  className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                   title="Remover regra deste modelo"
                 >
                   <Trash2 className="w-4 h-4" />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -759,25 +781,26 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
       </div>
 
       {/* Section 5: Regras Operacionais & Reserva por Embarcação */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+      <div className="bg-card rounded-2xl p-6 border border-border shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border/70">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-200 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 flex items-center justify-center border border-amber-200 dark:border-amber-800 shrink-0">
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Regras de Agendamento por Embarcação (Portal do Sócio)</h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="text-base font-bold text-foreground">Regras de Agendamento por Embarcação (Portal do Sócio)</h2>
+              <p className="text-xs text-muted-foreground">
                 Configure livremente limites de reservas ativas, cotas de fim de semana (ex: M62) e bloqueios por embarcação.
               </p>
             </div>
           </div>
 
-          <button
+          <Button
             type="button"
+            size="sm"
             disabled={!selectedRuleBoatId || isSavingBoatRules}
             onClick={handleSaveBoatRules}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+            className="font-bold text-xs rounded-xl shrink-0"
           >
             {isSavingBoatRules ? (
               <>
@@ -788,11 +811,11 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
                 <Save className="w-3.5 h-3.5" /> Salvar Regras da Embarcação
               </>
             )}
-          </button>
+          </Button>
         </div>
 
         {boatsList.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-200">
+          <div className="p-6 text-center text-xs text-muted-foreground bg-muted/40 rounded-xl border border-border">
             Nenhuma embarcação carregada no sistema.
           </div>
         ) : (
@@ -802,8 +825,8 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
               const customBoats = boatsList.filter(b => formatBoatRulesSummaryBadges(b).isCustom);
               if (customBoats.length === 0) return null;
               return (
-                <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900 block">
+                <div className="p-3.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200 block">
                     Embarcações com Regras Especiais ({customBoats.length})
                   </span>
                   <div className="flex flex-wrap gap-2">
@@ -818,11 +841,11 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
                           className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
                             isActive
                               ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
-                              : 'bg-white text-amber-950 border-amber-200 hover:bg-amber-100/70'
+                              : 'bg-card text-amber-950 dark:text-amber-200 border-amber-200 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-950/60'
                           }`}
                         >
                           <span>{getBoatCode(b)}</span>
-                          <span className={`text-[10px] font-medium ${isActive ? 'text-amber-100' : 'text-amber-700'}`}>
+                          <span className={`text-[10px] font-medium ${isActive ? 'text-amber-100' : 'text-amber-700 dark:text-amber-300'}`}>
                             {info.activeLimitLabel} · {info.weekendRuleLabel}
                           </span>
                         </button>
@@ -834,24 +857,25 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
             })()}
 
             {/* Seletor de Embarcação */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <div className="space-y-1.5">
+              <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
                 Selecionar Embarcação para Configurar
-              </label>
-              <select
-                value={selectedRuleBoatId}
-                onChange={(e) => handleSelectRuleBoat(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-slate-400 focus:bg-white outline-none cursor-pointer"
-              >
-                {boatsList.map(b => {
-                  const info = formatBoatRulesSummaryBadges(b);
-                  return (
-                    <option key={b.id} value={b.id}>
-                      {getBoatCode(b)} — {b.nome} {info.isCustom ? '★ (Regra Personalizada)' : '(Padrão da Frota)'}
-                    </option>
-                  );
-                })}
-              </select>
+              </Label>
+              <Select value={selectedRuleBoatId || '__none__'} onValueChange={(v) => { if (v !== '__none__') handleSelectRuleBoat(v); }}>
+                <SelectTrigger className="w-full h-10 bg-muted/40 rounded-xl text-sm font-semibold">
+                  <SelectValue placeholder="Selecione uma embarcação..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {boatsList.map(b => {
+                    const info = formatBoatRulesSummaryBadges(b);
+                    return (
+                      <SelectItem key={b.id} value={b.id}>
+                        {getBoatCode(b)} — {b.nome} {info.isCustom ? '★ (Regra Personalizada)' : '(Padrão da Frota)'}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
             </div>
 
             {selectedRuleBoatId && (
@@ -868,7 +892,7 @@ export default function SettingsPage({ operadorNome = 'Operador', showToast }: S
         )}
       </div>
 
-
+      {ConfirmDialogElement}
     </div>
   );
 }

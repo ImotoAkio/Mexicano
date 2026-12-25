@@ -4,6 +4,7 @@ import {
   BarChart3,
   CalendarDays,
   Compass,
+  Droplets,
   KeyRound,
   Loader2,
   LogOut,
@@ -26,6 +27,7 @@ import PasseiosCalendarioTab from "./PasseiosCalendarioTab";
 import PasseiosEmbarcacoesTab from "./PasseiosEmbarcacoesTab";
 import PasseiosEquipeRotasTab from "./PasseiosEquipeRotasTab";
 import PasseiosGestaoTab from "./PasseiosGestaoTab";
+import PasseiosCombustivelTab from "./PasseiosCombustivelTab";
 import PasseioAgendamentoModal from "./PasseioAgendamentoModal";
 import { getTodayBrasilia, toPlanoReservation } from "./passeiosValeUtils";
 import {
@@ -48,6 +50,7 @@ type PasseiosTab =
   | "calendario"
   | "embarcacoes"
   | "equipe"
+  | "combustivel"
   | "gestao";
 
 interface PasseiosValeDashboardProps {
@@ -304,6 +307,12 @@ export default function PasseiosValeDashboard({
       label: "Marinheiros & Rotas",
       shortLabel: "Equipe",
       icon: Users,
+    },
+    {
+      id: "combustivel",
+      label: "Combustível & Faturas",
+      shortLabel: "Combust.",
+      icon: Droplets,
     },
     {
       id: "gestao",
@@ -606,6 +615,13 @@ export default function PasseiosValeDashboard({
                 />
               )}
 
+              {activeTab === "combustivel" && (
+                <PasseiosCombustivelTab
+                  embarcacoes={embarcacoes}
+                  showToast={showToast}
+                />
+              )}
+
               {activeTab === "gestao" && (
                 <PasseiosGestaoTab
                   agendamentos={agendamentos}
@@ -622,7 +638,7 @@ export default function PasseiosValeDashboard({
       {/* Mobile Bottom Navigation (somente standalone) */}
       {!embedded && (
         <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-card border-t border-border safe-area-bottom">
-          <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
+          <div className="grid grid-cols-6 h-16 max-w-lg mx-auto">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;

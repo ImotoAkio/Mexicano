@@ -30,6 +30,22 @@ import { getBoatCode } from '../utils/boatUtils';
 import PlanoNavegacaoModal from './PlanoNavegacaoModal';
 import EditarPlanoNavegacaoModal from './EditarPlanoNavegacaoModal';
 import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Label,
+  PageHeader,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  toast
+} from './ui';
 // @ts-ignore
 import logoSrc from '../assets/images/vale_nauticos_logo_1780256879963.png';
 import logoMarinaSrc from '../../logos/logo_marina.svg';
@@ -355,7 +371,7 @@ export default function AvisosSaidaPage({
       });
     } catch (err) {
       console.error('Erro ao gerar PDF:', err);
-      alert('Erro ao gerar documento.');
+      toast.error('Erro ao gerar documento.');
     }
   };
 
@@ -391,7 +407,7 @@ export default function AvisosSaidaPage({
       });
     } catch (err) {
       console.error('Erro ao gerar o PDF:', err);
-      alert('Ocorreu um erro ao gerar o PDF. Verifique se o logotipo carregado é válido.');
+      toast.error('Ocorreu um erro ao gerar o PDF. Verifique se o logotipo carregado é válido.');
     }
   };
 
@@ -399,77 +415,75 @@ export default function AvisosSaidaPage({
     <div className="space-y-6 max-w-7xl mx-auto">
       
       {/* Refined Executive Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-5 border-b border-slate-200/80 gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Compass className="w-5 h-5 text-[#B69D74]" />
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              Planos de Navegação
-            </h1>
-            <span className="text-[11px] font-medium text-slate-400">
-              NORMAM-211 / ANEXO 4-A
-            </span>
+      <PageHeader
+        title="Planos de Navegação"
+        badge={
+          <Badge variant="outline" className="text-[11px] font-medium text-muted-foreground">
+            NORMAM-211 / ANEXO 4-A
+          </Badge>
+        }
+        subtitle="Acompanhe as confirmações de saída dos clientes e emita avisos oficiais."
+        actions={
+          <div className="flex items-center p-1 bg-muted rounded-xl border border-border max-w-full overflow-x-auto hide-scrollbar">
+            <Button
+              type="button"
+              size="sm"
+              variant={activeSection === 'clientes' ? 'secondary' : 'ghost'}
+              onClick={() => setActiveSection('clientes')}
+              className={`h-8 px-3.5 rounded-lg gap-2 ${
+                activeSection === 'clientes'
+                  ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <span>Planos dos Clientes</span>
+              {filteredReservas.length > 0 && (
+                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-semibold">
+                  {filteredReservas.length}
+                </Badge>
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant={activeSection === 'gerador' ? 'secondary' : 'ghost'}
+              onClick={() => setActiveSection('gerador')}
+              className={`h-8 px-3.5 rounded-lg gap-1.5 ${
+                activeSection === 'gerador'
+                  ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Gerador Manual</span>
+            </Button>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Acompanhe as confirmações de saída dos clientes e emita avisos oficiais.
-          </p>
-        </div>
-
-        {/* Minimalist Tab Navigation */}
-        <div className="flex items-center p-1 bg-slate-100 rounded-xl self-start sm:self-auto border border-slate-200/60 max-w-full overflow-x-auto hide-scrollbar">
-          <button
-            type="button"
-            onClick={() => setActiveSection('clientes')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-              activeSection === 'clientes'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <span>Planos dos Clientes</span>
-            {filteredReservas.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold bg-slate-200/70 text-slate-700">
-                {filteredReservas.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSection('gerador')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeSection === 'gerador'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
-            <span>Gerador Manual</span>
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* SECTION 1: PLANOS DOS CLIENTES */}
       {activeSection === 'clientes' && (
         <div className="space-y-4">
           
           {/* Calm, Unified Filter Bar */}
-          <div className="bg-white p-3 sm:p-3.5 rounded-xl border border-slate-200/70 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <Card className="bg-card p-3 sm:p-3.5 border-border flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
             {/* Search */}
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+              <Input
                 type="text"
                 placeholder="Buscar cliente, barco, vaga ou destino..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200/80 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#B69D74] focus:bg-white transition-colors"
+                className="h-9 pl-9 pr-8 text-xs bg-muted/40"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label="Limpar busca"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -479,285 +493,311 @@ export default function AvisosSaidaPage({
             {/* Controls: Date, Status, View Switcher */}
             <div className="flex items-center gap-2 flex-wrap">
               {/* Date Input */}
-              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1 text-xs text-slate-700">
-                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <div className="flex items-center gap-1.5 h-9 bg-muted/40 border border-border rounded-lg px-2.5 text-xs text-foreground">
+                <Calendar className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                 <input
                   type="date"
                   value={selectedDate}
                   onChange={(e) => setSelectedDate(e.target.value)}
-                  className="bg-transparent text-xs text-slate-700 font-medium focus:outline-none cursor-pointer"
+                  className="bg-transparent text-xs text-foreground font-medium focus:outline-none cursor-pointer"
                 />
                 {selectedDate !== todayStr && (
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="xs"
                     onClick={() => setSelectedDate(todayStr)}
-                    className="ml-1 text-[11px] font-semibold text-[#B69D74] hover:underline cursor-pointer"
+                    className="h-auto p-0 ml-1 text-[11px] font-semibold text-primary"
                   >
                     Hoje
-                  </button>
+                  </Button>
                 )}
                 {selectedDate && (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => setSelectedDate('')}
-                    className="ml-1 text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer"
+                    className="h-auto px-1 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
                   >
                     Todas
-                  </button>
+                  </Button>
                 )}
               </div>
 
               {/* Status Segmented Control */}
-              <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-lg p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter('todos')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                    statusFilter === 'todos' ? 'bg-white shadow-2xs text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Todos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter('confirmados')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                    statusFilter === 'confirmados' ? 'bg-white shadow-2xs text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Confirmados
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter('pendentes')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                    statusFilter === 'pendentes' ? 'bg-white shadow-2xs text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Pendentes
-                </button>
+              <div className="flex items-center bg-muted border border-border rounded-lg p-0.5 text-xs h-9">
+                {(
+                  [
+                    { id: 'todos', label: 'Todos' },
+                    { id: 'confirmados', label: 'Confirmados' },
+                    { id: 'pendentes', label: 'Pendentes' }
+                  ] as const
+                ).map((item) => (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    size="xs"
+                    variant={statusFilter === item.id ? 'secondary' : 'ghost'}
+                    onClick={() => setStatusFilter(item.id)}
+                    className={`h-8 px-2.5 rounded-md ${
+                      statusFilter === item.id
+                        ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {item.label}
+                  </Button>
+                ))}
               </div>
 
               {/* Layout Switcher (Table vs Cards) */}
-              <div className="flex items-center bg-slate-50 border border-slate-200/80 rounded-lg p-0.5">
-                <button
+              <div className="flex items-center bg-muted border border-border rounded-lg p-0.5 h-9">
+                <Button
                   type="button"
+                  size="icon-sm"
+                  variant={viewMode === 'tabela' ? 'secondary' : 'ghost'}
                   onClick={() => setViewMode('tabela')}
-                  className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                    viewMode === 'tabela' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-400 hover:text-slate-600'
+                  className={`h-8 w-8 rounded-md ${
+                    viewMode === 'tabela'
+                      ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                   title="Visualização em Tabela (Limpa)"
+                  aria-label="Visualização em Tabela"
                 >
                   <LayoutList className="w-3.5 h-3.5" />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="icon-sm"
+                  variant={viewMode === 'cards' ? 'secondary' : 'ghost'}
                   onClick={() => setViewMode('cards')}
-                  className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                    viewMode === 'cards' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-400 hover:text-slate-600'
+                  className={`h-8 w-8 rounded-md ${
+                    viewMode === 'cards'
+                      ? 'bg-card text-foreground shadow-xs hover:bg-card'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                   title="Visualização em Cards"
+                  aria-label="Visualização em Cards"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
-                </button>
+                </Button>
               </div>
             </div>
-          </div>
+          </Card>
 
           {/* Empty State */}
           {filteredReservas.length === 0 ? (
-            <div className="bg-white rounded-xl border border-slate-200/70 p-12 text-center">
-              <Compass className="w-8 h-8 text-slate-300 mx-auto mb-2.5" />
-              <h3 className="text-sm font-semibold text-slate-700">
-                Nenhum plano de navegação encontrado
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Não há confirmações ou reservas com os filtros selecionados.
-              </p>
-              <button
-                type="button"
-                onClick={() => { setSelectedDate(''); setStatusFilter('todos'); setSearchQuery(''); }}
-                className="mt-3 px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors cursor-pointer"
-              >
-                Limpar filtros
-              </button>
-            </div>
+            <Card className="bg-card border-border p-6 shadow-xs">
+              <EmptyState
+                icon={<Compass />}
+                title="Nenhum plano de navegação encontrado"
+                description="Não há confirmações ou reservas com os filtros selecionados."
+                action={
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => { setSelectedDate(''); setStatusFilter('todos'); setSearchQuery(''); }}
+                  >
+                    Limpar filtros
+                  </Button>
+                }
+              />
+            </Card>
           ) : viewMode === 'tabela' ? (
             
-            /* TABELA EXECUTIVA (Zero Poluição Visual, Máxima Produtividade) */
-            <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden shadow-2xs">
+            /* TABELA EXECUTIVA */
+            <Card className="bg-card border-border overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200/70 text-[11px] font-semibold text-slate-500">
-                      <th className="py-2.5 px-4 font-semibold">Horários</th>
-                      <th className="py-2.5 px-4 font-semibold">Embarcação</th>
-                      <th className="py-2.5 px-4 font-semibold">Cliente / Comandante</th>
-                      <th className="py-2.5 px-4 font-semibold">Destino Pretendido</th>
-                      <th className="py-2.5 px-4 font-semibold">A Bordo</th>
-                      <th className="py-2.5 px-4 font-semibold">Status</th>
-                      <th className="py-2.5 px-4 text-right font-semibold">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/60 hover:bg-muted/60 border-b border-border text-[11px]">
+                      <TableHead className="py-2.5 px-4 font-semibold">Horários</TableHead>
+                      <TableHead className="py-2.5 px-4 font-semibold">Embarcação</TableHead>
+                      <TableHead className="py-2.5 px-4 font-semibold">Cliente / Comandante</TableHead>
+                      <TableHead className="py-2.5 px-4 font-semibold">Destino Pretendido</TableHead>
+                      <TableHead className="py-2.5 px-4 font-semibold">A Bordo</TableHead>
+                      <TableHead className="py-2.5 px-4 font-semibold">Status</TableHead>
+                      <TableHead className="py-2.5 px-4 text-right font-semibold">Ações</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody className="text-xs">
                     {filteredReservas.map((reserva: any) => {
                       const boat = getEmbarcacao(reserva.embarcacaoId, reserva);
                       const client = getCliente(reserva.clienteId, reserva);
                       const isConfirmed = reserva.status === 'confirmado' || reserva.statusMarina === 'confirmada' || !!reserva.destino;
 
                       return (
-                        <tr 
+                        <TableRow 
                           key={reserva.id}
-                          className="hover:bg-slate-50/70 transition-colors cursor-pointer group"
+                          className="hover:bg-muted/40 transition-colors cursor-pointer group"
                           onClick={() => setModalReserva(reserva)}
                         >
                           {/* Horários */}
-                          <td className="py-3 px-4 whitespace-nowrap">
+                          <TableCell className="py-3 px-4 whitespace-nowrap">
                             <div className="flex flex-col">
-                              <span className="font-mono font-semibold text-slate-900">
+                              <span className="font-mono font-semibold text-foreground">
                                 {reserva.previsaoSaida || '09:00'}
                               </span>
-                              <span className="text-[10px] text-slate-400 font-mono">
+                              <span className="text-[10px] text-muted-foreground font-mono">
                                 Ret: {reserva.previsaoChegada || '17:00'}
                               </span>
                             </div>
-                          </td>
+                          </TableCell>
 
                           {/* Embarcação */}
-                          <td className="py-3 px-4">
+                          <TableCell className="py-3 px-4">
                             <div className="flex flex-col">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-semibold text-slate-900">
+                                <span className="font-semibold text-foreground">
                                   {boat ? getBoatCode(boat) : (reserva.modeloAvulso || 'Embarcação')}
                                 </span>
                                 {boat?.vaga && (
-                                  <span className="text-[10px] text-slate-500 font-mono">
+                                  <span className="text-[10px] text-muted-foreground font-mono">
                                     • Vaga {boat.vaga}
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[10px] text-slate-400 capitalize">
+                              <span className="text-[10px] text-muted-foreground capitalize">
                                 {boat?.tipo || reserva.embarcacaoTipo || 'Lancha'}
                               </span>
                             </div>
-                          </td>
+                          </TableCell>
 
                           {/* Cliente */}
-                          <td className="py-3 px-4">
+                          <TableCell className="py-3 px-4">
                             <div className="flex flex-col">
-                              <span className="font-medium text-slate-800 truncate max-w-[180px]">
+                              <span className="font-medium text-foreground truncate max-w-[180px]">
                                 {client?.nome || reserva.nomeAvulso || 'Cliente'}
                               </span>
                               {client?.telefone && (
-                                <span className="text-[10px] text-slate-400 font-mono">
+                                <span className="text-[10px] text-muted-foreground font-mono">
                                   {client.telefone}
                                 </span>
                               )}
                             </div>
-                          </td>
+                          </TableCell>
 
                           {/* Destino */}
-                          <td className="py-3 px-4">
+                          <TableCell className="py-3 px-4">
                             {reserva.destino ? (
-                              <span className="font-medium text-slate-900 flex items-center gap-1 truncate max-w-[220px]">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="font-medium text-foreground flex items-center gap-1 truncate max-w-[220px]">
+                                <MapPin className="w-3 h-3 text-muted-foreground shrink-0" />
                                 <span className="truncate">{reserva.destino}</span>
                               </span>
                             ) : (
-                              <span className="text-slate-400 italic">Não informado</span>
+                              <span className="text-muted-foreground italic">Não informado</span>
                             )}
-                          </td>
+                          </TableCell>
 
                           {/* A Bordo */}
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <span className="font-medium text-slate-700 flex items-center gap-1">
-                              <Users className="w-3.5 h-3.5 text-slate-400" />
+                          <TableCell className="py-3 px-4 whitespace-nowrap">
+                            <span className="font-medium text-foreground/85 flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5 text-muted-foreground" />
                               <span>{reserva.pessoasABordo || '2'}</span>
                             </span>
-                          </td>
+                          </TableCell>
 
                           {/* Status */}
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5 text-xs">
-                              <span className={`w-2 h-2 rounded-full ${isConfirmed ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-                              <span className={`text-[11px] font-medium ${isConfirmed ? 'text-slate-800' : 'text-slate-500'}`}>
-                                {isConfirmed ? 'Confirmado' : 'Aguardando'}
-                              </span>
-                            </span>
-                          </td>
+                          <TableCell className="py-3 px-4 whitespace-nowrap">
+                            <Badge
+                              variant="outline"
+                              className={`gap-1.5 text-[11px] font-medium ${
+                                isConfirmed
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-200 dark:border-emerald-800/60'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/35 dark:text-amber-200 dark:border-amber-800/60'
+                              }`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${isConfirmed ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                              <span>{isConfirmed ? 'Confirmado' : 'Aguardando'}</span>
+                            </Badge>
+                          </TableCell>
 
                           {/* Ações */}
-                          <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <TableCell className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center justify-end gap-1">
-                              <button
+                              <Button
                                 type="button"
+                                variant="secondary"
+                                size="xs"
                                 onClick={() => setModalReserva(reserva)}
-                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-xs font-semibold transition-colors cursor-pointer"
                                 title="Ver Detalhes do Plano"
                               >
                                 Ver Plano
-                              </button>
+                              </Button>
 
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-sm"
                                 onClick={() => handleQuickPrintReserva(reserva, 'print')}
                                 title="Imprimir NORMAM"
-                                className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
                               >
                                 <Printer className="w-3.5 h-3.5" />
-                              </button>
+                              </Button>
 
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-sm"
                                 onClick={() => handleQuickPrintReserva(reserva, 'download')}
                                 title="Baixar PDF"
-                                className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
                               >
                                 <Download className="w-3.5 h-3.5" />
-                              </button>
+                              </Button>
 
                               {canManagePlanos && (
-                                <button
+                                <Button
                                   type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
                                   onClick={() => setEditingPlanoReserva(reserva)}
                                   title="Editar Plano de Navegação"
-                                  className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
-                                </button>
+                                </Button>
                               )}
 
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-sm"
                                 onClick={() => handleLoadReservaToForm(reserva)}
                                 title="Abrir no Gerador Manual"
-                                className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
                               >
                                 <FileText className="w-3.5 h-3.5" />
-                              </button>
+                              </Button>
 
                               {canManagePlanos && (
-                                <button
+                                <Button
                                   type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
                                   onClick={() => setRemovingReserva(reserva)}
                                   title="Cancelar ou excluir da fila"
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                  className="h-7 w-7 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                </Button>
                               )}
                             </div>
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
-            </div>
+            </Card>
           ) : (
 
-            /* CARDS MINIMALISTAS (Sem caixas aninhadas, sem arco-íris de cores) */
+            /* CARDS MINIMALISTAS */
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {filteredReservas.map((reserva: any) => {
                 const boat = getEmbarcacao(reserva.embarcacaoId, reserva);
@@ -770,118 +810,136 @@ export default function AvisosSaidaPage({
                 }
 
                 return (
-                  <div
+                  <Card
                     key={reserva.id}
-                    className="bg-white rounded-xl border border-slate-200/80 p-4 hover:border-slate-300 transition-all flex flex-col justify-between space-y-3"
+                    className="bg-card border-border p-4 hover:border-foreground/25 transition-all flex flex-col justify-between space-y-3 shadow-xs"
                   >
                     {/* Header: boat & status */}
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-900 text-sm">
+                          <span className="font-bold text-foreground text-sm">
                             {boat ? getBoatCode(boat) : (reserva.modeloAvulso || 'Embarcação')}
                           </span>
                           {boat?.vaga && (
-                            <span className="text-[10px] text-slate-400 font-mono">
+                            <span className="text-[10px] text-muted-foreground font-mono">
                               Vaga {boat.vaga}
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5 truncate max-w-[200px]">
+                        <p className="text-xs text-muted-foreground mt-0.5 truncate max-w-[200px]">
                           {client?.nome || reserva.nomeAvulso || 'Cliente'}
                         </p>
                       </div>
 
-                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-600 shrink-0">
+                      <Badge
+                        variant="outline"
+                        className={`gap-1 text-[11px] shrink-0 ${
+                          isConfirmed
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/35 dark:text-emerald-200 dark:border-emerald-800/60'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/35 dark:text-amber-200 dark:border-amber-800/60'
+                        }`}
+                      >
                         <span className={`w-1.5 h-1.5 rounded-full ${isConfirmed ? 'bg-emerald-500' : 'bg-amber-400'}`} />
                         <span>{isConfirmed ? 'Confirmado' : 'Aguardando'}</span>
-                      </span>
+                      </Badge>
                     </div>
 
-                    {/* Navigation details (clear text, no loud colored containers) */}
-                    <div className="space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                    {/* Navigation details */}
+                    <div className="space-y-1.5 text-xs text-muted-foreground pt-2 border-t border-border">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 text-[11px]">Destino:</span>
-                        <span className="font-medium text-slate-800 truncate max-w-[180px]">
+                        <span className="text-[11px]">Destino:</span>
+                        <span className="font-medium text-foreground truncate max-w-[180px]">
                           {reserva.destino || 'Não informado'}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 text-[11px]">Horários:</span>
-                        <span className="font-mono text-slate-800 font-medium">
+                        <span className="text-[11px]">Horários:</span>
+                        <span className="font-mono text-foreground font-medium">
                           {reserva.previsaoSaida || '09:00'} → {reserva.previsaoChegada || '17:00'}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400 text-[11px]">Lotação:</span>
-                        <span className="font-medium text-slate-800">
+                        <span className="text-[11px]">Lotação:</span>
+                        <span className="font-medium text-foreground">
                           {reserva.pessoasABordo || '2'} pessoas
                         </span>
                       </div>
                     </div>
 
                     {/* Footer Actions */}
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
-                      <button
+                    <div className="pt-2 border-t border-border flex items-center justify-between gap-1">
+                      <Button
                         type="button"
+                        size="xs"
                         onClick={() => setModalReserva(reserva)}
-                        className="flex-1 py-1.5 px-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                        className="flex-1"
                       >
                         Ver Detalhes
-                      </button>
+                      </Button>
 
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         onClick={() => handleQuickPrintReserva(reserva, 'print')}
                         title="Imprimir NORMAM"
-                        className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                      </button>
+                      </Button>
 
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         onClick={() => handleQuickPrintReserva(reserva, 'download')}
                         title="Baixar PDF"
-                        className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
                       >
                         <Download className="w-3.5 h-3.5" />
-                      </button>
+                      </Button>
 
                       {canManagePlanos && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-sm"
                           onClick={() => setEditingPlanoReserva(reserva)}
                           title="Editar Plano de Navegação"
-                          className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                          className="h-7 w-7 text-muted-foreground hover:text-foreground"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        </Button>
                       )}
 
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         onClick={() => handleLoadReservaToForm(reserva)}
                         title="Abrir no Gerador Manual"
-                        className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
                       >
                         <FileText className="w-3.5 h-3.5" />
-                      </button>
+                      </Button>
 
                       {canManagePlanos && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-sm"
                           onClick={() => setRemovingReserva(reserva)}
                           title="Cancelar ou excluir da fila"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          className="h-7 w-7 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </Button>
                       )}
                     </div>
-                  </div>
+                  </Card>
                 );
               })}
             </div>
@@ -894,104 +952,101 @@ export default function AvisosSaidaPage({
         <div className="space-y-6">
           
           {/* Quick bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200/70 text-xs">
-            <span className="text-slate-500 font-medium">
+          <Card className="flex flex-wrap items-center justify-between gap-2 bg-card p-3 border-border text-xs shadow-xs">
+            <span className="text-muted-foreground font-medium">
               Gere formulários personalizados ou imprima modelos em branco.
             </span>
             <div className="flex items-center gap-2">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="xs"
                 onClick={handleLoadMockData}
-                className="px-2.5 py-1 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium transition-colors cursor-pointer"
               >
                 Exemplo
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
                 onClick={handleClearAll}
-                className="px-2.5 py-1 text-slate-500 hover:text-rose-600 rounded-lg font-medium transition-colors cursor-pointer"
+                className="text-muted-foreground hover:text-rose-600"
               >
                 Limpar
-              </button>
+              </Button>
             </div>
-          </div>
+          </Card>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Form Column */}
             <div className="lg:col-span-5 space-y-4">
               
               {/* Identity Settings */}
-              <div className="bg-white rounded-xl border border-slate-200/70 p-4 space-y-3">
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+              <Card className="bg-card border-border p-4 space-y-3 shadow-xs">
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
                   Identidade do Documento
                 </span>
                 
-                <div>
-                  <label className="text-[11px] font-medium text-slate-600 block mb-1">
+                <div className="space-y-1">
+                  <Label htmlFor="aviso-banner" className="text-[11px] font-medium text-muted-foreground">
                     Cabeçalho
-                  </label>
-                  <input
+                  </Label>
+                  <Input
+                    id="aviso-banner"
                     type="text"
                     value={bannerText}
                     onChange={(e) => setBannerText(e.target.value)}
                     placeholder={isGerente ? 'Ex: MARINA CLUB VELHO CHICO' : 'Ex: VILA NÁUTICA'}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#B69D74]"
+                    className="h-9 text-xs"
                   />
                 </div>
 
-                <div>
-                  <label className="text-[11px] font-medium text-slate-600 block mb-1">
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-medium text-muted-foreground">
                     Logotipo
-                  </label>
+                  </Label>
                   <div className="grid grid-cols-3 gap-1.5 text-xs">
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
+                      variant={logoOption === 'default' ? 'default' : 'outline'}
                       onClick={() => setLogoOption('default')}
-                      className={`py-1.5 px-2 rounded-lg border font-medium transition-colors cursor-pointer ${
-                        logoOption === 'default'
-                          ? 'border-slate-800 bg-slate-900 text-white'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
                     >
                       Marina
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="xs"
+                      variant={logoOption === 'empty' ? 'default' : 'outline'}
                       onClick={() => setLogoOption('empty')}
-                      className={`py-1.5 px-2 rounded-lg border font-medium transition-colors cursor-pointer ${
-                        logoOption === 'empty'
-                          ? 'border-slate-800 bg-slate-900 text-white'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
                     >
                       Sem Logo
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="xs"
+                      variant={logoOption === 'custom' ? 'default' : 'outline'}
                       onClick={() => {
                         if (customLogoBase64) setLogoOption('custom');
                         else fileInputRef.current?.click();
                       }}
-                      className={`py-1.5 px-2 rounded-lg border font-medium transition-colors cursor-pointer ${
-                        logoOption === 'custom'
-                          ? 'border-slate-800 bg-slate-900 text-white'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
                     >
                       Upload
-                    </button>
+                    </Button>
                   </div>
 
                   {logoOption === 'custom' && (
-                    <div className="mt-2 flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
+                    <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground pt-2 border-t border-border">
                       <span className="truncate max-w-[180px]">{customLogoName || 'Logo carregado'}</span>
-                      <button
+                      <Button
                         type="button"
+                        variant="link"
+                        size="xs"
                         onClick={clearLogoUpload}
-                        className="text-rose-600 hover:underline text-[11px] font-medium"
+                        className="h-auto p-0 text-rose-600 text-[11px]"
                       >
                         Remover
-                      </button>
+                      </Button>
                     </div>
                   )}
 
@@ -1003,234 +1058,248 @@ export default function AvisosSaidaPage({
                     className="hidden"
                   />
                 </div>
-              </div>
+              </Card>
 
               {/* Form Data */}
-              <div className="bg-white rounded-xl border border-slate-200/70 p-4 space-y-3">
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+              <Card className="bg-card border-border p-4 space-y-3 shadow-xs">
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
                   Dados do Formulário
                 </span>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">Data</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-data" className="text-[11px] text-muted-foreground">Data</Label>
+                    <Input
+                      id="aviso-data"
                       type="text"
                       placeholder="DD/MM/AAAA"
                       value={data}
                       onChange={(e) => setData(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">Tipo</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-tipo" className="text-[11px] text-muted-foreground">Tipo</Label>
+                    <Input
+                      id="aviso-tipo"
                       type="text"
                       placeholder="Lancha / Jetski"
                       value={tipo}
                       onChange={(e) => setTipo(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">Cliente</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-cliente" className="text-[11px] text-muted-foreground">Cliente</Label>
+                    <Input
+                      id="aviso-cliente"
                       type="text"
                       placeholder="Nome completo"
                       value={nome}
                       onChange={(e) => setNome(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">Embarcação</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-embarcacao" className="text-[11px] text-muted-foreground">Embarcação</Label>
+                    <Input
+                      id="aviso-embarcacao"
                       type="text"
                       placeholder="Nome ou código"
                       value={nomeEmbarcacao}
                       onChange={(e) => setNomeEmbarcacao(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">A Bordo</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-pessoas" className="text-[11px] text-muted-foreground">A Bordo</Label>
+                    <Input
+                      id="aviso-pessoas"
                       type="text"
                       placeholder="02"
                       value={pessoasABordo}
                       onChange={(e) => setPessoasABordo(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">Saída</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-saida" className="text-[11px] text-muted-foreground">Saída</Label>
+                    <Input
+                      id="aviso-saida"
                       type="text"
                       placeholder="09:00"
                       value={previsaoSaida}
                       onChange={(e) => setPrevisaoSaida(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 block mb-0.5">Retorno</label>
-                    <input
+                  <div className="space-y-1">
+                    <Label htmlFor="aviso-retorno" className="text-[11px] text-muted-foreground">Retorno</Label>
+                    <Input
+                      id="aviso-retorno"
                       type="text"
                       placeholder="17:00"
                       value={previsaoChegada}
                       onChange={(e) => setPrevisaoChegada(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-0.5">
-                    <label className="text-[11px] text-slate-500">Destino</label>
-                    <span className="text-[9px] text-slate-400">Atalhos</span>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="aviso-destino" className="text-[11px] text-muted-foreground">Destino</Label>
+                    <span className="text-[9px] text-muted-foreground">Atalhos</span>
                   </div>
-                  <input
+                  <Input
+                    id="aviso-destino"
                     type="text"
                     placeholder="Ex: Ilha do Rodeadouro"
                     value={destino}
                     onChange={(e) => setDestino(e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs mb-1.5"
+                    className="h-9 text-xs"
                   />
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap gap-1 pt-1">
                     {['Ilha do Maroto', 'Ilha do Rodeadouro', 'Ponte Presidente Dutra', 'Orla (Petrolina / Juazeiro)'].map(sug => (
-                      <button
+                      <Button
                         key={sug}
                         type="button"
+                        size="xs"
+                        variant={destino === sug ? 'default' : 'secondary'}
                         onClick={() => setDestino(sug)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
-                          destino === sug ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-                        }`}
+                        className="h-6 px-2 text-[10px]"
                       >
                         {sug}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-[11px] text-slate-500 block mb-0.5">Observações</label>
-                  <input
+                <div className="space-y-1">
+                  <Label htmlFor="aviso-obs" className="text-[11px] text-muted-foreground">Observações</Label>
+                  <Input
+                    id="aviso-obs"
                     type="text"
                     placeholder="Opcional"
                     value={observacao}
                     onChange={(e) => setObservacao(e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
+                    className="h-9 text-xs"
                   />
                 </div>
 
                 {/* Primary Actions */}
                 <div className="pt-2 flex items-center gap-2">
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
                     onClick={() => handleGeneratePDF('print')}
-                    className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                    className="flex-1 gap-2"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Imprimir Documento</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => handleGeneratePDF('download')}
-                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                    className="gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Baixar</span>
-                  </button>
+                  </Button>
                 </div>
-              </div>
+              </Card>
 
             </div>
 
-            {/* Document Preview (Quiet, Elegant) */}
+            {/* Document Preview (Preserves crisp white print-paper surface inside semantic Card) */}
             <div className="lg:col-span-7">
-              <div className="bg-white rounded-xl border border-slate-200/70 p-6 shadow-2xs font-sans">
-                <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100 text-xs">
-                  <span className="text-slate-400 font-medium">Pré-visualização do Formato Oficial</span>
-                  <span className="text-slate-500 font-mono text-[11px]">NORMAM-211/DPC</span>
+              <Card className="bg-card border-border p-4 sm:p-6 shadow-xs font-sans">
+                <div className="flex items-center justify-between pb-3 mb-4 border-b border-border text-xs">
+                  <span className="text-muted-foreground font-medium">Pré-visualização do Formato Oficial</span>
+                  <Badge variant="outline" className="font-mono text-[11px]">NORMAM-211/DPC</Badge>
                 </div>
 
-                <div className="text-center my-4">
-                  <h4 className="text-xs font-semibold text-slate-500 tracking-wider">ANEXO 4-A</h4>
-                  <h3 className="text-sm font-bold tracking-widest text-slate-900 mt-0.5">AVISO DE SAÍDA</h3>
+                <div className="bg-white text-slate-900 border border-slate-300 rounded-lg p-5 shadow-xs">
+                  <div className="text-center mb-4">
+                    <h4 className="text-xs font-semibold text-slate-500 tracking-wider">ANEXO 4-A</h4>
+                    <h3 className="text-sm font-bold tracking-widest text-slate-900 mt-0.5">AVISO DE SAÍDA</h3>
+                  </div>
+
+                  {/* Form Outline */}
+                  <div className="border border-slate-300 rounded-lg overflow-hidden text-xs text-slate-800">
+                    <div className="grid grid-cols-2 border-b border-slate-300">
+                      <div className="p-2 border-r border-slate-300">
+                        <span className="text-[10px] text-slate-400 font-medium block">DATA</span>
+                        <span className="font-medium">{data || '—'}</span>
+                      </div>
+                      <div className="p-2 bg-slate-50">
+                        <span className="text-[10px] text-slate-400 font-medium block">MARINA / CLUBE</span>
+                        <span className="font-semibold">{bannerText || '—'}</span>
+                      </div>
+                    </div>
+
+                    <div className="p-2 border-b border-slate-300">
+                      <span className="text-[10px] text-slate-400 font-medium block">NOME DO COMANDANTE</span>
+                      <span className="font-medium uppercase">{nome || '—'}</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 border-b border-slate-300">
+                      <div className="p-2 border-r border-slate-300">
+                        <span className="text-[10px] text-slate-400 font-medium block">TIPO</span>
+                        <span className="font-medium uppercase">{tipo || '—'}</span>
+                      </div>
+                      <div className="p-2">
+                        <span className="text-[10px] text-slate-400 font-medium block">PESSOAS A BORDO</span>
+                        <span className="font-medium">{pessoasABordo || '—'}</span>
+                      </div>
+                    </div>
+
+                    <div className="p-2 border-b border-slate-300">
+                      <span className="text-[10px] text-slate-400 font-medium block">EMBARCAÇÃO</span>
+                      <span className="font-medium uppercase">{nomeEmbarcacao || '—'}</span>
+                    </div>
+
+                    <div className="p-2 border-b border-slate-300">
+                      <span className="text-[10px] text-slate-400 font-medium block">DESTINO</span>
+                      <span className="font-medium uppercase">{destino || '—'}</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 border-b border-slate-300">
+                      <div className="p-2 border-r border-slate-300">
+                        <span className="text-[10px] text-slate-400 font-medium block">PREVISÃO DE SAÍDA</span>
+                        <span className="font-medium">{previsaoSaida || '—'}</span>
+                      </div>
+                      <div className="p-2">
+                        <span className="text-[10px] text-slate-400 font-medium block">PREVISÃO DE CHEGADA</span>
+                        <span className="font-medium">{previsaoChegada || '—'}</span>
+                      </div>
+                    </div>
+
+                    <div className="p-2 min-h-[36px]">
+                      <span className="text-[10px] text-slate-400 font-medium block">OBSERVAÇÕES</span>
+                      <span className="text-slate-600">{observacao || 'Nenhuma'}</span>
+                    </div>
+                  </div>
+
+                  <p className="mt-4 text-[10px] text-slate-500 leading-relaxed text-justify">
+                    É responsabilidade do comandante da embarcação ter a bordo o material de navegação e de salvatagem compatível com a singradura que irá realizar e o número de pessoas a bordo.
+                  </p>
+
+                  <div className="mt-8 text-center">
+                    <div className="w-48 mx-auto border-t border-slate-300 pt-1 text-[10px] text-slate-500">
+                      Comandante da Embarcação
+                    </div>
+                  </div>
                 </div>
-
-                {/* Form Outline */}
-                <div className="border border-slate-300 rounded-lg overflow-hidden text-xs text-slate-800">
-                  <div className="grid grid-cols-2 border-b border-slate-300">
-                    <div className="p-2 border-r border-slate-300">
-                      <span className="text-[10px] text-slate-400 font-medium block">DATA</span>
-                      <span className="font-medium">{data || '—'}</span>
-                    </div>
-                    <div className="p-2 bg-slate-50/50">
-                      <span className="text-[10px] text-slate-400 font-medium block">MARINA / CLUBE</span>
-                      <span className="font-semibold">{bannerText || '—'}</span>
-                    </div>
-                  </div>
-
-                  <div className="p-2 border-b border-slate-300">
-                    <span className="text-[10px] text-slate-400 font-medium block">NOME DO COMANDANTE</span>
-                    <span className="font-medium uppercase">{nome || '—'}</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 border-b border-slate-300">
-                    <div className="p-2 border-r border-slate-300">
-                      <span className="text-[10px] text-slate-400 font-medium block">TIPO</span>
-                      <span className="font-medium uppercase">{tipo || '—'}</span>
-                    </div>
-                    <div className="p-2">
-                      <span className="text-[10px] text-slate-400 font-medium block">PESSOAS A BORDO</span>
-                      <span className="font-medium">{pessoasABordo || '—'}</span>
-                    </div>
-                  </div>
-
-                  <div className="p-2 border-b border-slate-300">
-                    <span className="text-[10px] text-slate-400 font-medium block">EMBARCAÇÃO</span>
-                    <span className="font-medium uppercase">{nomeEmbarcacao || '—'}</span>
-                  </div>
-
-                  <div className="p-2 border-b border-slate-300">
-                    <span className="text-[10px] text-slate-400 font-medium block">DESTINO</span>
-                    <span className="font-medium uppercase">{destino || '—'}</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 border-b border-slate-300">
-                    <div className="p-2 border-r border-slate-300">
-                      <span className="text-[10px] text-slate-400 font-medium block">PREVISÃO DE SAÍDA</span>
-                      <span className="font-medium">{previsaoSaida || '—'}</span>
-                    </div>
-                    <div className="p-2">
-                      <span className="text-[10px] text-slate-400 font-medium block">PREVISÃO DE CHEGADA</span>
-                      <span className="font-medium">{previsaoChegada || '—'}</span>
-                    </div>
-                  </div>
-
-                  <div className="p-2 min-h-[36px]">
-                    <span className="text-[10px] text-slate-400 font-medium block">OBSERVAÇÕES</span>
-                    <span className="text-slate-600">{observacao || 'Nenhuma'}</span>
-                  </div>
-                </div>
-
-                <p className="mt-4 text-[10px] text-slate-500 leading-relaxed text-justify">
-                  É responsabilidade do comandante da embarcação ter a bordo o material de navegação e de salvatagem compatível com a singradura que irá realizar e o número de pessoas a bordo.
-                </p>
-
-                <div className="mt-8 text-center">
-                  <div className="w-48 mx-auto border-t border-slate-300 pt-1 text-[10px] text-slate-500">
-                    Comandante da Embarcação
-                  </div>
-                </div>
-              </div>
+              </Card>
             </div>
           </div>
         </div>

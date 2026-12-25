@@ -133,6 +133,12 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
                           {client?.nome || reserva.clienteNome || 'Cliente'}
                         </p>
 
+                        {reserva.abastecimentoObservacao && (
+                          <p className="text-[11px] text-slate-600 italic mt-0.5">
+                            Obs: {reserva.abastecimentoObservacao}
+                          </p>
+                        )}
+
                         <div className="flex items-center gap-2 mt-1.5 text-[10px] text-slate-500 flex-wrap">
                           {isSemCobranca && (
                             <span className="bg-amber-100/80 border border-amber-300 px-2 py-0.5 rounded-lg font-black text-amber-900 flex items-center gap-1">
@@ -168,6 +174,24 @@ export const FuelRecordsTab: React.FC<FuelRecordsTabProps> = ({
                             <span className="bg-purple-100/80 border border-purple-300 px-2 py-0.5 rounded-lg font-black text-purple-900 flex items-center gap-1">
                               <Building2 className="w-3 h-3 text-purple-700" />
                               <span>🏢 Faturado Admin</span>
+                            </span>
+                          )}
+                          {pm === 'fatura_passeios_vale' && (
+                            <span className="bg-teal-100/80 border border-teal-300 px-2 py-0.5 rounded-lg font-black text-teal-900 flex items-center gap-1">
+                              <Building2 className="w-3 h-3 text-teal-700" />
+                              <span>⚓ Fatura Passeios</span>
+                            </span>
+                          )}
+                          {pm === 'fatura_mexicano' && (
+                            <span className="bg-rose-100/80 border border-rose-300 px-2 py-0.5 rounded-lg font-black text-rose-900 flex items-center gap-1">
+                              <Building2 className="w-3 h-3 text-rose-700" />
+                              <span>🚤 Fatura Mexicano</span>
+                            </span>
+                          )}
+                          {pm === 'fatura_pecas_servicos' && (
+                            <span className="bg-amber-100/80 border border-amber-300 px-2 py-0.5 rounded-lg font-black text-amber-900 flex items-center gap-1">
+                              <Building2 className="w-3 h-3 text-amber-700" />
+                              <span>🔧 Fatura Peças</span>
                             </span>
                           )}
 

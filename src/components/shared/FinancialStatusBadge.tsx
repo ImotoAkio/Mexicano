@@ -1,9 +1,6 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
-import {
-  formatDueDateBR,
-  type ReservationFinancialStatus,
-} from '../../utils/marinaFinancialStatus';
+import type { ReservationFinancialStatus } from '../../utils/marinaFinancialStatus';
 import { cn } from '@/lib/utils';
 
 interface FinancialStatusBadgeProps {
@@ -115,19 +112,15 @@ export const FinancialLaunchAlertBox: React.FC<FinancialLaunchAlertBoxProps> = (
         <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1 leading-snug">
           <p className="font-bold text-amber-950">
-            Pendência Financeira (outro vínculo)
+            Aviso — Cliente bloqueado
           </p>
-          <p className="text-amber-800 mt-0.5">{finStatus.detail}</p>
+          <p className="text-amber-800 mt-0.5">
+            Este cliente está com bloqueio financeiro. Apenas informativo — a movimentação continua liberada.
+          </p>
         </div>
       </div>
     );
   }
-
-  const blockInfo = finStatus.blockInfo;
-  const heading = blockInfo?.isBoatWideBlock
-    ? 'Embarcação Bloqueada — Inadimplência'
-    : 'Cliente Inadimplente — Conferir antes de descer';
-  const oldestDueBR = formatDueDateBR(blockInfo?.oldestDueDate);
 
   return (
     <div
@@ -140,10 +133,9 @@ export const FinancialLaunchAlertBox: React.FC<FinancialLaunchAlertBoxProps> = (
       <div className="flex items-start gap-2 min-w-0 flex-1">
         <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1 leading-snug">
-          <p className="font-extrabold text-rose-950">{heading}</p>
+          <p className="font-extrabold text-rose-950">Aviso — Cliente bloqueado</p>
           <p className="text-rose-800 mt-0.5">
-            {finStatus.detail}
-            {oldestDueBR ? ` · Venc. mais antigo: ${oldestDueBR}` : ''}
+            Este cliente está com bloqueio financeiro. Apenas informativo — a movimentação continua liberada.
           </p>
         </div>
       </div>

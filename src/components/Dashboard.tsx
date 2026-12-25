@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { reservationDB, boatDB, clientDB, funcionarioDB, folgaDB, syncWithRemote } from '../db';
-import { fetchGoogleCalendarEvents, fetchGoogleCalendarEventsRange, deleteGoogleCalendarEvent, isCalendarConnected, setSimulatedConnection, setDeveloperToken, CalendarEvent, getGoogleClientId, setGoogleClientId, initiateOAuthLogin, handleOAuthCallback, setCachedToken, mergeLocalAndGoogleEvents, getCachedToken, createGoogleCalendarEvent, checkServerConfig } from '../googleCalendar';
-import { Reserva, Embarcacao, Cliente } from '../types';
+import { Reserva, Embarcacao } from '../types';
 import ReservationModal from './ReservationModal';
-import { Calendar, Ship, Trash2, Anchor, RefreshCw, Plus, Users, Shield, Radio, Sparkles, CheckCircle2, CloudSun, Compass, HelpCircle, ShieldAlert, Clock, ExternalLink, Database, Download, Upload, Briefcase, LayoutDashboard, Calculator, UserCheck } from 'lucide-react';
+import { Calendar, Ship, Plus, Users, CheckCircle2, CloudSun, Compass, Briefcase, LayoutDashboard, Calculator } from 'lucide-react';
 import ApprovalsNotificationCard from './finance/ApprovalsNotificationCard';
 import InsuranceAlertsBanner from './shared/InsuranceAlertsBanner';
 
@@ -69,21 +68,8 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
 
   const [clientsCount, setClientsCount] = useState(0);
 
-  // Connection & OAuth
-  const [gcalConnected, setGcalConnected] = useState(() => {
-    return !!sessionStorage.getItem('nautical_google_access_token');
-  });
-  const [developerToken, setDevTokenState] = useState('');
-  const [simMode, setSimMode] = useState(() => {
-    const token = sessionStorage.getItem('nautical_google_access_token');
-    return token ? false : true;
-  });
-  const [clientId, setClientId] = useState(() => getGoogleClientId());
-  const [showInstructions, setShowInstructions] = useState(false);
-
   // Modals / Feedback
   const [isResModalOpen, setIsResModalOpen] = useState(false);
-  const [cancelConfirmation, setCancelConfirmation] = useState<Reserva | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -131,52 +117,11 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
   };
 
 
-  // Handle standard redirect token parsing on layout mount
+  // Handle layout mount synchronization
   useEffect(() => {
     // VPS Database Auto-synchronization on page mount
     triggerRemoteSync();
 
-    // Sync Service Account Mode from backend
-    const checkServiceAccountConfig = async () => {
-      const isSAActive = await checkServerConfig();
-      if (isSAActive) {
-        setSimMode(false);
-        setSimulatedConnection(false);
-        setGcalConnected(true);
-        loadDashboardData();
-      }
-    };
-    checkServiceAccountConfig();
-
-    // Ensure state matches the auto-migrated client ID from localStorage
-    const currentId = getGoogleClientId();
-    if (clientId !== currentId) {
-      setClientId(currentId);
-    }
-
-    const parsedToken = handleOAuthCallback();
-    if (parsedToken) {
-      setSimMode(false);
-      setSimulatedConnection(false);
-      setGcalConnected(true);
-      showToast('Login com o Google realizado com sucesso! Conexão ativa com o Google Calendar.', 'success');
-      loadDashboardData();
-    }
-
-    // Capture OAuth success messages from popups
-    const handlePopupMessage = (event: MessageEvent) => {
-      if (event.data && event.data.type === 'nautical_oauth_success') {
-        const token = event.data.token;
-        setCachedToken(token);
-        setSimMode(false);
-        setSimulatedConnection(false);
-        setGcalConnected(true);
-        showToast('Login com o Google realizado com sucesso! Conexão ativa com o Google Calendar.', 'success');
-        loadDashboardData();
-      }
-    };
-
-    window.addEventListener('message', handlePopupMessage);
     const handleBoatsSync = () => {
       const currentBoats = boatDB.getAll();
       setFleetBoats([...currentBoats]);
@@ -185,7 +130,6 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     window.addEventListener('db_updated', handleBoatsSync);
     window.addEventListener('db_synced', handleBoatsSync);
     return () => {
-      window.removeEventListener('message', handlePopupMessage);
       window.removeEventListener('db_updated', handleBoatsSync);
       window.removeEventListener('db_synced', handleBoatsSync);
     };
@@ -203,19 +147,13 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     const startTime = Date.now();
     try {
       // 1. Load Local Database Reservations for the active date
-      const localRes = reservationDB.getAll().filter(r => r.data === selectedDate && r.status === 'confirmado');
+      const allReservations = reservationDB.getAll();
+      const localRes = allReservations.filter(r => r.data === selectedDate && r.status === 'confirmado');
       setActiveReservations(localRes);
+      setDailyReservations(localRes);
 
       const boats = boatDB.getAll();
       const clients = clientDB.getAll();
-
-      // 2. Load Sync status and Google events
-      const connected = isCalendarConnected();
-      setGcalConnected(connected);
-      if (connected && simMode) {
-        setSimMode(false);
-        setSimulatedConnection(false);
-      }
 
       // Fetch local reservations in the 14-day range
       const dStart = new Date(selectedDate + 'T12:00:00');
@@ -224,23 +162,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
       const startStr = getLocalDateStr(dStart);
       const endStr = getLocalDateStr(dEnd);
 
-      if (connected && !simMode) {
-        const dStartMinus2 = new Date(selectedDate + 'T12:00:00');
-        dStartMinus2.setDate(dStartMinus2.getDate() - 2);
-        const startStrMinus2 = getLocalDateStr(dStartMinus2);
-
-        const gcalEvents = await fetchGoogleCalendarEventsRange(startStrMinus2, 16);
-        if (gcalEvents && gcalEvents.length > 0) {
-          await mergeLocalAndGoogleEvents(gcalEvents, reservationDB.getAll(), boats, clients);
-        }
-      }
-
-      // Re-fetch from DB after merge
-      const updatedLocalRes = reservationDB.getAll().filter(r => r.data === selectedDate && r.status === 'confirmado');
-      setActiveReservations(updatedLocalRes);
-      setDailyReservations(updatedLocalRes);
-
-      const localResRange = reservationDB.getAll().filter(r =>
+      const localResRange = allReservations.filter(r =>
         r.status === 'confirmado' &&
         r.data >= startStr &&
         r.data <= endStr
@@ -253,7 +175,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
       setBoatsCount(boats.filter(b => b.status !== 'inativo').length);
       setClientsCount(clients.length);
     } catch (err) {
-      console.error('Falha ao processar sincronização automática.', err);
+      console.error('Falha ao carregar dados do painel.', err);
     } finally {
       // Guarantee the skeleton loader remains visible for at least 600ms to prevent visual flickering
       const elapsed = Date.now() - startTime;
@@ -262,12 +184,9 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
       }
       setIsLoading(false);
     }
-  }, [selectedDate, simMode]);
+  }, [selectedDate]);
 
   useEffect(() => {
-    // Seed initial mock connection state
-    setSimulatedConnection(simMode);
-
     // Safeguard selectedDate from being empty, cleared, or invalid
     if (!selectedDate || isNaN(new Date(selectedDate + 'T12:00:00').getTime())) {
       setSelectedDate(getLocalDateStr());
@@ -275,7 +194,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     }
 
     loadDashboardData();
-  }, [selectedDate, simMode]);
+  }, [selectedDate, loadDashboardData]);
 
   useEffect(() => {
     const fetchWeather = async () => {
@@ -310,184 +229,6 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
     };
     fetchWeather();
   }, []);
-
-  const handleSimulateToggle = () => {
-    const nextMode = !simMode;
-    setSimMode(nextMode);
-    setSimulatedConnection(nextMode);
-    showToast(nextMode ? 'Modo de Sincronização Simulado Ativo!' : 'Modo Simulado desligado. Pronto para chaves/token GCP.');
-  };
-
-  const handleApplyDeveloperToken = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!developerToken.trim()) {
-      showToast('Por favor, informe um token de desenvolvedor válido.', 'error');
-      return;
-    }
-    setDeveloperToken(developerToken.trim());
-    setSimMode(false);
-    setGcalConnected(true);
-    showToast('Token de Acesso Real Google configurado com sucesso! Próximas chamadas utilizarão o Google Developer Dashboard.');
-    setDevTokenState('');
-    loadDashboardData();
-  };
-
-  const handleSaveClientId = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clientId.trim()) {
-      showToast('Por favor, digite um Client ID válido.', 'error');
-      return;
-    }
-    setGoogleClientId(clientId.trim());
-    showToast('Google Client ID salvo localmente!', 'success');
-  };
-
-  const handleOAuthLoginClick = () => {
-    if (!clientId.trim()) {
-      showToast('Insira o ID do Cliente Google antes de tentar fazer login com o Google.', 'error');
-      return;
-    }
-    setGoogleClientId(clientId);
-    initiateOAuthLogin(clientId);
-  };
-
-  const handleLogout = () => {
-    setCachedToken(null);
-    setSimMode(true);
-    setSimulatedConnection(true);
-    setGcalConnected(false);
-    showToast('Desconectado do Google com sucesso.', 'success');
-    loadDashboardData();
-  };
-
-  // Initiates cancellation preview by triggering modal state
-  const handleCancelReservation = (reservation: Reserva) => {
-    setCancelConfirmation(reservation);
-  };
-
-  // Executes actual cancellation operations on backends
-  const executeCancelReservation = async () => {
-    if (!cancelConfirmation) return;
-    const reservation = cancelConfirmation;
-    try {
-      setIsLoading(true);
-
-      // 1. Delete on Google Calendar (Real API, fallback handles simulated)
-      if (reservation.googleEventId) {
-        const boat = boatDB.getById(reservation.embarcacaoId);
-        const boatCode = boat ? `M${boat.numero}` : undefined;
-        await deleteGoogleCalendarEvent(reservation.googleEventId, boatCode);
-      }
-
-      // 2. Cancel in local DB
-      reservationDB.cancel(reservation.id);
-      showToast('Reserva cancelada e removida com sucesso do painel e do Google Calendar!');
-      setCancelConfirmation(null);
-      loadDashboardData();
-    } catch (err: any) {
-      showToast(err.message || 'Erro ao cancelar reserva.', 'error');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-  const [isSyncingAll, setIsSyncingAll] = useState(false);
-  
-  const pendingSyncReservations = reservationDB.getAll().filter(r => 
-    r.status === 'confirmado' && 
-    (!r.googleEventId || r.googleEventId.startsWith('g_sim_') || r.googleEventId.startsWith('g_sim_err_') || r.googleEventId.startsWith('g_sim_fb_'))
-  );
-
-  const handleSyncSingleReservation = async (reservaId: string) => {
-    try {
-      setIsLoading(true);
-      const res = reservationDB.getById(reservaId);
-      if (!res) throw new Error('Reserva não encontrada no banco.');
-
-      const boat = boatDB.getById(res.embarcacaoId);
-      const client = clientDB.getById(res.clienteId);
-      if (!boat || !client) throw new Error('Informações de barco ou cliente corrompidas ou ausentes.');
-
-      const result = await createGoogleCalendarEvent(boat, client, {
-        embarcacaoId: res.embarcacaoId,
-        clienteId: res.clienteId,
-        data: res.data,
-        periodo: res.periodo,
-        observações: res.observações,
-        status: 'confirmado'
-      });
-
-      if (result.boatCalendarSynced || result.marinaCalendarSynced) {
-        reservationDB.update(res.id, { googleEventId: result.eventId });
-        showToast('Reserva sincronizada com o Google Calendar com sucesso!', 'success');
-      } else {
-        throw new Error('Não foi possível gravar na agenda do Google. Verifique a autenticação e permissões.');
-      }
-      loadDashboardData();
-    } catch (err: any) {
-      showToast(err.message || 'Erro ao sincronizar reserva.', 'error');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSyncAllPending = async () => {
-    try {
-      setIsSyncingAll(true);
-      setIsLoading(true);
-      const pending = [...pendingSyncReservations];
-
-      if (pending.length === 0) {
-        showToast('Nenhum agendamento pendente de sincronização.', 'success');
-        return;
-      }
-
-      let successCount = 0;
-      let failCount = 0;
-
-      for (const res of pending) {
-        const boat = boatDB.getById(res.embarcacaoId);
-        const client = clientDB.getById(res.clienteId);
-        if (!boat || !client) {
-          failCount++;
-          continue;
-        }
-
-        try {
-          const result = await createGoogleCalendarEvent(boat, client, {
-            embarcacaoId: res.embarcacaoId,
-            clienteId: res.clienteId,
-            data: res.data,
-            periodo: res.periodo,
-            observações: res.observações,
-            status: 'confirmado'
-          });
-
-          if (result.boatCalendarSynced || result.marinaCalendarSynced) {
-            reservationDB.update(res.id, { googleEventId: result.eventId });
-            successCount++;
-          } else {
-            failCount++;
-          }
-        } catch (e) {
-          failCount++;
-        }
-      }
-
-      if (successCount > 0) {
-        showToast(`${successCount} agendamento(s) sincronizado(s) com sucesso no Google Agenda!`, 'success');
-      }
-      if (failCount > 0) {
-        showToast(`${failCount} agendamento(s) não puderam ser sincronizados. Certifique-se de que o Google está conectado e tente novamente.`, 'error');
-      }
-      
-      loadDashboardData();
-    } catch (err: any) {
-      showToast(err.message || 'Erro durante a sincronização.', 'error');
-    } finally {
-      setIsSyncingAll(false);
-      setIsLoading(false);
-    }
-  };
 
   const handleExportBackup = () => {
     try {
@@ -575,80 +316,6 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
         </div>
       )}
 
-      {/* Sync Pending Alert Section */}
-      {pendingSyncReservations.length > 0 && (
-        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 flex flex-col md:flex-row items-stretch justify-between gap-5 shadow-xs animate-in fade-in duration-200">
-          <div className="flex-1 space-y-3">
-            <div className="flex gap-3 items-start">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
-                <ShieldAlert className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-amber-950 leading-tight">Agendamentos Pendentes de Sincronização</h4>
-                <p className="text-xs text-slate-700 mt-1">
-                  Existe(m) <strong className="text-amber-900 font-bold">{pendingSyncReservations.length} agendamento(s)</strong> salvo(s) localmente que ainda não foram sincronizados com o Google Agenda.
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Conecte sua conta Google acima para sincronizar ou use os botões individuais abaixo.
-                </p>
-              </div>
-            </div>
-
-            {/* List of explicit pending reservations */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 pt-2 border-t border-amber-200/50">
-              {pendingSyncReservations.map((res) => {
-                const boat = boatDB.getById(res.embarcacaoId);
-                const client = clientDB.getById(res.clienteId);
-                const parsedDate = new Date(res.data + 'T12:00:00');
-                const formattedDate = isNaN(parsedDate.getTime()) ? res.data : parsedDate.toLocaleDateString('pt-BR');
-                const formattedPeriod = res.periodo === 'dia_inteiro' ? 'Dia Inteiro' : res.periodo === 'manha' ? 'Manhã' : 'Tarde';
-                return (
-                  <div key={res.id} className="flex items-center justify-between text-xs bg-white border border-amber-200 rounded-lg px-3 py-2 shadow-2xs">
-                    <div className="flex flex-col min-w-0 pr-2">
-                       <span className="font-bold text-slate-900 truncate flex items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[10px] font-mono rounded border border-indigo-100 font-bold">
-                          {boat ? boat.nome : 'M--'}
-                        </span>
-                        <span className="text-slate-400 text-[11px] font-normal">
-                          ({boat ? (boat.tipo === 'jet' ? 'Jet' : 'Lancha') : 'Embarcação'})
-                        </span>
-                      </span>
-                      <span className="text-[10px] text-slate-500 truncate mt-1">
-                        Sócio: {client ? client.nome : 'Cliente'}
-                      </span>
-                    </div>
-                    <div className="flex flex-col items-end shrink-0 gap-1.5 font-sans">
-                      <span className="text-[9px] bg-amber-100 text-amber-900 font-bold px-2 py-0.5 rounded-full border border-amber-200">
-                        {formattedDate}
-                      </span>
-                      {gcalConnected && (
-                        <button
-                          onClick={() => handleSyncSingleReservation(res.id)}
-                          className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold underline cursor-pointer hover:no-underline"
-                        >
-                          Sincronizar Google
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center shrink-0 border-t md:border-t-0 md:border-l border-amber-200 pt-4 md:pt-0 md:pl-5 justify-center">
-            <button
-              onClick={handleSyncAllPending}
-              disabled={isSyncingAll}
-              className="w-full md:w-auto px-5 py-3 h-fit bg-amber-500 hover:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-400 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAll ? 'animate-spin' : ''}`} />
-              {isSyncingAll ? 'Sincronizando...' : 'Sincronizar Tudo no Google'}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Approvals & Conference Notification Card */}
       <ApprovalsNotificationCard
         variant="admin"
@@ -695,7 +362,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                  No dia de hoje existem <strong className="text-slate-900 font-semibold">{dailyReservations.length} reservas registradas</strong> e sincronizadas no Google Cal.
+                  No dia de hoje existem <strong className="text-slate-900 font-semibold">{dailyReservations.length} reservas registradas</strong> no sistema.
                 </p>
               </div>
 
@@ -747,7 +414,7 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                  No dia seguinte existem <strong className="text-slate-900 font-semibold">{nextDayEvents.length} reservas registradas</strong> e sincronizadas no Google Cal.
+                  No dia seguinte existem <strong className="text-slate-900 font-semibold">{nextDayEvents.length} reservas registradas</strong> no sistema.
                 </p>
               </div>
 
@@ -907,8 +574,6 @@ export default function Dashboard({ onNavigate }: { onNavigate?: (tab: string) =
 {/* Dynamic Useful Statistics & Analytics Panel */}
       {(() => {
         const allLocalRes = reservationDB.getAll().filter(r => r.status === 'confirmado');
-        
-        // If connected in real mode, use the real rangeEvents + googleEvents to compute statistics instead of mock local database!
         const activeOutingsList = allLocalRes;
 
         // Groups per boat

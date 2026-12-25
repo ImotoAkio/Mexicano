@@ -356,6 +356,14 @@ export interface Reserva {
   litrosAbastecerPrevio?: string;
   marinheiroPiloto?: string;
   observacoesDescida?: string;
+  abastecimentoLitros?: number | string;
+  abastecimentoFormaPagamento?: string | null;
+  abastecimentoStatusCobranca?: string | null;
+  abastecimentoValorTotal?: number | string | null;
+  abastecimentoComprovanteUrl?: string | null;
+  abastecimentoOperador?: string | null;
+  abastecimentoObservacao?: string | null;
+  abastecimentoDataHora?: string | null;
 }
 
 export interface ControleSom {
@@ -1706,8 +1714,38 @@ export interface PasseiosValeAgendamento {
   marinaHoraChegada?: string | null;
   marinaHoraSubida?: string | null;
   marinaAbastecimentoLitros?: string | null;
+  marinaAbastecimentoObservacao?: string | null;
+  marinaAbastecimentoStatusCobranca?: string | null;
+  marinaAbastecimentoValorTotal?: number | null;
   marinaOperadorSaida?: string | null;
   marinaOperadorChegada?: string | null;
+}
+
+export interface FaturaCombustivel {
+  id: string;
+  numero: string;
+  parceiro: 'passeios_vale' | 'mexicano' | 'pecas_servicos';
+  clienteId?: string | null;
+  empresa: string;
+  dataEmissao: string;
+  dataVencimento?: string | null;
+  periodoInicio?: string | null;
+  periodoFim?: string | null;
+  totalLitros: number;
+  valorTotal: number;
+  qtdAbastecimentos: number;
+  transacaoIds: string[];
+  transacoes?: any[];
+  status: 'aberta' | 'paga' | 'cancelada';
+  dataPagamento?: string | null;
+  metodoPagamentoBaixa?: string | null;
+  contaBancariaId?: string | null;
+  comprovanteBaixaUrl?: string | null;
+  observacao?: string | null;
+  criadoPor?: string | null;
+  baixadoPor?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
 }
 
 

@@ -386,8 +386,17 @@ async function runOpenAiCompatibleCompletion(
   const inputTokens = Number(data?.usage?.prompt_tokens || 0);
   const outputTokens = Number(data?.usage?.completion_tokens || 0);
 
+  let rawText = "";
+  if (typeof choice.content === "string") {
+    rawText = choice.content;
+  } else if (Array.isArray(choice.content)) {
+    rawText = choice.content
+      .map((part: any) => (typeof part === "string" ? part : part?.text || part?.content || ""))
+      .join("");
+  }
+
   return {
-    text: String(choice.content || "").trim(),
+    text: rawText.trim(),
     toolCalls,
     usage: {
       inputTokens,

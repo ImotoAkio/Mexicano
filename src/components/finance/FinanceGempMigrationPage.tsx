@@ -1890,6 +1890,15 @@ export default function FinanceGempMigrationPage() {
             </button>
           </div>
         </div>
+
+        {(empresaQuery === 'MARINA' || empresaQuery === 'TODAS') && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              <strong>Regra Marina Velho Chico:</strong> receitas de abastecimento/combustível do GEMP da Marina são ignoradas automaticamente na importação (mantendo taxas de administração e demais lançamentos).
+            </span>
+          </div>
+        )}
       </div>
 
       {/* 3. Indicadores Resumidos dos Títulos */}

@@ -9,7 +9,10 @@ import {
   getCaixaMarinaFechamento,
   salvarCaixaMarinaFechamento,
   getAbastecimentosPendentesCaixa,
-  invalidateDbCache
+  syncReservationFuelToFinance,
+  syncClientFinancialStatus,
+  invalidateDbCache,
+  invalidateTransacoesCache
 } from "../server-db";
 import { getDbPool } from "../server-db";
 import { getFuelPrice } from "../src/utils/constants";
@@ -23,10 +26,14 @@ async function handleUpsert(item: any) {
 
   const isFaturado = item.formaPagamento === 'faturado';
   const tfId = `tf_cx_${item.id}`;
-  const tfStatus = isFaturado ? 'aguardando_aprovacao' : 'realizado';
+  const tfStatus = isFaturado ? 'aguardando_aprovacao' : 'pago';
   const tfConferenciaStatus = isFaturado ? 'pendente' : null;
-  const tfDataPagamento = isFaturado ? null : (item.data || new Date().toISOString().split('T')[0]);
+  const todayYmd = getTodayBrasilia();
+  const tfDataPagamento = isFaturado ? null : (item.data || todayYmd);
   const tfTipo = item.tipo === 'entrada' ? 'receita' : 'despesa';
+  const valorNum = Number(item.valor || 0);
+  const valorPagoNum = isFaturado ? 0 : valorNum;
+  const valorSaldoNum = isFaturado ? valorNum : 0;
   
   let desc = item.descricao || 'Operação de Caixa Marina';
   if (isFaturado) {
@@ -36,7 +43,9 @@ async function handleUpsert(item: any) {
   }
 
   const categoriaStr = item.categoria || 'Caixa Marina';
-  const vencimento = item.dataVencimento || item.data || new Date().toISOString().split('T')[0];
+  const emissao = item.data || todayYmd;
+  const vencimento = item.dataVencimento || item.data || todayYmd;
+  const operadorRegistro = item.registradoPor || 'Caixa Marina';
   const createdAt = new Date().toISOString();
   const empresaDestino = isFaturado && categoriaStr === 'combustivel' ? 'Vale Administradora' : 'Marina Velho Chico';
   const metaJson = isFaturado
@@ -58,28 +67,46 @@ async function handleUpsert(item: any) {
 
   await (currentPool as any).query(
     `INSERT INTO TransacoesFinanceiras (
-      id, tipo, categoria, descricao, valor, dataVencimento, dataPagamento, status, metodoPagamento, conferenciaStatus, metadata, clienteId, embarcacaoId, empresa, createdAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, tipo, categoria, descricao, valor, valorOriginal, valorPago, valorSaldo, dataEmissao, dataVencimento, dataPagamento, status, metodoPagamento, conferenciaStatus, metadata, clienteId, embarcacaoId, reservaId, comprovante, origemPagamento, empresa, operador, createdAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       descricao = VALUES(descricao),
       valor = VALUES(valor),
+      valorOriginal = COALESCE(TransacoesFinanceiras.valorOriginal, VALUES(valorOriginal)),
+      valorPago = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.valorPago ELSE VALUES(valorPago) END,
+      valorSaldo = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.valorSaldo ELSE VALUES(valorSaldo) END,
       clienteId = VALUES(clienteId),
       embarcacaoId = VALUES(embarcacaoId),
+      reservaId = COALESCE(VALUES(reservaId), TransacoesFinanceiras.reservaId),
+      comprovante = COALESCE(VALUES(comprovante), TransacoesFinanceiras.comprovante),
+      origemPagamento = COALESCE(TransacoesFinanceiras.origemPagamento, VALUES(origemPagamento)),
+      dataEmissao = VALUES(dataEmissao),
+      dataVencimento = VALUES(dataVencimento),
       dataPagamento = VALUES(dataPagamento),
       metodoPagamento = VALUES(metodoPagamento),
+      operador = COALESCE(VALUES(operador), TransacoesFinanceiras.operador),
       status = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.status ELSE VALUES(status) END,
       conferenciaStatus = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.conferenciaStatus ELSE VALUES(conferenciaStatus) END,
       metadata = CASE WHEN TransacoesFinanceiras.conferenciaStatus IN ('aprovado', 'rejeitado') THEN TransacoesFinanceiras.metadata ELSE COALESCE(VALUES(metadata), TransacoesFinanceiras.metadata) END,
       tipo = VALUES(tipo)`,
     [
-      tfId, tfTipo, categoriaStr, desc, item.valor, 
-      vencimento, tfDataPagamento, tfStatus, item.formaPagamento || null, tfConferenciaStatus, metaJson,
-      item.clienteId || null, 
-      item.embarcacaoId || null, 
+      tfId, tfTipo, categoriaStr, desc, valorNum, valorNum, valorPagoNum, valorSaldoNum,
+      emissao, vencimento, tfDataPagamento, tfStatus, item.formaPagamento || null, tfConferenciaStatus, metaJson,
+      item.clienteId || null,
+      item.embarcacaoId || null,
+      item.reservaId || null,
+      item.comprovanteUrl || null,
+      'CAIXA_MARINA',
       empresaDestino,
+      operadorRegistro,
       createdAt
     ]
   );
+
+  invalidateTransacoesCache();
+  if (item.clienteId) {
+    await syncClientFinancialStatus(item.clienteId).catch(() => {});
+  }
 }
 
 const router = Router();
@@ -133,9 +160,10 @@ router.post("/transacoes/save", requireMarinaManagerOrAdminAuth, sensitiveLimite
         : data?.formaPagamento === 'faturado';
       if (action === 'upsert' && hasFaturado) {
         io.emit('finance_conferencia_updated', { action: 'queued', source: 'caixa_marina' });
-        io.emit('finance_updated', { source: 'caixa_marina' });
       }
+      io.emit('finance_updated', { source: 'caixa_marina', action });
     }
+    invalidateTransacoesCache();
     invalidateDbCache();
     res.json({ success: true });
   } catch (err: any) {
@@ -174,7 +202,7 @@ router.post("/transacoes/devolver-coletes", requireMarinaManagerOrAdminAuth, sen
 
 router.get("/fechamento", requireMarinaManagerOrAdminAuth, async (req, res) => {
   try {
-    const dataStr = (req.query.data as string) || new Date().toISOString().split('T')[0];
+    const dataStr = (req.query.data as string) || getTodayBrasilia();
     const fechamento = await getCaixaMarinaFechamento(dataStr);
     res.json(fechamento || null);
   } catch (err: any) {
@@ -236,16 +264,18 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
     const finalValor = Number(valorTotal) || Number(reserva.abastecimentoValorTotal) || (litros * getFuelPrice(finalFormaPagamento));
     const finalOperador = operadorNome || 'Gerente';
     const finalComprovante = comprovanteUrl || reserva.abastecimentoComprovanteUrl || null;
+    const isFaturadoBaixa = finalFormaPagamento === 'faturado';
+    const nextStatusCobranca = isFaturadoBaixa ? 'pendente' : 'pago';
 
     // 1. Atualizar a reserva
     await currentPool.query(
       `UPDATE Reservas SET
-        abastecimentoStatusCobranca = 'pago',
+        abastecimentoStatusCobranca = ?,
         abastecimentoFormaPagamento = ?,
         abastecimentoValorTotal = ?,
         abastecimentoComprovanteUrl = ?
        WHERE id = ?`,
-      [finalFormaPagamento, finalValor, finalComprovante, reservaId]
+      [nextStatusCobranca, finalFormaPagamento, finalValor, finalComprovante, reservaId]
     );
     invalidateDbCache();
 
@@ -257,7 +287,7 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
       descricao: `Abastecimento de ${litros}L (Reserva ${reservaId})`,
       valor: finalValor,
       formaPagamento: finalFormaPagamento,
-      data: reserva.data || new Date().toISOString().split('T')[0],
+      data: reserva.data || getTodayBrasilia(),
       hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       status: 'confirmado',
       clienteTipo: 'cotista',
@@ -272,14 +302,26 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
     };
 
     
-    if (finalFormaPagamento === 'faturado') {
+    if (isFaturadoBaixa) {
       const dbData = await (currentPool as any).query("SELECT nome FROM Embarcacoes WHERE id = ?", [reserva.embarcacaoId]);
       const boatName = (dbData[0] as any[])[0]?.nome || 'Embarcação Local';
       (caixaTransacao as any).descricao = `Abastecimento faturado de ${litros}L (Reserva ${reservaId} - ${boatName})`;
-      (caixaTransacao as any).dataVencimento = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 10).toISOString().split('T')[0];
+      (caixaTransacao as any).dataVencimento = reserva.data || getTodayBrasilia();
     }
     
-    await handleUpsert(caixaTransacao);
+    await upsertCaixaMarinaTransacao(caixaTransacao);
+    const syncedFuel = await syncReservationFuelToFinance(
+      {
+        ...reserva,
+        abastecimentoStatusCobranca: nextStatusCobranca,
+        abastecimentoFormaPagamento: finalFormaPagamento,
+        abastecimentoValorTotal: finalValor,
+        abastecimentoComprovanteUrl: finalComprovante,
+        abastecimentoOperador: finalOperador,
+      },
+      finalOperador
+    );
+    invalidateTransacoesCache();
     
     const io = (req.app as any).locals.io;
     if (io) {
@@ -287,20 +329,20 @@ router.post("/abastecimentos-baixar", requireMarinaManagerOrAdminAuth, sensitive
         action: 'update',
         reservation: {
           id: reservaId,
-          abastecimentoStatusCobranca: 'pago',
+          abastecimentoStatusCobranca: nextStatusCobranca,
           abastecimentoFormaPagamento: finalFormaPagamento,
           abastecimentoValorTotal: finalValor,
           abastecimentoComprovanteUrl: finalComprovante
         }
       });
       io.emit('marina_caixa_update', { action: 'upsert', data: caixaTransacao });
-      if (finalFormaPagamento === 'faturado') {
+      if (syncedFuel.queuedForConference) {
         io.emit('finance_conferencia_updated', { action: 'queued', source: 'caixa_marina_abastecimento' });
-        io.emit('finance_updated', { source: 'caixa_marina_abastecimento' });
       }
+      io.emit('finance_updated', { source: 'caixa_marina_abastecimento', reservaId });
     }
 
-    res.json({ success: true, transacao: caixaTransacao });
+    res.json({ success: true, transacao: caixaTransacao, fuelTransaction: syncedFuel.transaction });
   } catch (err: any) {
     console.error("[Caixa Marina Baixa Abastecimento Error]", err);
     res.status(500).json({ error: true, message: err.message || "Erro ao dar baixa no abastecimento." });

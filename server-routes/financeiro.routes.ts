@@ -281,11 +281,23 @@ router.post("/transacoes/save", requireAdminAuth, sensitiveLimiter, async (req, 
           item?.enviarParaGemp === true ||
           existingMeta?.sendToGempRequested === true
         );
+        const pmLower = String(item.metodoPagamento || '').toLowerCase().trim();
+        const isPartnerFatura = pmLower === 'fatura_passeios_vale' || pmLower === 'fatura_mexicano' || pmLower === 'fatura_pecas_servicos';
+        const isFuelCat = ['combustivel', 'combustível', 'abastecimento marina'].includes(
+          String(item.categoria || '').toLowerCase().trim()
+        );
+        if (isFuelCat && !item.dataEmissao) {
+          item.dataEmissao = existingMeta?.dataAbastecimento || item.dataVencimento || getTodayBrasiliaStr();
+        }
+        if (isFuelCat && pmLower === 'faturado' && item.dataEmissao) {
+          item.dataVencimento = item.dataEmissao;
+        }
         const isMarinaFaturadoToAdmin =
-          String(item.metodoPagamento || '').toLowerCase().trim() === 'faturado' &&
-          (isMarinaRole || String(item.categoria || '').toLowerCase().trim() === 'combustivel');
+          pmLower === 'faturado' &&
+          !isPartnerFatura &&
+          (isMarinaRole || isFuelCat);
 
-        if (explicitPending || (isMarinaRole && (wantsGemp || isMarinaFaturadoToAdmin))) {
+        if (!isPartnerFatura && (explicitPending || (isMarinaRole && (wantsGemp || isMarinaFaturadoToAdmin)))) {
           const prevConf = existingMeta.conferencia || {};
           item.conferenciaStatus = 'pendente';
           item.status = 'aguardando_aprovacao';
@@ -336,9 +348,15 @@ router.post("/transacoes/save", requireAdminAuth, sensitiveLimiter, async (req, 
       }
 
       const io = (req.app as any)?.locals?.io;
-      if (io && queuedForConferenceCount > 0) {
-        io.emit("finance_conferencia_updated", { action: "queued", count: queuedForConferenceCount });
-        io.emit("finance_updated", { source: "conferencia_queue", queued: queuedForConferenceCount });
+      if (io) {
+        if (queuedForConferenceCount > 0) {
+          io.emit("finance_conferencia_updated", { action: "queued", count: queuedForConferenceCount });
+        }
+        io.emit("finance_updated", {
+          source: queuedForConferenceCount > 0 ? "conferencia_queue" : "transacoes_save",
+          action,
+          queued: queuedForConferenceCount,
+        });
       }
     } else {
       return res.status(400).json({ error: true, message: `Unsupported action: ${action}` });
@@ -1606,6 +1624,8 @@ router.get("/conferencia/resumo", requireAdminAuth, async (req, res) => {
     if (topIdsBoats.size > 0) {
       const [bRows]: any = await pool.query("SELECT id, nome, numero FROM Embarcacoes WHERE id IN (?)", [Array.from(topIdsBoats)]);
       for (const b of bRows || []) boatNomeMap.set(String(b.id), b.numero ? `${b.nome} (${b.numero})` : b.nome);
+      const [pvRows]: any = await pool.query("SELECT id, nome FROM PasseiosValeEmbarcacoes WHERE id IN (?)", [Array.from(topIdsBoats)]).catch(() => [[]]);
+      for (const b of pvRows || []) if (!boatNomeMap.has(String(b.id))) boatNomeMap.set(String(b.id), b.nome);
     }
 
     const recentes = top5.map(r => {
@@ -1620,6 +1640,7 @@ router.get("/conferencia/resumo", requireAdminAuth, async (req, res) => {
         valor: Number(r.valor || 0),
         dataVencimento: r.dataVencimento,
         descricao: r.descricao,
+        observacao: meta?.observacao || conf?.observacao || null,
         empresa: r.empresa,
         empresaDestinoSugerida: conf.empresaDestinoSugerida || r.empresa || 'Vale Administradora',
         litros: conf.litros || meta.litros || null,
@@ -1663,6 +1684,7 @@ router.get("/conferencia/pendentes", requireAdminAuth, async (req, res) => {
       [rows],
       [clientesRows],
       [boatsRows],
+      [pvBoatsRows],
       planos,
       contas,
       centros,
@@ -1675,6 +1697,7 @@ router.get("/conferencia/pendentes", requireAdminAuth, async (req, res) => {
       ),
       pool.query("SELECT id, nome, cpf FROM Clientes"),
       pool.query("SELECT id, nome, numero, modelo, tipo FROM Embarcacoes"),
+      pool.query("SELECT id, nome, tipo FROM PasseiosValeEmbarcacoes").catch(() => [[]]),
       getAllPlanosDeContas(),
       getAllContasBancarias(),
       getAllCentrosDeCusto(),
@@ -1685,6 +1708,7 @@ router.get("/conferencia/pendentes", requireAdminAuth, async (req, res) => {
 
     const boatMap = new Map<string, any>();
     for (const b of boatsRows || []) boatMap.set(String(b.id), b);
+    for (const b of pvBoatsRows || []) if (!boatMap.has(String(b.id))) boatMap.set(String(b.id), { ...b, numero: null, modelo: b.nome });
 
     const planoMap = new Map<string, any>();
     for (const p of planos || []) planoMap.set(String(p.id), p);
@@ -1727,6 +1751,7 @@ router.get("/conferencia/pendentes", requireAdminAuth, async (req, res) => {
       return {
         ...r,
         metadata: meta,
+        observacao: meta?.observacao || conf?.observacao || null,
         conferenciaStatus: effectiveConfStatus,
         conferenciaOrigem: origem,
         clienteNome: cli?.nome || meta?.gempClienteNome || null,
@@ -1759,6 +1784,51 @@ router.get("/conferencia/pendentes", requireAdminAuth, async (req, res) => {
   }
 });
 
+const VALE_FUEL_PLANO_CONTAS_ID = 'gemp_pc_3_00_010'; // 3.00.010 RECEBIMENTO COMBUSTIVEL (GEMP CODPLANO 171)
+const VALE_FUEL_CONTA_BANCARIA_ID = 'gemp_bco_1_8573_2204'; // BANCO DO BRASIL ADM (GEMP CODBANCO 2)
+
+async function buildShortValeFuelDescription(
+  existing: any,
+  meta: any,
+  embarcacaoId: string | null
+): Promise<string> {
+  const rawLitros = meta?.litros ?? meta?.conferencia?.litros;
+  let litrosStr = '';
+  if (rawLitros !== undefined && rawLitros !== null && String(rawLitros).trim() !== '') {
+    const n = Number(String(rawLitros).replace(',', '.'));
+    if (Number.isFinite(n) && n > 0) litrosStr = Number.isInteger(n) ? `${n}L` : `${n}L`;
+  }
+  if (!litrosStr) {
+    const match = String(existing?.descricao || '').match(/(\d+(?:[.,]\d+)?)\s*L\b/i);
+    if (match) litrosStr = `${match[1].replace(',', '.')}L`;
+  }
+
+  let boatLabel = '';
+  if (embarcacaoId) {
+    const pool = getDbPool();
+    if (pool) {
+      const [rows]: any = await pool.query(
+        'SELECT numero, nome FROM Embarcacoes WHERE id = ? LIMIT 1',
+        [embarcacaoId]
+      ).catch(() => [[]]);
+      const boat = rows?.[0];
+      if (boat?.numero !== null && boat?.numero !== undefined && String(boat.numero).trim() !== '') {
+        const num = String(boat.numero).trim();
+        boatLabel = /^M/i.test(num) ? num.toUpperCase() : `M${num}`;
+      } else if (boat?.nome) {
+        boatLabel = String(boat.nome).trim();
+      }
+    }
+  }
+
+  const rawDate = String(meta?.dataAbastecimento || existing?.dataEmissao || existing?.dataVencimento || '').trim();
+  const dateMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const ddmm = dateMatch ? `${dateMatch[3]}/${dateMatch[2]}` : '';
+
+  const parts = ['ABASTECIMENTO', litrosStr, boatLabel, ddmm].filter(Boolean);
+  return parts.join(' ').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 60);
+}
+
 async function approveSingleTransactionForConference(
   existing: any,
   overrides: any,
@@ -1782,6 +1852,24 @@ async function approveSingleTransactionForConference(
     : (nextVenc && nextVenc < todayStr ? 'vencido' : 'lancado');
   const nextDataPagamento = marcarComoPago ? todayStr : (existing.dataPagamento || null);
 
+  const nextEmbarcacaoId = overrides.embarcacaoId !== undefined ? (overrides.embarcacaoId || null) : existing.embarcacaoId;
+  let nextPlanoContasId = overrides.planoContasId !== undefined ? (overrides.planoContasId || null) : existing.planoContasId;
+  let nextContaBancariaId = overrides.contaBancariaId !== undefined ? (overrides.contaBancariaId || null) : existing.contaBancariaId;
+  const overrideDesc = overrides.descricao !== undefined && String(overrides.descricao).trim() !== ''
+    ? String(overrides.descricao).trim()
+    : null;
+  let nextDescricao = overrideDesc ?? existing.descricao;
+
+  const isFuel = /combust|abastec/i.test(`${existing.categoria || ''} ${existing.descricao || ''}`);
+  const isValeFuel = isFuel && nextEmpresa === 'Vale Administradora';
+  if (isValeFuel) {
+    nextPlanoContasId = nextPlanoContasId || VALE_FUEL_PLANO_CONTAS_ID;
+    nextContaBancariaId = nextContaBancariaId || VALE_FUEL_CONTA_BANCARIA_ID;
+    if (!overrideDesc) {
+      nextDescricao = await buildShortValeFuelDescription(existing, meta, nextEmbarcacaoId);
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const nextMeta = {
     ...meta,
@@ -1803,11 +1891,11 @@ async function approveSingleTransactionForConference(
     dataVencimento: nextVenc,
     dataPagamento: nextDataPagamento,
     status: nextStatus,
-    descricao: overrides.descricao !== undefined ? String(overrides.descricao).trim() : existing.descricao,
+    descricao: nextDescricao,
     clienteId: overrides.clienteId !== undefined ? (overrides.clienteId || null) : existing.clienteId,
-    embarcacaoId: overrides.embarcacaoId !== undefined ? (overrides.embarcacaoId || null) : existing.embarcacaoId,
-    planoContasId: overrides.planoContasId !== undefined ? (overrides.planoContasId || null) : existing.planoContasId,
-    contaBancariaId: overrides.contaBancariaId !== undefined ? (overrides.contaBancariaId || null) : existing.contaBancariaId,
+    embarcacaoId: nextEmbarcacaoId,
+    planoContasId: nextPlanoContasId,
+    contaBancariaId: nextContaBancariaId,
     centroCustoId: overrides.centroCustoId !== undefined ? (overrides.centroCustoId || null) : existing.centroCustoId,
     conferenciaStatus: 'aprovado',
     metadata: nextMeta,

@@ -26,14 +26,128 @@ export const FUEL_PRICES = {
   cartao_debito: 9,
   cartao_credito: 10,
   faturado: 13,
+  fatura_passeios_vale: 9,
+  fatura_mexicano: 9,
+  fatura_pecas_servicos: 9,
 } as const;
 
 export type FuelPaymentMethod = keyof typeof FUEL_PRICES;
+export type PartnerFuelType = 'passeios_vale' | 'mexicano' | 'pecas_servicos';
 
-export const getFuelPrice = (method: string): number => {
+export interface PartnerFuelPrices {
+  passeios_vale?: number;
+  mexicano?: number;
+  pecas_servicos?: number;
+}
+
+export const PASSEIOS_VALE_CLIENT_ID = 'cliente_passeios_vale';
+export const PASSEIOS_VALE_CLIENT_NAME = 'Passeios do Vale';
+
+export const PECAS_SERVICOS_CLIENT_ID = 'cli_1797601089920';
+export const PECAS_SERVICOS_CLIENT_NAME = 'Peças e Serviços';
+
+export function isPecasServicosClient(clientOrId?: any): boolean {
+  if (!clientOrId) return false;
+  const s =
+    typeof clientOrId === 'string'
+      ? clientOrId.trim().toLowerCase()
+      : String(clientOrId.id || clientOrId.nome || '').trim().toLowerCase();
+  const nome =
+    typeof clientOrId === 'object' && clientOrId !== null
+      ? String(clientOrId.nome || '').trim().toLowerCase()
+      : '';
+  return (
+    s === PECAS_SERVICOS_CLIENT_ID ||
+    s === 'cliente_pecas_servicos' ||
+    s === 'pecas_servicos' ||
+    s === 'peças e serviços' ||
+    s === 'pecas e servicos' ||
+    s.includes('peças e serviços') ||
+    s.includes('pecas e servicos') ||
+    nome === 'peças e serviços' ||
+    nome === 'pecas e servicos' ||
+    nome.includes('peças e serviços') ||
+    nome.includes('pecas e servicos')
+  );
+}
+
+export function isPasseiosValeClient(clientOrId?: any): boolean {
+  if (!clientOrId) return false;
+  const s =
+    typeof clientOrId === 'string'
+      ? clientOrId.trim().toLowerCase()
+      : String(clientOrId.id || clientOrId.nome || '').trim().toLowerCase();
+  const nome =
+    typeof clientOrId === 'object' && clientOrId !== null
+      ? String(clientOrId.nome || '').trim().toLowerCase()
+      : '';
+  return (
+    s === PASSEIOS_VALE_CLIENT_ID ||
+    s === 'passeios_vale' ||
+    s === 'passeios do vale' ||
+    s.includes('passeios do vale') ||
+    nome === 'passeios do vale' ||
+    nome.includes('passeios do vale')
+  );
+}
+
+export function isPasseiosValeBoat(boatOrId?: any): boolean {
+  if (!boatOrId) return false;
+  if (typeof boatOrId === 'string') {
+    const s = boatOrId.trim().toLowerCase();
+    return s.startsWith('pv_boat_');
+  }
+  const id = String(boatOrId.id || '').trim().toLowerCase();
+  const origem = String(boatOrId.origem || '').trim().toLowerCase();
+  return id.startsWith('pv_boat_') || origem === 'passeios_vale';
+}
+
+export function isPartnerFuelEntity(ctx: {
+  clienteId?: string | null;
+  embarcacaoId?: string | null;
+  origem?: string | null;
+  metodoPagamento?: string | null;
+  metadata?: any;
+}): PartnerFuelType | null {
+  const pm = String(ctx?.metodoPagamento || '').trim().toLowerCase();
+  if (pm === 'fatura_passeios_vale') return 'passeios_vale';
+  if (pm === 'fatura_mexicano') return 'mexicano';
+  if (pm === 'fatura_pecas_servicos') return 'pecas_servicos';
+
+  const metaParceiro = String(ctx?.metadata?.faturaParceiro || '').trim().toLowerCase();
+  if (metaParceiro === 'passeios_vale') return 'passeios_vale';
+  if (metaParceiro === 'mexicano') return 'mexicano';
+  if (metaParceiro === 'pecas_servicos') return 'pecas_servicos';
+
+  const origem = String(ctx?.origem || '').trim().toLowerCase();
+  if (origem === 'passeios_vale' || isPasseiosValeBoat(ctx?.embarcacaoId) || isPasseiosValeClient(ctx?.clienteId)) {
+    return 'passeios_vale';
+  }
+  if (origem === 'pecas_servicos' || isPecasServicosClient(ctx?.clienteId)) {
+    return 'pecas_servicos';
+  }
+  if (origem === 'comercial' || isInternalMexicano(ctx?.clienteId)) {
+    return 'mexicano';
+  }
+  return null;
+}
+
+export const getFuelPrice = (method: string, partnerPrices?: PartnerFuelPrices): number => {
   const normalized = String(method || '').toLowerCase().trim();
   if (normalized === 'debito') return FUEL_PRICES.cartao_debito;
   if (normalized === 'credito') return FUEL_PRICES.cartao_credito;
+  if (normalized === 'fatura_passeios_vale') {
+    const p = Number(partnerPrices?.passeios_vale);
+    return Number.isFinite(p) && p > 0 ? p : FUEL_PRICES.fatura_passeios_vale;
+  }
+  if (normalized === 'fatura_mexicano') {
+    const p = Number(partnerPrices?.mexicano);
+    return Number.isFinite(p) && p > 0 ? p : FUEL_PRICES.fatura_mexicano;
+  }
+  if (normalized === 'fatura_pecas_servicos') {
+    const p = Number(partnerPrices?.pecas_servicos);
+    return Number.isFinite(p) && p > 0 ? p : FUEL_PRICES.fatura_pecas_servicos;
+  }
   return FUEL_PRICES[normalized as FuelPaymentMethod] || 9;
 };
 
@@ -54,6 +168,12 @@ export const getFuelPaymentLabel = (method: string): string => {
       return 'Cartão de Débito';
     case 'faturado':
       return 'Faturado / Administradora';
+    case 'fatura_passeios_vale':
+      return 'Fatura Passeios do Vale';
+    case 'fatura_mexicano':
+      return 'Fatura El Mexicano';
+    case 'fatura_pecas_servicos':
+      return 'Fatura Peças e Serviços';
     case 'pix':
     default:
       return 'PIX (Digital)';

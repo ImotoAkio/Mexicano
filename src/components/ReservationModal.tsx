@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { clientDB, boatDB, reservationDB, syncWithRemote } from '../db';
 import { createGoogleCalendarEvent, CalendarSyncResult } from '../googleCalendar';
 import { Embarcacao, Cliente, Reserva } from '../types';
@@ -9,10 +9,21 @@ import {
   formatBoatRulesSummaryBadges
 } from '../utils/boatRules';
 import {
+  fetchMarinaFinancialBlocks,
+  EMPTY_MARINA_FINANCIAL_BLOCKS,
+  MarinaFinancialBlocksMap,
+} from '../utils/marinaFinancialStatus';
+import { getTodayBrasiliaStr } from '../utils/financeOverdue';
+import {
   X, Calendar, CalendarOff, Check, CheckCircle2, Wrench, AlertTriangle, ShieldAlert, Volume2
 } from 'lucide-react';
 import MonthlyCalendarGenerator from './MonthlyCalendarGenerator';
 import { useMarinaClosedDates, MarinaClosedDate, formatClosedDateBR } from '../hooks/useMarinaClosedDates';
+import ReservationDatePicker, { OccupiedDateInfo } from './reservation/ReservationDatePicker';
+import ReservationOwnerSelector from './reservation/ReservationOwnerSelector';
+import ReservationClientContextPanel from './reservation/ReservationClientContextPanel';
+import ClientFinancialReportView from './reservation/ClientFinancialReportView';
+import { useClientFinancialData } from './reservation/useClientFinancialData';
 import {
   Dialog,
   DialogContent,
@@ -22,17 +33,11 @@ import {
   DialogFooter,
   Button,
   Badge,
-  Input,
   Textarea,
   Label,
   Checkbox,
   Combobox,
   type ComboboxOption,
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
@@ -117,17 +122,20 @@ async function persistReservationUpdate(
 }
 
 export default function ReservationModal({ onClose, onSuccess }: ReservationModalProps) {
+  const todayStrBrasilia = useMemo(() => getTodayBrasiliaStr(), []);
+
   const [boats] = useState<Embarcacao[]>(() => [...boatDB.getAll()].sort((a, b) => a.nome.localeCompare(b.nome)));
+  const [allReservations] = useState<Reserva[]>(() => reservationDB.getAll());
+  const [boatTypeFilter, setBoatTypeFilter] = useState<'all' | 'lancha' | 'jet'>('all');
   const [selectedBoatId, setSelectedBoatId] = useState('');
   const [availableOwners, setAvailableOwners] = useState<Cliente[]>([]);
   const [selectedClientId, setSelectedClientId] = useState('');
 
-  const [bookingType, setBookingType] = useState<'single' | 'distinct'>('single');
+  const [bookingType, setBookingType] = useState<'single' | 'range' | 'distinct'>('single');
   const [distinctDates, setDistinctDates] = useState<string[]>([]);
-  const [distinctInput, setDistinctInput] = useState(() => new Date().toISOString().split('T')[0]);
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [data, setData] = useState(() => new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(() => todayStrBrasilia);
+  const [endDate, setEndDate] = useState(() => todayStrBrasilia);
+  const [data, setData] = useState(() => todayStrBrasilia);
   const [observações, setObservações] = useState('');
   const [somTesteSaida, setSomTesteSaida] = useState<'ok' | 'nao_realizado'>('nao_realizado');
   const [somTesteRetorno, setSomTesteRetorno] = useState<'ok' | 'nao_realizado'>('nao_realizado');
@@ -137,10 +145,26 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
   const [confirmAdminException, setConfirmAdminException] = useState(false);
   const [showExceptionConfirmPrompt, setShowExceptionConfirmPrompt] = useState(false);
 
+  const [modalView, setModalView] = useState<'booking' | 'financial_report' | 'generate_invoice'>('booking');
+  const [mobileTab, setMobileTab] = useState<'booking' | 'client'>('booking');
+  const [boatBlocks, setBoatBlocks] = useState<MarinaFinancialBlocksMap>(EMPTY_MARINA_FINANCIAL_BLOCKS);
+
   const [whatsappStatus, setWhatsappStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
 
+  const refreshFinancialBlocks = useCallback((force = false) => {
+    fetchMarinaFinancialBlocks(force)
+      .then((res) => {
+        if (res) setBoatBlocks(res);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshFinancialBlocks(false);
+  }, [refreshFinancialBlocks]);
+
   const getDatesInRange = (startStr: string, endStr: string): string[] => {
-    const dates = [];
+    const dates: string[] = [];
     const start = new Date(startStr + 'T12:00:00');
     const end = new Date(endStr + 'T12:00:00');
 
@@ -148,7 +172,10 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
 
     const current = new Date(start);
     while (current <= end) {
-      dates.push(current.toISOString().split('T')[0]);
+      const y = current.getFullYear();
+      const m = String(current.getMonth() + 1).padStart(2, '0');
+      const d = String(current.getDate()).padStart(2, '0');
+      dates.push(`${y}-${m}-${d}`);
       current.setDate(current.getDate() + 1);
     }
     return dates;
@@ -176,9 +203,18 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
     }
   }, [selectedBoatId, boats]);
 
+  useEffect(() => {
+    setModalView('booking');
+  }, [selectedClientId]);
+
+  const filteredBoats = useMemo(() => {
+    if (boatTypeFilter === 'all') return boats;
+    return boats.filter(b => b.tipo === boatTypeFilter);
+  }, [boats, boatTypeFilter]);
+
   const boatOptions: ComboboxOption[] = useMemo(
     () =>
-      boats.map(b => ({
+      filteredBoats.map(b => ({
         value: b.id,
         label: `${getBoatCode(b)} (${b.tipo === 'jet' ? 'Jet Ski' : 'Lancha'})`,
         sublabel: b.nome,
@@ -190,27 +226,30 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
           </Badge>
         ) : undefined,
       })),
-    [boats]
+    [filteredBoats]
   );
-
-  const todayStrBrasilia = useMemo(() => {
-    try {
-      return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-    } catch {
-      return new Date().toISOString().split('T')[0];
-    }
-  }, []);
 
   const selectedBoatObj = useMemo(
     () => boats.find(b => b.id === selectedBoatId) || null,
     [boats, selectedBoatId]
   );
+  const selectedClientObj = useMemo(
+    () => availableOwners.find(o => o.id === selectedClientId) || null,
+    [availableOwners, selectedClientId]
+  );
   const boatRules = useMemo(() => getBoatOperationRules(selectedBoatObj), [selectedBoatObj]);
   const boatRuleBadges = useMemo(() => formatBoatRulesSummaryBadges(selectedBoatObj), [selectedBoatObj]);
 
+  const {
+    summary: financialSummary,
+    loading: financialLoading,
+    error: financialError,
+    refresh: refreshClientFinancial,
+  } = useClientFinancialData(selectedClientId || null);
+
   const targetDates = useMemo(() => {
     const raw =
-      (bookingType as string) === 'range'
+      bookingType === 'range'
         ? getDatesInRange(startDate, endDate)
         : bookingType === 'distinct'
           ? distinctDates
@@ -220,20 +259,73 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
 
   const { closedDates: marinaDatasFechadas, getClosedDate } = useMarinaClosedDates();
 
+  const closedDatesMap = useMemo(() => {
+    const map: Record<string, MarinaClosedDate> = {};
+    marinaDatasFechadas.forEach((item) => {
+      if (item?.data) map[item.data] = item;
+    });
+    return map;
+  }, [marinaDatasFechadas]);
+
+  const occupiedDatesMap = useMemo(() => {
+    const map: Record<string, OccupiedDateInfo> = {};
+    if (!selectedBoatId) return map;
+    allReservations.forEach((r) => {
+      if (
+        r.embarcacaoId === selectedBoatId &&
+        String(r.status || '').toLowerCase() !== 'cancelado' &&
+        r.data
+      ) {
+        const owner = clientDB.getById(r.clienteId);
+        map[r.data] = {
+          clientName: owner ? getFirstTwoNames(owner.nome) : 'Reservado',
+          status: r.status || 'agendado',
+        };
+      }
+    });
+    return map;
+  }, [selectedBoatId, allReservations]);
+
+  const activeCountsByClientId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!selectedBoatId) return counts;
+    allReservations.forEach((r) => {
+      if (
+        r.embarcacaoId === selectedBoatId &&
+        String(r.status || '').toLowerCase() !== 'cancelado' &&
+        r.data >= todayStrBrasilia &&
+        r.clienteId
+      ) {
+        counts[r.clienteId] = (counts[r.clienteId] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [selectedBoatId, allReservations, todayStrBrasilia]);
+
+  const blockedByClientId = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    if (!selectedBoatId) return map;
+    availableOwners.forEach((o) => {
+      const bc = boatBlocks.byBoatClient[`${selectedBoatId}::${o.id}`];
+      if (bc?.blocked) map[o.id] = true;
+    });
+    return map;
+  }, [selectedBoatId, availableOwners, boatBlocks]);
+
+  const selectedClientBlockInfo = useMemo(() => {
+    if (!selectedBoatId || !selectedClientId) return null;
+    return (
+      boatBlocks.byBoatClient[`${selectedBoatId}::${selectedClientId}`] ||
+      (boatBlocks.byBoatId[selectedBoatId]?.isBoatWideBlock ? boatBlocks.byBoatId[selectedBoatId] : null)
+    );
+  }, [selectedBoatId, selectedClientId, boatBlocks]);
+
   const selectedClosedDates = useMemo(
     () => targetDates.map(d => getClosedDate(d)).filter((x): x is MarinaClosedDate => Boolean(x)),
     [targetDates, getClosedDate]
   );
 
-  const activeBookings = (() => {
-    if (!selectedClientId) return [];
-    return reservationDB.getAll().filter(
-      r => r.clienteId === selectedClientId &&
-        r.embarcacaoId === selectedBoatId &&
-        r.status !== 'cancelado' &&
-        r.data >= todayStrBrasilia
-    );
-  })();
+  const selectedClientActiveCount = selectedClientId ? activeCountsByClientId[selectedClientId] || 0 : 0;
 
   const adminRuleEvaluation = useMemo(() => {
     if (!selectedBoatId || !selectedClientId || !selectedBoatObj) {
@@ -243,11 +335,11 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
       clientId: selectedClientId,
       embarcacaoId: selectedBoatId,
       datesToBook: targetDates,
-      reservations: reservationDB.getAll(),
+      reservations: allReservations,
       boat: selectedBoatObj,
       todayStr: todayStrBrasilia
     });
-  }, [selectedBoatId, selectedClientId, selectedBoatObj, targetDates, todayStrBrasilia, boatRules]);
+  }, [selectedBoatId, selectedClientId, selectedBoatObj, targetDates, allReservations, todayStrBrasilia, boatRules]);
 
   const hasAnyAdminWarning = adminRuleEvaluation.hasWarnings || selectedClosedDates.length > 0;
 
@@ -337,9 +429,9 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
             status: 'agendado',
             statusMarina: 'agendado',
             origem: isMarinaOnlyBoat ? 'marina' : 'cota',
-            somRetirado: false,
-            somTesteSaida: 'nao_realizado',
-            somTesteRetorno: 'nao_realizado'
+            somRetirado: boat.temSom ? somRetirado : false,
+            somTesteSaida: boat.temSom ? somTesteSaida : 'nao_realizado',
+            somTesteRetorno: boat.temSom ? somTesteRetorno : 'nao_realizado'
           },
           { bypassFinancialBlock: true }
         );
@@ -413,11 +505,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
       const c = availableOwners.find(owner => owner.id === selectedClientId);
       const clientName = c ? getFirstTwoNames(c.nome) : 'Cliente Desconhecido';
 
-      const datesToBook = (
-        (bookingType as string) === 'range' ? getDatesInRange(startDate, endDate) :
-          bookingType === 'distinct' ? distinctDates :
-            [data]
-      ).filter(d => d && !isNaN(new Date(d + 'T12:00:00').getTime()));
+      const datesToBook = targetDates;
       const datesFormatted = datesToBook.length > 0
         ? datesToBook.map(d => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
         : 'Data Desconhecida';
@@ -456,30 +544,37 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
     const b = boats.find(b => b.id === selectedBoatId);
     const c = availableOwners.find(owner => owner.id === selectedClientId);
     const modalClientName = c ? getFirstTwoNames(c.nome) : undefined;
-    const modalDatesToBook = (
-      (bookingType as string) === 'range' ? getDatesInRange(startDate, endDate) :
-        bookingType === 'distinct' ? distinctDates :
-          [data]
-    ).filter(d => d && !isNaN(new Date(d + 'T12:00:00').getTime()));
-    const modalDatesFormatted = modalDatesToBook.length > 0
-      ? modalDatesToBook.map(d => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
+    const modalDatesFormatted = targetDates.length > 0
+      ? targetDates.map(d => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
       : undefined;
 
     return (
       <Dialog open onOpenChange={(open) => { if (!open) handleFinish(); }}>
-        <DialogContent id="new-reservation-success-overlay" className="max-w-4xl max-h-[90dvh] flex flex-col p-0 gap-0">
-          <DialogHeader className="px-6 py-4 border-b border-border bg-muted/40 shrink-0">
-            <DialogTitle className="flex items-center gap-2.5 text-sm">
+        <DialogContent
+          id="new-reservation-success-overlay"
+          showCloseButton={false}
+          className="w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] max-w-4xl max-h-[94dvh] flex flex-col p-0 gap-0"
+        >
+          <DialogHeader className="px-5 py-3.5 border-b border-border bg-muted/40 shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+            <DialogTitle className="flex items-center gap-2.5 text-sm sm:text-base">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
               <span>Agendamento Realizado</span>
             </DialogTitle>
             <DialogDescription className="sr-only">
               Resumo da reserva criada e envio para calendário e WhatsApp.
             </DialogDescription>
+            <button
+              type="button"
+              onClick={handleFinish}
+              aria-label="Fechar"
+              className="size-11 rounded-xl inline-flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors touch-manipulation cursor-pointer shrink-0"
+            >
+              <X className="size-5" />
+            </button>
           </DialogHeader>
 
           {/* Scrollable Content */}
-          <div className="p-6 space-y-5 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
+          <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
             <div className="p-4 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 rounded-xl border border-emerald-500/25 flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <div>
@@ -589,7 +684,7 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
                   }}
                   disabled={whatsappStatus === 'sending'}
                   className={cn(
-                    'text-xs uppercase tracking-wider font-bold shrink-0',
+                    'min-h-[44px] text-xs uppercase tracking-wider font-bold shrink-0 touch-manipulation',
                     whatsappStatus === 'sent'
                       ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                       : 'bg-sky-600 hover:bg-sky-700 text-white'
@@ -613,8 +708,8 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
             </div>
           </div>
 
-          <DialogFooter className="px-6 py-3.5 border-t border-border bg-muted/40 shrink-0">
-            <Button type="button" onClick={handleFinish}>
+          <DialogFooter className="px-5 py-3.5 border-t border-border bg-muted/40 shrink-0">
+            <Button type="button" onClick={handleFinish} className="h-12 px-6 rounded-xl font-bold touch-manipulation">
               Concluir e Voltar
             </Button>
           </DialogFooter>
@@ -625,440 +720,476 @@ export default function ReservationModal({ onClose, onSuccess }: ReservationModa
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent id="new-reservation-modal" className="max-w-md max-h-[90dvh] flex flex-col p-0 gap-0">
-        <DialogHeader className="px-6 py-4 border-b border-border shrink-0">
-          <DialogTitle className="text-lg">Agendar Nova Reserva</DialogTitle>
-          <DialogDescription className="sr-only">
-            Formulário para criar um novo agendamento de embarcação.
-          </DialogDescription>
+      <DialogContent
+        id="new-reservation-modal"
+        showCloseButton={false}
+        className="w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] max-w-4xl lg:max-w-5xl max-h-[94dvh] flex flex-col p-0 gap-0 overflow-hidden"
+      >
+        <DialogHeader className="px-4 sm:px-6 py-3.5 border-b border-border shrink-0 flex-row items-center justify-between gap-2 space-y-0">
+          <div className="min-w-0">
+            <DialogTitle className="text-base sm:text-lg truncate">
+              {modalView === 'financial_report'
+                ? 'Relatório Financeiro do Cliente'
+                : modalView === 'generate_invoice'
+                  ? 'Gerar Fatura (Asaas)'
+                  : 'Agendar Nova Reserva'}
+            </DialogTitle>
+            <DialogDescription className="text-xs truncate">
+              {modalView === 'booking'
+                ? 'Selecione embarcação, cotista e datas. Acompanhe reservas ativas e financeiro ao lado.'
+                : selectedClientObj?.nome || 'Consulta financeira integrada.'}
+            </DialogDescription>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar modal"
+            className="size-11 rounded-xl inline-flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors touch-manipulation cursor-pointer shrink-0"
+          >
+            <X className="size-5" />
+          </button>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-          <div className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0 subtle-scrollbar">
-            {errorMsg && (
-              <div className="p-3 text-xs bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25 rounded-lg font-medium flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {/* Boat Selection */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Embarcação *</Label>
-              <Combobox
-                options={boatOptions}
-                value={selectedBoatId}
-                onValueChange={(val) => setSelectedBoatId(val)}
-                placeholder="-- Selecione a Embarcação --"
-                searchPlaceholder="Pesquisar por nome ou tipo..."
-                emptyText="Nenhuma embarcação correspondente"
-                clearable
-              />
-
-              {selectedBoatObj && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <Badge variant={boatRuleBadges.isCustom ? 'warning' : 'secondary'} className="text-[10px]">
-                    {boatRuleBadges.activeLimitLabel}
-                  </Badge>
-                  <Badge variant={boatRuleBadges.isCustom ? 'warning' : 'secondary'} className="text-[10px]">
-                    {boatRuleBadges.weekendRuleLabel}
-                  </Badge>
-                </div>
-              )}
-            </div>
-
-            {/* Owner Filtered Selection */}
-            <div className="space-y-1.5">
-              <Label htmlFor="res-select-client" className="text-xs font-semibold">
-                Coproprietário Solicitante *
-              </Label>
-              <Select
-                value={selectedClientId || '__none__'}
-                onValueChange={(val) => setSelectedClientId(val === '__none__' ? '' : val)}
-                disabled={!selectedBoatId}
+        {modalView !== 'booking' && selectedClientObj ? (
+          <ClientFinancialReportView
+            client={selectedClientObj}
+            summary={financialSummary}
+            loading={financialLoading}
+            error={financialError}
+            initialMode={modalView === 'generate_invoice' ? 'invoice' : 'report'}
+            onBack={() => setModalView('booking')}
+            onRefresh={() => {
+              refreshClientFinancial();
+              refreshFinancialBlocks(true);
+            }}
+            onInvoiceGenerated={() => {
+              refreshClientFinancial();
+              refreshFinancialBlocks(true);
+            }}
+            blockReason={selectedClientBlockInfo?.blocked ? selectedClientBlockInfo.motivo || 'Cliente com bloqueio financeiro.' : null}
+          />
+        ) : (
+          <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            {/* Mobile Tabs (< md) */}
+            <div className="md:hidden grid grid-cols-2 border-b border-border bg-muted/30 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileTab('booking')}
+                className={cn(
+                  'min-h-[48px] px-3 text-xs font-bold border-b-2 transition-colors touch-manipulation cursor-pointer flex items-center justify-center gap-1.5',
+                  mobileTab === 'booking'
+                    ? 'border-primary text-primary bg-card'
+                    : 'border-transparent text-muted-foreground'
+                )}
               >
-                <SelectTrigger id="res-select-client">
-                  <SelectValue
-                    placeholder={
-                      !selectedBoatId ? 'Selecione primeiro uma embarcação...' : '-- Escolha um dos Coproprietários --'
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">
-                    {!selectedBoatId ? 'Selecione primeiro uma embarcação...' : '-- Escolha um dos Coproprietários --'}
-                  </SelectItem>
-                  {availableOwners.map(owner => {
-                    const isInactive = owner.status === 'inativo';
-                    return (
-                      <SelectItem key={owner.id} value={owner.id} disabled={isInactive}>
-                        {getFirstTwoNames(owner.nome).toUpperCase()} (Cota {owner.cota || 'N/A'})
-                        {isInactive ? ' [CADASTRO INATIVO]' : ''}
-                        {owner.statusFinanceiro === 'inadimplente' ? ' (INADIMPLENTE)' : ''}
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-
-              {selectedBoatId && boats.find(b => b.id === selectedBoatId)?.emManutencao && (
-                <div className="mt-2 flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 p-2.5 rounded-lg text-amber-800 dark:text-amber-300 text-xs">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso de Manutenção</span>
-                    <span className="leading-tight">A embarcação selecionada encontra-se em manutenção.</span>
-                  </div>
-                </div>
-              )}
-
-              {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.status === 'inativo' && (
-                <div className="mt-2 flex items-start gap-2 bg-muted border border-border p-2.5 rounded-lg text-foreground text-xs">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" />
-                  <div>
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">Cadastro Inativo</span>
-                    <span className="leading-tight text-muted-foreground">
-                      Este cliente está com o cadastro inativo e não pode realizar novas reservas. Reative-o na tela de Clientes.
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {selectedClientId && availableOwners.find(o => o.id === selectedClientId)?.statusFinanceiro === 'inadimplente' && (
-                <div className="mt-2 flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-lg text-rose-800 dark:text-rose-300 text-xs">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso Financeiro</span>
-                    <span className="leading-tight">
-                      Cliente Inadimplente. {availableOwners.find(o => o.id === selectedClientId)?.observacoesFinanceiras}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {selectedClientId && activeBookings && (
-                <div className="mt-1.5 flex items-center justify-between text-[10px] font-semibold">
-                  <span className="text-muted-foreground">Agendamentos ativos (a vir):</span>
+                <span>Dados da Reserva</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('client')}
+                className={cn(
+                  'min-h-[48px] px-3 text-xs font-bold border-b-2 transition-colors touch-manipulation cursor-pointer flex items-center justify-center gap-1.5',
+                  mobileTab === 'client'
+                    ? 'border-primary text-primary bg-card'
+                    : 'border-transparent text-muted-foreground'
+                )}
+              >
+                <span>Cliente & Finan.</span>
+                {selectedClientId && (
                   <Badge
-                    variant={activeBookings.length >= boatRules.maxReservasAtivas ? 'destructive' : 'success'}
-                    className="text-[10px]"
+                    variant={
+                      financialSummary.overdueReceivables.length > 0 || selectedClientBlockInfo?.blocked
+                        ? 'destructive'
+                        : 'secondary'
+                    }
+                    className="text-[10px] py-0 px-1.5 tabular-nums"
                   >
-                    {activeBookings.length}/{boatRules.maxReservasAtivas} {activeBookings.length === 1 ? 'ativo' : 'ativos'}
+                    {selectedClientActiveCount}
                   </Badge>
-                </div>
-              )}
-
-              {selectedBoatId && availableOwners.length === 0 && (
-                <p className="text-[10px] text-destructive mt-1">
-                  Este veículo não possui donos cadastrados. Cadastre-os na aba de Clientes.
-                </p>
-              )}
+                )}
+              </button>
             </div>
 
-            {/* Tipo de Reserva */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Tipo de Agendamento *</Label>
-              <div className="grid grid-cols-3 gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={bookingType === 'single' ? 'default' : 'outline'}
-                  onClick={() => setBookingType('single')}
-                >
-                  Dia Único
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={(bookingType as string) === 'range' ? 'default' : 'outline'}
-                  onClick={() => setBookingType('range' as any)}
-                >
-                  Período
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={bookingType === 'distinct' ? 'default' : 'outline'}
-                  onClick={() => setBookingType('distinct')}
-                >
-                  Dias Distintos
-                </Button>
-              </div>
-            </div>
+            {/* 2-Column Tablet/Desktop Body */}
+            <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-hidden">
+              {/* Left Column: Booking Form */}
+              <div
+                className={cn(
+                  'md:col-span-7 overflow-y-auto p-4 sm:p-6 space-y-5 subtle-scrollbar',
+                  mobileTab !== 'booking' && 'hidden md:block'
+                )}
+              >
+                {errorMsg && (
+                  <div className="p-3.5 text-xs bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25 rounded-xl font-medium flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
-            <div className="grid grid-cols-1 gap-4 animate-in fade-in duration-150">
-              {bookingType === 'single' ? (
-                <div className="space-y-1.5">
-                  <Label htmlFor="res-datepicker" className="text-xs font-semibold">Data da Reserva *</Label>
-                  <Input
-                    id="res-datepicker"
-                    type="date"
-                    value={data}
-                    onChange={(e) => {
-                      setData(e.target.value);
-                      setStartDate(e.target.value);
-                      setEndDate(e.target.value);
-                    }}
-                    required
-                    className="h-10"
-                  />
-                </div>
-              ) : (bookingType as string) === 'range' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="res-start-datepicker" className="text-xs font-semibold">Data de Início *</Label>
-                    <Input
-                      id="res-start-datepicker"
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => {
-                        setStartDate(e.target.value);
-                        setData(e.target.value);
-                      }}
-                      required
-                      className="h-10 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="res-end-datepicker" className="text-xs font-semibold">Data de Término *</Label>
-                    <Input
-                      id="res-end-datepicker"
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      required
-                      className="h-10 text-xs"
-                    />
-                  </div>
-                </div>
-              ) : (
+                {/* 1. Boat Selection */}
                 <div className="space-y-2">
-                  <Label className="text-xs font-semibold">Adicionar Datas Específicas *</Label>
-                  <div className="flex flex-wrap gap-2">
-                    <Input
-                      type="date"
-                      value={distinctInput}
-                      onChange={(e) => setDistinctInput(e.target.value)}
-                      className="flex-1 min-w-[160px] h-10"
-                    />
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        if (distinctInput && !distinctDates.includes(distinctInput)) {
-                          setDistinctDates(prev => [...prev, distinctInput].sort());
-                          setData(distinctInput);
-                        }
-                      }}
-                      className="w-full sm:w-auto h-10 shrink-0"
-                    >
-                      Adicionar
-                    </Button>
-                  </div>
-                  {distinctDates.length > 0 && (
-                    <div className="flex flex-wrap gap-2 mt-2">
-                      {distinctDates.map(d => (
-                        <Badge key={d} variant="secondary" className="gap-1.5 py-1 px-2 text-xs">
-                          <span>{new Date(d + 'T12:00:00').toLocaleDateString('pt-BR')}</span>
-                          <button
-                            type="button"
-                            onClick={() => setDistinctDates(prev => prev.filter(x => x !== d))}
-                            className="text-muted-foreground hover:text-destructive cursor-pointer"
-                            aria-label="Remover data"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </Badge>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      1. Embarcação *
+                    </Label>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'Todas' },
+                          { id: 'lancha', label: 'Lanchas' },
+                          { id: 'jet', label: 'Jet Skis' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBoatTypeFilter(opt.id)}
+                          className={cn(
+                            'min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold border transition-colors touch-manipulation cursor-pointer',
+                            boatTypeFilter === opt.id
+                              ? 'bg-primary text-primary-foreground border-primary'
+                              : 'bg-card text-muted-foreground border-border hover:bg-muted'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <Combobox
+                    options={boatOptions}
+                    value={selectedBoatId}
+                    onValueChange={(val) => setSelectedBoatId(val)}
+                    placeholder="-- Selecione a Embarcação --"
+                    searchPlaceholder="Pesquisar por nome, código ou tipo..."
+                    emptyText="Nenhuma embarcação correspondente"
+                    clearable
+                    className="h-12 text-sm rounded-xl touch-manipulation"
+                    contentClassName="z-[60]"
+                  />
+
+                  {selectedBoatObj && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <Badge variant={boatRuleBadges.isCustom ? 'warning' : 'secondary'} className="text-[10px]">
+                        {boatRuleBadges.activeLimitLabel}
+                      </Badge>
+                      <Badge variant={boatRuleBadges.isCustom ? 'warning' : 'secondary'} className="text-[10px]">
+                        {boatRuleBadges.weekendRuleLabel}
+                      </Badge>
+                    </div>
+                  )}
+
+                  {selectedBoatObj?.emManutencao && (
+                    <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl text-amber-800 dark:text-amber-300 text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold uppercase tracking-wider block text-[10px]">Aviso de Manutenção</span>
+                        <span className="leading-tight">A embarcação selecionada encontra-se em manutenção.</span>
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            {/* Sound system control */}
-            {selectedBoatObj?.temSom && (
-              <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/30 rounded-xl p-4 space-y-3 animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="flex items-start gap-2.5">
-                  <div className="p-1.5 bg-amber-100 dark:bg-amber-500/20 rounded-lg text-amber-700 dark:text-amber-300 shrink-0">
-                    <Volume2 className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-amber-900 dark:text-amber-200">Controle de Som Obrigatório</h4>
-                    <p className="text-[11px] text-amber-700 dark:text-amber-300/90 leading-normal">
-                      A embarcação <span className="font-bold">{getBoatCode(selectedBoatObj)}</span> exige a remoção do equipamento de som quando não estiver em uso para fins de conservação e segurança.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <Label className="flex items-center gap-2 bg-card/70 p-2.5 rounded-lg border border-amber-200/60 dark:border-amber-500/20 cursor-pointer">
-                    <Checkbox
-                      checked={somTesteSaida === 'ok'}
-                      onCheckedChange={(checked) => setSomTesteSaida(checked === true ? 'ok' : 'nao_realizado')}
-                    />
-                    <span className="text-[11px] font-bold text-foreground leading-tight">Som OK na Saída</span>
+                {/* 2. Owner Selection */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    2. Coproprietário Solicitante *
                   </Label>
-
-                  <Label className="flex items-center gap-2 bg-card/70 p-2.5 rounded-lg border border-amber-200/60 dark:border-amber-500/20 cursor-pointer">
-                    <Checkbox
-                      checked={somTesteRetorno === 'ok'}
-                      onCheckedChange={(checked) => setSomTesteRetorno(checked === true ? 'ok' : 'nao_realizado')}
-                    />
-                    <span className="text-[11px] font-bold text-foreground leading-tight">Som OK no Retorno</span>
-                  </Label>
-                </div>
-
-                <Label
-                  htmlFor="somRetiradoCheck"
-                  className="flex items-center gap-2 bg-card/70 p-2.5 rounded-lg border border-amber-200/60 dark:border-amber-500/20 cursor-pointer"
-                >
-                  <Checkbox
-                    id="somRetiradoCheck"
-                    checked={somRetirado}
-                    onCheckedChange={(checked) => setSomRetirado(checked === true)}
+                  <ReservationOwnerSelector
+                    boatSelected={Boolean(selectedBoatId)}
+                    owners={availableOwners}
+                    selectedClientId={selectedClientId}
+                    onSelectClient={(id) => setSelectedClientId(id)}
+                    activeCountsByClientId={activeCountsByClientId}
+                    maxActiveBookings={boatRules.maxReservasAtivas}
+                    blockedByClientId={blockedByClientId}
                   />
-                  <span className="text-[11px] font-semibold text-foreground leading-tight">
-                    Confirmar acoplamento de som para esta saída (Equipamento liberado e testado pelo cotista)
-                  </span>
-                </Label>
-              </div>
-            )}
 
-            {/* Observations */}
-            <div className="space-y-1.5">
-              <Label htmlFor="res-observations" className="text-xs font-semibold">
-                Observações da Saída / Marina
-              </Label>
-              <Textarea
-                id="res-observations"
-                placeholder="Ex: Marinheiro contratado, abastecimento prévio, etc."
-                value={observações}
-                onChange={(e) => setObservações(e.target.value)}
-                rows={3}
-                className="resize-none"
-              />
-            </div>
+                  {selectedClientObj?.status === 'inativo' && (
+                    <div className="flex items-start gap-2 bg-muted border border-border p-3 rounded-xl text-foreground text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" />
+                      <div>
+                        <span className="font-bold uppercase tracking-wider block text-[10px]">Cadastro Inativo</span>
+                        <span className="leading-tight text-muted-foreground">
+                          Este cliente está com o cadastro inativo e não pode realizar novas reservas. Reative-o na tela de Clientes.
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
-            {selectedClosedDates.length > 0 && (
-              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-900 dark:text-rose-200 space-y-1.5 animate-in fade-in duration-150">
-                <div className="flex items-start gap-2">
-                  <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span className="text-xs font-extrabold uppercase tracking-wider block">
-                      Marina Fechada na(s) Data(s) Selecionada(s)
-                    </span>
-                    <ul className="space-y-0.5 text-[11px] list-disc pl-4">
-                      {selectedClosedDates.map(item => (
-                        <li key={item.data}>
-                          <strong>{formatClosedDateBR(item.data)}</strong>
-                          {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
-                        </li>
-                      ))}
-                    </ul>
+                {/* 3. Tipo de Reserva + Touch Calendar */}
+                <div className="space-y-2.5">
+                  <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    3. Data(s) da Reserva *
+                  </Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Button
+                      type="button"
+                      variant={bookingType === 'single' ? 'default' : 'outline'}
+                      onClick={() => setBookingType('single')}
+                      className="h-11 rounded-xl text-xs font-bold touch-manipulation"
+                    >
+                      Dia Único
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={bookingType === 'range' ? 'default' : 'outline'}
+                      onClick={() => setBookingType('range')}
+                      className="h-11 rounded-xl text-xs font-bold touch-manipulation"
+                    >
+                      Período
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={bookingType === 'distinct' ? 'default' : 'outline'}
+                      onClick={() => setBookingType('distinct')}
+                      className="h-11 rounded-xl text-xs font-bold touch-manipulation"
+                    >
+                      Dias Distintos
+                    </Button>
                   </div>
+
+                  <ReservationDatePicker
+                    mode={bookingType}
+                    singleDate={data}
+                    onSingleDateChange={(ymd) => {
+                      setData(ymd);
+                      if (bookingType === 'single') {
+                        setStartDate(ymd);
+                        setEndDate(ymd);
+                      }
+                    }}
+                    rangeStart={startDate}
+                    rangeEnd={endDate}
+                    onRangeChange={(s, e) => {
+                      setStartDate(s);
+                      setEndDate(e);
+                    }}
+                    distinctDates={distinctDates}
+                    onDistinctDatesChange={setDistinctDates}
+                    occupiedDatesMap={occupiedDatesMap}
+                    closedDatesMap={closedDatesMap}
+                    todayStr={todayStrBrasilia}
+                  />
+                </div>
+
+                {/* Sound system control */}
+                {selectedBoatObj?.temSom && (
+                  <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/30 rounded-xl p-4 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="p-1.5 bg-amber-100 dark:bg-amber-500/20 rounded-lg text-amber-700 dark:text-amber-300 shrink-0">
+                        <Volume2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-amber-900 dark:text-amber-200">Controle de Som Obrigatório</h4>
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300/90 leading-normal">
+                          A embarcação <span className="font-bold">{getBoatCode(selectedBoatObj)}</span> exige a remoção do equipamento de som quando não estiver em uso para fins de conservação e segurança.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <Label className="flex items-center gap-2.5 min-h-[44px] bg-card/70 px-3 py-2 rounded-xl border border-amber-200/60 dark:border-amber-500/20 cursor-pointer touch-manipulation">
+                        <Checkbox
+                          checked={somTesteSaida === 'ok'}
+                          onCheckedChange={(checked) => setSomTesteSaida(checked === true ? 'ok' : 'nao_realizado')}
+                        />
+                        <span className="text-xs font-bold text-foreground leading-tight">Som OK na Saída</span>
+                      </Label>
+
+                      <Label className="flex items-center gap-2.5 min-h-[44px] bg-card/70 px-3 py-2 rounded-xl border border-amber-200/60 dark:border-amber-500/20 cursor-pointer touch-manipulation">
+                        <Checkbox
+                          checked={somTesteRetorno === 'ok'}
+                          onCheckedChange={(checked) => setSomTesteRetorno(checked === true ? 'ok' : 'nao_realizado')}
+                        />
+                        <span className="text-xs font-bold text-foreground leading-tight">Som OK no Retorno</span>
+                      </Label>
+                    </div>
+
+                    <Label
+                      htmlFor="somRetiradoCheck"
+                      className="flex items-center gap-2.5 min-h-[44px] bg-card/70 px-3 py-2 rounded-xl border border-amber-200/60 dark:border-amber-500/20 cursor-pointer touch-manipulation"
+                    >
+                      <Checkbox
+                        id="somRetiradoCheck"
+                        checked={somRetirado}
+                        onCheckedChange={(checked) => setSomRetirado(checked === true)}
+                      />
+                      <span className="text-xs font-semibold text-foreground leading-tight">
+                        Confirmar acoplamento de som para esta saída (Equipamento liberado e testado pelo cotista)
+                      </span>
+                    </Label>
+                  </div>
+                )}
+
+                {/* Observations */}
+                <div className="space-y-1.5">
+                  <Label htmlFor="res-observations" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    4. Observações da Saída / Marina
+                  </Label>
+                  <Textarea
+                    id="res-observations"
+                    placeholder="Ex: Marinheiro contratado, abastecimento prévio, etc."
+                    value={observações}
+                    onChange={(e) => setObservações(e.target.value)}
+                    rows={3}
+                    className="resize-none rounded-xl text-sm"
+                  />
+                </div>
+
+                {selectedClosedDates.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-900 dark:text-rose-200 space-y-1.5">
+                    <div className="flex items-start gap-2">
+                      <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <span className="text-xs font-extrabold uppercase tracking-wider block">
+                          Marina Fechada na(s) Data(s) Selecionada(s)
+                        </span>
+                        <ul className="space-y-0.5 text-[11px] list-disc pl-4">
+                          {selectedClosedDates.map(item => (
+                            <li key={item.data}>
+                              <strong>{formatClosedDateBR(item.data)}</strong>
+                              {item.motivo ? ` — ${item.motivo}` : ' — Fechamento programado'}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {adminRuleEvaluation.hasWarnings && (
+                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-950 dark:text-amber-200 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <ShieldAlert className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <span className="text-xs font-extrabold uppercase tracking-wider block">
+                          Aviso de Exceção às Regras ({selectedBoatObj ? getBoatCode(selectedBoatObj) : 'Embarcação'})
+                        </span>
+                        <ul className="space-y-1 text-[11px] leading-snug list-disc pl-4">
+                          {adminRuleEvaluation.warnings.map((w, idx) => (
+                            <li key={idx}>{w}</li>
+                          ))}
+                        </ul>
+                        <p className="text-[10px] opacity-85 font-medium pt-0.5">
+                          No Portal do Cliente esta operação é bloqueada, mas o Administrador pode abrir exceção mediante confirmação.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-muted/50 p-3 rounded-xl border border-border text-[11px] text-muted-foreground leading-relaxed">
+                  <span className="font-bold text-foreground block">Sincronização Integrada:</span>
+                  O agendamento será automaticamente sincronizado no calendário do Google Calendar e registrado na planilha mensal da embarcação.
                 </div>
               </div>
-            )}
 
-            {adminRuleEvaluation.hasWarnings && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-950 dark:text-amber-200 space-y-2 animate-in fade-in duration-150">
-                <div className="flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span className="text-xs font-extrabold uppercase tracking-wider block">
-                      Aviso de Exceção às Regras ({selectedBoatObj ? getBoatCode(selectedBoatObj) : 'Embarcação'})
-                    </span>
-                    <ul className="space-y-1 text-[11px] leading-snug list-disc pl-4">
-                      {adminRuleEvaluation.warnings.map((w, idx) => (
-                        <li key={idx}>{w}</li>
-                      ))}
-                    </ul>
-                    <p className="text-[10px] opacity-85 font-medium pt-0.5">
-                      No Portal do Cliente esta operação é bloqueada, mas o Administrador pode abrir exceção mediante confirmação.
+              {/* Right Column: Client Context Panel */}
+              <div
+                className={cn(
+                  'md:col-span-5 md:border-l border-border bg-muted/20 overflow-y-auto p-4 sm:p-5 subtle-scrollbar',
+                  mobileTab !== 'client' && 'hidden md:block'
+                )}
+              >
+                <ReservationClientContextPanel
+                  client={selectedClientObj}
+                  selectedBoat={selectedBoatObj}
+                  allBoats={boats}
+                  allReservations={allReservations}
+                  targetDateForMonth={data || startDate}
+                  todayStr={todayStrBrasilia}
+                  boatRules={boatRules}
+                  boatBlockInfo={selectedClientBlockInfo}
+                  financialSummary={financialSummary}
+                  financialLoading={financialLoading}
+                  financialError={financialError}
+                  onRefreshFinancial={() => {
+                    refreshClientFinancial();
+                    refreshFinancialBlocks(true);
+                  }}
+                  onExpandFinancialReport={() => setModalView('financial_report')}
+                  onOpenInvoiceGenerator={() => setModalView('generate_invoice')}
+                />
+              </div>
+            </div>
+
+            {showExceptionConfirmPrompt && hasAnyAdminWarning ? (
+              <div className="p-4 sm:px-6 border-t border-rose-500/30 bg-rose-500/10 space-y-3 shrink-0">
+                <div className="flex items-start gap-2.5 text-rose-900 dark:text-rose-200">
+                  <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider">
+                      Confirmar Agendamento em Exceção?
+                    </h4>
+                    <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
+                      {selectedClosedDates.length > 0 && !adminRuleEvaluation.hasWarnings
+                        ? 'A marina está programada para estar fechada na(s) data(s) selecionada(s). Confirme que está ciente para prosseguir.'
+                        : selectedClosedDates.length > 0 && adminRuleEvaluation.hasWarnings
+                          ? 'Esta reserva excede as regras da embarcação e cai em data(s) de marina fechada. Confirme que está ciente para prosseguir.'
+                          : 'Você está prestes a criar uma reserva que excede as regras configuradas para esta embarcação. Confirme que está ciente para prosseguir.'}
                     </p>
                   </div>
                 </div>
-              </div>
-            )}
-
-            <div className="bg-muted/50 p-3 rounded-lg border border-border text-[11px] text-muted-foreground leading-relaxed">
-              <span className="font-bold text-foreground block">Sincronização Integrada:</span>
-              O agendamento será automaticamente sincronizado no calendário do Google Calendar e registrado na planilha mensal da embarcação.
-            </div>
-          </div>
-
-          {showExceptionConfirmPrompt && hasAnyAdminWarning ? (
-            <div className="p-5 pt-4 border-t border-rose-500/30 bg-rose-500/10 space-y-3 shrink-0 animate-in fade-in duration-150">
-              <div className="flex items-start gap-2.5 text-rose-900 dark:text-rose-200">
-                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider">
-                    Confirmar Agendamento em Exceção?
-                  </h4>
-                  <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
-                    {selectedClosedDates.length > 0 && !adminRuleEvaluation.hasWarnings
-                      ? 'A marina está programada para estar fechada na(s) data(s) selecionada(s). Confirme que está ciente para prosseguir.'
-                      : selectedClosedDates.length > 0 && adminRuleEvaluation.hasWarnings
-                        ? 'Esta reserva excede as regras da embarcação e cai em data(s) de marina fechada. Confirme que está ciente para prosseguir.'
-                        : 'Você está prestes a criar uma reserva que excede as regras configuradas para esta embarcação. Confirme que está ciente para prosseguir.'}
-                  </p>
+                <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowExceptionConfirmPrompt(false)}
+                    disabled={isSubmitting}
+                    className="flex-1 h-12 rounded-xl text-xs font-bold touch-manipulation"
+                  >
+                    Revisar / Voltar
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setConfirmAdminException(true);
+                      executeReservationSave(true);
+                    }}
+                    disabled={isSubmitting}
+                    className="flex-1 h-12 rounded-xl text-xs font-extrabold touch-manipulation"
+                  >
+                    {isSubmitting ? 'Salvando Exceção...' : 'Estou Ciente, Confirmar Exceção'}
+                  </Button>
                 </div>
               </div>
-              <div className="flex flex-col-reverse sm:flex-row gap-2">
+            ) : (
+              <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2.5 p-4 sm:px-6 border-t border-border bg-muted/40 shrink-0">
                 <Button
+                  id="btn-cancel-res"
                   type="button"
                   variant="outline"
-                  onClick={() => setShowExceptionConfirmPrompt(false)}
-                  disabled={isSubmitting}
-                  className="flex-1 text-xs font-bold"
+                  onClick={onClose}
+                  className="flex-1 h-12 rounded-xl font-semibold touch-manipulation"
                 >
-                  Revisar / Voltar
+                  Cancelar
                 </Button>
                 <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => {
-                    setConfirmAdminException(true);
-                    executeReservationSave(true);
-                  }}
+                  id="btn-submit-res"
+                  type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 text-xs font-extrabold"
+                  className={cn(
+                    'flex-1 h-12 rounded-xl font-bold touch-manipulation',
+                    hasAnyAdminWarning && 'bg-amber-600 hover:bg-amber-700 text-white'
+                  )}
                 >
-                  {isSubmitting ? 'Salvando Exceção...' : 'Estou Ciente, Confirmar Exceção'}
+                  {isSubmitting ? (
+                    'Reservando...'
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>{hasAnyAdminWarning ? 'Solicitar Exceção e Salvar' : 'Salvar Reserva'}</span>
+                    </>
+                  )}
                 </Button>
-              </div>
-            </div>
-          ) : (
-            <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2.5 p-4 sm:px-6 border-t border-border bg-muted/40 shrink-0">
-              <Button
-                id="btn-cancel-res"
-                type="button"
-                variant="outline"
-                onClick={onClose}
-                className="flex-1"
-              >
-                Cancelar
-              </Button>
-              <Button
-                id="btn-submit-res"
-                type="submit"
-                disabled={isSubmitting}
-                className={cn(
-                  'flex-1 font-bold',
-                  hasAnyAdminWarning && 'bg-amber-600 hover:bg-amber-700 text-white'
-                )}
-              >
-                {isSubmitting ? (
-                  'Reservando...'
-                ) : (
-                  <>
-                    <Check className="w-4 h-4" />
-                    <span>{hasAnyAdminWarning ? 'Solicitar Exceção e Salvar' : 'Salvar Reserva'}</span>
-                  </>
-                )}
-              </Button>
-            </DialogFooter>
-          )}
-        </form>
+              </DialogFooter>
+            )}
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

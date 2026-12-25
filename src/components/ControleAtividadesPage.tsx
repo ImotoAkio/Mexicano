@@ -78,7 +78,36 @@ import { BeforeAfterCompare } from './atividades/BeforeAfterCompare';
 import { AtividadePhotoCaptureGrid } from './atividades/AtividadePhotoCaptureGrid';
 import { AtividadesIndicadoresView } from './atividades/AtividadesIndicadoresView';
 import { ZoomableImage } from './ZoomableImage';
-import { toast, useConfirm } from '@/components/ui';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Textarea,
+  toast,
+  useConfirm,
+} from './ui';
 
 const DIAS_SEMANA = [
   { id: 1, short: 'Seg', full: 'Segunda' },
@@ -928,42 +957,45 @@ export default function ControleAtividadesPage() {
       {/* Header Principal */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black tracking-tight text-slate-900 dark:text-zinc-100">
+          <h2 className="text-2xl font-black tracking-tight text-foreground">
             Controle de Processos &amp; Atividades da Marina
           </h2>
-          <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1">
+          <p className="text-sm text-muted-foreground mt-1">
             Acompanhe designações, etapas, tempo real de realização e evidências{' '}
-            <strong>Antes &amp; Depois</strong> de <strong>Marinheiros</strong> e{' '}
-            <strong>Serviços Gerais</strong>.
+            <strong className="text-foreground">Antes &amp; Depois</strong> de <strong className="text-foreground">Marinheiros</strong> e{' '}
+            <strong className="text-foreground">Serviços Gerais</strong>.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => handleOpenNewModal('semanal')}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 font-bold text-xs transition cursor-pointer"
+            className="rounded-xl font-bold text-xs h-10 px-4"
           >
-            <Repeat className="w-4 h-4 text-[#186b77]" />
+            <Repeat className="w-4 h-4 text-primary" />
             Nova Recorrência
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            size="sm"
             onClick={() => handleOpenNewModal('avulsa')}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#186b77] hover:bg-[#135660] text-white font-bold text-xs transition cursor-pointer"
+            className="rounded-xl font-bold text-xs h-10 px-4"
           >
             <Plus className="w-4 h-4" />
             Novo Processo
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Resumo Operacional do Dia (visível nas abas diárias) */}
       {viewMode !== 'indicadores' && (
-        <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-zinc-800 overflow-hidden">
+        <div className="bg-card border border-border rounded-2xl grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-border overflow-hidden">
           <div className="p-4">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl font-black font-mono tabular-nums text-slate-900 dark:text-zinc-100">
+              <span className="text-2xl font-black font-mono tabular-nums text-foreground">
                 {totalDia}
               </span>
               <div className="flex items-center gap-1">
@@ -977,21 +1009,21 @@ export default function ControleAtividadesPage() {
                 )}
               </div>
             </div>
-            <p className="text-xs font-semibold text-slate-600 dark:text-zinc-400 mt-1">
+            <p className="text-xs font-semibold text-muted-foreground mt-1">
               Processos ({selectedDate === todayStr ? 'Hoje' : formatDateBR(selectedDate)})
             </p>
           </div>
 
           <div className="p-4">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl font-black font-mono tabular-nums text-blue-700 dark:text-blue-400">
+              <span className="text-2xl font-black font-mono tabular-nums text-sky-700 dark:text-sky-400">
                 {emAndamentoDia}
               </span>
-              <span className="text-[11px] font-bold font-mono tabular-nums text-slate-600 dark:text-zinc-300">
+              <span className="text-[11px] font-bold font-mono tabular-nums text-muted-foreground">
                 {pausadasDia > 0 ? `${pausadasDia} pausada(s)` : 'Cronômetro ativo'}
               </span>
             </div>
-            <p className="text-xs font-semibold text-slate-600 dark:text-zinc-400 mt-1">
+            <p className="text-xs font-semibold text-muted-foreground mt-1">
               Em Execução Agora
             </p>
           </div>
@@ -1005,7 +1037,7 @@ export default function ControleAtividadesPage() {
                 {totalDia > 0 ? `${Math.round((concluidasDia / totalDia) * 100)}%` : '0%'}
               </span>
             </div>
-            <p className="text-xs font-semibold text-slate-600 dark:text-zinc-400 mt-1">
+            <p className="text-xs font-semibold text-muted-foreground mt-1">
               Concluídas{' '}
               {aguardandoConferenciaDia > 0 && `(${aguardandoConferenciaDia} p/ conferir)`}
             </p>
@@ -1013,31 +1045,31 @@ export default function ControleAtividadesPage() {
 
           <div className="p-4">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl font-black font-mono tabular-nums text-slate-900 dark:text-zinc-100">
+              <span className="text-2xl font-black font-mono tabular-nums text-foreground">
                 {formatDuration(tempoMedioSegundos)}
               </span>
               {tempoMedioEstimadoSegundos && (
-                <span className="text-[11px] font-bold font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                <span className="text-[11px] font-bold font-mono tabular-nums text-muted-foreground">
                   meta {formatDuration(tempoMedioEstimadoSegundos)}
                 </span>
               )}
             </div>
-            <p className="text-xs font-semibold text-slate-600 dark:text-zinc-400 mt-1">
+            <p className="text-xs font-semibold text-muted-foreground mt-1">
               Tempo Médio Líquido
             </p>
           </div>
 
           <div className="p-4 col-span-2 lg:col-span-1">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl font-black font-mono tabular-nums text-slate-900 dark:text-zinc-100">
+              <span className="text-2xl font-black font-mono tabular-nums text-foreground">
                 {comAntesDepoisDia}
-                <span className="text-sm font-bold text-slate-400">/{concluidasDia}</span>
+                <span className="text-sm font-bold text-muted-foreground">/{concluidasDia}</span>
               </span>
               <span className="text-[11px] font-bold font-mono tabular-nums text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 px-2 py-0.5 rounded-md border border-teal-200 dark:border-teal-800">
                 {aprovadasDia} aprov.
               </span>
             </div>
-            <p className="text-xs font-semibold text-slate-600 dark:text-zinc-400 mt-1">
+            <p className="text-xs font-semibold text-muted-foreground mt-1">
               Pares Antes &amp; Depois
             </p>
           </div>
@@ -1045,17 +1077,17 @@ export default function ControleAtividadesPage() {
       )}
 
       {/* Barra de Navegação e Filtros */}
-      <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-zinc-800 pb-3">
+      <div className="bg-card border border-border rounded-2xl p-4 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-border/70 pb-3">
           {/* Sub-abas */}
-          <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 dark:bg-zinc-800 self-start gap-1">
+          <div className="inline-flex flex-wrap p-1 rounded-xl bg-muted self-start gap-1">
             <button
               type="button"
               onClick={() => setViewMode('execucao')}
               className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 viewMode === 'execucao'
-                  ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               Execução Diária ({atividades.length})
@@ -1065,8 +1097,8 @@ export default function ControleAtividadesPage() {
               onClick={() => setViewMode('recorrencias')}
               className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 viewMode === 'recorrencias'
-                  ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               <Repeat className="w-3.5 h-3.5" />
@@ -1077,8 +1109,8 @@ export default function ControleAtividadesPage() {
               onClick={() => setViewMode('indicadores')}
               className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 viewMode === 'indicadores'
-                  ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" />
@@ -1090,54 +1122,60 @@ export default function ControleAtividadesPage() {
           {viewMode === 'execucao' && (
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="icon-sm"
                   aria-label="Dia anterior"
                   onClick={() => changeDate(-1)}
-                  className="p-2 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  className="rounded-xl"
                 >
                   <ChevronLeft className="w-4 h-4" />
-                </button>
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800">
-                  <Calendar className="w-4 h-4 text-[#186b77]" />
-                  <input
+                </Button>
+                <div className="flex items-center gap-2 px-3 py-1 rounded-xl border border-border bg-muted/50">
+                  <Calendar className="w-4 h-4 text-primary shrink-0" />
+                  <Input
                     type="date"
                     value={selectedDate}
                     onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                    className="text-xs font-bold text-slate-900 dark:text-zinc-100 bg-transparent focus:outline-none"
+                    className="h-7 w-auto border-0 shadow-none px-0 text-xs font-bold bg-transparent focus-visible:ring-0"
                   />
-                  <span className="hidden sm:inline text-[11px] font-semibold text-slate-500 dark:text-zinc-400 capitalize">
+                  <span className="hidden sm:inline text-[11px] font-semibold text-muted-foreground capitalize">
                     · {formatWeekdayDateBR(selectedDate)}
                   </span>
                 </div>
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="icon-sm"
                   aria-label="Próximo dia"
                   onClick={() => changeDate(1)}
-                  className="p-2 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  className="rounded-xl"
                 >
                   <ChevronRight className="w-4 h-4" />
-                </button>
+                </Button>
                 {selectedDate !== todayStr && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={() => setSelectedDate(todayStr)}
-                    className="px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-[#186b77] dark:text-teal-300 border border-teal-200 dark:border-teal-800 text-xs font-bold cursor-pointer"
+                    className="rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 border-teal-200 dark:border-teal-800 text-xs font-bold"
                   >
                     Hoje
-                  </button>
+                  </Button>
                 )}
               </div>
 
-              <div className="inline-flex p-0.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-100 dark:bg-zinc-800">
+              <div className="inline-flex p-0.5 rounded-xl border border-border bg-muted">
                 <button
                   type="button"
                   title="Visualização em Tabela"
                   onClick={() => setLayoutMode('tabela')}
                   className={`p-1.5 rounded-lg cursor-pointer ${
                     layoutMode === 'tabela'
-                      ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100'
-                      : 'text-slate-500 dark:text-zinc-400'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   <ListIcon className="w-4 h-4" />
@@ -1148,8 +1186,8 @@ export default function ControleAtividadesPage() {
                   onClick={() => setLayoutMode('cards')}
                   className={`p-1.5 rounded-lg cursor-pointer ${
                     layoutMode === 'cards'
-                      ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100'
-                      : 'text-slate-500 dark:text-zinc-400'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   <LayoutGrid className="w-4 h-4" />
@@ -1162,24 +1200,22 @@ export default function ControleAtividadesPage() {
         {/* Filtros de Classe, Status, Funcionário e Busca */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <Button
               type="button"
+              size="sm"
+              variant={classeFilter === 'todas' ? 'default' : 'outline'}
               onClick={() => setClasseFilter('todas')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                classeFilter === 'todas'
-                  ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900 dark:border-zinc-100'
-                  : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800'
-              }`}
+              className="rounded-xl text-xs font-bold"
             >
               Todas as Classes
-            </button>
+            </Button>
             <button
               type="button"
               onClick={() => setClasseFilter('marinheiro')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
                 classeFilter === 'marinheiro'
-                  ? 'bg-cyan-800 text-white border-cyan-800'
-                  : 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800 hover:bg-cyan-100'
+                  ? 'bg-sky-800 text-white border-sky-800'
+                  : 'bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-300 border-sky-200 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-950/60'
               }`}
             >
               <Anchor className="w-3.5 h-3.5" />
@@ -1191,7 +1227,7 @@ export default function ControleAtividadesPage() {
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
                 classeFilter === 'servicos_gerais'
                   ? 'bg-teal-800 text-white border-teal-800'
-                  : 'bg-teal-50 dark:bg-teal-950/40 text-teal-900 dark:text-teal-300 border-teal-200 dark:border-teal-800 hover:bg-teal-100'
+                  : 'bg-teal-50 dark:bg-teal-950/40 text-teal-900 dark:text-teal-300 border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-950/60'
               }`}
             >
               <Wrench className="w-3.5 h-3.5" />
@@ -1200,46 +1236,54 @@ export default function ControleAtividadesPage() {
 
             {viewMode === 'execucao' && (
               <>
-                <select
+                <Select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-800 dark:text-zinc-100 focus:outline-none"
+                  onValueChange={(v) => setStatusFilter(v as StatusFilter)}
                 >
-                  <option value="todas">Todos os Status</option>
-                  <option value="pendente">Pendentes</option>
-                  <option value="em_andamento">Em Execução</option>
-                  <option value="pausada">Pausadas</option>
-                  <option value="concluida">Concluídas</option>
-                  <option value="aguardando_conferencia">Aguard. Conferência</option>
-                  <option value="aprovada">Aprovadas</option>
-                  <option value="refacao">Com Refação</option>
-                </select>
+                  <SelectTrigger className="w-auto min-w-[165px] h-9 rounded-xl text-xs font-bold bg-muted/50">
+                    <SelectValue placeholder="Todos os Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todos os Status</SelectItem>
+                    <SelectItem value="pendente">Pendentes</SelectItem>
+                    <SelectItem value="em_andamento">Em Execução</SelectItem>
+                    <SelectItem value="pausada">Pausadas</SelectItem>
+                    <SelectItem value="concluida">Concluídas</SelectItem>
+                    <SelectItem value="aguardando_conferencia">Aguard. Conferência</SelectItem>
+                    <SelectItem value="aprovada">Aprovadas</SelectItem>
+                    <SelectItem value="refacao">Com Refação</SelectItem>
+                  </SelectContent>
+                </Select>
 
-                <select
+                <Select
                   value={funcionarioFilter}
-                  onChange={(e) => setFuncionarioFilter(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-800 dark:text-zinc-100 focus:outline-none max-w-[200px]"
+                  onValueChange={setFuncionarioFilter}
                 >
-                  <option value="todos">Todos os Funcionários</option>
-                  {opcoesFiltroFuncionario.map((nome) => (
-                    <option key={nome} value={nome}>
-                      {nome}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="w-auto min-w-[180px] max-w-[220px] h-9 rounded-xl text-xs font-bold bg-muted/50">
+                    <SelectValue placeholder="Todos os Funcionários" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todos">Todos os Funcionários</SelectItem>
+                    {opcoesFiltroFuncionario.map((nome) => (
+                      <SelectItem key={nome} value={nome}>
+                        {nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </>
             )}
           </div>
 
           {viewMode !== 'indicadores' && (
             <div className="relative w-full lg:w-72">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-              <input
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-2.5 pointer-events-none z-10" />
+              <Input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar processo, funcionário ou setor..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#186b77] focus:bg-white dark:focus:bg-zinc-900"
+                className="w-full h-9 pl-9 pr-3 text-xs bg-muted/50 rounded-xl"
               />
             </div>
           )}
@@ -1248,308 +1292,313 @@ export default function ControleAtividadesPage() {
 
       {/* VISÃO 1: EXECUÇÃO DIÁRIA */}
       {viewMode === 'execucao' && (
-        <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
+        <div className="bg-card border border-border rounded-2xl overflow-hidden">
           {loading ? (
             <div className="p-6 space-y-3">
               {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-14 rounded-xl bg-slate-100 dark:bg-zinc-800 animate-pulse" />
+                <div key={i} className="h-14 rounded-xl bg-muted animate-pulse" />
               ))}
             </div>
           ) : filteredAtividades.length === 0 ? (
             <div className="p-14 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-zinc-800 text-slate-500 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-2xl bg-muted text-muted-foreground flex items-center justify-center mx-auto">
                 <Sparkles className="w-6 h-6" />
               </div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+              <h4 className="text-sm font-bold text-foreground">
                 Nenhum processo encontrado para esta data e filtros
               </h4>
-              <p className="text-xs text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
+              <p className="text-xs text-muted-foreground max-w-md mx-auto">
                 Crie um processo avulso a partir dos modelos da marina ou configure uma rotina recorrente para gerar tarefas automaticamente.
               </p>
-              <button
+              <Button
                 type="button"
+                size="sm"
                 onClick={() => handleOpenNewModal('avulsa')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#186b77] text-white text-xs font-bold cursor-pointer"
+                className="rounded-xl text-xs font-bold"
               >
                 <Plus className="w-4 h-4" />
                 Criar Processo Agora
-              </button>
+              </Button>
             </div>
           ) : layoutMode === 'tabela' ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60 text-slate-600 dark:text-zinc-400 font-bold text-[11px]">
-                    <th className="px-4 py-3.5">Processo &amp; Etapas</th>
-                    <th className="px-4 py-3.5">Equipe / Designação</th>
-                    <th className="px-4 py-3.5">Status &amp; Conferência</th>
-                    <th className="px-4 py-3.5">Tempo de Realização</th>
-                    <th className="px-4 py-3.5">Antes &amp; Depois</th>
-                    <th className="px-4 py-3.5 text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
-                  {filteredAtividades.map((atv) => {
-                    const sla = getSlaStatus(atv, nowMs);
-                    const pausedSec = getTotalPausedSeconds(atv, nowMs);
-                    const fotosAntes = getFotosAntes(atv);
-                    const fotosDepois = getFotosDepois(atv);
-                    const etapasProg = getEtapasProgress(atv.etapas);
-                    const exigencia = getExigenciaFoto(atv);
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Processo &amp; Etapas</TableHead>
+                  <TableHead>Equipe / Designação</TableHead>
+                  <TableHead>Status &amp; Conferência</TableHead>
+                  <TableHead>Tempo de Realização</TableHead>
+                  <TableHead>Antes &amp; Depois</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredAtividades.map((atv) => {
+                  const sla = getSlaStatus(atv, nowMs);
+                  const pausedSec = getTotalPausedSeconds(atv, nowMs);
+                  const fotosAntes = getFotosAntes(atv);
+                  const fotosDepois = getFotosDepois(atv);
+                  const etapasProg = getEtapasProgress(atv.etapas);
+                  const exigencia = getExigenciaFoto(atv);
 
-                    return (
-                      <tr
-                        key={atv.id}
-                        onClick={() => openInspectModal(atv)}
-                        className="hover:bg-slate-50 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer group"
-                      >
-                        <td className="px-4 py-3.5 max-w-xs">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-slate-900 dark:text-zinc-100 text-xs group-hover:text-[#186b77] transition-colors">
-                              {atv.titulo}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${getPrioridadeStyle(
-                                atv.prioridade
-                              )}`}
-                            >
-                              {atv.prioridade}
-                            </span>
-                            {Number(atv.contagemRefacoes || 0) > 0 && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800 font-mono tabular-nums">
-                                {atv.contagemRefacoes}x refação
-                              </span>
-                            )}
-                          </div>
-                          {atv.descricao && (
-                            <p className="text-[11px] text-slate-600 dark:text-zinc-400 line-clamp-1 mt-0.5">
-                              {atv.descricao}
-                            </p>
-                          )}
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                            {atv.embarcacaoNome && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 text-[10px] font-semibold">
-                                <Ship className="w-3 h-3" />
-                                {atv.embarcacaoNome}
-                              </span>
-                            )}
-                            {atv.setorLocal && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-[10px] font-semibold">
-                                <MapPin className="w-3 h-3" />
-                                {atv.setorLocal}
-                              </span>
-                            )}
-                            {atv.horarioLimite && (
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono tabular-nums font-semibold ${
-                                  sla.isDeadlineOverdue
-                                    ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
-                                    : 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                                }`}
-                              >
-                                <Clock className="w-3 h-3" />
-                                Até {atv.horarioLimite} {sla.isDeadlineOverdue ? '(Atrasada)' : ''}
-                              </span>
-                            )}
-                            {etapasProg.total > 0 && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 text-[10px] font-mono tabular-nums font-bold">
-                                <ListChecks className="w-3 h-3 text-[#186b77]" />
-                                {etapasProg.done}/{etapasProg.total}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase ${
-                              atv.classeDestino === 'marinheiro'
-                                ? 'bg-cyan-100 text-cyan-900 border border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800'
-                                : 'bg-teal-100 text-teal-900 border border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800'
-                            }`}
-                          >
-                            {atv.classeDestino === 'marinheiro' ? 'Marinheiros' : 'Serviços Gerais'}
+                  return (
+                    <TableRow
+                      key={atv.id}
+                      onClick={() => openInspectModal(atv)}
+                      className="cursor-pointer group"
+                    >
+                      <TableCell className="max-w-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-foreground text-xs group-hover:text-primary transition-colors">
+                            {atv.titulo}
                           </span>
-                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-1">
-                            {atv.funcionarioDestinoNome
-                              ? `Designado: ${atv.funcionarioDestinoNome}`
-                              : 'Livre para o turno'}
-                          </div>
-                        </td>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${getPrioridadeStyle(
+                              atv.prioridade
+                            )}`}
+                          >
+                            {atv.prioridade}
+                          </span>
+                          {Number(atv.contagemRefacoes || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800 font-mono tabular-nums">
+                              {atv.contagemRefacoes}x refação
+                            </span>
+                          )}
+                        </div>
+                        {atv.descricao && (
+                          <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">
+                            {atv.descricao}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          {atv.embarcacaoNome && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[10px] font-semibold">
+                              <Ship className="w-3 h-3" />
+                              {atv.embarcacaoNome}
+                            </span>
+                          )}
+                          {atv.setorLocal && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-foreground text-[10px] font-semibold">
+                              <MapPin className="w-3 h-3" />
+                              {atv.setorLocal}
+                            </span>
+                          )}
+                          {atv.horarioLimite && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono tabular-nums font-semibold ${
+                                sla.isDeadlineOverdue
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+                                  : 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                              }`}
+                            >
+                              <Clock className="w-3 h-3" />
+                              Até {atv.horarioLimite} {sla.isDeadlineOverdue ? '(Atrasada)' : ''}
+                            </span>
+                          )}
+                          {etapasProg.total > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-foreground text-[10px] font-mono tabular-nums font-bold">
+                              <ListChecks className="w-3 h-3 text-primary" />
+                              {etapasProg.done}/{etapasProg.total}
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
 
-                        <td className="px-4 py-3.5">
-                          {atv.status === 'pendente' && (
-                            <div className="space-y-1">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                {atv.validacaoStatus === 'refacao' ? 'Aguard. Refação' : 'Pendente'}
-                              </span>
-                            </div>
-                          )}
-                          {atv.status === 'em_andamento' && (
-                            <div>
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping" />
-                                Em Execução
-                              </span>
-                              <div className="text-[11px] font-bold text-slate-900 dark:text-zinc-100 mt-1">
-                                {atv.executadoPorNome}
-                              </div>
-                            </div>
-                          )}
-                          {atv.status === 'pausada' && (
-                            <div>
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-50 dark:bg-orange-950/50 text-orange-800 dark:text-orange-300 border border-orange-200 dark:border-orange-800 text-[11px] font-bold">
-                                <Pause className="w-3 h-3" />
-                                Pausada
-                              </span>
-                              <div className="text-[11px] font-semibold text-slate-700 dark:text-zinc-300 mt-1 truncate max-w-[140px]">
-                                {atv.motivoPausa || atv.executadoPorNome}
-                              </div>
-                            </div>
-                          )}
-                          {atv.status === 'concluida' && (
-                            <div className="space-y-1">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                                Concluída
-                              </span>
-                              <div className="text-[11px] font-bold text-slate-900 dark:text-zinc-100">
-                                {atv.executadoPorNome}
-                              </div>
-                              <div className="text-[10px] font-bold">
-                                {atv.validacaoStatus === 'aprovada' ? (
-                                  <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
-                                    <ShieldCheck className="w-3 h-3" />
-                                    Aprovada ({atv.validadoPor})
-                                  </span>
-                                ) : (
-                                  <span className="text-amber-700 dark:text-amber-400">
-                                    Aguardando conferência
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </td>
+                      <TableCell>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase ${
+                            atv.classeDestino === 'marinheiro'
+                              ? 'bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800'
+                              : 'bg-teal-100 text-teal-900 border border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800'
+                          }`}
+                        >
+                          {atv.classeDestino === 'marinheiro' ? 'Marinheiros' : 'Serviços Gerais'}
+                        </span>
+                        <div className="text-[11px] text-muted-foreground mt-1">
+                          {atv.funcionarioDestinoNome
+                            ? `Designado: ${atv.funcionarioDestinoNome}`
+                            : 'Livre para o turno'}
+                        </div>
+                      </TableCell>
 
-                        <td className="px-4 py-3.5 font-mono tabular-nums text-[11px]">
-                          <div className="text-slate-700 dark:text-zinc-300">
-                            {formatShortTime(atv.iniciadoEm)} → {formatShortTime(atv.concluidoEm)}
+                      <TableCell>
+                        {atv.status === 'pendente' && (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              {atv.validacaoStatus === 'refacao' ? 'Aguard. Refação' : 'Pendente'}
+                            </span>
                           </div>
-                          {(atv.status === 'em_andamento' || atv.status === 'pausada' || sla.netSeconds > 0) && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              <span className="font-extrabold text-[#186b77] dark:text-teal-400">
-                                {atv.status === 'em_andamento'
-                                  ? formatStopwatch(sla.netSeconds)
-                                  : formatDuration(sla.netSeconds)}
-                              </span>
-                              {atv.tempoEstimadoMinutos && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                    sla.state === 'excedido'
-                                      ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
-                                      : sla.state === 'atencao'
-                                      ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                                      : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                  }`}
-                                >
-                                  meta {atv.tempoEstimadoMinutos}m
+                        )}
+                        {atv.status === 'em_andamento' && (
+                          <div>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[11px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-sky-600 animate-ping" />
+                              Em Execução
+                            </span>
+                            <div className="text-[11px] font-bold text-foreground mt-1">
+                              {atv.executadoPorNome}
+                            </div>
+                          </div>
+                        )}
+                        {atv.status === 'pausada' && (
+                          <div>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-50 dark:bg-orange-950/50 text-orange-800 dark:text-orange-300 border border-orange-200 dark:border-orange-800 text-[11px] font-bold">
+                              <Pause className="w-3 h-3" />
+                              Pausada
+                            </span>
+                            <div className="text-[11px] font-semibold text-muted-foreground mt-1 truncate max-w-[140px]">
+                              {atv.motivoPausa || atv.executadoPorNome}
+                            </div>
+                          </div>
+                        )}
+                        {atv.status === 'concluida' && (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                              Concluída
+                            </span>
+                            <div className="text-[11px] font-bold text-foreground">
+                              {atv.executadoPorNome}
+                            </div>
+                            <div className="text-[10px] font-bold">
+                              {atv.validacaoStatus === 'aprovada' ? (
+                                <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                                  <ShieldCheck className="w-3 h-3" />
+                                  Aprovada ({atv.validadoPor})
+                                </span>
+                              ) : (
+                                <span className="text-amber-700 dark:text-amber-400">
+                                  Aguardando conferência
                                 </span>
                               )}
                             </div>
-                          )}
-                          {pausedSec > 0 && (
-                            <div className="text-[10px] text-slate-500 dark:text-zinc-400 mt-0.5">
-                              Pausas: {formatDuration(pausedSec)}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-3.5">
-                          <div className="flex items-center gap-2">
-                            <div className="flex items-center gap-1">
-                              {fotosAntes[0] ? (
-                                <div className="relative w-10 h-10 rounded-lg overflow-hidden border border-amber-300 shrink-0">
-                                  <img src={fotosAntes[0].url} alt="Antes" className="w-full h-full object-cover" />
-                                  <span className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-[8px] font-extrabold text-amber-300 text-center">
-                                    ANT
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="w-10 h-10 rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 flex items-center justify-center text-[9px] font-bold text-slate-400">
-                                  Ant
-                                </div>
-                              )}
-                              {fotosDepois[0] ? (
-                                <div className="relative w-10 h-10 rounded-lg overflow-hidden border border-emerald-300 shrink-0">
-                                  <img src={fotosDepois[0].url} alt="Depois" className="w-full h-full object-cover" />
-                                  <span className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-[8px] font-extrabold text-emerald-300 text-center">
-                                    DEP
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="w-10 h-10 rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 flex items-center justify-center text-[9px] font-bold text-slate-400">
-                                  Dep
-                                </div>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-bold text-slate-700 dark:text-zinc-300">
-                                {getExigenciaFotoLabel(exigencia)}
-                              </div>
-                              <div className="text-[11px] font-semibold text-[#186b77] dark:text-teal-400 flex items-center gap-0.5 mt-0.5">
-                                Conferir
-                                <ArrowUpRight className="w-3 h-3" />
-                              </div>
-                            </div>
                           </div>
-                        </td>
+                        )}
+                      </TableCell>
 
-                        <td className="px-4 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={(e) => handleDuplicateAtividade(atv, e)}
-                              title="Duplicar processo"
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                            >
-                              <Copy className="w-4 h-4" />
-                            </button>
-                            {atv.status !== 'pendente' && (
-                              <button
-                                type="button"
-                                onClick={(e) => handleReabrirAtividade(atv, e)}
-                                title="Reabrir atividade"
-                                className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
+                      <TableCell className="font-mono tabular-nums text-[11px]">
+                        <div className="text-foreground">
+                          {formatShortTime(atv.iniciadoEm)} → {formatShortTime(atv.concluidoEm)}
+                        </div>
+                        {(atv.status === 'em_andamento' || atv.status === 'pausada' || sla.netSeconds > 0) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold text-primary dark:text-teal-400">
+                              {atv.status === 'em_andamento'
+                                ? formatStopwatch(sla.netSeconds)
+                                : formatDuration(sla.netSeconds)}
+                            </span>
+                            {atv.tempoEstimadoMinutos && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  sla.state === 'excedido'
+                                    ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
+                                    : sla.state === 'atencao'
+                                    ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                    : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                }`}
                               >
-                                <RotateCcw className="w-4 h-4" />
-                              </button>
+                                meta {atv.tempoEstimadoMinutos}m
+                              </span>
                             )}
-                            <button
-                              type="button"
-                              onClick={(e) => handleOpenEditAtividade(atv, e)}
-                              title="Editar processo"
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => handleDeleteRecord(atv.id, 'avulsa', atv.titulo, e)}
-                              title="Excluir processo"
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        )}
+                        {pausedSec > 0 && (
+                          <div className="text-[10px] text-muted-foreground mt-0.5">
+                            Pausas: {formatDuration(pausedSec)}
+                          </div>
+                        )}
+                      </TableCell>
+
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1">
+                            {fotosAntes[0] ? (
+                              <div className="relative w-10 h-10 rounded-lg overflow-hidden border border-amber-300 dark:border-amber-700 shrink-0">
+                                <img src={fotosAntes[0].url} alt="Antes" className="w-full h-full object-cover" />
+                                <span className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-[8px] font-extrabold text-amber-300 text-center">
+                                  ANT
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg border border-dashed border-border flex items-center justify-center text-[9px] font-bold text-muted-foreground">
+                                Ant
+                              </div>
+                            )}
+                            {fotosDepois[0] ? (
+                              <div className="relative w-10 h-10 rounded-lg overflow-hidden border border-emerald-300 dark:border-emerald-700 shrink-0">
+                                <img src={fotosDepois[0].url} alt="Depois" className="w-full h-full object-cover" />
+                                <span className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-[8px] font-extrabold text-emerald-300 text-center">
+                                  DEP
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg border border-dashed border-border flex items-center justify-center text-[9px] font-bold text-muted-foreground">
+                                Dep
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold text-foreground">
+                              {getExigenciaFotoLabel(exigencia)}
+                            </div>
+                            <div className="text-[11px] font-semibold text-primary dark:text-teal-400 flex items-center gap-0.5 mt-0.5">
+                              Conferir
+                              <ArrowUpRight className="w-3 h-3" />
+                            </div>
+                          </div>
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={(e) => handleDuplicateAtividade(atv, e)}
+                            title="Duplicar processo"
+                          >
+                            <Copy className="w-4 h-4" />
+                          </Button>
+                          {atv.status !== 'pendente' && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={(e) => handleReabrirAtividade(atv, e)}
+                              title="Reabrir atividade"
+                              className="text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={(e) => handleOpenEditAtividade(atv, e)}
+                            title="Editar processo"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={(e) => handleDeleteRecord(atv.id, 'avulsa', atv.titulo, e)}
+                            title="Excluir processo"
+                            className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           ) : (
             /* VISUALIZAÇÃO EM CARTÕES */
             <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -1665,173 +1714,177 @@ export default function ControleAtividadesPage() {
 
       {/* VISÃO 2: ROTINAS RECORRENTES */}
       {viewMode === 'recorrencias' && (
-        <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
+        <div className="bg-card border border-border rounded-2xl overflow-hidden">
           {filteredProgramacoes.length === 0 ? (
             <div className="p-14 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-zinc-800 text-slate-500 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-2xl bg-muted text-muted-foreground flex items-center justify-center mx-auto">
                 <Repeat className="w-6 h-6" />
               </div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+              <h4 className="text-sm font-bold text-foreground">
                 Nenhuma rotina recorrente cadastrada
               </h4>
-              <p className="text-xs text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
+              <p className="text-xs text-muted-foreground max-w-md mx-auto">
                 Configure rotinas diárias, semanais, quinzenais ou mensais com etapas e meta de tempo para geração automática.
               </p>
-              <button
+              <Button
                 type="button"
+                size="sm"
                 onClick={() => handleOpenNewModal('semanal')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#186b77] text-white text-xs font-bold cursor-pointer"
+                className="rounded-xl text-xs font-bold"
               >
                 <Plus className="w-4 h-4" />
                 Criar Rotina Recorrente
-              </button>
+              </Button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60 text-slate-600 dark:text-zinc-400 font-bold text-[11px]">
-                    <th className="px-4 py-3.5">Rotina &amp; Etapas</th>
-                    <th className="px-4 py-3.5">Classe &amp; Responsável</th>
-                    <th className="px-4 py-3.5">Regra &amp; Meta SLA</th>
-                    <th className="px-4 py-3.5">Política de Fotos</th>
-                    <th className="px-4 py-3.5">Status</th>
-                    <th className="px-4 py-3.5 text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
-                  {filteredProgramacoes.map((prog) => (
-                    <tr key={prog.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/40 transition-colors">
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-slate-900 dark:text-zinc-100">{prog.titulo}</div>
-                        {prog.descricao && (
-                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
-                            {prog.descricao}
-                          </div>
-                        )}
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          {prog.setorLocal && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200">
-                              {prog.setorLocal}
-                            </span>
-                          )}
-                          {prog.embarcacaoNome && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-300">
-                              {prog.embarcacaoNome}
-                            </span>
-                          )}
-                          {Array.isArray(prog.etapasPadrao) && prog.etapasPadrao.length > 0 && (
-                            <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300">
-                              {prog.etapasPadrao.length} etapas
-                            </span>
-                          )}
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Rotina &amp; Etapas</TableHead>
+                  <TableHead>Classe &amp; Responsável</TableHead>
+                  <TableHead>Regra &amp; Meta SLA</TableHead>
+                  <TableHead>Política de Fotos</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredProgramacoes.map((prog) => (
+                  <TableRow key={prog.id}>
+                    <TableCell>
+                      <div className="font-bold text-foreground">{prog.titulo}</div>
+                      {prog.descricao && (
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          {prog.descricao}
                         </div>
-                      </td>
-
-                      <td className="px-4 py-3.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase ${
-                            prog.classeDestino === 'marinheiro'
-                              ? 'bg-cyan-100 text-cyan-900 dark:bg-cyan-950/50 dark:text-cyan-300'
-                              : 'bg-teal-100 text-teal-900 dark:bg-teal-950/50 dark:text-teal-300'
-                          }`}
-                        >
-                          {prog.classeDestino === 'marinheiro' ? 'Marinheiros' : 'Serviços Gerais'}
-                        </span>
-                        <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-1">
-                          {prog.funcionarioDestinoNome || 'Qualquer 1 do turno'}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-slate-900 dark:text-zinc-100 uppercase text-[11px]">
-                          {prog.frequencia}
-                        </div>
-                        {prog.frequencia === 'semanal' && Array.isArray(prog.diasSemana) && (
-                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
-                            Dias:{' '}
-                            {prog.diasSemana
-                              .map((d) => DIAS_SEMANA.find((x) => x.id === d)?.short)
-                              .filter(Boolean)
-                              .join(', ')}
-                          </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        {prog.setorLocal && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-muted text-foreground">
+                            {prog.setorLocal}
+                          </span>
                         )}
-                        {prog.frequencia === 'quinzenal' && (
-                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
-                            A cada 14 dias desde {formatDateBR(prog.dataInicio)}
-                          </div>
+                        {prog.embarcacaoNome && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-300">
+                            {prog.embarcacaoNome}
+                          </span>
                         )}
-                        {prog.frequencia === 'mensal' && (
-                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
-                            Todo dia {prog.diaMes || 1} do mês
-                          </div>
+                        {Array.isArray(prog.etapasPadrao) && prog.etapasPadrao.length > 0 && (
+                          <span className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300">
+                            {prog.etapasPadrao.length} etapas
+                          </span>
                         )}
-                        <div className="flex flex-wrap items-center gap-2 mt-1 font-mono tabular-nums text-[11px]">
-                          {prog.horarioLimite && (
-                            <span className="text-amber-800 dark:text-amber-300 font-semibold">
-                              Até {prog.horarioLimite}
-                            </span>
-                          )}
-                          {prog.tempoEstimadoMinutos && (
-                            <span className="text-[#186b77] dark:text-teal-400 font-bold">
-                              Meta: {prog.tempoEstimadoMinutos}m
-                            </span>
-                          )}
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase ${
+                          prog.classeDestino === 'marinheiro'
+                            ? 'bg-sky-100 text-sky-900 dark:bg-sky-950/50 dark:text-sky-300'
+                            : 'bg-teal-100 text-teal-900 dark:bg-teal-950/50 dark:text-teal-300'
+                        }`}
+                      >
+                        {prog.classeDestino === 'marinheiro' ? 'Marinheiros' : 'Serviços Gerais'}
+                      </span>
+                      <div className="text-[11px] text-muted-foreground mt-1">
+                        {prog.funcionarioDestinoNome || 'Qualquer 1 do turno'}
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="font-bold text-foreground uppercase text-[11px]">
+                        {prog.frequencia}
+                      </div>
+                      {prog.frequencia === 'semanal' && Array.isArray(prog.diasSemana) && (
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          Dias:{' '}
+                          {prog.diasSemana
+                            .map((d) => DIAS_SEMANA.find((x) => x.id === d)?.short)
+                            .filter(Boolean)
+                            .join(', ')}
                         </div>
-                      </td>
+                      )}
+                      {prog.frequencia === 'quinzenal' && (
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          A cada 14 dias desde {formatDateBR(prog.dataInicio)}
+                        </div>
+                      )}
+                      {prog.frequencia === 'mensal' && (
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          Todo dia {prog.diaMes || 1} do mês
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 mt-1 font-mono tabular-nums text-[11px]">
+                        {prog.horarioLimite && (
+                          <span className="text-amber-800 dark:text-amber-300 font-semibold">
+                            Até {prog.horarioLimite}
+                          </span>
+                        )}
+                        {prog.tempoEstimadoMinutos && (
+                          <span className="text-primary dark:text-teal-400 font-bold">
+                            Meta: {prog.tempoEstimadoMinutos}m
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
 
-                      <td className="px-4 py-3.5">
-                        <span
-                          className={`px-2.5 py-1 rounded-md text-[10px] font-bold border ${
-                            getExigenciaFoto(prog) === 'antes_e_depois'
-                              ? 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
-                              : getExigenciaFoto(prog) === 'depois'
-                              ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
-                              : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700'
-                          }`}
-                        >
-                          {getExigenciaFotoLabel(getExigenciaFoto(prog))}
-                        </span>
-                      </td>
+                    <TableCell>
+                      <span
+                        className={`px-2.5 py-1 rounded-md text-[10px] font-bold border ${
+                          getExigenciaFoto(prog) === 'antes_e_depois'
+                            ? 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                            : getExigenciaFoto(prog) === 'depois'
+                            ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+                            : 'bg-muted text-foreground border-border'
+                        }`}
+                      >
+                        {getExigenciaFotoLabel(getExigenciaFoto(prog))}
+                      </span>
+                    </TableCell>
 
-                      <td className="px-4 py-3.5">
-                        <button
+                    <TableCell>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleProgramacaoAtiva(prog)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
+                          prog.ativo
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                            : 'bg-muted text-muted-foreground border border-border'
+                        }`}
+                      >
+                        <Power className="w-3 h-3" />
+                        {prog.ativo ? 'Ativa' : 'Pausada'}
+                      </button>
+                    </TableCell>
+
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
                           type="button"
-                          onClick={() => handleToggleProgramacaoAtiva(prog)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
-                            prog.ativo
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-zinc-800 dark:text-zinc-400 dark:border-zinc-700'
-                          }`}
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => handleOpenEditProgramacao(prog)}
+                          title="Editar rotina"
                         >
-                          <Power className="w-3 h-3" />
-                          {prog.ativo ? 'Ativa' : 'Pausada'}
-                        </button>
-                      </td>
-
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditProgramacao(prog)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRecord(prog.id, 'programacao', prog.titulo)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          <Edit2 className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => handleDeleteRecord(prog.id, 'programacao', prog.titulo)}
+                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                          title="Excluir rotina"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </div>
       )}
@@ -1845,70 +1898,71 @@ export default function ControleAtividadesPage() {
       )}
 
       {/* DRAWER LATERAL DE INSPEÇÃO, TEMPO E CONFERÊNCIA ANTES/DEPOIS */}
-      {inspectAtv && (
-        <div
-          onClick={closeInspectModal}
-          className="fixed inset-0 z-50 bg-slate-950/70 flex justify-end"
+      <Sheet open={Boolean(inspectAtv)} onOpenChange={(open) => { if (!open) closeInspectModal(); }}>
+        <SheetContent
+          side="right"
+          showCloseButton={false}
+          className="w-full max-w-2xl p-0 gap-0 flex flex-col border-l border-border bg-card shadow-2xl"
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-zinc-900 w-full max-w-2xl h-full border-l border-slate-200 dark:border-zinc-800 flex flex-col shadow-2xl"
-          >
-            {/* Header da Ficha */}
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-zinc-800 flex items-start justify-between gap-4 shrink-0">
-              <div className="space-y-1.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
-                      inspectAtv.classeDestino === 'marinheiro'
-                        ? 'bg-cyan-100 text-cyan-900 border border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800'
-                        : 'bg-teal-100 text-teal-900 border border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800'
-                    }`}
-                  >
-                    {inspectAtv.classeDestino === 'marinheiro' ? 'Marinheiros' : 'Serviços Gerais'}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${getPrioridadeStyle(
-                      inspectAtv.prioridade
-                    )}`}
-                  >
-                    {inspectAtv.prioridade}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
-                    {formatDateBR(inspectAtv.dataProgramada)}
-                  </span>
-                  {inspectAtv.status === 'concluida' && inspectAtv.validacaoStatus === 'aprovada' && (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 inline-flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3" />
-                      Aprovada
+          {inspectAtv && (
+            <>
+              {/* Header da Ficha */}
+              <SheetHeader className="px-6 py-4 border-b border-border flex-row items-start justify-between gap-4 space-y-0 shrink-0">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
+                        inspectAtv.classeDestino === 'marinheiro'
+                          ? 'bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800'
+                          : 'bg-teal-100 text-teal-900 border border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800'
+                      }`}
+                    >
+                      {inspectAtv.classeDestino === 'marinheiro' ? 'Marinheiros' : 'Serviços Gerais'}
                     </span>
-                  )}
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${getPrioridadeStyle(
+                        inspectAtv.prioridade
+                      )}`}
+                    >
+                      {inspectAtv.prioridade}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-muted text-foreground">
+                      {formatDateBR(inspectAtv.dataProgramada)}
+                    </span>
+                    {inspectAtv.status === 'concluida' && inspectAtv.validacaoStatus === 'aprovada' && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3" />
+                        Aprovada
+                      </span>
+                    )}
+                  </div>
+
+                  <SheetTitle className="text-lg font-extrabold text-foreground leading-snug">
+                    {inspectAtv.titulo}
+                  </SheetTitle>
                 </div>
 
-                <h3 className="text-lg font-extrabold text-slate-900 dark:text-zinc-100 leading-snug">
-                  {inspectAtv.titulo}
-                </h3>
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleOpenEditAtividade(inspectAtv)}
-                  title="Editar processo"
-                  className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={closeInspectModal}
-                  aria-label="Fechar painel"
-                  className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => handleOpenEditAtividade(inspectAtv)}
+                    title="Editar processo"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={closeInspectModal}
+                    aria-label="Fechar painel"
+                  >
+                    <X className="w-5 h-5" />
+                  </Button>
+                </div>
+              </SheetHeader>
 
             {/* Corpo do Drawer */}
             <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
@@ -2069,22 +2123,26 @@ export default function ControleAtividadesPage() {
 
               {/* Se pendente e sem designado fixo, gestor pode escolher quem inicia */}
               {inspectAtv.status === 'pendente' && !inspectAtv.funcionarioDestinoNome && (
-                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/40 space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 dark:text-zinc-200 block">
+                <div className="p-3.5 rounded-xl border border-border bg-muted/40 space-y-1.5">
+                  <Label className="text-xs font-bold text-foreground block">
                     Iniciar em nome de (opcional):
-                  </label>
-                  <select
-                    value={inspectExecutorOverride}
-                    onChange={(e) => setInspectExecutorOverride(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
+                  </Label>
+                  <Select
+                    value={inspectExecutorOverride || '__gestor__'}
+                    onValueChange={(v) => setInspectExecutorOverride(v === '__gestor__' ? '' : v)}
                   >
-                    <option value="">{gestorNome} (Gestor)</option>
-                    {colaboradores.map((c) => (
-                      <option key={c.id} value={c.nome}>
-                        {c.nome} {c.cargo ? `(${c.cargo})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="w-full h-9 text-xs bg-card rounded-xl">
+                      <SelectValue placeholder={`${gestorNome} (Gestor)`} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__gestor__">{gestorNome} (Gestor)</SelectItem>
+                      {colaboradores.map((c) => (
+                        <SelectItem key={c.id} value={c.nome}>
+                          {c.nome} {c.cargo ? `(${c.cargo})` : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
 
@@ -2203,32 +2261,35 @@ export default function ControleAtividadesPage() {
                   {/* Painel de Solicitação de Refação */}
                   {showRefacaoBox && (
                     <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-2.5">
-                      <label className="text-xs font-extrabold text-rose-900 dark:text-rose-200 block">
+                      <Label className="text-xs font-extrabold text-rose-900 dark:text-rose-200 block">
                         Descreva o motivo da refação (visível ao funcionário):
-                      </label>
-                      <textarea
+                      </Label>
+                      <Textarea
                         rows={2}
                         value={refacaoMotivo}
                         onChange={(e) => setRefacaoMotivo(e.target.value)}
                         placeholder="Ex: Faltou limpar os vidros da cabine e secar o convés..."
-                        className="w-full px-3 py-2 text-xs bg-white dark:bg-zinc-900 border border-rose-300 dark:border-rose-700 rounded-xl text-slate-900 dark:text-zinc-100"
+                        className="text-xs bg-card border-rose-300 dark:border-rose-700 rounded-xl"
                       />
                       <div className="flex justify-end gap-2">
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setShowRefacaoBox(false)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-zinc-300 cursor-pointer"
+                          className="rounded-lg text-xs font-bold"
                         >
                           Cancelar
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          size="sm"
                           disabled={isActionLoading}
                           onClick={() => handleValidarAtividade(inspectAtv, 'refacao')}
-                          className="px-4 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold cursor-pointer"
+                          className="rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold"
                         >
                           Confirmar Refação
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   )}
@@ -2262,16 +2323,16 @@ export default function ControleAtividadesPage() {
                   />
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1.5">
-                      <FileText className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
+                    <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-muted-foreground" />
                       Observações de Execução / Conferência (Opcional)
-                    </label>
-                    <textarea
+                    </Label>
+                    <Textarea
                       rows={2}
                       value={inspectObservacao}
                       onChange={(e) => setInspectObservacao(e.target.value)}
                       placeholder="Registre observações sobre a execução..."
-                      className="w-full px-3.5 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#186b77]"
+                      className="text-xs bg-muted/50 rounded-xl"
                     />
                   </div>
                 </form>
@@ -2431,493 +2492,493 @@ export default function ControleAtividadesPage() {
                   </button>
                   <div className="flex items-center gap-2">
                     {inspectAtv.validacaoStatus !== 'aprovada' && (
-                      <button
+                      <Button
                         type="button"
+                        size="sm"
                         disabled={isActionLoading}
                         onClick={() => handleValidarAtividade(inspectAtv, 'aprovada')}
-                        className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2.5 h-10 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
                       >
                         <ShieldCheck className="w-4 h-4" />
                         Aprovar Conferência
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
                       onClick={closeInspectModal}
-                      className="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-bold cursor-pointer"
+                      className="px-4 py-2.5 h-10 rounded-xl text-xs font-bold"
                     >
                       Fechar
-                    </button>
+                    </Button>
                   </div>
                 </>
               )}
             </div>
-          </div>
-        </div>
-      )}
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       {/* MODAL CRIAR / EDITAR PROCESSO OU RECORRÊNCIA */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-zinc-900 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden max-h-[92dvh] flex flex-col">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60 flex items-center justify-between gap-2 shrink-0">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-zinc-100">
-                  {editingId ? 'Editar Processo Operacional' : 'Novo Processo Operacional'}
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-zinc-400">
-                  Configure responsável, meta de tempo, etapas e política de fotos Antes &amp; Depois.
-                </p>
+      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+        <DialogContent className="max-w-2xl w-[calc(100%-2rem)] max-h-[92dvh] p-0 gap-0 flex flex-col overflow-hidden rounded-2xl">
+          <DialogHeader className="px-5 py-4 border-b border-border bg-muted/50 shrink-0 pr-12">
+            <DialogTitle className="text-base font-extrabold text-foreground">
+              {editingId ? 'Editar Processo Operacional' : 'Novo Processo Operacional'}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Configure responsável, meta de tempo, etapas e política de fotos Antes &amp; Depois.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveForm} className="p-5 space-y-4 overflow-y-auto flex-1">
+            {/* Modelos Rápidos da Marina (apenas ao criar) */}
+            {!editingId && (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-muted-foreground block">
+                  Modelos rápidos da Marina (preenche título, meta e etapas):
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {PROCESS_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyProcessPreset(preset)}
+                      className="px-2.5 py-1.5 rounded-lg border border-border bg-muted/50 hover:border-primary text-[11px] font-bold text-foreground cursor-pointer transition"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            )}
+
+            {/* Classe Destino */}
+            <div className="space-y-1.5">
+              <Label className="block text-xs font-bold text-foreground">
+                Classe de Funcionários Responsável *
+              </Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setClasseDestino('marinheiro')}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                    classeDestino === 'marinheiro'
+                      ? 'bg-sky-800 text-white border-sky-800'
+                      : 'bg-muted/50 text-foreground border-border'
+                  }`}
+                >
+                  <Anchor className="w-4 h-4" />
+                  Marinheiro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClasseDestino('servicos_gerais')}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                    classeDestino === 'servicos_gerais'
+                      ? 'bg-teal-800 text-white border-teal-800'
+                      : 'bg-muted/50 text-foreground border-border'
+                  }`}
+                >
+                  <Wrench className="w-4 h-4" />
+                  Serviços Gerais
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={handleSaveForm} className="p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Modelos Rápidos da Marina (apenas ao criar) */}
-              {!editingId && (
-                <div className="space-y-1.5">
-                  <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-400 block">
-                    Modelos rápidos da Marina (preenche título, meta e etapas):
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PROCESS_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => applyProcessPreset(preset)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:border-[#186b77] text-[11px] font-bold text-slate-800 dark:text-zinc-200 cursor-pointer transition"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+            {/* Título */}
+            <div className="space-y-1.5">
+              <Label className="block text-xs font-bold text-foreground">
+                Título do Processo / Atividade *
+              </Label>
+              <Input
+                type="text"
+                required
+                value={titulo}
+                onChange={(e) => setTitulo(e.target.value)}
+                placeholder="Ex: Lavar píer flutuante, Limpeza dos banheiros, Conferir amarras..."
+                className="h-9 text-xs bg-muted/50 rounded-xl"
+              />
+            </div>
 
-              {/* Classe Destino */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                  Classe de Funcionários Responsável *
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setClasseDestino('marinheiro')}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-                      classeDestino === 'marinheiro'
-                        ? 'bg-cyan-800 text-white border-cyan-800'
-                        : 'bg-slate-50 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200 dark:border-zinc-700'
-                    }`}
-                  >
-                    <Anchor className="w-4 h-4" />
-                    Marinheiro
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setClasseDestino('servicos_gerais')}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-                      classeDestino === 'servicos_gerais'
-                        ? 'bg-teal-800 text-white border-teal-800'
-                        : 'bg-slate-50 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-200 dark:border-zinc-700'
-                    }`}
-                  >
-                    <Wrench className="w-4 h-4" />
-                    Serviços Gerais
-                  </button>
-                </div>
-              </div>
+            {/* Descrição */}
+            <div className="space-y-1.5">
+              <Label className="block text-xs font-bold text-foreground">
+                Instruções / Detalhes (Opcional)
+              </Label>
+              <Textarea
+                rows={2}
+                value={descricao}
+                onChange={(e) => setDescricao(e.target.value)}
+                placeholder="Descreva os pontos de atenção para execução e conferência..."
+                className="text-xs bg-muted/50 rounded-xl"
+              />
+            </div>
 
-              {/* Título */}
+            {/* Setor / Embarcação */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                  Título do Processo / Atividade *
-                </label>
-                <input
+                <Label className="block text-xs font-bold text-foreground">
+                  Setor / Área da Marina
+                </Label>
+                <Input
                   type="text"
-                  required
-                  value={titulo}
-                  onChange={(e) => setTitulo(e.target.value)}
-                  placeholder="Ex: Lavar píer flutuante, Limpeza dos banheiros, Conferir amarras..."
-                  className="w-full px-3.5 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
+                  list="setores-marina-list"
+                  value={setorLocal}
+                  onChange={(e) => setSetorLocal(e.target.value)}
+                  placeholder="Ex: Píer Principal, Banheiros..."
+                  className="h-9 text-xs bg-muted/50 rounded-xl"
                 />
+                <datalist id="setores-marina-list">
+                  {SETORES_SUGERIDOS.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
               </div>
 
-              {/* Descrição */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                  Instruções / Detalhes (Opcional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={descricao}
-                  onChange={(e) => setDescricao(e.target.value)}
-                  placeholder="Descreva os pontos de atenção para execução e conferência..."
-                  className="w-full px-3.5 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                />
-              </div>
-
-              {/* Setor / Embarcação */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                    Setor / Área da Marina
-                  </label>
-                  <input
-                    type="text"
-                    list="setores-marina-list"
-                    value={setorLocal}
-                    onChange={(e) => setSetorLocal(e.target.value)}
-                    placeholder="Ex: Píer Principal, Banheiros..."
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                  />
-                  <datalist id="setores-marina-list">
-                    {SETORES_SUGERIDOS.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                    Embarcação Vinculada (Opcional)
-                  </label>
-                  <select
-                    value={embarcacaoId}
-                    onChange={(e) => setEmbarcacaoId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                  >
-                    <option value="">Sem embarcação específica</option>
+                <Label className="block text-xs font-bold text-foreground">
+                  Embarcação Vinculada (Opcional)
+                </Label>
+                <Select
+                  value={embarcacaoId || '__none__'}
+                  onValueChange={(v) => setEmbarcacaoId(v === '__none__' ? '' : v)}
+                >
+                  <SelectTrigger className="w-full h-9 text-xs bg-muted/50 rounded-xl">
+                    <SelectValue placeholder="Sem embarcação específica" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Sem embarcação específica</SelectItem>
                     {boats.map((b) => {
                       const code = getBoatCode(b);
                       return (
-                        <option key={b.id} value={b.id}>
+                        <SelectItem key={b.id} value={b.id}>
                           {b.nome} {code && code !== b.nome ? `(${code})` : ''}
-                        </option>
+                        </SelectItem>
                       );
                     })}
-                  </select>
-                </div>
+                  </SelectContent>
+                </Select>
               </div>
+            </div>
 
-              {/* Funcionário & Prioridade */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                    Designar Funcionário (Opcional)
-                  </label>
-                  <select
-                    value={funcionarioDestinoId}
-                    onChange={(e) => setFuncionarioDestinoId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                  >
-                    <option value="">Livre para a classe (1º que iniciar assume)</option>
+            {/* Funcionário & Prioridade */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="block text-xs font-bold text-foreground">
+                  Designar Funcionário (Opcional)
+                </Label>
+                <Select
+                  value={funcionarioDestinoId || '__none__'}
+                  onValueChange={(v) => setFuncionarioDestinoId(v === '__none__' ? '' : v)}
+                >
+                  <SelectTrigger className="w-full h-9 text-xs bg-muted/50 rounded-xl">
+                    <SelectValue placeholder="Livre para a classe (1º que iniciar assume)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Livre para a classe (1º que iniciar assume)</SelectItem>
                     {equipeMarina.length > 0 && (
-                      <optgroup label="Equipe Marina &amp; Serviços Gerais">
+                      <SelectGroup>
+                        <SelectLabel>Equipe Marina &amp; Serviços Gerais</SelectLabel>
                         {equipeMarina.map((c) => (
-                          <option key={c.id} value={c.id}>
+                          <SelectItem key={c.id} value={c.id}>
                             {c.nome} {c.cargo ? `(${c.cargo})` : ''}
-                          </option>
+                          </SelectItem>
                         ))}
-                      </optgroup>
+                      </SelectGroup>
                     )}
                     {outrosColaboradores.length > 0 && (
-                      <optgroup label="Outros Colaboradores">
+                      <SelectGroup>
+                        <SelectLabel>Outros Colaboradores</SelectLabel>
                         {outrosColaboradores.map((c) => (
-                          <option key={c.id} value={c.id}>
+                          <SelectItem key={c.id} value={c.id}>
                             {c.nome} {c.cargo ? `(${c.cargo})` : ''}
-                          </option>
+                          </SelectItem>
                         ))}
-                      </optgroup>
+                      </SelectGroup>
                     )}
-                  </select>
-                </div>
+                  </SelectContent>
+                </Select>
+              </div>
 
+              <div className="space-y-1.5">
+                <Label className="block text-xs font-bold text-foreground">
+                  Prioridade
+                </Label>
+                <Select
+                  value={prioridade}
+                  onValueChange={(v) => setPrioridade(v as PrioridadeAtividadeOperacional)}
+                >
+                  <SelectTrigger className="w-full h-9 text-xs bg-muted/50 rounded-xl">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="baixa">Baixa</SelectItem>
+                    <SelectItem value="normal">Normal</SelectItem>
+                    <SelectItem value="alta">Alta</SelectItem>
+                    <SelectItem value="urgente">Urgente</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Tempo Estimado & Política de Fotos Antes/Depois */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-2xl bg-muted/40 border border-border space-y-2">
+                <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Timer className="w-4 h-4 text-primary" />
+                  Tempo Estimado (minutos)
+                </Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={480}
+                  value={tempoEstimadoMinutos}
+                  onChange={(e) => setTempoEstimadoMinutos(e.target.value)}
+                  placeholder="Ex: 30"
+                  className="h-9 text-xs font-mono tabular-nums bg-card rounded-xl"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {TEMPO_PRESETS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setTempoEstimadoMinutos(String(m))}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold border cursor-pointer ${
+                        tempoEstimadoMinutos === String(m)
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-card text-muted-foreground border-border'
+                      }`}
+                    >
+                      {m}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-muted/40 border border-border space-y-2">
+                <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 text-primary" />
+                  Exigência de Fotos
+                </Label>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-zinc-200">
-                    Prioridade
-                  </label>
-                  <select
-                    value={prioridade}
-                    onChange={(e) => setPrioridade(e.target.value as PrioridadeAtividadeOperacional)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                  >
-                    <option value="baixa">Baixa</option>
-                    <option value="normal">Normal</option>
-                    <option value="alta">Alta</option>
-                    <option value="urgente">Urgente</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Tempo Estimado & Política de Fotos Antes/Depois */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950/50 border border-slate-200 dark:border-zinc-800 space-y-2">
-                  <label className="text-xs font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-1.5">
-                    <Timer className="w-4 h-4 text-[#186b77]" />
-                    Tempo Estimado (minutos)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={480}
-                    value={tempoEstimadoMinutos}
-                    onChange={(e) => setTempoEstimadoMinutos(e.target.value)}
-                    placeholder="Ex: 30"
-                    className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                  />
-                  <div className="flex flex-wrap gap-1">
-                    {TEMPO_PRESETS.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setTempoEstimadoMinutos(String(m))}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold border cursor-pointer ${
-                          tempoEstimadoMinutos === String(m)
-                            ? 'bg-[#186b77] text-white border-[#186b77]'
-                            : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
-                        }`}
-                      >
-                        {m}m
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950/50 border border-slate-200 dark:border-zinc-800 space-y-2">
-                  <label className="text-xs font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-[#186b77]" />
-                    Exigência de Fotos
-                  </label>
-                  <div className="space-y-1.5">
-                    {(
-                      [
-                        { id: 'antes_e_depois', label: 'Antes e Depois (Obrigatórias)' },
-                        { id: 'depois', label: 'Somente Foto Depois (Entrega)' },
-                        { id: 'nenhuma', label: 'Opcional (Sem bloqueio)' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setExigenciaFoto(opt.id)}
-                        className={`w-full text-left px-3 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                          exigenciaFoto === opt.id
-                            ? 'bg-[#186b77] text-white border-[#186b77]'
-                            : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Etapas do Processo */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950/50 border border-slate-200 dark:border-zinc-800 space-y-2.5">
-                <label className="text-xs font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-1.5">
-                  <ListChecks className="w-4 h-4 text-[#186b77]" />
-                  Etapas / Sub-checklist do Processo (Opcional)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={novaEtapaInput}
-                    onChange={(e) => setNovaEtapaInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddEtapaForm();
-                      }
-                    }}
-                    placeholder="Ex: Enxaguar convés com água doce..."
-                    className="flex-1 px-3 py-1.5 text-xs bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-zinc-100"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddEtapaForm}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-bold cursor-pointer"
-                  >
-                    Adicionar
-                  </button>
-                </div>
-
-                {etapasForm.length > 0 && (
-                  <div className="space-y-1.5">
-                    {etapasForm.map((et, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs"
-                      >
-                        <span className="font-medium text-slate-800 dark:text-zinc-200">
-                          <span className="font-mono tabular-nums text-slate-400 mr-1.5">{idx + 1}.</span>
-                          {et}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setEtapasForm((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-slate-400 hover:text-red-600 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Programação / Frequência */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950/50 border border-slate-200 dark:border-zinc-800 space-y-3">
-                <label className="text-xs font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-1.5">
-                  <Repeat className="w-4 h-4 text-[#186b77]" />
-                  Frequência / Programação
-                </label>
-
-                <div className="grid grid-cols-5 gap-1.5">
                   {(
                     [
-                      { id: 'avulsa', label: 'Avulsa' },
-                      { id: 'diaria', label: 'Diária' },
-                      { id: 'semanal', label: 'Semanal' },
-                      { id: 'quinzenal', label: 'Quinzenal' },
-                      { id: 'mensal', label: 'Mensal' },
+                      { id: 'antes_e_depois', label: 'Antes e Depois (Obrigatórias)' },
+                      { id: 'depois', label: 'Somente Foto Depois (Entrega)' },
+                      { id: 'nenhuma', label: 'Opcional (Sem bloqueio)' },
                     ] as const
                   ).map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={Boolean(editingId) && editingModo === 'avulsa' && opt.id !== 'avulsa'}
-                      onClick={() => setFrequencia(opt.id)}
-                      className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
-                        frequencia === opt.id
-                          ? 'bg-[#186b77] text-white border-[#186b77]'
-                          : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
-                      } disabled:opacity-40`}
+                      onClick={() => setExigenciaFoto(opt.id)}
+                      className={`w-full text-left px-3 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        exigenciaFoto === opt.id
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-card text-foreground border-border'
+                      }`}
                     >
                       {opt.label}
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
 
-                {frequencia === 'semanal' && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {DIAS_SEMANA.map((d) => {
-                      const active = diasSemana.includes(d.id);
-                      return (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => toggleDiaSemana(d.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                            active
-                              ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900'
-                              : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
-                          }`}
-                        >
-                          {d.short}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+            {/* Etapas do Processo */}
+            <div className="p-3.5 rounded-2xl bg-muted/40 border border-border space-y-2.5">
+              <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <ListChecks className="w-4 h-4 text-primary" />
+                Etapas / Sub-checklist do Processo (Opcional)
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="text"
+                  value={novaEtapaInput}
+                  onChange={(e) => setNovaEtapaInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddEtapaForm();
+                    }
+                  }}
+                  placeholder="Ex: Enxaguar convés com água doce..."
+                  className="flex-1 h-9 text-xs bg-card rounded-xl"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleAddEtapaForm}
+                  className="h-9 rounded-xl text-xs font-bold"
+                >
+                  Adicionar
+                </Button>
+              </div>
 
-                {frequencia === 'mensal' && (
-                  <div className="flex items-center gap-3 pt-1">
-                    <label className="text-xs font-bold text-slate-800 dark:text-zinc-200">
-                      Dia do mês (1 a 31):
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={31}
-                      value={diaMes}
-                      onChange={(e) => setDiaMes(Number(e.target.value) || 1)}
-                      className="w-20 px-3 py-1.5 text-xs bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl font-bold"
-                    />
-                  </div>
-                )}
+              {etapasForm.length > 0 && (
+                <div className="space-y-1.5">
+                  {etapasForm.map((et, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-card border border-border text-xs"
+                    >
+                      <span className="font-medium text-foreground">
+                        <span className="font-mono tabular-nums text-muted-foreground mr-1.5">{idx + 1}.</span>
+                        {et}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEtapasForm((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-muted-foreground hover:text-destructive cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                      {frequencia === 'avulsa' ? 'Data do Processo' : 'Data de Início'}
-                    </label>
-                    <input
-                      type="date"
-                      value={dataProgramada}
-                      onChange={(e) => setDataProgramada(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                      Horário Limite (Opcional)
-                    </label>
-                    <input
-                      type="time"
-                      value={horarioLimite}
-                      onChange={(e) => setHorarioLimite(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl font-semibold"
-                    />
-                  </div>
+            {/* Programação / Frequência */}
+            <div className="p-3.5 rounded-2xl bg-muted/40 border border-border space-y-3">
+              <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <Repeat className="w-4 h-4 text-primary" />
+                Frequência / Programação
+              </Label>
+
+              <div className="grid grid-cols-5 gap-1.5">
+                {(
+                  [
+                    { id: 'avulsa', label: 'Avulsa' },
+                    { id: 'diaria', label: 'Diária' },
+                    { id: 'semanal', label: 'Semanal' },
+                    { id: 'quinzenal', label: 'Quinzenal' },
+                    { id: 'mensal', label: 'Mensal' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={Boolean(editingId) && editingModo === 'avulsa' && opt.id !== 'avulsa'}
+                    onClick={() => setFrequencia(opt.id)}
+                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                      frequencia === opt.id
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-card text-foreground border-border'
+                    } disabled:opacity-40`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {frequencia === 'semanal' && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {DIAS_SEMANA.map((d) => {
+                    const active = diasSemana.includes(d.id);
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => toggleDiaSemana(d.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-foreground text-background border-foreground'
+                            : 'bg-card text-foreground border-border'
+                        }`}
+                      >
+                        {d.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {frequencia === 'mensal' && (
+                <div className="flex items-center gap-3 pt-1">
+                  <Label className="text-xs font-bold text-foreground">
+                    Dia do mês (1 a 31):
+                  </Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={diaMes}
+                    onChange={(e) => setDiaMes(Number(e.target.value) || 1)}
+                    className="w-20 h-9 text-xs bg-card rounded-xl font-bold"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="space-y-1">
+                  <Label className="block text-[11px] font-bold text-muted-foreground">
+                    {frequencia === 'avulsa' ? 'Data do Processo' : 'Data de Início'}
+                  </Label>
+                  <Input
+                    type="date"
+                    value={dataProgramada}
+                    onChange={(e) => setDataProgramada(e.target.value)}
+                    className="h-9 text-xs bg-card rounded-xl font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="block text-[11px] font-bold text-muted-foreground">
+                    Horário Limite (Opcional)
+                  </Label>
+                  <Input
+                    type="time"
+                    value={horarioLimite}
+                    onChange={(e) => setHorarioLimite(e.target.value)}
+                    className="h-9 text-xs bg-card rounded-xl font-semibold"
+                  />
                 </div>
               </div>
+            </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 text-xs font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-5 py-2.5 rounded-xl bg-[#186b77] hover:bg-[#135660] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  Salvar Processo
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            <div className="pt-2 flex items-center justify-end gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsModalOpen(false)}
+                className="px-4 h-10 rounded-xl text-xs font-bold"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isSaving}
+                className="px-5 h-10 rounded-xl text-xs font-bold"
+              >
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                Salvar Processo
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* MODAL ZOOM DA FOTO COM ZOOMABLE IMAGE */}
-      {zoomPhoto && (
-        <div
-          onClick={() => setZoomPhoto(null)}
-          className="fixed inset-0 z-[70] bg-black/90 flex items-center justify-center p-4"
-        >
-          <div onClick={(e) => e.stopPropagation()} className="relative w-full max-w-4xl h-[82vh] flex flex-col">
-            <div className="flex items-center justify-between text-white pb-3">
-              <span className="text-xs font-bold">{zoomPhoto.label || 'Evidência Fotográfica'}</span>
-              <button
-                type="button"
-                onClick={() => setZoomPhoto(null)}
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0">
+      <Dialog open={Boolean(zoomPhoto)} onOpenChange={(open) => { if (!open) setZoomPhoto(null); }}>
+        <DialogContent className="max-w-4xl w-[calc(100%-2rem)] h-[85vh] bg-zinc-950 border-zinc-800 text-white p-4 flex flex-col gap-3 [&>button[data-slot=dialog-close]]:text-zinc-300 [&>button[data-slot=dialog-close]]:hover:bg-white/10 [&>button[data-slot=dialog-close]]:hover:text-white">
+          <DialogTitle className="text-xs font-bold text-white pr-10">
+            {zoomPhoto?.label || 'Evidência Fotográfica'}
+          </DialogTitle>
+          {zoomPhoto && (
+            <div className="flex-1 min-h-0 flex items-center justify-center">
               <ZoomableImage
                 src={zoomPhoto.url}
                 alt={zoomPhoto.label || 'Conferência'}
                 className="max-h-full max-w-full rounded-xl"
               />
             </div>
-          </div>
-        </div>
-      )}
+          )}
+        </DialogContent>
+      </Dialog>
 
       {ConfirmDialogElement}
     </div>

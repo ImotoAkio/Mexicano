@@ -1,6 +1,8 @@
 import { Router, Response } from "express";
-import { requireFuelAccessAuth, requireFuelManageAuth } from "./middlewares";
+import { requireAdminAuth, requireFuelAccessAuth, requireFuelManageAuth } from "./middlewares";
 import {
+  getDbPool,
+  ensurePecasServicosClient,
   getFuelInventoryFromDb, saveFuelInventoryInDb,
   getFuelHistoryFromDb, saveFuelHistoryInDb,
   consumeFuelAtomicDb, restoreFuelAtomicDb,
@@ -12,7 +14,18 @@ import {
   getPreviousClosedFuelConference,
   upsertFuelDailyConference,
   listFuelDailyConferences,
+  getPasseiosValeEmbarcacoes,
+  getPartnerFuelPrices,
+  savePartnerFuelPrices,
+  listFaturasCombustivel,
+  createFaturaCombustivel,
+  baixarFaturaCombustivel,
+  cancelarFaturaCombustivel,
+  baixarTransacaoCombustivel,
+  getFuelRegistrosFromDb,
 } from "../server-db";
+import { FUEL_PRICES, PECAS_SERVICOS_CLIENT_ID, PECAS_SERVICOS_CLIENT_NAME } from "../src/utils/constants";
+import { getFuelLiters } from "../src/utils/fuelTransactionUtils";
 import { io } from "../server";
 import {
   getBrasiliaDateYMD,
@@ -196,14 +209,15 @@ router.post("/history", requireFuelManageAuth, async (req, res) => {
 
 router.post("/consume", requireFuelAccessAuth, async (req: any, res: Response) => {
   try {
-    const { litros, barcoNome, detalhes } = req.body;
+    const { litros, barcoNome, detalhes, dataRef } = req.body;
     const operador = req.user?.username || req.user?.nome || 'Operador';
+    const validDataRef = typeof dataRef === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dataRef.trim()) ? dataRef.trim() : undefined;
     
     if (!litros || litros <= 0) {
       return res.status(400).json({ error: true, message: 'Invalid litros' });
     }
     
-    await consumeFuelAtomicDb(litros, barcoNome, operador, detalhes);
+    await consumeFuelAtomicDb(litros, barcoNome, operador, detalhes, validDataRef);
     
     // Broadcast the new inventory state automatically
     const novoEstoque = await getFuelInventoryFromDb();
@@ -217,14 +231,15 @@ router.post("/consume", requireFuelAccessAuth, async (req: any, res: Response) =
 
 router.post("/restore", requireFuelAccessAuth, async (req: any, res: Response) => {
   try {
-    const { litros, motivo } = req.body;
+    const { litros, motivo, dataRef } = req.body;
     const operador = req.user?.username || req.user?.nome || 'Operador';
+    const validDataRef = typeof dataRef === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dataRef.trim()) ? dataRef.trim() : undefined;
     
     if (!litros || litros <= 0) {
       return res.status(400).json({ error: true, message: 'Invalid litros' });
     }
     
-    await restoreFuelAtomicDb(litros, motivo || 'Estorno via UI', operador);
+    await restoreFuelAtomicDb(litros, motivo || 'Estorno via UI', operador, validDataRef);
     
     const novoEstoque = await getFuelInventoryFromDb();
     io.emit('fuel_inventory_updated', novoEstoque);
@@ -779,6 +794,268 @@ router.get("/conferencia-diaria/relatorio", requireFuelAccessAuth, async (req, r
   } catch (err: any) {
     console.error("[Fuel Daily Report Error]", err);
     return res.status(500).json({ error: true, message: err.message || "Falha ao gerar relatório de perdas." });
+  }
+});
+
+// ==========================================
+// Parceiros (Passeios do Vale & El Mexicano) & Faturas de Combustível
+// ==========================================
+
+router.get("/registros", requireFuelAccessAuth, async (_req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    const result = await getFuelRegistrosFromDb();
+    return res.json({
+      success: true,
+      ...result,
+      prices: {
+        ...result.prices,
+        tabelaPadrao: FUEL_PRICES,
+      },
+    });
+  } catch (err: any) {
+    console.error("[Fuel Registros Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao carregar registros de abastecimento." });
+  }
+});
+
+router.get("/partners-context", requireFuelAccessAuth, async (_req, res) => {
+  try {
+    const [passeiosValeEmbarcacoes, partnerPrices] = await Promise.all([
+      getPasseiosValeEmbarcacoes(false),
+      getPartnerFuelPrices(),
+    ]);
+    return res.json({
+      success: true,
+      passeiosValeEmbarcacoes: passeiosValeEmbarcacoes || [],
+      prices: {
+        ...partnerPrices,
+        tabelaPadrao: FUEL_PRICES,
+      },
+    });
+  } catch (err: any) {
+    console.error("[Fuel Partners Context Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao carregar contexto de parceiros." });
+  }
+});
+
+router.post("/partners-config", requireFuelManageAuth, async (req: any, res: Response) => {
+  try {
+    const { passeios_vale, mexicano, pecas_servicos } = req.body || {};
+    const prices = await savePartnerFuelPrices({
+      passeios_vale: passeios_vale !== undefined ? Number(passeios_vale) : undefined,
+      mexicano: mexicano !== undefined ? Number(mexicano) : undefined,
+      pecas_servicos: pecas_servicos !== undefined ? Number(pecas_servicos) : undefined,
+    });
+    io.emit("fuel_partners_config_updated", prices);
+    return res.json({ success: true, prices });
+  } catch (err: any) {
+    console.error("[Fuel Partners Config Save Error]", err);
+    return res.status(400).json({ error: true, message: err.message || "Falha ao salvar preços de parceiros." });
+  }
+});
+
+router.get("/parceiro/pecas_servicos", requireAdminAuth, async (req: any, res: Response) => {
+  try {
+    const role = String(req.user?.role || "").toLowerCase().trim();
+    if (!["admin", "financeiro", "marina_gerente", "pecas_servicos"].includes(role)) {
+      return res.status(403).json({ error: true, message: "Acesso negado." });
+    }
+    const pool = getDbPool();
+    if (!pool) return res.status(500).json({ error: true, message: "Banco de dados offline." });
+
+    await ensurePecasServicosClient(pool);
+    const [prices, faturas, [boatRows], [txRows]] = await Promise.all([
+      getPartnerFuelPrices(),
+      listFaturasCombustivel({ parceiro: "pecas_servicos", includeTransacoes: true }),
+      pool.query("SELECT id, nome, numero, modelo FROM Embarcacoes") as any,
+      pool.query(
+        `SELECT * FROM TransacoesFinanceiras
+         WHERE tipo != 'despesa'
+           AND status NOT IN ('cancelado', 'estornado')
+           AND (
+             categoria IN ('combustivel', 'Combustível', 'Abastecimento Marina', 'Abastecimento', 'ABASTECIMENTO', 'RECEBIMENTO COMBUSTIVEL')
+             OR LOWER(descricao) LIKE '%abastecimento%'
+           )
+           AND (
+             metodoPagamento = 'fatura_pecas_servicos'
+             OR CAST(COALESCE(metadata, '') AS CHAR) LIKE '%"faturaParceiro":"pecas_servicos"%'
+             OR CAST(COALESCE(metadata, '') AS CHAR) LIKE '%"faturaParceiro": "pecas_servicos"%'
+             OR (clienteId = ? AND empresa = 'Marina Velho Chico')
+           )
+         ORDER BY COALESCE(NULLIF(dataEmissao, ''), dataVencimento) DESC, createdAt DESC`,
+        [PECAS_SERVICOS_CLIENT_ID]
+      ) as any,
+    ]);
+
+    const boatMap = new Map<string, string>();
+    for (const b of boatRows || []) {
+      const label = b.nome
+        ? (b.numero && !String(b.nome).includes(String(b.numero)) ? `${b.nome} (${b.numero})` : String(b.nome))
+        : (b.numero || b.modelo || String(b.id));
+      boatMap.set(String(b.id), label);
+    }
+
+    const abastecimentos = (txRows || []).map((row: any) => {
+      let meta: any = row.metadata;
+      if (typeof meta === "string") {
+        try { meta = JSON.parse(meta); } catch { meta = {}; }
+      }
+      if (!meta || typeof meta !== "object") meta = {};
+      const litros = getFuelLiters({ ...row, metadata: meta });
+      const valor = Number(row.valor || 0);
+      const boatName = row.embarcacaoId
+        ? (boatMap.get(String(row.embarcacaoId)) || `${PECAS_SERVICOS_CLIENT_NAME} (${row.embarcacaoId})`)
+        : `${PECAS_SERVICOS_CLIENT_NAME} (Oficina)`;
+      return {
+        id: row.id,
+        data: row.dataEmissao || meta.dataAbastecimento || row.dataVencimento || row.createdAt?.slice(0, 10),
+        dataVencimento: row.dataVencimento,
+        dataPagamento: row.dataPagamento,
+        embarcacaoId: row.embarcacaoId || null,
+        embarcacaoNome: boatName,
+        litros,
+        precoPorLitro: Number(meta.precoPorLitro || (litros > 0 ? valor / litros : prices.pecas_servicos)),
+        valor,
+        status: row.status,
+        observacao: meta.observacao || "",
+        operador: row.operador || "",
+        faturaId: meta.faturaId || null,
+        faturaNumero: meta.faturaNumero || null,
+        faturaStatus: meta.faturaStatus || null,
+        comprovanteUrl: row.comprovante || null,
+        descricao: row.descricao || "",
+      };
+    });
+
+    let totalLitros = 0;
+    let totalAberto = 0;
+    let totalPago = 0;
+    let litrosAberto = 0;
+    let litrosPago = 0;
+
+    for (const a of abastecimentos) {
+      totalLitros += a.litros;
+      const isPaid = ["pago", "realizado"].includes(String(a.status || "").toLowerCase());
+      if (isPaid) {
+        totalPago += a.valor;
+        litrosPago += a.litros;
+      } else {
+        totalAberto += a.valor;
+        litrosAberto += a.litros;
+      }
+    }
+
+    return res.json({
+      success: true,
+      precoPadraoLitro: prices.pecas_servicos,
+      abastecimentos,
+      faturas: faturas || [],
+      resumo: {
+        totalLitros: Math.round(totalLitros * 100) / 100,
+        litrosAberto: Math.round(litrosAberto * 100) / 100,
+        litrosPago: Math.round(litrosPago * 100) / 100,
+        totalAberto: Math.round(totalAberto * 100) / 100,
+        totalPago: Math.round(totalPago * 100) / 100,
+        qtdRegistros: abastecimentos.length,
+        qtdFaturasAbertas: (faturas || []).filter((f: any) => f.status === "aberta").length,
+      },
+    });
+  } catch (err: any) {
+    console.error("[Fuel Pecas Servicos Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Erro ao carregar abastecimentos de Peças e Serviços." });
+  }
+});
+
+router.get("/faturas", requireFuelAccessAuth, async (req, res) => {
+  try {
+    const parceiro = typeof req.query.parceiro === "string" ? req.query.parceiro.trim() : undefined;
+    const status = typeof req.query.status === "string" ? req.query.status.trim() : undefined;
+    const faturas = await listFaturasCombustivel({ parceiro, status, includeTransacoes: true });
+    return res.json({ success: true, faturas });
+  } catch (err: any) {
+    console.error("[Fuel Faturas List Error]", err);
+    return res.status(500).json({ error: true, message: err.message || "Falha ao listar faturas de combustível." });
+  }
+});
+
+router.post("/faturas", requireFuelManageAuth, async (req: any, res: Response) => {
+  try {
+    const { parceiro, transacaoIds, dataEmissao, dataVencimento, observacao } = req.body || {};
+    const criadoPor = req.user?.nome || req.user?.username || "Gerente";
+    const fatura = await createFaturaCombustivel({
+      parceiro:
+        parceiro === "mexicano"
+          ? "mexicano"
+          : parceiro === "pecas_servicos"
+            ? "pecas_servicos"
+            : "passeios_vale",
+      transacaoIds: Array.isArray(transacaoIds) ? transacaoIds : [],
+      dataEmissao,
+      dataVencimento,
+      observacao,
+      criadoPor,
+    });
+    io.emit("finance_updated", { source: "fuel_fatura_created", faturaId: fatura?.id });
+    io.emit("fuel_faturas_updated", { action: "created", fatura });
+    return res.json({ success: true, fatura });
+  } catch (err: any) {
+    console.error("[Fuel Fatura Create Error]", err);
+    return res.status(err?.statusCode || 500).json({ error: true, message: err.message || "Falha ao gerar fatura de combustível." });
+  }
+});
+
+router.post("/faturas/:id/baixar", requireFuelManageAuth, async (req: any, res: Response) => {
+  try {
+    const { dataPagamento, metodoPagamentoBaixa, contaBancariaId, comprovanteBaixaUrl, observacao } = req.body || {};
+    const baixadoPor = req.user?.nome || req.user?.username || "Gerente";
+    const fatura = await baixarFaturaCombustivel(req.params.id, {
+      dataPagamento,
+      metodoPagamentoBaixa,
+      contaBancariaId,
+      comprovanteBaixaUrl,
+      observacao,
+      baixadoPor,
+    });
+    io.emit("finance_updated", { source: "fuel_fatura_baixa", faturaId: fatura?.id });
+    io.emit("fuel_faturas_updated", { action: "paid", fatura });
+    return res.json({ success: true, fatura });
+  } catch (err: any) {
+    console.error("[Fuel Fatura Baixa Error]", err);
+    return res.status(err?.statusCode || 500).json({ error: true, message: err.message || "Falha ao dar baixa na fatura." });
+  }
+});
+
+router.post("/faturas/:id/cancelar", requireFuelManageAuth, async (req: any, res: Response) => {
+  try {
+    const fatura = await cancelarFaturaCombustivel(req.params.id);
+    io.emit("finance_updated", { source: "fuel_fatura_cancelada", faturaId: fatura?.id });
+    io.emit("fuel_faturas_updated", { action: "cancelled", fatura });
+    return res.json({ success: true, fatura });
+  } catch (err: any) {
+    console.error("[Fuel Fatura Cancel Error]", err);
+    return res.status(err?.statusCode || 500).json({ error: true, message: err.message || "Falha ao cancelar fatura." });
+  }
+});
+
+router.post("/transacoes/:id/baixar", requireFuelManageAuth, async (req: any, res: Response) => {
+  try {
+    const { dataPagamento, metodoPagamentoBaixa, contaBancariaId, comprovanteUrl, observacao } = req.body || {};
+    const baixadoPor = req.user?.nome || req.user?.username || "Gerente";
+    const transacao = await baixarTransacaoCombustivel(req.params.id, {
+      dataPagamento,
+      metodoPagamentoBaixa,
+      contaBancariaId,
+      comprovanteUrl,
+      observacao,
+      baixadoPor,
+    });
+    io.emit("finance_updated", { source: "fuel_tx_baixa", transacaoId: req.params.id });
+    io.emit("fuel_faturas_updated", { action: "tx_paid", transacaoId: req.params.id });
+    return res.json({ success: true, transacao });
+  } catch (err: any) {
+    console.error("[Fuel Tx Baixa Error]", err);
+    return res.status(err?.statusCode || 500).json({ error: true, message: err.message || "Falha ao dar baixa no abastecimento." });
   }
 });
 

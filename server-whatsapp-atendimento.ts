@@ -1024,10 +1024,44 @@ const STALE_INCOMING_THRESHOLD_MS = 3 * 60 * 60 * 1000;
 function normalizeWhatsappMarkdown(text: string): string {
   if (!text) return "";
   return text
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => {
+      const cleanLabel = String(label || "").trim();
+      const cleanUrl = String(url || "").trim();
+      return !cleanLabel || cleanLabel === cleanUrl ? cleanUrl : `${cleanLabel} (${cleanUrl})`;
+    })
     .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
     .replace(/\*\*([^\n]+?)\*\*/g, "*$1*")
     .replace(/__([^\n]+?)__/g, "_$1_")
     .replace(/~~([^\n]+?)~~/g, "~$1~");
+}
+
+// Semáforo global FIFO para evitar sobrecarga simultânea no provedor de IA quando vários clientes falam juntos
+const MAX_CONCURRENT_AI_TURNS = 2;
+let activeAiTurnCount = 0;
+const aiTurnWaitQueue: Array<() => void> = [];
+
+async function acquireAiTurnSlot(): Promise<void> {
+  if (activeAiTurnCount < MAX_CONCURRENT_AI_TURNS) {
+    activeAiTurnCount += 1;
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    aiTurnWaitQueue.push(resolve);
+  });
+  activeAiTurnCount += 1;
+}
+
+function releaseAiTurnSlot(): void {
+  activeAiTurnCount = Math.max(0, activeAiTurnCount - 1);
+  const next = aiTurnWaitQueue.shift();
+  if (next) next();
+}
+
+function looksLikeUnbackedActionClaim(text: string): boolean {
+  if (!text) return false;
+  return /(?:reserva\s+(?:confirmada|registrada|aberta|criada|preparada)|dados\s+(?:da\s+reserva\s+)?foram\s+(?:registrados|preparados|enviados)|solicita[çc][ãa]o\s+de\s+reserva\s+(?:enviada|preparada)|vou\s+abrir\s+a\s+reserva\s+.*confirma[çc][ãa]o|chamado\s+(?:t[ée]cnico\s+)?(?:aberto|registrado)|cancelamento\s+(?:confirmado|realizado|registrado))/i.test(
+    text
+  );
 }
 
 function cleanupSentBotMessageIds() {
@@ -1447,7 +1481,13 @@ export async function sendEvolutionAttendanceText(
   return { success: true, externalMessageId };
 }
 
-function getBrasiliaDateParts(): { dateStr: string; timeStr: string; dayOfWeek: number } {
+function getBrasiliaDateParts(): {
+  dateStr: string;
+  timeStr: string;
+  dayOfWeek: number;
+  weekdayName: string;
+  next7DaysSummary: string;
+} {
   const now = new Date();
   const dateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(now);
   const timeStr = new Intl.DateTimeFormat("pt-BR", {
@@ -1465,8 +1505,39 @@ function getBrasiliaDateParts(): { dateStr: string; timeStr: string; dayOfWeek: 
     Fri: 5,
     Sat: 6,
   };
+  const weekdayPtFull = [
+    "domingo",
+    "segunda-feira",
+    "terça-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sábado",
+  ];
+  const weekdayPtShort = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
   const wd = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(now);
-  return { dateStr, timeStr, dayOfWeek: weekdayMap[wd] ?? now.getDay() };
+  const dayOfWeek = weekdayMap[wd] ?? now.getDay();
+
+  const noonMs = Date.parse(`${dateStr}T12:00:00-03:00`);
+  const upcoming: string[] = [];
+  if (Number.isFinite(noonMs)) {
+    for (let i = 1; i <= 7; i++) {
+      const d = new Date(noonMs + i * 86_400_000);
+      const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(d);
+      const dWd = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(d);
+      const idx = weekdayMap[dWd] ?? (dayOfWeek + i) % 7;
+      const [y, m, day] = iso.split("-");
+      upcoming.push(`${weekdayPtShort[idx]} ${day}/${m}/${y}`);
+    }
+  }
+
+  return {
+    dateStr,
+    timeStr,
+    dayOfWeek,
+    weekdayName: weekdayPtFull[dayOfWeek] || "",
+    next7DaysSummary: upcoming.join(" | "),
+  };
 }
 
 function isWithinBusinessHours(cfg: BusinessHoursConfig): boolean {
@@ -1491,7 +1562,10 @@ async function findClientByPhone(phoneDigits: string): Promise<{ id: string; nom
   if (candidateKeys.size === 0) return null;
 
   const [rows]: any = await pool.query(
-    `SELECT id, nome, telefone, status, statusFinanceiro, cota FROM Clientes WHERE telefone IS NOT NULL AND telefone != ''`
+    `SELECT id, nome, telefone, status, statusFinanceiro, cota
+     FROM Clientes
+     WHERE telefone IS NOT NULL AND telefone != ''
+     ORDER BY CASE WHEN status = 'ativo' THEN 0 ELSE 1 END, id DESC`
   );
 
   for (const row of rows as any[]) {
@@ -1624,9 +1698,15 @@ async function getActiveKnowledgeBase(isCotista: boolean): Promise<KnowledgeBase
 function buildSystemPromptWithKnowledge(
   settings: WhatsappAtendimentoSettings,
   articles: KnowledgeBaseArticle[],
-  contactCtx: { nome?: string; isCotista: boolean; statusFinanceiro?: string }
+  contactCtx: {
+    nome?: string;
+    whatsappPushName?: string | null;
+    phoneDigits?: string | null;
+    isCotista: boolean;
+    statusFinanceiro?: string;
+  }
 ): string {
-  const { dateStr, timeStr } = getBrasiliaDateParts();
+  const { dateStr, timeStr, weekdayName, next7DaysSummary } = getBrasiliaDateParts();
   const kbBlock =
     articles.length > 0
       ? articles
@@ -1637,9 +1717,19 @@ function buildSystemPromptWithKnowledge(
           .join("\n\n")
       : "(Nenhum artigo cadastrado na Base de Conhecimento até o momento.)";
 
+  const pushDiffers =
+    contactCtx.isCotista &&
+    contactCtx.whatsappPushName &&
+    contactCtx.nome &&
+    !contactCtx.nome.toLowerCase().includes(contactCtx.whatsappPushName.trim().split(/\s+/)[0].toLowerCase());
+
   const clienteStatusLine = contactCtx.isCotista
-    ? `Remetente identificado como COTISTA cadastrado: ${contactCtx.nome || "Cliente"} (situação financeira: ${contactCtx.statusFinanceiro || "em_dia"}).`
-    : `Remetente NÃO cadastrado (visitante/lead): ${contactCtx.nome || "Contato sem cadastro"}.`;
+    ? `Remetente identificado como COTISTA cadastrado: ${contactCtx.nome || "Cliente"} (tel: ${contactCtx.phoneDigits || "n/d"}, situação financeira: ${contactCtx.statusFinanceiro || "em_dia"}).${
+        pushDiffers
+          ? ` Nota de identidade: o perfil do WhatsApp exibe o nome "${contactCtx.whatsappPushName}", mas o telefone pertence ao cadastro de "${contactCtx.nome}". Use os dados deste cadastro sem misturar com outros atendimentos.`
+          : ""
+      }`
+    : `Remetente NÃO cadastrado (visitante/lead): ${contactCtx.nome || contactCtx.whatsappPushName || "Contato sem cadastro"} (tel: ${contactCtx.phoneDigits || "n/d"}).`;
 
   const enabledTools = buildEnabledToolDeclarations(settings.toolsConfig);
   const readTools = enabledTools.filter(
@@ -1677,7 +1767,9 @@ Regras obrigatórias de uso das ferramentas:
 1. SEMPRE chame a função de consulta antes de responder sobre embarcações, disponibilidade de datas, reservas, boletos/faturas ou ordens de serviço. NUNCA responda "não tenho acesso" quando a ferramenta estiver listada acima.
 2. NUNCA invente datas, status, valores ou nomes; informe exatamente o que retornar da ferramenta.
 3. Para ações de escrita (criar reserva, cancelar reserva, abrir chamado ou registrar lead), ao chamar a ferramenta ela prepara automaticamente a CAIXA DE CONFIRMAÇÃO para revisão do operador humano no painel — não grava sozinha. Portanto, informe ao cliente que os dados foram conferidos/preparados e aguardam confirmação rápida da equipe.
-4. ${
+4. REGRA CRÍTICA DE AÇÕES: NUNCA diga que uma reserva foi confirmada, registrada, aberta ou enviada para confirmação, nem que um cancelamento ou chamado foi registrado, SE você não tiver acabado de executar a ferramenta correspondente (criar_reserva_cliente, cancelar_reserva_cliente, abrir_chamado_cliente, registrar_lead_comercial) NESTE turno. Quando o cliente responder "Sim", "Pode confirmar" ou confirmar os dados, CHAME a ferramenta de ação obrigatoriamente antes de responder.
+5. Ao citar dias da semana ou datas relativas ("hoje", "amanhã", "este sábado"), confira sempre o calendário exato informado abaixo para não errar o dia do mês.
+6. ${
     contactCtx.isCotista
       ? "Como este contato é COTISTA identificado, todas as consultas e solicitações vinculadas às embarcações dele estão liberadas."
       : "Como este contato ainda NÃO é cotista vinculado, consultas exclusivas de cotista dependem do número cadastrado; você pode usar registrar_lead_comercial, gerar_link_portal_cliente ou transferir_para_humano."
@@ -1697,7 +1789,8 @@ Regras obrigatórias de uso das ferramentas:
   return `${settings.systemPrompt}
 
 Nome da persona/atendente: ${settings.personaName}
-Data/hora atual (Brasília): ${dateStr} ${timeStr}
+Data/hora atual (Brasília): ${weekdayName}, ${dateStr} ${timeStr}
+Calendário próximos 7 dias: ${next7DaysSummary}
 Contexto do contato: ${clienteStatusLine}${toolsManifestBlock}${formattingBlock}
 
 === BASE DE CONHECIMENTO OFICIAL DA MARINA ===
@@ -1716,10 +1809,16 @@ async function runAiAgentLoop(params: {
   clienteId?: string | null;
   contactName?: string | null;
   phoneDigits?: string | null;
+  hasExistingPendingAction?: boolean;
 }) {
   const { primary, fallback } = buildProviderConfigs(params.settings);
   const enabledTools = buildEnabledToolDeclarations(params.settings.toolsConfig);
   const messages: AiMessage[] = [...params.initialMessages];
+  const hasActionTools = enabledTools.some((t) =>
+    ["criar_reserva_cliente", "cancelar_reserva_cliente", "abrir_chamado_cliente", "registrar_lead_comercial"].includes(
+      t.name
+    )
+  );
 
   const toolsExecuted: ToolExecutionTrace[] = [];
   let proposedAction: PendingSystemAction | null = null;
@@ -1737,6 +1836,8 @@ async function runAiAgentLoop(params: {
   const MAX_ITERATIONS = 5;
   let toolsDisabledForModel = enabledTools.length === 0;
   let finalText = "";
+  let emptySynthesisAttempted = false;
+  let actionGuardRetried = false;
 
   for (let step = 0; step < MAX_ITERATIONS; step++) {
     const useTools = !toolsDisabledForModel && step < MAX_ITERATIONS - 1;
@@ -1781,7 +1882,42 @@ async function runAiAgentLoop(params: {
     if (completion.usedFallback) anyFallback = true;
 
     if (!completion.toolCalls || completion.toolCalls.length === 0) {
-      finalText = (completion.text || "").trim();
+      const candidateText = (completion.text || "").trim();
+
+      // Recuperação automática quando o modelo encerra com texto vazio após rodar tools
+      if (!candidateText && toolsExecuted.length > 0 && !emptySynthesisAttempted) {
+        emptySynthesisAttempted = true;
+        messages.push({
+          role: "user",
+          content:
+            "[Instrução interna do sistema — NÃO mencione isto ao cliente: Com base exclusivamente nos dados das ferramentas já consultadas acima, escreva agora a resposta final completa e objetiva em português para enviar ao cliente.]",
+        });
+        toolsDisabledForModel = true;
+        continue;
+      }
+
+      // Guarda anti-alucinação: modelo afirmou ter criado/confirmado reserva/chamado sem ter chamado nenhuma action tool
+      if (
+        candidateText &&
+        hasActionTools &&
+        !toolsDisabledForModel &&
+        !proposedAction &&
+        !params.hasExistingPendingAction &&
+        !actionGuardRetried &&
+        step < MAX_ITERATIONS - 1 &&
+        looksLikeUnbackedActionClaim(candidateText)
+      ) {
+        actionGuardRetried = true;
+        messages.push({ role: "assistant", content: candidateText });
+        messages.push({
+          role: "user",
+          content:
+            "[Instrução interna do sistema — NÃO mencione isto ao cliente: Você afirmou que a reserva/solicitação foi confirmada ou preparada para a equipe, mas NÃO chamou nenhuma ferramenta de ação (como criar_reserva_cliente, cancelar_reserva_cliente, abrir_chamado_cliente ou registrar_lead_comercial). Se o cliente já confirmou ou solicitou a ação, CHAME a ferramenta correspondente agora. Caso contrário, reescreva a resposta apenas perguntando se o cliente deseja que você prepare a solicitação.]",
+        });
+        continue;
+      }
+
+      finalText = candidateText;
       break;
     }
 
@@ -2053,12 +2189,19 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     }
 
     const [mRows]: any = await pool.query(
-      `SELECT direction, senderType, body, transcript FROM WhatsappAtendimentoMensagens WHERE ticketId = ? ORDER BY createdAt DESC LIMIT ?`,
+      `SELECT id, direction, senderType, body, transcript
+       FROM WhatsappAtendimentoMensagens
+       WHERE ticketId = ? AND senderType != 'system'
+       ORDER BY createdAt DESC LIMIT ?`,
       [ticket.id, settings.historyLimit]
     );
     const orderedMsgs = (mRows as any[]).reverse();
     const aiMessages: AiMessage[] = [];
+    let initialLatestInId: string | null = null;
     for (const m of orderedMsgs) {
+      if (m.direction === "in") {
+        initialLatestInId = String(m.id);
+      }
       const content = String(m.transcript || m.body || "").trim();
       if (!content) continue;
       aiMessages.push({
@@ -2066,7 +2209,7 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
         content,
       });
     }
-    if (aiMessages.length === 0) return;
+    if (aiMessages.length === 0 || !initialLatestInId) return;
 
     let clienteInfo: any = null;
     if (ticket.clienteId) {
@@ -2080,18 +2223,40 @@ async function executeAiTurnForTicket(ticketId: string, io?: any): Promise<void>
     const articles = await getActiveKnowledgeBase(Boolean(clienteInfo));
     const systemPrompt = buildSystemPromptWithKnowledge(settings, articles, {
       nome: clienteInfo?.nome || ticket.contactName || undefined,
+      whatsappPushName: ticket.whatsappPushName || null,
+      phoneDigits: ticket.phoneDigits || null,
       isCotista: Boolean(clienteInfo),
       statusFinanceiro: clienteInfo?.statusFinanceiro,
     });
 
-    const completion = await runAiAgentLoop({
-      settings,
-      systemPrompt,
-      initialMessages: aiMessages,
-      clienteId: ticket.clienteId || null,
-      contactName: clienteInfo?.nome || ticket.contactName || null,
-      phoneDigits: ticket.phoneDigits || null,
-    });
+    let completion: Awaited<ReturnType<typeof runAiAgentLoop>>;
+    await acquireAiTurnSlot();
+    try {
+      completion = await runAiAgentLoop({
+        settings,
+        systemPrompt,
+        initialMessages: aiMessages,
+        clienteId: ticket.clienteId || null,
+        contactName: clienteInfo?.nome || ticket.contactName || null,
+        phoneDigits: ticket.phoneDigits || null,
+        hasExistingPendingAction: Boolean(ticket.pendingActionJson),
+      });
+    } finally {
+      releaseAiTurnSlot();
+    }
+
+    // Se chegou nova mensagem do cliente enquanto a IA processava, descarta rascunho/resposta obsoleta e reprocessa
+    const [[latestInRow]]: any = await pool.query(
+      `SELECT id FROM WhatsappAtendimentoMensagens WHERE ticketId = ? AND direction = 'in' ORDER BY createdAt DESC LIMIT 1`,
+      [ticket.id]
+    );
+    if (latestInRow?.id && String(latestInRow.id) !== initialLatestInId) {
+      console.log(
+        `[WA-ATEND] Nova mensagem chegou durante processamento do ticket ${ticket.id}; descartando saída obsoleta para reprocessar.`
+      );
+      pendingRerunTickets.add(ticket.id);
+      return;
+    }
 
     const rawReplyText = (completion.text || "").trim();
     const replyText = settings.whatsappFormattingEnabled
@@ -2355,11 +2520,12 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
       continue;
     }
 
-    // Localiza ou cria ticket ativo
+    // Localiza ticket contínuo do contato (mantém um único atendimento por contato na lateral)
     const [existingTicketRows]: any = await pool.query(
       `SELECT * FROM WhatsappAtendimentoTickets
-       WHERE instanceName = ? AND canonicalPhoneKey = ? AND status != 'resolvido'
-       ORDER BY updatedAt DESC LIMIT 1`,
+       WHERE instanceName = ? AND canonicalPhoneKey = ?
+       ORDER BY CASE WHEN status != 'resolvido' THEN 0 ELSE 1 END, lastMessageAt DESC, updatedAt DESC
+       LIMIT 1`,
       [instanceName, canonicalKey]
     );
 
@@ -2367,21 +2533,19 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
     const pushName = record.pushName ? String(record.pushName).trim() : "";
 
     if (!ticket) {
+      // Mensagens enviadas manualmente pelo aparelho para números sem atendimento aberto não criam ruído na central
+      if (fromMe) {
+        continue;
+      }
+
       const matchedClient = !isGroup && phoneDigits ? await findClientByPhone(phoneDigits) : null;
       const newTicketId = `watkt_${now}_${crypto.randomBytes(4).toString("hex")}`;
-      const initialStatus =
-        fromMe && settings.humanPauseSec > 0
-          ? "em_atendimento"
-          : settings.mode === "desligado"
-            ? "aguardando_humano"
-            : "bot";
-      const aiPausedUntil =
-        fromMe && settings.humanPauseSec > 0 ? now + settings.humanPauseSec * 1000 : null;
+      const initialStatus = settings.mode === "desligado" ? "aguardando_humano" : "bot";
 
       await pool.query(
         `INSERT INTO WhatsappAtendimentoTickets
-          (id, instanceName, remoteJid, phoneDigits, canonicalPhoneKey, contactName, clienteId, status, aiEnabled, aiPausedUntil, unreadCount, lastMessagePreview, lastMessageAt, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+          (id, instanceName, remoteJid, phoneDigits, canonicalPhoneKey, contactName, whatsappPushName, clienteId, status, aiEnabled, aiPausedUntil, unreadCount, lastMessagePreview, lastMessageAt, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 1, ?, ?, ?, ?)`,
         [
           newTicketId,
           instanceName,
@@ -2389,10 +2553,9 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
           phoneDigits || canonicalKey,
           canonicalKey,
           matchedClient?.nome || pushName || phoneDigits || canonicalKey,
+          pushName || null,
           matchedClient?.id || null,
           initialStatus,
-          aiPausedUntil,
-          fromMe ? 0 : 1,
           extracted.texto.slice(0, 180),
           now,
           now,
@@ -2405,40 +2568,115 @@ export async function handleEvolutionWebhookPayload(payload: any, io?: any): Pro
       );
       ticket = createdRows[0];
     } else {
-      const nextContactName =
-        ticket.contactName || pushName || phoneDigits || canonicalKey;
-
       if (fromMe) {
-        // Intervenção humana via celular / WhatsApp Web -> pausa IA automaticamente
+        // Intervenção humana via celular / WhatsApp Web -> pausa IA automaticamente (sem sobrescrever nome ou reabrir resolvido)
         const existingTimer = pendingDebounceTimers.get(debounceKey);
         if (existingTimer) {
           clearTimeout(existingTimer);
           pendingDebounceTimers.delete(debounceKey);
         }
-        if (settings.humanPauseSec > 0) {
-          const aiPausedUntil = now + settings.humanPauseSec * 1000;
+        const nextFromMeStatus =
+          ticket.status === "resolvido"
+            ? "resolvido"
+            : settings.humanPauseSec > 0
+              ? "em_atendimento"
+              : ticket.status;
+        const aiPausedUntil =
+          settings.humanPauseSec > 0 ? now + settings.humanPauseSec * 1000 : ticket.aiPausedUntil || null;
+
+        await pool.query(
+          `UPDATE WhatsappAtendimentoTickets
+           SET remoteJid = ?, status = ?, aiPausedUntil = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+           WHERE id = ?`,
+          [remoteJid, nextFromMeStatus, aiPausedUntil, extracted.texto.slice(0, 180), now, now, ticket.id]
+        );
+      } else {
+        const matchedClient =
+          !ticket.clienteId && !isGroup && phoneDigits ? await findClientByPhone(phoneDigits) : null;
+        const nextClienteId = ticket.clienteId || matchedClient?.id || null;
+        const nextContactName =
+          matchedClient?.nome || ticket.contactName || pushName || phoneDigits || canonicalKey;
+        const nextPhoneDigits = phoneDigits || ticket.phoneDigits;
+        const wasResolved = ticket.status === "resolvido";
+        const reopenedStatus = settings.mode === "desligado" ? "aguardando_humano" : "bot";
+
+        if (wasResolved) {
           await pool.query(
             `UPDATE WhatsappAtendimentoTickets
-             SET remoteJid = ?, status = 'em_atendimento', aiPausedUntil = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+             SET remoteJid = ?,
+                 phoneDigits = ?,
+                 contactName = ?,
+                 whatsappPushName = COALESCE(NULLIF(?, ''), whatsappPushName),
+                 clienteId = ?,
+                 status = ?,
+                 aiEnabled = 1,
+                 aiPausedUntil = NULL,
+                 handoffReason = NULL,
+                 pendingDraftText = NULL,
+                 unreadCount = unreadCount + 1,
+                 lastMessagePreview = ?,
+                 lastMessageAt = ?,
+                 updatedAt = ?
              WHERE id = ?`,
-            [remoteJid, aiPausedUntil, extracted.texto.slice(0, 180), now, now, ticket.id]
+            [
+              remoteJid,
+              nextPhoneDigits,
+              nextContactName,
+              pushName,
+              nextClienteId,
+              reopenedStatus,
+              extracted.texto.slice(0, 180),
+              now,
+              now,
+              ticket.id,
+            ]
           );
+          ticket = {
+            ...ticket,
+            remoteJid,
+            phoneDigits: nextPhoneDigits,
+            contactName: nextContactName,
+            whatsappPushName: pushName || ticket.whatsappPushName,
+            clienteId: nextClienteId,
+            status: reopenedStatus,
+            aiEnabled: 1,
+            aiPausedUntil: null,
+            handoffReason: null,
+          };
         } else {
           await pool.query(
             `UPDATE WhatsappAtendimentoTickets
-             SET remoteJid = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+             SET remoteJid = ?,
+                 phoneDigits = ?,
+                 contactName = ?,
+                 whatsappPushName = COALESCE(NULLIF(?, ''), whatsappPushName),
+                 clienteId = ?,
+                 unreadCount = unreadCount + 1,
+                 lastMessagePreview = ?,
+                 lastMessageAt = ?,
+                 updatedAt = ?
              WHERE id = ?`,
-            [remoteJid, extracted.texto.slice(0, 180), now, now, ticket.id]
+            [
+              remoteJid,
+              nextPhoneDigits,
+              nextContactName,
+              pushName,
+              nextClienteId,
+              extracted.texto.slice(0, 180),
+              now,
+              now,
+              ticket.id,
+            ]
           );
+          ticket = {
+            ...ticket,
+            remoteJid,
+            phoneDigits: nextPhoneDigits,
+            contactName: nextContactName,
+            whatsappPushName: pushName || ticket.whatsappPushName,
+            clienteId: nextClienteId,
+          };
         }
-      } else {
-        const nextPhoneDigits = phoneDigits || ticket.phoneDigits;
-        await pool.query(
-          `UPDATE WhatsappAtendimentoTickets
-           SET remoteJid = ?, phoneDigits = ?, contactName = ?, unreadCount = unreadCount + 1, lastMessagePreview = ?, lastMessageAt = ?, updatedAt = ?
-           WHERE id = ?`,
-          [remoteJid, nextPhoneDigits, nextContactName, extracted.texto.slice(0, 180), now, now, ticket.id]
-        );
       }
     }
 
@@ -2716,23 +2954,167 @@ export async function runSimulatorTurn(params: {
 
 // ─── Tickets & Logs para Painel ───────────────────────────────────────────────
 
+let initialDeduplicationDone = false;
+
+export async function deduplicateAtendimentoTickets(): Promise<{ mergedGroups: number; removedTickets: number }> {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) return { mergedGroups: 0, removedTickets: 0 };
+
+  const [dupGroups]: any = await pool.query(
+    `SELECT instanceName, canonicalPhoneKey, COUNT(*) AS cnt
+     FROM WhatsappAtendimentoTickets
+     GROUP BY instanceName, canonicalPhoneKey
+     HAVING cnt > 1`
+  );
+
+  if (!Array.isArray(dupGroups) || dupGroups.length === 0) {
+    return { mergedGroups: 0, removedTickets: 0 };
+  }
+
+  let mergedGroups = 0;
+  let removedTickets = 0;
+
+  for (const grp of dupGroups as any[]) {
+    const [tickets]: any = await pool.query(
+      `SELECT * FROM WhatsappAtendimentoTickets
+       WHERE instanceName = ? AND canonicalPhoneKey = ?
+       ORDER BY CASE WHEN status != 'resolvido' THEN 0 ELSE 1 END, lastMessageAt DESC, updatedAt DESC`,
+      [grp.instanceName, grp.canonicalPhoneKey]
+    );
+    if (!Array.isArray(tickets) || tickets.length < 2) continue;
+
+    const keeper = tickets[0];
+    const duplicates = tickets.slice(1);
+    const dupIds = duplicates.map((d: any) => d.id);
+    const placeholders = dupIds.map(() => "?").join(",");
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query(
+        `UPDATE IGNORE WhatsappAtendimentoMensagens SET ticketId = ? WHERE ticketId IN (${placeholders})`,
+        [keeper.id, ...dupIds]
+      );
+      await conn.query(
+        `DELETE FROM WhatsappAtendimentoMensagens WHERE ticketId IN (${placeholders})`,
+        dupIds
+      );
+      await conn.query(
+        `UPDATE WhatsappAtendimentoLogs SET ticketId = ? WHERE ticketId IN (${placeholders})`,
+        [keeper.id, ...dupIds]
+      );
+
+      const clienteIdFallback = keeper.clienteId || duplicates.find((d: any) => d.clienteId)?.clienteId || null;
+      const pushFallback = keeper.whatsappPushName || duplicates.find((d: any) => d.whatsappPushName)?.whatsappPushName || null;
+      const [[latestMsg]]: any = await conn.query(
+        `SELECT body, createdAt FROM WhatsappAtendimentoMensagens WHERE ticketId = ? ORDER BY createdAt DESC LIMIT 1`,
+        [keeper.id]
+      );
+      const nextLastAt = Math.max(
+        Number(keeper.lastMessageAt || 0),
+        Number(latestMsg?.createdAt || 0),
+        ...duplicates.map((d: any) => Number(d.lastMessageAt || 0))
+      );
+      const nextPreview = latestMsg?.body
+        ? String(latestMsg.body).slice(0, 180)
+        : keeper.lastMessagePreview;
+
+      await conn.query(
+        `UPDATE WhatsappAtendimentoTickets
+         SET clienteId = ?, whatsappPushName = ?, lastMessageAt = ?, lastMessagePreview = ?
+         WHERE id = ?`,
+        [clienteIdFallback, pushFallback, nextLastAt, nextPreview, keeper.id]
+      );
+
+      await conn.query(
+        `DELETE FROM WhatsappAtendimentoTickets WHERE id IN (${placeholders})`,
+        dupIds
+      );
+      await conn.commit();
+      mergedGroups += 1;
+      removedTickets += dupIds.length;
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      console.warn("[WA-ATEND] Falha ao mesclar tickets duplicados:", err);
+    } finally {
+      conn.release();
+    }
+  }
+
+  return { mergedGroups, removedTickets };
+}
+
+export async function resolveStaleAtendimentoTickets(params: {
+  inactiveHours?: number;
+  io?: any;
+}) {
+  await ensureWhatsappAtendimentoTables();
+  const pool = getDbPool();
+  if (!pool) return { resolvedCount: 0 };
+
+  const hours = Math.max(1, Math.min(720, Number(params.inactiveHours || 12)));
+  const cutoffMs = Date.now() - hours * 60 * 60 * 1000;
+  const now = Date.now();
+
+  const [candidates]: any = await pool.query(
+    `SELECT t.id
+     FROM WhatsappAtendimentoTickets t
+     WHERE t.status != 'resolvido'
+       AND (t.pendingDraftText IS NULL OR t.pendingDraftText = '')
+       AND (t.pendingActionJson IS NULL OR t.pendingActionJson = '')
+       AND (
+         t.lastMessageAt < ?
+         OR NOT EXISTS (
+           SELECT 1 FROM WhatsappAtendimentoMensagens m
+           WHERE m.ticketId = t.id AND m.direction = 'in'
+         )
+       )`,
+    [cutoffMs]
+  );
+
+  const ids = (candidates as any[]).map((r) => String(r.id));
+  if (ids.length === 0) return { resolvedCount: 0 };
+
+  const placeholders = ids.map(() => "?").join(",");
+  await pool.query(
+    `UPDATE WhatsappAtendimentoTickets
+     SET status = 'resolvido', unreadCount = 0, updatedAt = ?
+     WHERE id IN (${placeholders})`,
+    [now, ...ids]
+  );
+
+  for (const id of ids) {
+    params.io?.to("staff").emit("wa_atendimento:ticket_updated", { ticketId: id });
+  }
+
+  return { resolvedCount: ids.length };
+}
+
 export async function listAtendimentoTickets(filters: {
   status?: string;
   search?: string;
   limit?: number;
 }) {
   await ensureWhatsappAtendimentoTables();
+  if (!initialDeduplicationDone) {
+    initialDeduplicationDone = true;
+    await deduplicateAtendimentoTickets().catch(() => {});
+  }
+
   const pool = getDbPool();
-  const emptyCounts = { todos: 0, aguardando: 0, bot: 0, em_atendimento: 0, resolvido: 0 };
+  const emptyCounts = { abertos: 0, todos: 0, aguardando: 0, bot: 0, em_atendimento: 0, resolvido: 0 };
   if (!pool) return { tickets: [], counts: emptyCounts };
 
   const conditions: string[] = [];
   const params: any[] = [];
 
   if (filters.status && filters.status !== "todos") {
-    if (filters.status === "aguardando") {
+    if (filters.status === "abertos") {
+      conditions.push("t.status != 'resolvido'");
+    } else if (filters.status === "aguardando") {
       conditions.push(
-        "(t.status = 'aguardando_humano' OR (t.pendingDraftText IS NOT NULL AND t.pendingDraftText != '') OR (t.pendingActionJson IS NOT NULL AND t.pendingActionJson != ''))"
+        "t.status != 'resolvido' AND (t.status = 'aguardando_humano' OR (t.pendingDraftText IS NOT NULL AND t.pendingDraftText != '') OR (t.pendingActionJson IS NOT NULL AND t.pendingActionJson != ''))"
       );
     } else {
       conditions.push("t.status = ?");
@@ -2741,8 +3123,10 @@ export async function listAtendimentoTickets(filters: {
   }
   if (filters.search && filters.search.trim()) {
     const term = `%${filters.search.trim()}%`;
-    conditions.push("(t.contactName LIKE ? OR t.phoneDigits LIKE ? OR t.lastMessagePreview LIKE ?)");
-    params.push(term, term, term);
+    conditions.push(
+      "(t.contactName LIKE ? OR t.whatsappPushName LIKE ? OR t.phoneDigits LIKE ? OR t.lastMessagePreview LIKE ?)"
+    );
+    params.push(term, term, term, term);
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -2761,7 +3145,8 @@ export async function listAtendimentoTickets(filters: {
   const [[countRow]]: any = await pool.query(
     `SELECT
        COUNT(*) AS todos,
-       SUM(CASE WHEN status = 'aguardando_humano' OR (pendingDraftText IS NOT NULL AND pendingDraftText != '') OR (pendingActionJson IS NOT NULL AND pendingActionJson != '') THEN 1 ELSE 0 END) AS aguardando,
+       SUM(CASE WHEN status != 'resolvido' THEN 1 ELSE 0 END) AS abertos,
+       SUM(CASE WHEN status != 'resolvido' AND (status = 'aguardando_humano' OR (pendingDraftText IS NOT NULL AND pendingDraftText != '') OR (pendingActionJson IS NOT NULL AND pendingActionJson != '')) THEN 1 ELSE 0 END) AS aguardando,
        SUM(CASE WHEN status = 'bot' THEN 1 ELSE 0 END) AS bot,
        SUM(CASE WHEN status = 'em_atendimento' THEN 1 ELSE 0 END) AS em_atendimento,
        SUM(CASE WHEN status = 'resolvido' THEN 1 ELSE 0 END) AS resolvido
@@ -2771,6 +3156,7 @@ export async function listAtendimentoTickets(filters: {
   return {
     tickets: rows as any[],
     counts: {
+      abertos: Number(countRow?.abertos || 0),
       todos: Number(countRow?.todos || 0),
       aguardando: Number(countRow?.aguardando || 0),
       bot: Number(countRow?.bot || 0),
@@ -2825,6 +3211,7 @@ export async function sendManualReplyForTicket(params: {
   text: string;
   operatorName?: string;
   pauseAi?: boolean;
+  resolveAfterSend?: boolean;
   senderType?: "human" | "ai";
   io?: any;
 }) {
@@ -2874,7 +3261,14 @@ export async function sendManualReplyForTicket(params: {
   );
 
   const shouldPause = params.pauseAi !== false;
-  if (shouldPause) {
+  if (params.resolveAfterSend) {
+    await pool.query(
+      `UPDATE WhatsappAtendimentoTickets
+       SET status = 'resolvido', unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, assignedTo = COALESCE(?, assignedTo), updatedAt = ?
+       WHERE id = ?`,
+      [cleanText.slice(0, 180), now, params.operatorName || null, now, ticket.id]
+    );
+  } else if (shouldPause) {
     const settings = await getWhatsappAtendimentoSettings();
     const aiPausedUntil =
       settings.humanPauseSec > 0 ? now + settings.humanPauseSec * 1000 : null;
@@ -2885,11 +3279,12 @@ export async function sendManualReplyForTicket(params: {
       [aiPausedUntil, cleanText.slice(0, 180), now, params.operatorName || ticket.assignedTo || null, now, ticket.id]
     );
   } else {
+    const nextStatus = ticket.pendingActionJson ? "aguardando_humano" : "bot";
     await pool.query(
       `UPDATE WhatsappAtendimentoTickets
-       SET status = 'bot', unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
+       SET status = ?, unreadCount = 0, lastMessagePreview = ?, lastMessageAt = ?, pendingDraftText = NULL, updatedAt = ?
        WHERE id = ?`,
-      [cleanText.slice(0, 180), now, now, ticket.id]
+      [nextStatus, cleanText.slice(0, 180), now, now, ticket.id]
     );
   }
 
@@ -2919,6 +3314,7 @@ export async function sendManualReplyForTicket(params: {
 export async function approveCopilotDraft(params: {
   ticketId: string;
   text?: string;
+  resolveAfterSend?: boolean;
   operatorName?: string;
   io?: any;
 }) {
@@ -2933,14 +3329,20 @@ export async function approveCopilotDraft(params: {
   const ticket = tRows[0];
   if (!ticket) throw new Error("Ticket não encontrado.");
 
-  const draft = String(params.text !== undefined ? params.text : ticket.pendingDraftText || "").trim();
-  if (!draft) throw new Error("Não há rascunho ou texto para aprovar e enviar.");
+  const rawDraft = String(params.text !== undefined ? params.text : ticket.pendingDraftText || "").trim();
+  if (!rawDraft) throw new Error("Não há rascunho ou texto para aprovar e enviar.");
+
+  const settings = await getWhatsappAtendimentoSettings();
+  const draft = settings.whatsappFormattingEnabled
+    ? normalizeWhatsappMarkdown(rawDraft)
+    : rawDraft;
 
   return sendManualReplyForTicket({
     ticketId: ticket.id,
     text: draft,
-    operatorName: params.operatorName ? `${params.operatorName} (Copiloto)` : "Copiloto",
+    operatorName: params.operatorName ? `${params.operatorName} (Conferência)` : "Conferência",
     pauseAi: false,
+    resolveAfterSend: Boolean(params.resolveAfterSend),
     senderType: "human",
     io: params.io,
   });
@@ -2994,7 +3396,7 @@ export async function regenerateCopilotDraft(params: {
   }
 
   const [mRows]: any = await pool.query(
-    `SELECT direction, body, transcript FROM WhatsappAtendimentoMensagens WHERE ticketId = ? ORDER BY createdAt DESC LIMIT ?`,
+    `SELECT direction, body, transcript FROM WhatsappAtendimentoMensagens WHERE ticketId = ? AND senderType != 'system' ORDER BY createdAt DESC LIMIT ?`,
     [ticket.id, settings.historyLimit]
   );
   const orderedMsgs = (mRows as any[]).reverse();
@@ -3027,6 +3429,8 @@ export async function regenerateCopilotDraft(params: {
   const articles = await getActiveKnowledgeBase(Boolean(clienteInfo));
   let systemPrompt = buildSystemPromptWithKnowledge(settings, articles, {
     nome: clienteInfo?.nome || ticket.contactName || undefined,
+    whatsappPushName: ticket.whatsappPushName || null,
+    phoneDigits: ticket.phoneDigits || null,
     isCotista: Boolean(clienteInfo),
     statusFinanceiro: clienteInfo?.statusFinanceiro,
   });
@@ -3055,14 +3459,21 @@ export async function regenerateCopilotDraft(params: {
     });
   }
 
-  const completion = await runAiAgentLoop({
-    settings,
-    systemPrompt,
-    initialMessages: aiMessages,
-    clienteId: ticket.clienteId || null,
-    contactName: clienteInfo?.nome || ticket.contactName || null,
-    phoneDigits: ticket.phoneDigits || null,
-  });
+  let completion: Awaited<ReturnType<typeof runAiAgentLoop>>;
+  await acquireAiTurnSlot();
+  try {
+    completion = await runAiAgentLoop({
+      settings,
+      systemPrompt,
+      initialMessages: aiMessages,
+      clienteId: ticket.clienteId || null,
+      contactName: clienteInfo?.nome || ticket.contactName || null,
+      phoneDigits: ticket.phoneDigits || null,
+      hasExistingPendingAction: Boolean(ticket.pendingActionJson),
+    });
+  } finally {
+    releaseAiTurnSlot();
+  }
 
   const rawReplyText = (completion.text || "").trim();
   const replyText = settings.whatsappFormattingEnabled

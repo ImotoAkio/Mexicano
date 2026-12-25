@@ -31,12 +31,12 @@ import PlanoNavegacaoModal from './PlanoNavegacaoModal';
 import EditarPlanoNavegacaoModal from './EditarPlanoNavegacaoModal';
 import RemoverFilaConfirmModal from './RemoverFilaConfirmModal';
 import { getFuelInventory } from '../utils/fuelInventory';
-import { getFuelPrice } from '../utils/constants';
+import { getFuelPrice, isPartnerFuelEntity, PECAS_SERVICOS_CLIENT_ID, type PartnerFuelPrices } from '../utils/constants';
+import { getTodayLocalYMD } from '../utils/fuelTransactionUtils';
 import { uploadPhotoToStorage } from '../utils/checklistStorage';
 import {
   EMPTY_MARINA_FINANCIAL_BLOCKS,
   fetchMarinaFinancialBlocks,
-  formatDueDateBR,
   getReservationFinancialStatus,
   type MarinaFinancialBlocksMap,
 } from '../utils/marinaFinancialStatus';
@@ -210,6 +210,8 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
   const [paymentType, setPaymentType] = useState('pix');
   const [comprovanteUrl, setComprovanteUrl] = useState<string | null>(null);
   const [fuelAction, setFuelAction] = useState<'only_fuel' | 'fuel_and_pay'>('only_fuel');
+  const [fuelObservacao, setFuelObservacao] = useState('');
+  const [partnerFuelPrices, setPartnerFuelPrices] = useState<PartnerFuelPrices>({ passeios_vale: 9, mexicano: 9, pecas_servicos: 9 });
   const [isUploadingComprovante, setIsUploadingComprovante] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [detailsReserva, setDetailsReserva] = useState<any>(null);
@@ -409,9 +411,16 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
 
     socket.on('chamado_update', () => fetchData());
     socket.on('fuel_inventory_updated', () => fetchData());
+    socket.on('fuel_faturas_updated', () => {
+      void fetchData(false, true, true);
+    });
+    socket.on('fuel_partners_config_updated', () => {
+      void fetchData(false, true, true);
+    });
     socket.on('marina_caixa_update', () => fetchData());
     socket.on('finance_updated', () => {
       void fetchBoatBlocks(true);
+      void fetchData(false, true, true);
     });
 
     const handleFinanceUpdatedWindow = () => {
@@ -547,7 +556,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
       void fetchBoatBlocks(forceRefresh);
       try {
         localStorage.setItem('marina_data_cache', JSON.stringify(json));
-      } catch {}
+      } catch {
+        try {
+          localStorage.removeItem('marina_data_cache');
+        } catch {}
+      }
     } catch (err: any) {
       if (!dataRef.current) setError(err.message);
     } finally {
@@ -578,10 +591,43 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
   const openFuelForChegada = (reserva: any) => {
     setSelectedReserva(reserva);
     setLiters(reserva.abastecimentoLitros || '');
-    setPaymentType('pix');
-    setComprovanteUrl(null);
-    setFuelAction('only_fuel');
+    const pType = isPartnerFuelEntity({
+      clienteId: reserva.clienteId,
+      embarcacaoId: reserva.embarcacaoId,
+      origem: reserva.origem,
+      metodoPagamento: reserva.abastecimentoFormaPagamento,
+    });
+    if (pType === 'passeios_vale') {
+      setPaymentType('fatura_passeios_vale');
+      setFuelAction('only_fuel');
+    } else if (pType === 'mexicano') {
+      setPaymentType('fatura_mexicano');
+      setFuelAction('only_fuel');
+    } else if (pType === 'pecas_servicos') {
+      setPaymentType('fatura_pecas_servicos');
+      setFuelAction('only_fuel');
+    } else {
+      setPaymentType(reserva.abastecimentoFormaPagamento || 'pix');
+      setFuelAction(reserva.abastecimentoStatusCobranca === 'pago' ? 'fuel_and_pay' : 'only_fuel');
+    }
+    setFuelObservacao(reserva.abastecimentoObservacao || '');
+    setComprovanteUrl(reserva.abastecimentoComprovanteUrl || null);
     setFuelModalOpen(true);
+    const token = localStorage.getItem('admin_token');
+    if (token) {
+      fetch('/api/fuel/partners-context', { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((ctx) => {
+          if (ctx?.prices) {
+            setPartnerFuelPrices({
+              passeios_vale: Number(ctx.prices.passeios_vale) || 9,
+              mexicano: Number(ctx.prices.mexicano) || 9,
+              pecas_servicos: Number(ctx.prices.pecas_servicos) || 9,
+            });
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>, angleId: string) => {
@@ -702,7 +748,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        showToast(errData.message || 'Não foi possível mover a embarcação (verifique pendências financeiras).', 'warning');
+        showToast(errData.message || 'Não foi possível mover a embarcação.', 'warning');
         void fetchBoatBlocks(true);
         return;
       }
@@ -809,7 +855,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        showToast(errData.message || 'Descida bloqueada por pendência financeira.', 'warning');
+        showToast(errData.message || 'Não foi possível registrar a descida.', 'warning');
         void fetchBoatBlocks(true);
         return;
       }
@@ -857,7 +903,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        showToast(errData.message || 'Saída bloqueada por pendência financeira.', 'warning');
+        showToast(errData.message || 'Não foi possível registrar a saída.', 'warning');
         void fetchBoatBlocks(true);
         return;
       }
@@ -886,6 +932,25 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
     const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const litersNum = Number(liters) || 0;
     const currentOperator = operadorNome || localStorage.getItem('user_name') || localStorage.getItem('usuario_nome') || 'Gerente';
+    const obsClean = fuelObservacao.trim();
+    const pType = isPartnerFuelEntity({
+      clienteId: selectedReserva.clienteId,
+      embarcacaoId: selectedReserva.embarcacaoId,
+      origem: selectedReserva.origem,
+      metodoPagamento: paymentType,
+    });
+    const isPartner = Boolean(pType);
+    const isAdminBilled = fuelAction === 'fuel_and_pay' && paymentType === 'faturado';
+    const isPaidNow = fuelAction === 'fuel_and_pay' && !isAdminBilled && !isPartner && paymentType !== 'fatura_pecas_servicos';
+    const finalPaymentMethod = isPartner
+      ? (pType === 'passeios_vale' ? 'fatura_passeios_vale' : pType === 'pecas_servicos' ? 'fatura_pecas_servicos' : 'fatura_mexicano')
+      : fuelAction === 'fuel_and_pay'
+        ? paymentType
+        : 'sem_cobranca';
+    const unitPrice = getFuelPrice(finalPaymentMethod === 'sem_cobranca' ? 'pix' : finalPaymentMethod, partnerFuelPrices);
+    const computedValorTotal = litersNum > 0 && finalPaymentMethod !== 'sem_cobranca'
+      ? Math.round(litersNum * unitPrice * 100) / 100
+      : null;
 
     const updatedReserva = {
       ...selectedReserva,
@@ -894,16 +959,18 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
       operadorChegada: selectedReserva.operadorChegada || currentOperator,
       abastecimentoOperador: currentOperator,
       abastecimentoLitros: litersNum > 0 ? litersNum : (selectedReserva.abastecimentoLitros || 0),
-      abastecimentoFormaPagamento: fuelAction === 'fuel_and_pay' ? paymentType : null,
+      abastecimentoFormaPagamento: litersNum > 0 ? finalPaymentMethod : null,
+      abastecimentoValorTotal: computedValorTotal,
+      abastecimentoObservacao: obsClean || null,
       abastecimentoComprovanteUrl: comprovanteUrl || selectedReserva.abastecimentoComprovanteUrl || null,
-      abastecimentoStatusCobranca: litersNum > 0 ? (fuelAction === 'fuel_and_pay' ? 'pago' : 'pendente') : (selectedReserva.abastecimentoStatusCobranca || 'sem_abastecimento'),
+      abastecimentoStatusCobranca: litersNum > 0 ? (isPaidNow ? 'pago' : 'pendente') : (selectedReserva.abastecimentoStatusCobranca || 'sem_abastecimento'),
       abastecimentoDataHora: selectedReserva.abastecimentoDataHora || new Date().toISOString()
     };
 
     recentLocalUpdates.current.set(selectedReserva.id, Date.now());
 
     try {
-      await fetch('/api/db/save', {
+      const saveRes = await fetch('/api/db/save', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -911,28 +978,39 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
         },
         body: JSON.stringify({ type: 'reservations', action: 'upsert', data: updatedReserva })
       });
+      const saveJson = await saveRes.json().catch(() => null);
 
       const previousLiters = Number(selectedReserva.abastecimentoLitros || 0);
       const diff = litersNum - previousLiters;
       const boatName = selectedReserva.barcoNome || getEmbarcacao(selectedReserva.embarcacaoId)?.nome || 'Embarcação';
+      const dataRef = selectedReserva.data || getTodayLocalYMD();
 
       if (diff > 0) {
         const { consumeFuelForEmbarcacao } = await import('../utils/fuelInventory');
-        await consumeFuelForEmbarcacao(diff, boatName, currentOperator);
+        await consumeFuelForEmbarcacao(diff, boatName, currentOperator, dataRef);
       } else if (diff < 0) {
         const { restoreFuelForEmbarcacao } = await import('../utils/fuelInventory');
-        await restoreFuelForEmbarcacao(Math.abs(diff), `Ajuste de abastecimento: ${boatName}`, currentOperator);
+        await restoreFuelForEmbarcacao(Math.abs(diff), `Ajuste de abastecimento: ${boatName}`, currentOperator, dataRef);
       }
 
-      setData((prev: any) => ({
-        ...prev,
-        reservations: prev.reservations.map((r: any) => r.id === updatedReserva.id ? updatedReserva : r)
-      }));
+      setData((prev: any) => {
+        const nextRes = prev.reservations.map((r: any) => r.id === updatedReserva.id ? updatedReserva : r);
+        const ft = saveJson?.fuelTransaction;
+        const currentTx = prev.transacoes || [];
+        const nextTx = ft
+          ? [ft, ...currentTx.filter((x: any) => x.id !== ft.id)]
+          : currentTx;
+        return {
+          ...prev,
+          reservations: nextRes,
+          transacoes: nextTx,
+        };
+      });
 
       const statusLog = litersNum > 0
-        ? (fuelAction === 'fuel_and_pay' ? 'Cobrado imediatamente' : 'Pendente de cobrança')
+        ? (isPartner ? `Fatura ${pType === 'passeios_vale' ? 'Passeios do Vale' : pType === 'pecas_servicos' ? 'Peças e Serviços' : 'El Mexicano'}` : isAdminBilled ? 'Administradora (Conferência)' : isPaidNow ? 'Cobrado imediatamente' : 'Pendente de cobrança')
         : 'Sem abastecimento';
-      await logAction('Chegada', `Marcou chegada e abastecimento de ${litersNum}L (${statusLog})`, updatedReserva.embarcacaoId, currentOperator);
+      await logAction('Chegada', `Marcou chegada e abastecimento de ${litersNum}L (${statusLog})${obsClean ? ` · Obs: ${obsClean}` : ''}`, updatedReserva.embarcacaoId, currentOperator);
 
       setFuelModalOpen(false);
       showToast('Chegada e abastecimento salvos com sucesso!', 'success');
@@ -2255,7 +2333,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
               data={data}
               operadorNome={operadorNome}
               setData={setData}
-              reloadData={fetchData}
+              reloadData={() => fetchData(false, true, true)}
             />
           )}
 
@@ -2512,6 +2590,31 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
 
       {/* Fuel Responsive Modal */}
       <Dialog open={fuelModalOpen} onOpenChange={setFuelModalOpen}>
+        {(() => {
+          const selectedPartnerType = selectedReserva
+            ? isPartnerFuelEntity({
+                clienteId: selectedReserva.clienteId,
+                embarcacaoId: selectedReserva.embarcacaoId,
+                origem: selectedReserva.origem,
+                metodoPagamento: paymentType,
+              })
+            : null;
+          const partnerPaymentKey =
+            selectedPartnerType === 'passeios_vale'
+              ? 'fatura_passeios_vale'
+              : selectedPartnerType === 'pecas_servicos'
+                ? 'fatura_pecas_servicos'
+                : 'fatura_mexicano';
+          const partnerUnitPrice = getFuelPrice(partnerPaymentKey, partnerFuelPrices);
+          const partnerLabel =
+            selectedPartnerType === 'passeios_vale'
+              ? 'Passeios do Vale'
+              : selectedPartnerType === 'pecas_servicos'
+                ? 'Peças e Serviços'
+                : 'El Mexicano';
+          const partnerEstimatedTotal = (Number(liters) || 0) * partnerUnitPrice;
+
+          return (
         <DialogContent className="max-w-2xl max-h-[90dvh] flex flex-col p-0 gap-0 overflow-hidden">
           <DialogHeader className="px-5 py-4 border-b border-border shrink-0 pr-12">
             <div className="flex items-center gap-3">
@@ -2566,7 +2669,29 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                 </p>
               </div>
 
-              {Number(liters) > 0 && (
+              {Number(liters) > 0 && selectedPartnerType ? (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl border border-teal-200 bg-teal-50/80 dark:border-teal-800 dark:bg-teal-950/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-wider text-teal-800 dark:text-teal-300">
+                        Fatura Parceiro — {partnerLabel}
+                      </span>
+                      <span className="text-xs font-bold font-mono text-teal-900 dark:text-teal-200">
+                        R$ {partnerUnitPrice.toFixed(2).replace('.', ',')}/L
+                      </span>
+                    </div>
+                    <p className="text-xs text-teal-900/80 dark:text-teal-200/80 leading-relaxed">
+                      Este abastecimento não é cobrado na hora. Ele será lançado automaticamente em aberto para emissão de fatura e baixa posterior na aba <strong>Faturas Parceiros</strong>.
+                    </p>
+                    <div className="pt-2 border-t border-teal-200/70 dark:border-teal-800/70 flex items-center justify-between">
+                      <span className="text-xs font-bold text-teal-800 dark:text-teal-300">Total estimado a faturar</span>
+                      <span className="text-lg font-black font-mono text-teal-900 dark:text-teal-100">
+                        R$ {partnerEstimatedTotal.toFixed(2).replace('.', ',')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : Number(liters) > 0 && (
                 <div className="space-y-6">
                   <div className="space-y-3">
                     <Label className="text-sm font-bold">Ação do Combustível *</Label>
@@ -2612,6 +2737,7 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                           { val: 'cartao_credito', title: 'Cartão Crédito', icon: CreditCard, desc: `R$ ${getFuelPrice('cartao_credito').toFixed(2).replace('.', ',')}/L (Maquininha)` },
                           { val: 'cartao_debito', title: 'Cartão Débito', icon: CreditCard, desc: `R$ ${getFuelPrice('cartao_debito').toFixed(2).replace('.', ',')}/L (Maquininha)` },
                           { val: 'faturado', title: 'Administradora (Pós-pago)', icon: Building2, desc: 'R$ 13,00/L', span2: true },
+                          { val: 'fatura_pecas_servicos', title: 'Fatura Peças e Serviços', icon: Wrench, desc: `R$ ${getFuelPrice('fatura_pecas_servicos', partnerFuelPrices).toFixed(2).replace('.', ',')}/L (Em aberto p/ fatura)`, span2: true },
                         ].map((pm) => {
                           const Icon = pm.icon;
                           const isSelected = paymentType === pm.val;
@@ -2701,6 +2827,17 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                   )}
                 </div>
               )}
+
+              <div className="space-y-2 border-t border-border pt-4">
+                <Label className="text-sm font-bold">Observação do Abastecimento <span className="text-xs font-normal text-muted-foreground">(Opcional)</span></Label>
+                <Textarea
+                  rows={2}
+                  value={fuelObservacao}
+                  onChange={(e) => setFuelObservacao(e.target.value)}
+                  placeholder="Ex: Após passeio, tanque completo, observações operacionais..."
+                  className="resize-none"
+                />
+              </div>
             </div>
 
             <DialogFooter className="p-4 sm:px-5 border-t border-border bg-card shrink-0">
@@ -2708,6 +2845,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                 <Button type="submit" disabled={isSubmitting} size="lg" className="w-full py-6 font-black uppercase tracking-wide">
                   <ArrowRight className="w-5 h-5" />
                   Confirmar Chegada (Sem Abastecimento)
+                </Button>
+              ) : selectedPartnerType ? (
+                <Button type="submit" disabled={isSubmitting} size="lg" className="w-full py-6 font-black uppercase tracking-wide bg-teal-600 hover:bg-teal-700 text-white">
+                  <Check className="w-5 h-5" />
+                  Confirmar Chegada e Lançar na Fatura
                 </Button>
               ) : fuelAction === 'only_fuel' ? (
                 <Button type="submit" disabled={isSubmitting} size="lg" className="w-full py-6 font-black uppercase tracking-wide bg-sky-600 hover:bg-sky-700 text-white">
@@ -2723,6 +2865,8 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
             </DialogFooter>
           </form>
         </DialogContent>
+          );
+        })()}
       </Dialog>
 
       {/* Details Modal */}
@@ -2812,36 +2956,11 @@ export default function MarinaDashboard({ onLogout, operadorNome, embedded = fal
                 }
 
                 return (
-                  <div className="space-y-2">
-                    <FinancialLaunchAlertBox
-                      finStatus={detailFinStatus}
-                      onRefreshFinance={detailFinStatus.status === 'inadimplente' ? () => void fetchBoatBlocks(true) : undefined}
-                      isRefreshing={isRefreshingFinance}
-                    />
-                    {detailFinStatus.status === 'inadimplente' &&
-                      Array.isArray(detailFinStatus.blockInfo?.titulos) &&
-                      detailFinStatus.blockInfo!.titulos.length > 0 && (
-                        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-3 space-y-1.5 text-xs">
-                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-800 block">
-                            Títulos em atraso ({detailFinStatus.blockInfo!.titulos.length})
-                          </span>
-                          <div className="space-y-1 max-h-36 overflow-y-auto">
-                            {detailFinStatus.blockInfo!.titulos.map((t) => (
-                              <div key={t.id} className="flex items-center justify-between gap-2 bg-white/80 px-2.5 py-1.5 rounded-lg border border-rose-100">
-                                <span className="truncate font-medium text-rose-950">{t.descricao}</span>
-                                <span className="font-mono font-bold text-rose-800 shrink-0 text-[11px]">
-                                  {formatDueDateBR(t.dataVencimento)} ·{' '}
-                                  {Number(t.valor || 0).toLocaleString('pt-BR', {
-                                    style: 'currency',
-                                    currency: 'BRL',
-                                  })}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                  </div>
+                  <FinancialLaunchAlertBox
+                    finStatus={detailFinStatus}
+                    onRefreshFinance={detailFinStatus.status === 'inadimplente' ? () => void fetchBoatBlocks(true) : undefined}
+                    isRefreshing={isRefreshingFinance}
+                  />
                 );
               })()}
 

@@ -10,29 +10,25 @@ import {
   Ship, 
   User, 
   Wrench, 
-  ArrowRight, 
   FileText,
   X,
-  Sparkles,
   ChevronRight,
   RefreshCw,
-  Tag,
   Trash2,
   Check,
-  Eye,
   Info,
-  Calendar,
-  AlertCircle,
   Activity,
-  ArrowUpRight,
-  HelpCircle,
-  ExternalLink,
-  ShieldCheck,
-  Zap
+  ShieldCheck
 } from 'lucide-react';
-import Select from 'react-select';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+  Button, Input, Label, Textarea, Checkbox, Badge, KpiCard, EmptyState,
+  Combobox, toast, useConfirm,
+  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
+  type ComboboxOption
+} from '@/components/ui';
 import { Chamado, Embarcacao, Cliente, Manutencao } from '../types';
-import { getBoatCode, getBoatLabel } from '../utils/boatUtils';
+import { getBoatCode } from '../utils/boatUtils';
 import { chamadoDB, boatDB, clientDB, maintenanceDB } from '../db';
 import PhotoGalleryUploader from './pecas/PhotoGalleryUploader';
 
@@ -70,6 +66,7 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const { confirm, ConfirmDialogElement } = useConfirm();
 
   const loadData = useCallback(() => {
     setChamados(chamadoDB.getAll());
@@ -158,35 +155,31 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
     };
   }, [chamados, marinaChamados]);
 
-  // Boat Options for React-Select
-  const boatOptions = useMemo(() => {
+  // Boat Options for Combobox
+  const boatOptions = useMemo<ComboboxOption[]>(() => {
     return embarcacoes.map(b => {
       const client = clientes.find(c => c.id === b.clienteId);
       const code = getBoatCode(b);
       return {
         value: b.id,
-        label: `${code} - ${b.nome || 'Sem Nome'} (${b.modelo || (b.tipo === 'jet' ? 'Jet Ski' : 'Lancha')}) ${client ? `• ${client.nome}` : ''}`,
-        boat: b,
-        client: client
+        label: `${code} - ${b.nome || 'Sem Nome'}`,
+        sublabel: `${b.modelo || (b.tipo === 'jet' ? 'Jet Ski' : 'Lancha')}${client ? ` • ${client.nome}` : ''}`,
+        keywords: `${code} ${b.nome || ''} ${b.modelo || ''} ${b.vaga || ''} ${client?.nome || ''}`,
       };
     });
   }, [embarcacoes, clientes]);
-
-  const selectedBoatOption = useMemo(() => {
-    return boatOptions.find(opt => opt.value === newChamadoForm.embarcacaoId) || null;
-  }, [boatOptions, newChamadoForm.embarcacaoId]);
 
   // Create Chamado Handler
   const handleCreateChamado = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newChamadoForm.embarcacaoId) {
       if (showToast) showToast('Selecione uma embarcação.', 'warning');
-      else alert('Selecione uma embarcação.');
+      else toast.warning('Selecione uma embarcação.');
       return;
     }
     if (!newChamadoForm.titulo.trim()) {
       if (showToast) showToast('Informe o título da avaria/serviço.', 'warning');
-      else alert('Informe o título da avaria/serviço.');
+      else toast.warning('Informe o título da avaria/serviço.');
       return;
     }
 
@@ -212,6 +205,8 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
 
       if (showToast) {
         showToast(`Chamado ${created.codigoChamado} enviado para Peças & Serviços!`, 'success');
+      } else {
+        toast.success(`Chamado ${created.codigoChamado} enviado para Peças & Serviços!`);
       }
 
       // Reset form
@@ -229,22 +224,29 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       loadData();
     } catch (err: any) {
       if (showToast) showToast(`Erro ao criar chamado: ${err.message || 'Erro inesperado'}`, 'warning');
-      else alert(`Erro ao criar chamado: ${err.message}`);
+      else toast.error(`Erro ao criar chamado: ${err.message || 'Erro inesperado'}`);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   // Apagar / Excluir Chamado Permanentemente
-  const handleDeleteChamado = (chamado: Chamado) => {
+  const handleDeleteChamado = async (chamado: Chamado) => {
     const linkedOS = manutencoes.find(m => m.chamadoId === chamado.id || m.id === chamado.osId);
     
-    let confirmMsg = `Deseja realmente apagar o chamado ${chamado.codigoChamado} (${chamado.titulo})?`;
-    if (linkedOS) {
-      confirmMsg += `\n\n⚠️ Atenção: Este chamado possui uma Ordem de Serviço vinculada (${linkedOS.codigoOS || linkedOS.id}). A exclusão removerá o registro do chamado do sistema. Deseja continuar?`;
-    }
+    const description = linkedOS
+      ? `Deseja realmente apagar o chamado ${chamado.codigoChamado} (${chamado.titulo})? Atenção: Este chamado possui uma Ordem de Serviço vinculada (${linkedOS.codigoOS || linkedOS.id}). A exclusão removerá o registro do chamado do sistema.`
+      : `Deseja realmente apagar o chamado ${chamado.codigoChamado} (${chamado.titulo})?`;
 
-    if (window.confirm(confirmMsg)) {
+    const ok = await confirm({
+      title: 'Apagar Chamado',
+      description,
+      confirmLabel: 'Apagar Chamado',
+      cancelLabel: 'Cancelar',
+      variant: 'destructive',
+    });
+
+    if (ok) {
       try {
         chamadoDB.delete(chamado.id);
         
@@ -257,7 +259,7 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
         if (showToast) {
           showToast(`Chamado ${chamado.codigoChamado} apagado com sucesso!`, 'info');
         } else {
-          alert(`Chamado ${chamado.codigoChamado} apagado com sucesso!`);
+          toast.info(`Chamado ${chamado.codigoChamado} apagado com sucesso!`);
         }
 
         setSelectedChamadoDetails(null);
@@ -266,7 +268,7 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
         if (showToast) {
           showToast(`Erro ao apagar chamado: ${err.message || 'Erro inesperado'}`, 'warning');
         } else {
-          alert(`Erro ao apagar chamado: ${err.message || 'Erro inesperado'}`);
+          toast.error(`Erro ao apagar chamado: ${err.message || 'Erro inesperado'}`);
         }
       }
     }
@@ -292,7 +294,7 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       case 'pendente':
         return {
           label: 'Aguardando Oficina',
-          bg: 'bg-amber-50 text-amber-700 border-amber-200/80',
+          bg: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
           dot: 'bg-amber-500',
           icon: Clock,
           desc: 'Enviado para Peças & Serviços. Aguardando triagem da oficina.'
@@ -300,7 +302,7 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       case 'em_analise':
         return {
           label: 'Em Triagem / Análise',
-          bg: 'bg-orange-50 text-orange-700 border-orange-200/80',
+          bg: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
           dot: 'bg-orange-500',
           icon: Activity,
           desc: 'A equipe mecânica está analisando a avaria e avaliando serviço.'
@@ -308,15 +310,15 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       case 'os_gerada':
         return {
           label: 'Em Manutenção (OS Aberta)',
-          bg: 'bg-blue-50 text-blue-700 border-blue-200/80',
-          dot: 'bg-blue-600',
+          bg: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+          dot: 'bg-sky-600 dark:bg-sky-400',
           icon: Wrench,
           desc: 'Convertido em Ordem de Serviço. Em execução no pátio/oficina.'
         };
       case 'concluido':
         return {
           label: 'Serviço Concluído',
-          bg: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+          bg: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
           dot: 'bg-emerald-500',
           icon: CheckCircle2,
           desc: 'Manutenção finalizada pela oficina de Peças & Serviços.'
@@ -325,16 +327,16 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       case 'rejeitado':
         return {
           label: 'Cancelado / Descartado',
-          bg: 'bg-red-50 text-red-700 border-red-200/80',
-          dot: 'bg-red-500',
+          bg: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+          dot: 'bg-rose-500',
           icon: X,
           desc: 'Chamado cancelado ou recusado sem geração de Ordem de Serviço.'
         };
       default:
         return {
           label: status,
-          bg: 'bg-slate-50 text-slate-700 border-slate-200',
-          dot: 'bg-slate-400',
+          bg: 'bg-muted text-foreground border-border',
+          dot: 'bg-muted-foreground',
           icon: Info,
           desc: ''
         };
@@ -347,179 +349,135 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       case 'critica':
         return {
           label: 'Crítica',
-          bg: 'bg-red-100 text-red-800 border-red-300',
-          badgeBg: 'bg-red-600 text-white'
+          bg: 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/30',
+          badgeBg: 'bg-rose-600 text-white'
         };
       case 'alta':
         return {
           label: 'Alta',
-          bg: 'bg-orange-100 text-orange-800 border-orange-300',
+          bg: 'bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-500/20 dark:text-orange-300 dark:border-orange-500/30',
           badgeBg: 'bg-orange-600 text-white'
         };
       case 'media':
         return {
           label: 'Média',
-          bg: 'bg-amber-100 text-amber-800 border-amber-300',
+          bg: 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30',
           badgeBg: 'bg-amber-600 text-white'
         };
       case 'baixa':
       default:
         return {
           label: 'Baixa',
-          bg: 'bg-slate-100 text-slate-700 border-slate-300',
-          badgeBg: 'bg-slate-600 text-white'
+          bg: 'bg-muted text-muted-foreground border-border',
+          badgeBg: 'bg-muted-foreground text-background'
         };
     }
   };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12 font-sans">
+      {ConfirmDialogElement}
       
       {/* ── Top Header Section ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-card p-5 rounded-2xl border border-border shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200/80 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
-              <Wrench className="w-3 h-3 text-blue-600" />
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge variant="outline" className="bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+              <Wrench className="w-3 h-3" />
               Peças & Serviços ↔ Marina
-            </span>
-            <span className="text-xs font-semibold text-slate-400">• Painel de Chamados</span>
+            </Badge>
+            <span className="text-xs font-semibold text-muted-foreground">• Painel de Chamados</span>
           </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight mt-1">
+          <h1 className="text-2xl font-black text-foreground tracking-tight mt-1">
             Chamados de Serviços e Manutenção
           </h1>
-          <p className="text-xs text-slate-500 font-medium">
+          <p className="text-xs text-muted-foreground font-medium">
             Envie solicitações de reparos diretamente para a oficina e acompanhe o andamento dos chamados gerados pela Gerência e Operadores.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 self-start md:self-auto">
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
             onClick={loadData}
-            className="p-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95"
             title="Atualizar lista de chamados"
           >
             <RefreshCw className="w-4 h-4" />
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
             onClick={() => setShowCreateModal(true)}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm transition-all flex items-center gap-2 cursor-pointer active:scale-95"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
             <span>Novo Chamado de Serviço</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* ── KPI Metric Cards ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        
-        {/* Total da Marina */}
-        <button
+        <KpiCard
+          label="Total Enviados (Marina)"
+          value={metrics.totalMarina}
+          sublabel={`${metrics.criadosGerente} Gerente • ${metrics.criadosOperador} Op.`}
+          icon={<ClipboardList />}
+          iconTone="mx"
           onClick={() => { setStatusFilter('todos'); setSolicitanteFilter('marina_todos'); }}
-          className={`p-4 bg-white rounded-2xl border text-left transition-all cursor-pointer ${
-            statusFilter === 'todos' && solicitanteFilter === 'marina_todos'
-              ? 'ring-2 ring-blue-600 border-blue-600 shadow-xs' 
-              : 'border-slate-200/90 hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-400 mb-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Total Enviados (Marina)</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-              <ClipboardList className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-slate-900">{metrics.totalMarina}</div>
-          <span className="text-[11px] font-medium text-slate-400 mt-1 block truncate">
-            {metrics.criadosGerente} Gerente • {metrics.criadosOperador} Operadores
-          </span>
-        </button>
-
-        {/* Aguardando Triagem */}
-        <button
+          className={statusFilter === 'todos' && solicitanteFilter === 'marina_todos' ? 'ring-2 ring-primary border-primary' : ''}
+        />
+        <KpiCard
+          label="Aguardando Oficina"
+          value={metrics.aguardando}
+          sublabel="Pendente de triagem"
+          icon={<Clock />}
+          iconTone="warning"
           onClick={() => setStatusFilter('aguardando')}
-          className={`p-4 bg-white rounded-2xl border text-left transition-all cursor-pointer ${
-            statusFilter === 'aguardando'
-              ? 'ring-2 ring-amber-500 border-amber-500 bg-amber-50/20 shadow-xs' 
-              : 'border-slate-200/90 hover:border-amber-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-amber-600 mb-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider">Aguardando Oficina</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-slate-900">{metrics.aguardando}</div>
-          <span className="text-[11px] font-bold text-amber-600 mt-1 block truncate">
-            Pendente de triagem técnica
-          </span>
-        </button>
-
-        {/* Em Manutenção / OS Aberta */}
-        <button
+          className={statusFilter === 'aguardando' ? 'ring-2 ring-amber-500 border-amber-500' : ''}
+        />
+        <KpiCard
+          label="Em Manutenção"
+          value={metrics.osAtivas}
+          sublabel="OS em execução"
+          icon={<Wrench />}
+          iconTone="info"
           onClick={() => setStatusFilter('os_gerada')}
-          className={`p-4 bg-white rounded-2xl border text-left transition-all cursor-pointer ${
-            statusFilter === 'os_gerada'
-              ? 'ring-2 ring-blue-500 border-blue-500 bg-blue-50/20 shadow-xs' 
-              : 'border-slate-200/90 hover:border-blue-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-blue-600 mb-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider">Em Manutenção</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-              <Wrench className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-slate-900">{metrics.osAtivas}</div>
-          <span className="text-[11px] font-bold text-blue-600 mt-1 block truncate">
-            Ordem de Serviço em execução
-          </span>
-        </button>
-
-        {/* Serviços Concluídos */}
-        <button
+          className={statusFilter === 'os_gerada' ? 'ring-2 ring-sky-500 border-sky-500' : ''}
+        />
+        <KpiCard
+          label="Finalizados"
+          value={metrics.concluidos}
+          sublabel="Baixa efetuada"
+          icon={<CheckCircle2 />}
+          iconTone="success"
           onClick={() => setStatusFilter('concluido')}
-          className={`p-4 bg-white rounded-2xl border text-left transition-all cursor-pointer ${
-            statusFilter === 'concluido'
-              ? 'ring-2 ring-emerald-500 border-emerald-500 bg-emerald-50/20 shadow-xs' 
-              : 'border-slate-200/90 hover:border-emerald-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-emerald-600 mb-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider">Finalizados</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-slate-900">{metrics.concluidos}</div>
-          <span className="text-[11px] font-bold text-emerald-600 mt-1 block truncate">
-            Baixa e entrega efetuadas
-          </span>
-        </button>
-
+          className={statusFilter === 'concluido' ? 'ring-2 ring-emerald-500 border-emerald-500' : ''}
+        />
       </div>
 
       {/* ── Filters and Search Toolbar ── */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
+      <div className="bg-card p-4 rounded-2xl border border-border shadow-xs space-y-3.5">
         
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           
           {/* Search Bar */}
           <div className="relative flex-1 min-w-[240px]">
-            <input
+            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
               type="text"
               placeholder="Buscar por código (CHM-...), embarcação, cliente, avaria..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-8 py-2.5 bg-slate-50 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-blue-600 outline-none transition-all"
+              className="pl-9 pr-8 text-xs font-medium bg-muted/40 focus-visible:bg-card"
             />
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             {searchTerm && (
               <button 
+                type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                aria-label="Limpar busca"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -528,7 +486,7 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
 
           {/* Solicitante / Origem Filter */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
-            <span className="text-xs font-bold text-slate-500 shrink-0 flex items-center gap-1">
+            <span className="text-xs font-bold text-muted-foreground shrink-0 flex items-center gap-1">
               <User className="w-3.5 h-3.5" /> Origem:
             </span>
             {[
@@ -537,28 +495,27 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
               { id: 'operador', label: 'Operadores' },
               { id: 'todos_sistema', label: 'Todos do Sistema' }
             ].map(sol => (
-              <button
+              <Button
                 key={sol.id}
+                type="button"
+                size="xs"
+                variant={solicitanteFilter === sol.id ? 'default' : 'secondary'}
                 onClick={() => setSolicitanteFilter(sol.id as any)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                  solicitanteFilter === sol.id
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
+                className="shrink-0"
               >
                 {sol.label}
-              </button>
+              </Button>
             ))}
           </div>
 
         </div>
 
         {/* Status & Urgency Pills Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-border">
           
           {/* Status Filter */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
+            <span className="text-xs font-bold text-muted-foreground mr-1 flex items-center gap-1">
               <Filter className="w-3.5 h-3.5" /> Status:
             </span>
             {[
@@ -568,41 +525,32 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
               { id: 'concluido', label: 'Concluídos' },
               { id: 'descartado', label: 'Cancelados' }
             ].map(st => (
-              <button
+              <Button
                 key={st.id}
+                type="button"
+                size="xs"
+                variant={statusFilter === st.id ? (st.id === 'descartado' ? 'destructive' : st.id === 'concluido' ? 'success' : 'default') : 'secondary'}
                 onClick={() => setStatusFilter(st.id as any)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  statusFilter === st.id
-                    ? st.id === 'descartado'
-                      ? 'bg-red-500 text-white shadow-2xs'
-                      : st.id === 'concluido'
-                      ? 'bg-emerald-600 text-white shadow-2xs'
-                      : 'bg-blue-600 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
               >
                 {st.label}
-              </button>
+              </Button>
             ))}
           </div>
 
           {/* Urgency Filter */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs font-bold text-slate-500 mr-1">Urgência:</span>
+            <span className="text-xs font-bold text-muted-foreground mr-1">Urgência:</span>
             {['todos', 'critica', 'alta', 'media', 'baixa'].map(urg => (
-              <button
+              <Button
                 key={urg}
+                type="button"
+                size="xs"
+                variant={urgenciaFilter === urg ? (urg === 'critica' || urg === 'alta' ? 'destructive' : 'default') : 'secondary'}
                 onClick={() => setUrgenciaFilter(urg)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition-all cursor-pointer ${
-                  urgenciaFilter === urg
-                    ? urg === 'critica' || urg === 'alta'
-                      ? 'bg-red-600 text-white shadow-2xs'
-                      : 'bg-slate-800 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
+                className="capitalize"
               >
                 {urg === 'todos' ? 'Todas' : urg}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -612,24 +560,17 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
 
       {/* ── Chamados List / Grid ── */}
       {filteredChamados.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-4 shadow-xs">
-          <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center mx-auto">
-            <ClipboardList className="w-8 h-8" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-slate-800">Nenhum chamado encontrado</h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-              Não há solicitações de serviços correspondentes aos filtros selecionados ou nenhum chamado foi aberto recentemente.
-            </p>
-          </div>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all inline-flex items-center gap-2 cursor-pointer active:scale-95"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>Abrir Primeiro Chamado</span>
-          </button>
-        </div>
+        <EmptyState
+          icon={<ClipboardList />}
+          title="Nenhum chamado encontrado"
+          description="Não há solicitações de serviços correspondentes aos filtros selecionados ou nenhum chamado foi aberto recentemente."
+          action={
+            <Button type="button" size="sm" onClick={() => setShowCreateModal(true)}>
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>Abrir Primeiro Chamado</span>
+            </Button>
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredChamados.map(chamado => {
@@ -642,27 +583,27 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
             return (
               <div
                 key={chamado.id}
-                className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4 group relative"
+                className="bg-card rounded-2xl p-5 border border-border shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4 group relative"
               >
                 {/* Card Top: Code + Origin Badge + Urgency */}
                 <div>
-                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-border">
                     <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs font-black text-slate-900 bg-slate-100 px-2 py-0.5 rounded-md">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-xs font-black text-foreground bg-muted px-2 py-0.5 rounded-md">
                           {chamado.codigoChamado}
                         </span>
                         {isMarinaOrigin && (
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${
                             chamado.solicitanteTipo === 'gerente' 
-                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' 
-                              : 'bg-cyan-50 text-cyan-700 border border-cyan-200'
+                              ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30' 
+                              : 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30'
                           }`}>
                             {chamado.solicitanteTipo === 'gerente' ? 'Gerência' : 'Operador'}
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] text-slate-400 font-medium block">
+                      <span className="text-[10px] text-muted-foreground font-medium block">
                         Aberto em {formatDateDisplay(chamado.dataAbertura)}
                       </span>
                     </div>
@@ -673,29 +614,29 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
                   </div>
 
                   {/* Embarcação & Cliente Box */}
-                  <div className="bg-slate-50/90 p-3 rounded-xl border border-slate-100 space-y-2 mt-3 text-xs">
+                  <div className="bg-muted/40 p-3 rounded-xl border border-border space-y-2 mt-3 text-xs">
                     <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/70 flex items-center justify-center shrink-0 font-black text-xs">
+                      <div className="w-7 h-7 rounded-lg bg-sky-50 text-sky-700 border border-sky-200/70 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 flex items-center justify-center shrink-0 font-black text-xs">
                         <Ship className="w-3.5 h-3.5" />
                       </div>
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5 truncate">
-                          <span className="text-blue-700 font-extrabold">{getBoatCode(boat)}</span>
-                          <span className="text-slate-400">•</span>
+                        <div className="font-bold text-foreground flex items-center gap-1.5 truncate">
+                          <span className="text-sky-700 dark:text-sky-400 font-extrabold">{getBoatCode(boat)}</span>
+                          <span className="text-muted-foreground">•</span>
                           <span className="truncate">{boat?.nome || 'Embarcação'}</span>
                         </div>
-                        <span className="text-[10px] text-slate-400 font-medium truncate block">
+                        <span className="text-[10px] text-muted-foreground font-medium truncate block">
                           {boat?.modelo || (boat?.tipo === 'jet' ? 'Jet Ski' : 'Lancha')}
                           {client ? ` • ${client.nome}` : ''}
                         </span>
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between text-[11px] text-slate-500">
+                    <div className="pt-2 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground">
                       <span className="flex items-center gap-1">
-                        <User className="w-3 h-3 text-slate-400" /> Solicitante:
+                        <User className="w-3 h-3" /> Solicitante:
                       </span>
-                      <strong className="text-slate-700 font-semibold truncate max-w-[140px]">
+                      <strong className="text-foreground font-semibold truncate max-w-[140px]">
                         {chamado.solicitanteNome}
                       </strong>
                     </div>
@@ -703,54 +644,57 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
 
                   {/* Title & Description */}
                   <div className="mt-3 space-y-1">
-                    <h3 className="font-bold text-slate-900 text-sm leading-snug line-clamp-1">
+                    <h3 className="font-bold text-foreground text-sm leading-snug line-clamp-1">
                       {chamado.titulo}
                     </h3>
-                    <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed bg-slate-50/50 p-2 rounded-lg border border-slate-100/80">
+                    <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed bg-muted/30 p-2 rounded-lg border border-border/80">
                       "{chamado.descricaoAvaria}"
                     </p>
                   </div>
 
                   {/* Feedback / Workshop Observations alert if present */}
                   {chamado.observacoesAnalise && (
-                    <div className="mt-2.5 p-2 bg-amber-50/70 border border-amber-200/70 rounded-xl text-[11px] text-amber-900 flex items-start gap-1.5">
-                      <Info className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="mt-2.5 p-2 bg-amber-50/70 dark:bg-amber-500/15 border border-amber-200/70 dark:border-amber-500/30 rounded-xl text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                      <Info className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                       <div className="min-w-0">
-                        <strong className="font-bold block text-amber-800">Parecer da Oficina:</strong>
-                        <p className="line-clamp-2 text-amber-900/90">{chamado.observacoesAnalise}</p>
+                        <strong className="font-bold block text-amber-800 dark:text-amber-300">Parecer da Oficina:</strong>
+                        <p className="line-clamp-2 opacity-90">{chamado.observacoesAnalise}</p>
                       </div>
                     </div>
                   )}
                 </div>
 
                 {/* Card Footer: Status Badge + Actions */}
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="pt-3 border-t border-border flex items-center justify-between gap-2 flex-wrap">
                   <div className={`px-2.5 py-1 rounded-full text-[11px] font-bold border flex items-center gap-1.5 shrink-0 ${statusInfo.bg}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dot}`} />
                     <span>{statusInfo.label}</span>
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="icon-sm"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteChamado(chamado);
                       }}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-xl transition-colors cursor-pointer"
+                      className="hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 dark:hover:text-rose-400 dark:hover:bg-rose-500/15 dark:hover:border-rose-500/30"
                       title="Apagar chamado permanentemente"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
 
-                    <button
+                    <Button
                       type="button"
+                      variant="secondary"
+                      size="xs"
                       onClick={() => setSelectedChamadoDetails(chamado)}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer active:scale-95"
                     >
                       <span>Detalhes</span>
                       <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
@@ -763,65 +707,59 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
       {/* ════════════════════════════════════════════════════════════════════════ */}
       {/* ── MODAL: ABERTURA DE NOVO CHAMADO ── */}
       {/* ════════════════════════════════════════════════════════════════════════ */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white w-full max-w-xl rounded-3xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh] animate-scaleUp">
-            
+      <Dialog open={showCreateModal} onOpenChange={(open) => { if (!open && !isSubmitting) setShowCreateModal(false); }}>
+        <DialogContent
+          showCloseButton={false}
+          className="w-[calc(100%-1.5rem)] max-w-xl max-h-[92vh] flex flex-col gap-0 p-0 overflow-hidden bg-card border-border text-foreground"
+        >
             {/* Modal Header */}
-            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-bold shadow-md shadow-blue-500/20">
+            <DialogHeader className="px-6 py-4 sm:py-5 border-b border-border flex flex-row items-center justify-between gap-3 bg-muted/40 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center font-bold shadow-sm shrink-0">
                   <Plus className="w-5 h-5 stroke-[2.5]" />
                 </div>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 leading-tight">
+                <div className="min-w-0">
+                  <DialogTitle className="text-lg font-bold text-foreground leading-tight">
                     Abrir Chamado de Serviço
-                  </h2>
-                  <p className="text-xs text-slate-500">
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-muted-foreground">
                     Envio direto para triagem e atendimento da equipe de Peças & Serviços
-                  </p>
+                  </DialogDescription>
                 </div>
               </div>
-              <button 
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => setShowCreateModal(false)}
-                className="w-8 h-8 rounded-full bg-slate-200/60 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                disabled={isSubmitting}
+                aria-label="Fechar"
               >
                 <X className="w-4 h-4" />
-              </button>
-            </div>
+              </Button>
+            </DialogHeader>
 
             {/* Modal Form */}
             <form onSubmit={handleCreateChamado} className="p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1">
               
-              {/* Select Embarcação */}
+              {/* Combobox Embarcação */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Embarcação / Vaga <span className="text-red-500">*</span>
-                </label>
-                <Select
+                <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
+                  Embarcação / Vaga <span className="text-rose-500">*</span>
+                </Label>
+                <Combobox
                   options={boatOptions}
-                  value={selectedBoatOption}
-                  onChange={(selected) => {
+                  value={newChamadoForm.embarcacaoId}
+                  onValueChange={(val) => {
                     setNewChamadoForm(prev => ({
                       ...prev,
-                      embarcacaoId: selected ? selected.value : ''
+                      embarcacaoId: val
                     }));
                   }}
                   placeholder="Pesquise por código (M01), nome da lancha, modelo ou proprietário..."
-                  isSearchable
-                  className="text-xs font-semibold"
-                  styles={{
-                    control: (base, state) => ({
-                      ...base,
-                      borderRadius: '0.75rem',
-                      padding: '2px 4px',
-                      borderColor: state.isFocused ? '#2563eb' : '#e2e8f0',
-                      backgroundColor: '#f8fafc',
-                      fontSize: '0.75rem',
-                      fontWeight: '700',
-                      boxShadow: state.isFocused ? '0 0 0 2px rgba(37, 99, 235, 0.2)' : 'none'
-                    })
-                  }}
+                  searchPlaceholder="Filtrar embarcação por código, nome ou cliente..."
+                  emptyText="Nenhuma embarcação encontrada."
+                  clearable
                 />
               </div>
 
@@ -829,95 +767,101 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Perfil Solicitante <span className="text-red-500">*</span>
-                  </label>
-                  <select
+                  <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
+                    Perfil Solicitante <span className="text-rose-500">*</span>
+                  </Label>
+                  <Select
                     value={newChamadoForm.solicitanteTipo}
-                    onChange={(e) => setNewChamadoForm(prev => ({ 
+                    onValueChange={(val) => setNewChamadoForm(prev => ({ 
                       ...prev, 
-                      solicitanteTipo: e.target.value as 'gerente' | 'operador' 
+                      solicitanteTipo: val as 'gerente' | 'operador' 
                     }))}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-600"
                   >
-                    <option value="gerente">Gerência da Marina (Gerente)</option>
-                    <option value="operador">Operador do Píer / Marinheiro</option>
-                  </select>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione o perfil" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="gerente">Gerência da Marina (Gerente)</SelectItem>
+                      <SelectItem value="operador">Operador do Píer / Marinheiro</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Urgência do Serviço <span className="text-red-500">*</span>
-                  </label>
-                  <select
+                  <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
+                    Urgência do Serviço <span className="text-rose-500">*</span>
+                  </Label>
+                  <Select
                     value={newChamadoForm.urgencia}
-                    onChange={(e) => setNewChamadoForm(prev => ({
+                    onValueChange={(val) => setNewChamadoForm(prev => ({
                       ...prev,
-                      urgencia: e.target.value as Chamado['urgencia']
+                      urgencia: val as Chamado['urgencia']
                     }))}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-600"
                   >
-                    <option value="baixa">Baixa</option>
-                    <option value="media">Média</option>
-                    <option value="alta">Alta</option>
-                    <option value="critica">Crítica</option>
-                  </select>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione a urgência" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="baixa">Baixa</SelectItem>
+                      <SelectItem value="media">Média</SelectItem>
+                      <SelectItem value="alta">Alta</SelectItem>
+                      <SelectItem value="critica">Crítica</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
               </div>
 
               {/* Nome do Solicitante Responsável */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
                   Nome do Solicitante Responsável
-                </label>
-                <input
+                </Label>
+                <Input
                   type="text"
                   placeholder="Ex: Carlos (Gerente) ou Nome do Operador..."
                   value={newChamadoForm.solicitanteNome}
                   onChange={(e) => setNewChamadoForm(prev => ({ ...prev, solicitanteNome: e.target.value }))}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-blue-600"
+                  className="text-xs font-semibold"
                 />
               </div>
 
               {/* Título do Problema / Serviço */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Título da Solicitação / Avaria <span className="text-red-500">*</span>
-                </label>
-                <input
+                <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
+                  Título da Solicitação / Avaria <span className="text-rose-500">*</span>
+                </Label>
+                <Input
                   type="text"
                   placeholder="Ex: Vazamento de óleo no motor, Bateria sem carga, Troca de hélice..."
                   value={newChamadoForm.titulo}
                   onChange={(e) => setNewChamadoForm(prev => ({ ...prev, titulo: e.target.value }))}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-blue-600"
+                  className="text-xs font-bold"
                   required
                 />
               </div>
 
               {/* Descrição Detalhada */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                <Label className="block text-xs font-bold text-foreground uppercase tracking-wider">
                   Descrição da Avaria & Observações para a Oficina
-                </label>
-                <textarea
+                </Label>
+                <Textarea
                   rows={4}
                   placeholder="Descreva detalhadamente o sintoma, barulho, anomalia detectada ou pedido do proprietário para auxiliar na triagem mecânica..."
                   value={newChamadoForm.descricaoAvaria}
                   onChange={(e) => setNewChamadoForm(prev => ({ ...prev, descricaoAvaria: e.target.value }))}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-600 resize-none leading-relaxed"
+                  className="text-xs font-medium resize-none leading-relaxed"
                 />
               </div>
 
               {/* Sinalização de Dano de Uso */}
-              <label className="flex items-center gap-2.5 p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs font-semibold text-amber-900 cursor-pointer select-none">
-                <input
-                  type="checkbox"
+              <label className="flex items-center gap-2.5 p-3 bg-amber-50/70 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-500/30 rounded-xl text-xs font-semibold text-amber-900 dark:text-amber-200 cursor-pointer select-none">
+                <Checkbox
                   checked={newChamadoForm.possivelDanoCliente}
-                  onChange={(e) => setNewChamadoForm(prev => ({ ...prev, possivelDanoCliente: e.target.checked }))}
-                  className="w-4 h-4 rounded border-amber-300 text-blue-600 focus:ring-blue-600"
+                  onCheckedChange={(val) => setNewChamadoForm(prev => ({ ...prev, possivelDanoCliente: Boolean(val) }))}
                 />
-                Possível dano durante uso / causado por cliente (sinalizar na triagem)
+                <span>Possível dano durante uso / causado por cliente (sinalizar na triagem)</span>
               </label>
 
               {/* Upload de Fotos da Avaria */}
@@ -928,87 +872,91 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
               />
 
               {/* Informative Note */}
-              <div className="p-3 bg-blue-50/70 border border-blue-200/80 rounded-2xl text-[11px] text-blue-900 flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <div className="p-3 bg-sky-50/70 dark:bg-sky-500/15 border border-sky-200/80 dark:border-sky-500/30 rounded-2xl text-[11px] text-sky-900 dark:text-sky-200 flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
                 <p>
                   Ao enviar, este chamado entrará em tempo real na fila de triagem da oficina mecânica de <strong>Peças & Serviços</strong> para avaliação e abertura da Ordem de Serviço (OS).
                 </p>
               </div>
 
               {/* Modal Buttons */}
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
-                <button
+              <div className="pt-3 border-t border-border flex items-center justify-end gap-2.5">
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+                  disabled={isSubmitting}
                 >
                   Cancelar
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+                  isLoading={isSubmitting}
                 >
-                  <Plus className="w-4 h-4 stroke-[3]" />
+                  {!isSubmitting && <Plus className="w-4 h-4 stroke-[3]" />}
                   <span>{isSubmitting ? 'Enviando...' : 'Enviar Chamado para Oficina'}</span>
-                </button>
+                </Button>
               </div>
 
             </form>
-
-          </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
       {/* ════════════════════════════════════════════════════════════════════════ */}
       {/* ── MODAL: DETALHES & HISTÓRICO DO CHAMADO ── */}
       {/* ════════════════════════════════════════════════════════════════════════ */}
-      {selectedChamadoDetails && (() => {
-        const boat = embarcacoes.find(b => b.id === selectedChamadoDetails.embarcacaoId);
-        const client = clientes.find(c => c.id === (selectedChamadoDetails.clienteId || boat?.clienteId));
-        const statusInfo = getStatusBadge(selectedChamadoDetails.status);
-        const urgencyInfo = getUrgencyBadge(selectedChamadoDetails.urgencia);
-        const linkedOS = manutencoes.find(m => m.chamadoId === selectedChamadoDetails.id || m.id === selectedChamadoDetails.osId);
+      <Dialog open={!!selectedChamadoDetails} onOpenChange={(open) => { if (!open) setSelectedChamadoDetails(null); }}>
+        <DialogContent
+          showCloseButton={false}
+          className="w-[calc(100%-1.5rem)] max-w-2xl max-h-[92vh] flex flex-col gap-0 p-0 overflow-hidden bg-card border-border text-foreground"
+        >
+        {selectedChamadoDetails && (() => {
+          const boat = embarcacoes.find(b => b.id === selectedChamadoDetails.embarcacaoId);
+          const client = clientes.find(c => c.id === (selectedChamadoDetails.clienteId || boat?.clienteId));
+          const statusInfo = getStatusBadge(selectedChamadoDetails.status);
+          const urgencyInfo = getUrgencyBadge(selectedChamadoDetails.urgencia);
+          const linkedOS = manutencoes.find(m => m.chamadoId === selectedChamadoDetails.id || m.id === selectedChamadoDetails.osId);
 
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-fadeIn">
-            <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh] animate-scaleUp">
-              
+          return (
+            <>
               {/* Header */}
-              <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold">
+              <DialogHeader className="px-6 py-4 sm:py-5 border-b border-border flex flex-row items-center justify-between gap-3 bg-muted/40 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center font-bold shrink-0">
                     <FileText className="w-5 h-5" />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-black text-slate-900">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <DialogTitle className="font-mono text-sm font-black text-foreground">
                         {selectedChamadoDetails.codigoChamado}
-                      </span>
+                      </DialogTitle>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${urgencyInfo.bg}`}>
                         Urgência: {selectedChamadoDetails.urgencia}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 font-medium">
+                    <DialogDescription className="text-xs text-muted-foreground font-medium">
                       Aberto em {formatDateDisplay(selectedChamadoDetails.dataAbertura)} por {selectedChamadoDetails.solicitanteNome}
-                    </p>
+                    </DialogDescription>
                   </div>
                 </div>
 
-                <button
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
                   onClick={() => setSelectedChamadoDetails(null)}
-                  className="w-8 h-8 rounded-full bg-slate-200/60 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                  aria-label="Fechar"
                 >
                   <X className="w-4 h-4" />
-                </button>
-              </div>
+                </Button>
+              </DialogHeader>
 
               {/* Body */}
               <div className="p-6 space-y-5 overflow-y-auto custom-scrollbar flex-1">
                 
                 {/* ── Status Flow Stepper ── */}
-                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <div className="bg-muted/40 p-4 rounded-2xl border border-border space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground block">
                     Fluxo do Chamado na Oficina
                   </span>
                   
@@ -1019,8 +967,8 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
                       <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto text-xs font-bold shadow-xs">
                         <Check className="w-4 h-4" />
                       </div>
-                      <span className="font-bold text-slate-800 block text-[11px]">1. Aberto</span>
-                      <span className="text-[9px] text-slate-400 font-medium block">Pela Marina</span>
+                      <span className="font-bold text-foreground block text-[11px]">1. Aberto</span>
+                      <span className="text-[9px] text-muted-foreground font-medium block">Pela Marina</span>
                     </div>
 
                     {/* Step 2: Triagem */}
@@ -1029,41 +977,41 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
                         selectedChamadoDetails.status === 'pendente'
                           ? 'bg-amber-500 text-white animate-pulse'
                           : selectedChamadoDetails.status === 'descartado' || selectedChamadoDetails.status === 'rejeitado'
-                          ? 'bg-slate-200 text-slate-400'
+                          ? 'bg-muted text-muted-foreground'
                           : 'bg-emerald-600 text-white'
                       }`}>
                         {selectedChamadoDetails.status === 'pendente' ? <Clock className="w-3.5 h-3.5" /> : <Check className="w-4 h-4" />}
                       </div>
-                      <span className="font-bold text-slate-800 block text-[11px]">2. Triagem</span>
-                      <span className="text-[9px] text-slate-400 font-medium block">Peças & Serv.</span>
+                      <span className="font-bold text-foreground block text-[11px]">2. Triagem</span>
+                      <span className="text-[9px] text-muted-foreground font-medium block">Peças & Serv.</span>
                     </div>
 
                     {/* Step 3: Ordem de Serviço */}
                     <div className="space-y-1.5">
                       <div className={`w-7 h-7 rounded-full flex items-center justify-center mx-auto text-xs font-bold shadow-xs ${
                         selectedChamadoDetails.status === 'os_gerada'
-                          ? 'bg-blue-600 text-white ring-4 ring-blue-100'
+                          ? 'bg-sky-600 text-white ring-4 ring-sky-200 dark:ring-sky-500/30'
                           : selectedChamadoDetails.status === 'concluido'
                           ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-200 text-slate-400'
+                          : 'bg-muted text-muted-foreground'
                       }`}>
                         {selectedChamadoDetails.status === 'concluido' ? <Check className="w-4 h-4" /> : <Wrench className="w-3.5 h-3.5" />}
                       </div>
-                      <span className="font-bold text-slate-800 block text-[11px]">3. Em Manutenção</span>
-                      <span className="text-[9px] text-slate-400 font-medium block">OS no Kanban</span>
+                      <span className="font-bold text-foreground block text-[11px]">3. Em Manutenção</span>
+                      <span className="text-[9px] text-muted-foreground font-medium block">OS no Kanban</span>
                     </div>
 
                     {/* Step 4: Concluído */}
                     <div className="space-y-1.5">
                       <div className={`w-7 h-7 rounded-full flex items-center justify-center mx-auto text-xs font-bold shadow-xs ${
                         selectedChamadoDetails.status === 'concluido'
-                          ? 'bg-emerald-600 text-white ring-4 ring-emerald-100'
-                          : 'bg-slate-200 text-slate-400'
+                          ? 'bg-emerald-600 text-white ring-4 ring-emerald-200 dark:ring-emerald-500/30'
+                          : 'bg-muted text-muted-foreground'
                       }`}>
                         <CheckCircle2 className="w-4 h-4" />
                       </div>
-                      <span className="font-bold text-slate-800 block text-[11px]">4. Concluído</span>
-                      <span className="text-[9px] text-slate-400 font-medium block">Baixa Efetuada</span>
+                      <span className="font-bold text-foreground block text-[11px]">4. Concluído</span>
+                      <span className="text-[9px] text-muted-foreground font-medium block">Baixa Efetuada</span>
                     </div>
 
                   </div>
@@ -1085,26 +1033,26 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
 
                 {/* Embarcação & Cliente Specs */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                      <Ship className="w-3.5 h-3.5 text-blue-600" /> Embarcação
+                  <div className="p-3.5 bg-muted/40 rounded-2xl border border-border space-y-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <Ship className="w-3.5 h-3.5 text-primary" /> Embarcação
                     </span>
-                    <p className="text-sm font-black text-slate-900">
+                    <p className="text-sm font-black text-foreground">
                       {getBoatCode(boat)} - {boat?.nome || 'N/A'}
                     </p>
-                    <p className="text-xs text-slate-500 font-medium">
+                    <p className="text-xs text-muted-foreground font-medium">
                       Modelo: {boat?.modelo || (boat?.tipo === 'jet' ? 'Jet Ski' : 'Lancha')}
                     </p>
                   </div>
 
-                  <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                      <User className="w-3.5 h-3.5 text-blue-600" /> Proprietário / Cliente
+                  <div className="p-3.5 bg-muted/40 rounded-2xl border border-border space-y-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <User className="w-3.5 h-3.5 text-primary" /> Proprietário / Cliente
                     </span>
-                    <p className="text-sm font-black text-slate-900">
+                    <p className="text-sm font-black text-foreground">
                       {client?.nome || 'Não associado'}
                     </p>
-                    <p className="text-xs text-slate-500 font-medium">
+                    <p className="text-xs text-muted-foreground font-medium">
                       {client?.telefone ? `Tel: ${client.telefone}` : 'Sem telefone informado'}
                     </p>
                   </div>
@@ -1112,30 +1060,30 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
 
                 {/* Título & Descrição Completa */}
                 <div className="space-y-2">
-                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                     Título da Avaria
                   </h4>
-                  <p className="text-sm font-extrabold text-slate-900 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                  <p className="text-sm font-extrabold text-foreground p-3 bg-muted/40 rounded-xl border border-border">
                     {selectedChamadoDetails.titulo}
                   </p>
 
-                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider pt-2">
+                  <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider pt-2">
                     Descrição Detalhada do Problema
                   </h4>
-                  <p className="text-xs text-slate-700 p-3.5 bg-slate-50 rounded-xl border border-slate-100 whitespace-pre-wrap leading-relaxed">
+                  <p className="text-xs text-foreground p-3.5 bg-muted/40 rounded-xl border border-border whitespace-pre-wrap leading-relaxed">
                     {selectedChamadoDetails.descricaoAvaria}
                   </p>
                 </div>
 
                 {selectedChamadoDetails.possivelDanoCliente && (
-                  <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-xs text-amber-900 font-semibold flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <div className="p-3 bg-amber-50/80 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-xl text-xs text-amber-900 dark:text-amber-200 font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     Sinalizado como possível dano durante uso / causado por cliente
                   </div>
                 )}
 
                 {selectedChamadoDetails.fotos && selectedChamadoDetails.fotos.length > 0 && (
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+                  <div className="p-3.5 bg-muted/40 rounded-xl border border-border">
                     <PhotoGalleryUploader
                       photos={selectedChamadoDetails.fotos}
                       readOnly
@@ -1147,10 +1095,10 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
                 {/* Parecer Técnico da Oficina */}
                 {selectedChamadoDetails.observacoesAnalise && (
                   <div className="space-y-1.5">
-                    <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1">
-                      <Wrench className="w-3.5 h-3.5 text-amber-600" /> Parecer Técnico de Peças & Serviços
+                    <h4 className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1">
+                      <Wrench className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /> Parecer Técnico de Peças & Serviços
                     </h4>
-                    <div className="p-3.5 bg-amber-50/80 border border-amber-200/90 rounded-xl text-xs text-amber-900 font-medium leading-relaxed">
+                    <div className="p-3.5 bg-amber-50/80 dark:bg-amber-500/15 border border-amber-200/90 dark:border-amber-500/30 rounded-xl text-xs text-amber-900 dark:text-amber-200 font-medium leading-relaxed">
                       {selectedChamadoDetails.observacoesAnalise}
                     </div>
                   </div>
@@ -1159,32 +1107,32 @@ export default function MarinaChamadosView({ operadorNome, showToast }: MarinaCh
               </div>
 
               {/* Footer */}
-              <div className="px-6 py-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/40">
-                <button
+              <div className="px-6 py-4 border-t border-border flex items-center justify-between gap-2 bg-muted/40 shrink-0">
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => handleDeleteChamado(selectedChamadoDetails)}
-                  className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs rounded-xl transition-all flex items-center gap-2 cursor-pointer active:scale-95 shadow-2xs"
+                  className="bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/30 dark:text-rose-300"
                   title="Apagar este chamado permanentemente"
                 >
-                  <Trash2 className="w-4 h-4 text-rose-600" />
+                  <Trash2 className="w-4 h-4" />
                   <span>Apagar Chamado</span>
-                </button>
+                </Button>
 
                 <div className="ml-auto flex items-center gap-2">
-                  <button
+                  <Button
                     type="button"
                     onClick={() => setSelectedChamadoDetails(null)}
-                    className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
                   >
                     Fechar
-                  </button>
+                  </Button>
                 </div>
               </div>
-
-            </div>
-          </div>
-        );
-      })()}
+            </>
+          );
+        })()}
+        </DialogContent>
+      </Dialog>
 
     </div>
   );

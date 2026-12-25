@@ -19,6 +19,7 @@ import {
   findChecklistDraftDb,
   deleteChecklistDraftDb,
   syncReservaToPasseiosVale,
+  syncReservationFuelToFinance,
   getConfigValue,
   MEXICANO_INTERNAL_CLIENT_ID,
   isInternalMexicanoEntity,
@@ -297,13 +298,14 @@ router.post("/save", requireAdminAuth, async (req, res) => {
             (!existingRes?.horaDescida && Boolean(data.horaDescida)) ||
             (!existingRes?.horaSaida && Boolean(data.horaSaida));
 
-          const isAdminUser = userRole === "admin";
-          const isAdminBypass =
-            isAdminUser &&
-            (Boolean(req.body?.bypassFinancialBlock || data?.bypassFinancialBlock) ||
-              (!isEnteringLaunch && data.origem !== "marina"));
+          const isStaffOperationalBypass =
+            userRole === "admin" ||
+            userRole === "marina_gerente" ||
+            userRole === "marina_operador" ||
+            data.origem === "checklist_avulso" ||
+            Boolean(req.body?.bypassFinancialBlock || data?.bypassFinancialBlock);
 
-          if (!isInternalOrCommercial && !isAdminBypass && (isNewReservation || isEnteringLaunch)) {
+          if (!isInternalOrCommercial && !isStaffOperationalBypass && (isNewReservation || isEnteringLaunch)) {
             const blockInfo = await checkMarinaBoatBlock(currentPoolForPrev, data.embarcacaoId, data.clienteId);
             if (blockInfo) {
               return res.status(403).json({
@@ -320,6 +322,26 @@ router.post("/save", requireAdminAuth, async (req, res) => {
         const syncedPv = await syncReservaToPasseiosVale({ ...data, origem: savedMeta.origem }).catch(() => null);
         if (syncedPv) {
           socketIo?.emit("passeios_vale_update", { action: "sync", agendamento: syncedPv });
+        }
+
+        let syncedFuelResult: { transaction: any | null; queuedForConference: boolean } = {
+          transaction: null,
+          queuedForConference: false,
+        };
+        const skipAutoFuelTransaction = Boolean(req.body?.skipAutoFuelTransaction || data?.skipAutoFuelTransaction);
+        const hasFuelLiters = Number(String(data.abastecimentoLitros ?? 0).replace(',', '.')) > 0;
+        if (!skipAutoFuelTransaction && hasFuelLiters && data.status !== 'cancelado') {
+          try {
+            syncedFuelResult = await syncReservationFuelToFinance({ ...data, origem: savedMeta.origem }, actorName);
+            if (syncedFuelResult.queuedForConference) {
+              socketIo?.emit("finance_conferencia_updated", { action: "queued", count: 1, source: "reserva_combustivel" });
+            }
+            if (syncedFuelResult.transaction) {
+              socketIo?.emit("finance_updated", { source: "reserva_combustivel", id: syncedFuelResult.transaction.id });
+            }
+          } catch (fuelSyncErr: any) {
+            console.error("[Reserva Fuel Sync Error]", fuelSyncErr?.message || fuelSyncErr);
+          }
         }
 
         let boat: any = null;
@@ -385,7 +407,12 @@ router.post("/save", requireAdminAuth, async (req, res) => {
           });
         }
 
-        return res.json({ success: true, reservation: enrichedRes });
+        return res.json({
+          success: true,
+          reservation: enrichedRes,
+          fuelTransaction: syncedFuelResult.transaction,
+          queuedForConference: syncedFuelResult.queuedForConference,
+        });
       }
     } else if (type === "controles_som") {
       if (action === "upsert") {

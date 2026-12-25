@@ -1724,6 +1724,12 @@ export async function fetchGempPreview(options: GempPreviewOptions) {
             embarcacaoNome: matchedBoat?.nome || null,
           });
 
+          // Regra Marina Velho Chico: não importar abastecimentos/combustível do GEMP da Marina
+          // (existem registros incorretos na base; o foco da importação da Marina é controle de taxas de administração)
+          if (empKey === "MARINA" && categoriaCanon === "Abastecimento") {
+            continue;
+          }
+
           const codBanco = rpgAgg?.banco || Number(r.COD_BANCO || 0) || null;
           const codCc = Number(r.COD_CC || 0) || rpgAgg?.cc || null;
           const nomeBanco = String(r.NOME_BANCO || "").trim();
@@ -2383,6 +2389,15 @@ export async function importGempItemsToDb(payload: GempImportCommitPayload) {
           continue;
         }
 
+        const itemIdStr = String(item.id || "");
+        const isMarinaReceitaAbastecimento =
+          item.tipo !== "despesa" &&
+          (item.origemEmpresa === "MARINA" || itemIdStr.startsWith("gemp_rec_marina_")) &&
+          normalizeName(item.categoria) === "ABASTECIMENTO";
+        if (isMarinaReceitaAbastecimento) {
+          continue;
+        }
+
         if (item.clienteId) affectedClientIds.add(item.clienteId);
 
         const resolvedPlanoId =
@@ -2954,6 +2969,31 @@ export async function fetchGempClientesPreview(empresaKey: GempEmpresaKey = "MAR
   const todayStr = new Date().toISOString().split("T")[0];
   const targetTag = getLocalEmpresaTagFromGempKey(empresaKey);
 
+  const marinaExcludeFuelSql =
+    empresaKey === "MARINA"
+      ? `AND COALESCE(R.CODPLANO, 0) <> 170
+         AND UPPER(COALESCE(R.DESCRICAO, '')) NOT CONTAINING 'COMBUST'
+         AND UPPER(COALESCE(R.DESCRICAO, '')) NOT CONTAINING 'ABAST'
+         AND UPPER(COALESCE(R.DESCRICAO, '')) NOT CONTAINING 'GASOLINA'
+         AND UPPER(COALESCE(R.DESCRICAO, '')) NOT CONTAINING 'DIESEL'
+         AND NOT (
+           COALESCE(R.CODPLANO, 0) = 0
+           AND EXISTS (
+             SELECT 1
+             FROM MOVVENDA V
+             JOIN MOVSAIDA S ON S.CODPED = V.COD_PEDIDO
+             WHERE (V.NDOC = R.DOC OR V.COD_PEDIDO = R.DOC)
+               AND V.CODCLI = R.CODCLIENTE
+               AND (
+                 UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'COMBUST'
+                 OR UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'ABAST'
+                 OR UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'GASOLINA'
+                 OR UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'DIESEL'
+               )
+           )
+         )`
+      : "";
+
   const [cliRows, recAggRows, embRows] = await Promise.all([
     queryFirebirdReadOnly(
       cfg,
@@ -2969,16 +3009,17 @@ export async function fetchGempClientesPreview(empresaKey: GempEmpresaKey = "MAR
     ),
     queryFirebirdReadOnly(
       cfg,
-      `SELECT CODCLIENTE,
+      `SELECT R.CODCLIENTE,
               COUNT(*) AS TOTAL_TITULOS,
-              SUM(CASE WHEN SIT = 'A' THEN 1 ELSE 0 END) AS TITULOS_ABERTOS,
-              SUM(CASE WHEN SIT = 'A' AND DATAVENC < ? THEN 1 ELSE 0 END) AS TITULOS_VENCIDOS,
-              CAST(SUM(CASE WHEN SIT = 'A' THEN COALESCE(NULLIF(DIFERENCA, 0), VALOR) ELSE 0 END) AS DOUBLE PRECISION) AS VALOR_ABERTO,
-              CAST(SUM(CASE WHEN SIT = 'A' AND DATAVENC < ? THEN COALESCE(NULLIF(DIFERENCA, 0), VALOR) ELSE 0 END) AS DOUBLE PRECISION) AS VALOR_VENCIDO,
-              SUM(CASE WHEN CODPLANO = 5 OR UPPER(COALESCE(DESCRICAO, '')) LIKE '%TAXA%' THEN 1 ELSE 0 END) AS TAXA_CNT
-       FROM RECEBER
-       WHERE SIT IN ('A', 'Q', 'N')
-       GROUP BY CODCLIENTE`,
+              SUM(CASE WHEN R.SIT = 'A' THEN 1 ELSE 0 END) AS TITULOS_ABERTOS,
+              SUM(CASE WHEN R.SIT = 'A' AND R.DATAVENC < ? THEN 1 ELSE 0 END) AS TITULOS_VENCIDOS,
+              CAST(SUM(CASE WHEN R.SIT = 'A' THEN COALESCE(NULLIF(R.DIFERENCA, 0), R.VALOR) ELSE 0 END) AS DOUBLE PRECISION) AS VALOR_ABERTO,
+              CAST(SUM(CASE WHEN R.SIT = 'A' AND R.DATAVENC < ? THEN COALESCE(NULLIF(R.DIFERENCA, 0), R.VALOR) ELSE 0 END) AS DOUBLE PRECISION) AS VALOR_VENCIDO,
+              SUM(CASE WHEN R.CODPLANO = 5 OR UPPER(COALESCE(R.DESCRICAO, '')) LIKE '%TAXA%' THEN 1 ELSE 0 END) AS TAXA_CNT
+       FROM RECEBER R
+       WHERE R.SIT IN ('A', 'Q', 'N')
+       ${marinaExcludeFuelSql}
+       GROUP BY R.CODCLIENTE`,
       [todayStr, todayStr]
     ),
     queryFirebirdReadOnly(

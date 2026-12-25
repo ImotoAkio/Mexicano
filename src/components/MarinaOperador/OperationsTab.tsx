@@ -562,7 +562,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                         : 'bg-white border-slate-200 text-rose-700 hover:bg-rose-50 shadow-sm'
                     }`}
                   >
-                    Inadimplentes
+                    Bloqueados
                   </button>
                   <button
                     onClick={() => setFinanceFilter('em_dia')}
@@ -637,12 +637,12 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
             </div>
             <div className="min-w-0 text-xs">
               <span className="font-black uppercase tracking-wider text-rose-950 text-[11px] block">
-                Conferência Financeira: {dayFinancialSummary.totalComPendencia}{' '}
-                {dayFinancialSummary.totalComPendencia === 1 ? 'cliente com pendência' : 'clientes com pendência'}
+                Aviso Financeiro: {dayFinancialSummary.totalComPendencia}{' '}
+                {dayFinancialSummary.totalComPendencia === 1 ? 'cliente bloqueado' : 'clientes bloqueados'}
               </span>
               {dayFinancialSummary.pendentesDescidaInadimplentes > 0 && (
                 <span className="text-[11px] font-bold text-rose-700">
-                  {dayFinancialSummary.pendentesDescidaInadimplentes} aguardando descida — conferir antes de descer
+                  {dayFinancialSummary.pendentesDescidaInadimplentes} aguardando descida (apenas informativo)
                 </span>
               )}
             </div>
@@ -1095,20 +1095,10 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <button
                               onClick={() => onMarcarDescida(reserva)}
-                              className={`w-full py-4 sm:py-5 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2.5 transition-all shadow-md active:scale-[0.98] cursor-pointer ${
-                                finStatus?.blocksLaunch
-                                  ? 'bg-rose-600 hover:bg-rose-700'
-                                  : 'bg-blue-600 hover:bg-blue-700'
-                              }`}
+                              className="w-full py-4 sm:py-5 text-white rounded-xl font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2.5 transition-all shadow-md active:scale-[0.98] cursor-pointer bg-blue-600 hover:bg-blue-700"
                             >
-                              {finStatus?.blocksLaunch ? (
-                                <AlertTriangle className="w-6 h-6 shrink-0" />
-                              ) : (
-                                <ArrowDownCircle className="w-6 h-6 shrink-0" />
-                              )}
-                              <span>
-                                {finStatus?.blocksLaunch ? 'Bloqueado · Inadimplente' : 'Marcar Descida Píer'}
-                              </span>
+                              <ArrowDownCircle className="w-6 h-6 shrink-0" />
+                              <span>Marcar Descida Píer</span>
                             </button>
 
                             <button
