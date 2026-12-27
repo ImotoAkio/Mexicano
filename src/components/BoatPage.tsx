@@ -855,7 +855,7 @@ export default function BoatPage({ showWhatsAppMapping = true }: BoatPageProps) 
                       <div>
                         <span className="text-[10px] text-slate-400 block font-medium">Horas</span>
                         <span className="font-semibold text-slate-700 font-mono block">
-                          {boat.horasMotor !== '' && boat.horasMotor !== undefined ? `${boat.horasMotor}h` : '0h'}
+                          {boat.horasMotor !== undefined && boat.horasMotor !== null && String(boat.horasMotor) !== '' ? `${boat.horasMotor}h` : '0h'}
                         </span>
                       </div>
                       <div>

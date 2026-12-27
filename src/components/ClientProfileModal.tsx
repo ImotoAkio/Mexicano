@@ -161,6 +161,7 @@ export default function ClientProfileModal({
     const list: Array<{
       embarcacaoId: string;
       cota: string;
+      plano?: string;
       acessorios?: any;
       boat?: Embarcacao;
     }> = [];
@@ -380,7 +381,7 @@ export default function ClientProfileModal({
       [
         { content: 'Cidade / UF:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
         { content: `${client.cidade || 'Não informada'}${client.estado ? ` - ${client.estado}` : ''}` },
-        { content: '', styles: { fillColor: [248, 250, 252] } },
+        { content: '', styles: { fontStyle: 'normal', fillColor: [248, 250, 252] } },
         { content: '' }
       ]
     ];
@@ -423,7 +424,7 @@ export default function ClientProfileModal({
       finData.push([
         { content: 'Obs. Financeiras:', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
         { content: client.observacoesFinanceiras },
-        { content: '', styles: { fillColor: [248, 250, 252] } },
+        { content: '', styles: { fontStyle: 'normal', fillColor: [248, 250, 252] } },
         { content: '' }
       ]);
     }

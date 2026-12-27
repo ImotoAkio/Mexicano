@@ -515,7 +515,7 @@ export default function FeedbackForm({ isEmbedded = false, prefilledClient, onCl
                 
                 <button
                   disabled={isLoading || (!isAnonymous && !identifiedClientName && !clientName.trim())}
-                  onClick={handleSubmit}
+                  onClick={() => handleSubmit()}
                   className={`flex-1 flex items-center justify-center py-3.5 rounded-full font-semibold text-xs tracking-widest uppercase transition-all duration-300 border ${
                     !isLoading && (isAnonymous || identifiedClientName || clientName.trim())
                       ? 'bg-[#B69D74] text-[#050505] border-[#B69D74] hover:bg-[#a58c63] hover:shadow-[0_4px_20px_rgba(182,157,116,0.3)] cursor-pointer'

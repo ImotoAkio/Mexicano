@@ -620,7 +620,7 @@ export default function ComercialAtivosPage({
                           let tooltip = `${s.cota}: Titular ${s.clienteNome}`;
                           if (isMex) tooltip = `${s.cota}: Disponível no Estoque El Mexicano`;
                           if (isRep) tooltip = `${s.cota}: Em Repasse (${s.clienteNome})`;
-                          if (isRes) tooltip = `${s.cota}: Bloqueio 48h (${s.leadNome || 'Lead'})`;
+                          if (isRes) tooltip = `${s.cota}: Bloqueio 48h (${s.leadNome || s.reservaInfo?.leadNome || 'Lead'})`;
 
                           return (
                             <button

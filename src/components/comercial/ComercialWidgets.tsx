@@ -165,7 +165,7 @@ export function KpiRow({
     if (!propostas) {
       fetch('/api/comercial/propostas', { headers })
         .then(res => (res.ok ? res.json() : {}))
-        .then(data => {
+        .then((data: any) => {
           if (Array.isArray(data.propostas)) setInternalPropostas(data.propostas);
         })
         .catch(() => {});
@@ -1223,7 +1223,7 @@ export function ConversionGaugeCard({
     if (vendas.length === 0) {
       fetch('/api/comercial/vendas', { headers })
         .then(res => (res.ok ? res.json() : {}))
-        .then(data => {
+        .then((data: any) => {
           if (Array.isArray(data.vendas)) setInternalVendas(data.vendas);
         })
         .catch(() => {});

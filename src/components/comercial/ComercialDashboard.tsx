@@ -1233,7 +1233,7 @@ export default function ComercialDashboard({ onLogout, operadorNome, embedded = 
       <ComercialSettingsModal
         isOpen={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
-        initialTab={settingsModalTab}
+        initialTab={settingsModalTab === 'regras' ? 'perfil' : settingsModalTab}
         onNavigateShortcut={target => {
           if (target === 'search') {
             setQuickSearchOpen(true);

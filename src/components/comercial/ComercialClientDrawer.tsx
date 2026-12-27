@@ -1152,7 +1152,7 @@ export default function ComercialClientDrawer({
                     type="text"
                     value={cep}
                     onChange={e => handleCepChange(e.target.value)}
-                    onBlur={searchCep}
+                    onBlur={() => searchCep()}
                     placeholder="00000-000"
                     className="w-full h-8 px-2.5 rounded-md border border-stone-200 text-xs text-stone-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-mx-ink/20"
                   />

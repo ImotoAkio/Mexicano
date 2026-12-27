@@ -23,6 +23,8 @@ export interface FinanceiroSettings {
   // Perfil
   nome: string; // Colaborador Vinculado
   cargo: string;
+  email?: string;
+  telefone?: string;
 
   // Regras de Cobrança & Juros
   taxaJurosMensal: number;

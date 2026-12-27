@@ -489,6 +489,7 @@ export interface CotaStatusInfo {
   isRetida?: boolean;
   valorRepasse?: number;
   reservaInfo?: CotaReservada;
+  leadNome?: string;
   cliente?: Cliente;
 }
 

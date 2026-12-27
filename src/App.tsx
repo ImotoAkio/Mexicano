@@ -743,7 +743,7 @@ export default function App() {
   useEffect(() => {
     if (!isAdmin && ['utv-operacao', 'utv-controle-anual', 'utv-rateio'].includes(activeTab)) {
       setActiveTab('schedules');
-    } else if (isFinanceiro && !['finance-dashboard', 'finance-aprovacoes', 'finance-lancamentos', 'finance-fluxo', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'fuel', 'tanques', 'finance-boletos', 'finance-repasses-asaas', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(activeTab)) {
+    } else if (isFinanceiro && !['finance-dashboard', 'finance-aprovacoes', 'finance-lancamentos', 'finance-fluxo', 'finance-cadastros', 'finance-relatorios', 'finance-gemp', 'finance-fuel', 'fuel', 'tanques', 'finance-boletos', 'finance-repasses-asaas', 'finance-clientes', 'finance-whatsapp', 'manutencoes', 'pecas-indicadores', 'portal-interno', 'finance-schedules', 'clients', 'boats'].includes(activeTab)) {
       setActiveTab('finance-dashboard');
     } else if (isPecasServicos && !['manutencoes', 'chamados', 'pecas-horimetros', 'pecas-indicadores', 'pecas-acessorios', 'pecas-combustivel', 'pecas-whatsapp', 'pecas-atividades', 'checklists', 'finance-schedules', 'boats', 'clients'].includes(activeTab)) {
       setActiveTab('manutencoes');

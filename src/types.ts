@@ -251,6 +251,7 @@ export interface Embarcacao {
   intervaloRevisaoMeses?: number;
   proprietarioId?: string;
   clienteId?: string;
+  codigoCotista?: string;
   cotistas?: any[];
   horimetroActual?: number;
   historicoHoras?: RegistroHoras[];
@@ -270,6 +271,7 @@ export interface Embarcacao {
     statusInfo?: any;
     regrasOperacao?: RegrasOperacaoEmbarcacao;
     checklistConfig?: BoatChecklistConfig;
+    configurado?: boolean;
   };
   regrasOperacao?: RegrasOperacaoEmbarcacao;
   status?: 'ativo' | 'inativo';
@@ -1243,8 +1245,10 @@ export type EtapaFunilLead =
 export interface PerfilNauticoLead {
   possuiHabilitacao?: boolean; // Arrais Amador, Mestre, etc.
   categoriaHabilitacao?: string;
+  jaTeveBarco?: boolean;
   jaTeveBarcoOuJet?: boolean;
   tipoExperienciaAnterior?: string;
+  tamanhoFamilia?: string;
   quantidadeConvidadosHabitual?: number;
   faixaOrcamento?: string; // Ex: "R$ 150k - R$ 250k"
   preferenciaUso?: string[]; // Ex: ["Passeio diurno", "Churrasco", "Pernoite", "Esportes náuticos"]

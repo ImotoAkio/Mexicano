@@ -790,7 +790,7 @@ export default function ComercialSettingsModal({
                       <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                         Meta de Faturamento (R$)
                       </label>
-                      {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                      {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                     </div>
                     <input
                       type="number"
@@ -810,7 +810,7 @@ export default function ComercialSettingsModal({
                       <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                         Faturamento Atual (R$)
                       </label>
-                      {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                      {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                     </div>
                     <input
                       type="number"
@@ -832,7 +832,7 @@ export default function ComercialSettingsModal({
                       <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                         Meta de Novos Contratos
                       </label>
-                      {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                      {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                     </div>
                     <input
                       type="number"
@@ -852,7 +852,7 @@ export default function ComercialSettingsModal({
                       <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                         Meta de Novos Leads
                       </label>
-                      {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                      {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                     </div>
                     <input
                       type="number"
@@ -874,7 +874,7 @@ export default function ComercialSettingsModal({
                       <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                         Meta de Visitas / Test Drives
                       </label>
-                      {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                      {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                     </div>
                     <input
                       type="number"
@@ -894,7 +894,7 @@ export default function ComercialSettingsModal({
                       <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                         Meta de Propostas Enviadas
                       </label>
-                      {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                      {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                     </div>
                     <input
                       type="number"
@@ -915,7 +915,7 @@ export default function ComercialSettingsModal({
                     <label className="text-[11px] font-bold text-stone-700 block uppercase tracking-wider">
                       Meta Financeira Individual do Vendedor (R$)
                     </label>
-                    {!isAdmin && <Lock className="w-3 h-3 text-stone-400" title="Definido pelo administrador" />}
+                    {!isAdmin && <span title="Definido pelo administrador" className="inline-flex"><Lock className="w-3 h-3 text-stone-400" /></span>}
                   </div>
                   <input
                     type="number"
